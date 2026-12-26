@@ -3,39 +3,13 @@ import { createRef, useState } from 'react'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { restoreRealTimers } from '@speed/test-utils/timers'
 import { buttonClasses } from '@mui/material/Button'
 import { switchLanguage } from '@speed/i18n'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import enUS from '../locales/en-US.json' with { type: 'json' }
 import { renderWithProviders } from '../../test-utils/render.js'
 import { expectNoAxeViolations } from '../../test-utils/axe.js'
-import { ConfirmDialog, CONFIRM_ARM_LOCKOUT_MS } from './ConfirmDialog.js'
-
-/** Reuses one mounted dialog for a sequence of targets, with `open` true across the whole sequence. */
-function BatchDeleteHarness({ onItemBConfirmed }: { onItemBConfirmed: () => void }) {
-  const [current, setCurrent] = useState<'itemA' | 'itemB' | 'done'>('itemA')
-
-  const handleConfirmed = () => {
-    if (current === 'itemA') {
-      setCurrent('itemB')
-    } else {
-      setCurrent('done')
-      onItemBConfirmed()
-    }
-  }
-
-  return (
-    <ConfirmDialog
-      open={current !== 'done'}
-      variant="danger"
-      doubleConfirm
-      title={current === 'itemA' ? 'Delete item A?' : 'Delete item B?'}
-      onConfirm={handleConfirmed}
-      onCancel={() => {}}
-    />
-  )
-}
+import { ConfirmDialog } from './ConfirmDialog.js'
 
 function OpenFromPage() {
   const [open, setOpen] = useState(false)
@@ -149,152 +123,85 @@ describe('ConfirmDialog', () => {
     )
   })
 
-  it('doubleConfirm: the first click only arms, the second fires onConfirm once', async () => {
-    const { onConfirm, onCancel, getByRole, queryByRole } = setup({
-      variant: 'danger',
-      doubleConfirm: true,
-    })
+  it('non-danger variant confirms on exactly one click', async () => {
+    const { onConfirm, onCancel, getByRole } = setup({ variant: 'default' })
     const user = userEvent.setup()
     await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    expect(onConfirm).not.toHaveBeenCalled()
-    expect(
-      getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }),
-    ).toBeInTheDocument()
-    expect(queryByRole('button', { name: zhCN.confirmDialog.confirmLabel })).not.toBeInTheDocument()
-
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
     expect(onCancel).not.toHaveBeenCalled()
   })
 
-  it('doubleConfirm: a double click cannot skip the guard -- the armed confirm stays inert through the arming lockout (P1 regression)', async () => {
+  it('danger variant confirms on one click, keeps its label and renders no live region', async () => {
+    const { onConfirm, onCancel, getByRole, queryByRole } = setup({
+      variant: 'danger',
+      confirmLabel: 'Delete account',
+    })
+    const user = userEvent.setup()
+    const confirm = getByRole('button', { name: 'Delete account' })
+    await user.click(confirm)
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(getByRole('button', { name: 'Delete account' })).toBe(confirm)
+    expect(queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('acknowledgement: keeps the confirm button unavailable with a reason until the box is ticked', async () => {
+    const ACK = 'I understand this cannot be undone'
     const { onConfirm, getByRole } = setup({
       variant: 'danger',
-      doubleConfirm: true,
+      acknowledgement: ACK,
     })
+    const user = userEvent.setup()
     const confirm = getByRole('button', { name: zhCN.confirmDialog.confirmLabel })
-    const again = () => getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel })
-
-    vi.useFakeTimers()
-    try {
-      fireEvent.click(confirm)
-      fireEvent.click(confirm)
-      expect(onConfirm).not.toHaveBeenCalled()
-
-      expect(again()).toHaveAttribute('aria-disabled', 'true')
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(CONFIRM_ARM_LOCKOUT_MS - 1)
-      })
-      fireEvent.click(again())
-      expect(onConfirm).not.toHaveBeenCalled()
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
-      expect(again()).not.toHaveAttribute('aria-disabled', 'true')
-      fireEvent.click(again())
-      expect(onConfirm).toHaveBeenCalledTimes(1)
-    } finally {
-      await restoreRealTimers()
-    }
-  })
-
-  it('doubleConfirm: cancel and close stay available during the arming lockout', async () => {
-    const { onConfirm, onCancel, getByRole, rerender } = setup({
-      variant: 'danger',
-      doubleConfirm: true,
-    })
-    const confirm = getByRole('button', { name: zhCN.confirmDialog.confirmLabel })
-    const cancel = getByRole('button', { name: zhCN.confirmDialog.cancelLabel })
-    const again = () => getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel })
-
-    vi.useFakeTimers()
-    try {
-      fireEvent.click(confirm)
-      expect(again()).toHaveAttribute('aria-disabled', 'true')
-      fireEvent.click(cancel)
-      expect(onCancel).toHaveBeenCalledTimes(1)
-      expect(onConfirm).not.toHaveBeenCalled()
-
-      rerender(
-        <ConfirmDialog
-          open={false}
-          variant="danger"
-          doubleConfirm
-          onConfirm={onConfirm}
-          onCancel={onCancel}
-        />,
-      )
-      rerender(
-        <ConfirmDialog
-          open
-          variant="danger"
-          doubleConfirm
-          onConfirm={onConfirm}
-          onCancel={onCancel}
-        />,
-      )
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(CONFIRM_ARM_LOCKOUT_MS)
-      })
-      const reopened = getByRole('button', { name: zhCN.confirmDialog.confirmLabel })
-      expect(reopened).not.toHaveAttribute('aria-disabled', 'true')
-      fireEvent.click(reopened)
-      expect(onConfirm).not.toHaveBeenCalled()
-    } finally {
-      await restoreRealTimers()
-    }
-  })
-
-  it('doubleConfirm: arming the confirm is announced through a live region (P2-9 regression)', async () => {
-    const { getByRole, queryByRole } = setup({
-      variant: 'danger',
-      doubleConfirm: true,
-    })
-    const region = getByRole('status')
-    expect(region).toHaveTextContent('')
-    const user = userEvent.setup()
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    expect(region).toHaveTextContent(zhCN.confirmDialog.confirmAgainLabel)
-    expect(
-      queryByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }),
-    ).toBeInTheDocument()
-  })
-
-  it('doubleConfirm: the override confirmLabel does not leak into the re-armed step', async () => {
-    const { getByRole } = setup({
-      variant: 'danger',
-      doubleConfirm: true,
-      confirmLabel: 'Delete permanently',
-    })
-    const user = userEvent.setup()
-    await user.click(getByRole('button', { name: 'Delete permanently' }))
-    expect(
-      getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }),
-    ).toBeInTheDocument()
-  })
-
-  it('doubleConfirm: cancelling while armed does not confirm, and a reopen re-arms', async () => {
-    const { onConfirm, onCancel, getByRole, rerender } = setup({
-      variant: 'danger',
-      doubleConfirm: true,
-    })
-    const user = userEvent.setup()
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.cancelLabel }))
-    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).toHaveAccessibleDescription(
+      zhCN.confirmDialog.acknowledgeRequired,
+    )
+    fireEvent.click(confirm)
     expect(onConfirm).not.toHaveBeenCalled()
+
+    const box = getByRole('checkbox', { name: ACK })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    expect(box).toBeChecked()
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('acknowledgement: stays outside aria-describedby, after message and children', () => {
+    const ACK = 'I understand this cannot be undone'
+    const CHILD_TEXT = 'typed name'
+    const { getByRole } = setup({
+      acknowledgement: ACK,
+      children: <p>{CHILD_TEXT}</p>,
+    })
+    const dialog = getByRole('dialog')
+    const description = document.getElementById(dialog.getAttribute('aria-describedby')!)
+    expect(description).not.toHaveTextContent(ACK)
+    expect(description).not.toHaveTextContent(CHILD_TEXT)
+    const box = getByRole('checkbox', { name: ACK })
+    const child = screen.getByText(CHILD_TEXT)
+    expect(
+      child.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('acknowledgement: starts unticked every time the dialog opens', async () => {
+    const ACK = 'I understand this cannot be undone'
+    const user = userEvent.setup()
+    const { getByRole, rerender, onConfirm, onCancel } = setup({
+      variant: 'danger',
+      acknowledgement: ACK,
+    })
+    await user.click(getByRole('checkbox', { name: ACK }))
+    expect(getByRole('checkbox', { name: ACK })).toBeChecked()
 
     rerender(
       <ConfirmDialog
         open={false}
         variant="danger"
-        doubleConfirm
+        acknowledgement={ACK}
         onConfirm={onConfirm}
         onCancel={onCancel}
       />,
@@ -303,67 +210,110 @@ describe('ConfirmDialog', () => {
       <ConfirmDialog
         open
         variant="danger"
-        doubleConfirm
+        acknowledgement={ACK}
         onConfirm={onConfirm}
         onCancel={onCancel}
       />,
     )
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    expect(onConfirm).not.toHaveBeenCalled()
+    expect(getByRole('checkbox', { name: ACK })).not.toBeChecked()
+    expect(
+      getByRole('button', { name: zhCN.confirmDialog.confirmLabel }),
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
-  it('doubleConfirm: a batched close+reopen for the next item inside the onConfirm that just fired does not inherit the armed state (regression: web-base-packages.md P2-3)', async () => {
-    const onItemBConfirmed = vi.fn()
-    const { getByRole, queryByRole } = renderWithProviders(
-      <BatchDeleteHarness onItemBConfirmed={onItemBConfirmed} />,
+  it('acknowledgement: stays ticked while the host keeps the dialog open busy', async () => {
+    const ACK = 'I understand this cannot be undone'
+    const user = userEvent.setup()
+    function Harness() {
+      const [loading, setLoading] = useState(false)
+      return (
+        <ConfirmDialog
+          open
+          variant="danger"
+          acknowledgement={ACK}
+          confirmLoading={loading}
+          onConfirm={() => setLoading(true)}
+          onCancel={() => undefined}
+        />
+      )
+    }
+    renderWithProviders(<Harness />)
+    const box = screen.getByRole('checkbox', { name: ACK })
+    await user.click(box)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.confirmDialog.confirmLabel }),
     )
-    const user = userEvent.setup()
-    const waitOutLockout = () =>
-      act(async () => {
-        await new Promise((resolve) =>
-          setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-        )
-      })
-
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    expect(
-      getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }),
-    ).toBeInTheDocument()
-    expect(onItemBConfirmed).not.toHaveBeenCalled()
-
-    await waitOutLockout()
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }))
-    expect(getByRole('button', { name: zhCN.confirmDialog.confirmLabel })).toBeInTheDocument()
-    expect(
-      queryByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }),
-    ).not.toBeInTheDocument()
-    expect(onItemBConfirmed).not.toHaveBeenCalled()
-
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    expect(onItemBConfirmed).not.toHaveBeenCalled()
-    expect(
-      getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }),
-    ).toBeInTheDocument()
-
-    await waitOutLockout()
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmAgainLabel }))
-    expect(onItemBConfirmed).toHaveBeenCalledTimes(1)
+    const confirm = screen.getByRole('button', {
+      name: zhCN.confirmDialog.confirmLabel,
+    })
+    await waitFor(() => expect(confirm).toHaveAttribute('aria-busy', 'true'))
+    expect(box).toBeChecked()
   })
 
-  it('non-danger variant still confirms on exactly one click, unaffected by the armed-reset change', async () => {
-    const { onConfirm, onCancel, getByRole } = setup({ variant: 'default' })
+  it('acknowledgement and confirmDisabled: both must be satisfied and confirmDisabledReason wins', async () => {
+    const ACK = 'I understand this cannot be undone'
+    const REASON = 'Accept the terms first.'
     const user = userEvent.setup()
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
+    const onConfirm = vi.fn()
+    function Harness() {
+      const [disabled, setDisabled] = useState(true)
+      return (
+        <ConfirmDialog
+          open
+          variant="danger"
+          acknowledgement={ACK}
+          confirmDisabled={disabled}
+          confirmDisabledReason={REASON}
+          onConfirm={onConfirm}
+          onCancel={() => undefined}
+        >
+          <button type="button" onClick={() => setDisabled(false)}>
+            enable
+          </button>
+        </ConfirmDialog>
+      )
+    }
+    renderWithProviders(<Harness />)
+    const confirm = () =>
+      screen.getByRole('button', { name: zhCN.confirmDialog.confirmLabel })
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm()).toHaveAccessibleDescription(REASON)
+
+    await user.click(screen.getByRole('checkbox', { name: ACK }))
+    expect(confirm()).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm()).toHaveAccessibleDescription(REASON)
+
+    await user.click(screen.getByRole('button', { name: 'enable' }))
+    expect(confirm()).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm())
     expect(onConfirm).toHaveBeenCalledTimes(1)
-    expect(onCancel).not.toHaveBeenCalled()
   })
 
-  it('danger variant without doubleConfirm still confirms on exactly one click, unaffected by the armed-reset change', async () => {
-    const { onConfirm, onCancel, getByRole } = setup({ variant: 'danger' })
-    const user = userEvent.setup()
-    await user.click(getByRole('button', { name: zhCN.confirmDialog.confirmLabel }))
-    expect(onConfirm).toHaveBeenCalledTimes(1)
-    expect(onCancel).not.toHaveBeenCalled()
+  it('danger variant puts initial focus on the cancel button', () => {
+    const { getByRole } = setup({ variant: 'danger' })
+    expect(
+      getByRole('button', { name: zhCN.confirmDialog.cancelLabel }),
+    ).toHaveFocus()
+  })
+
+  it('danger variant with initialFocus="host" leaves focus to the host children', () => {
+    const { getByRole } = setup({
+      variant: 'danger',
+      initialFocus: 'host',
+      children: <input autoFocus aria-label="name" />,
+    })
+    expect(getByRole('textbox', { name: 'name' })).toHaveFocus()
+    expect(
+      getByRole('button', { name: zhCN.confirmDialog.cancelLabel }),
+    ).not.toHaveFocus()
+  })
+
+  it('default variant keeps its existing initial focus', () => {
+    const { getByRole } = setup()
+    expect(getByRole('dialog')).toHaveFocus()
+    expect(
+      getByRole('button', { name: zhCN.confirmDialog.cancelLabel }),
+    ).not.toHaveFocus()
   })
 
   it('confirmLoading: both exits are inert, focusable and report unavailable', () => {
@@ -410,7 +360,7 @@ describe('ConfirmDialog', () => {
     expect(confirm).toHaveAccessibleDescription(REASON)
   })
 
-  it('confirmDisabled: clearing it starts the doubleConfirm guard untouched', async () => {
+  it('confirmDisabled: can be cleared to confirm on one click', async () => {
     const user = userEvent.setup()
     const onConfirm = vi.fn()
     function Harness() {
@@ -419,7 +369,6 @@ describe('ConfirmDialog', () => {
         <ConfirmDialog
           open
           variant="danger"
-          doubleConfirm
           confirmDisabled={disabled}
           onConfirm={onConfirm}
           onCancel={() => undefined}
@@ -441,17 +390,6 @@ describe('ConfirmDialog', () => {
       name: zhCN.confirmDialog.confirmLabel,
     })
     await user.click(enabled)
-    expect(onConfirm).not.toHaveBeenCalled()
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(
-      screen.getByRole('button', {
-        name: zhCN.confirmDialog.confirmAgainLabel,
-      }),
-    )
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 

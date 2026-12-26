@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { StrictMode, useState } from 'react'
 import { screen, waitFor } from '@testing-library/react'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import enUS from '../locales/en-US.json' with { type: 'json' }
 import { renderWithProviders } from '../../test-utils/render.js'
 import { expectFocusTrapWalk } from '../../test-utils/focus-walk.js'
@@ -110,31 +110,63 @@ describe('ConfirmDialog in Chromium', () => {
     expect(confirm).toHaveFocus()
   })
 
-  it('keeps focus on the armed confirm button through the lockout', async () => {
+  it('confirms the danger variant on one click and keeps its label', async () => {
+    let confirmed = 0
     renderWithProviders(
       <ConfirmDialog
         open
         variant="danger"
-        doubleConfirm
-        onConfirm={() => undefined}
+        confirmLabel="Delete account"
+        onConfirm={() => {
+          confirmed += 1
+        }}
         onCancel={() => undefined}
       />,
       { language: 'en-US' },
     )
 
     const confirm = await screen.findByRole('button', {
-      name: enUS.confirmDialog.confirmLabel,
+      name: 'Delete account',
     })
-    confirm.focus()
-    expect(confirm).toHaveFocus()
+    await userEvent.click(confirm)
+    expect(confirmed).toBe(1)
+    expect(confirm).toHaveTextContent('Delete account')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
 
-    await userEvent.keyboard('{Enter}')
-    const again = screen.getByRole('button', {
-      name: enUS.confirmDialog.confirmAgainLabel,
-    })
-    expect(again).toBe(confirm)
-    await waitFor(() => {
-      expect(document.activeElement).toBe(confirm)
-    })
+  it('keeps the acknowledgement checkbox and label inside a 390px dialog', async () => {
+    await page.viewport(390, 844)
+    const label = 'I understand the consequences above; this cannot be undone'
+    renderWithProviders(
+      <ConfirmDialog
+        open
+        variant="danger"
+        acknowledgement={label}
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+      />,
+      { language: 'en-US' },
+    )
+    const dialog = await screen.findByRole('dialog')
+    const box = screen.getByRole('checkbox', { name: label })
+    const labelNode = box.closest('label')
+    expect(labelNode).not.toBeNull()
+    const dialogBox = dialog.getBoundingClientRect()
+    const boxRect = box.getBoundingClientRect()
+    const labelRect = labelNode!.getBoundingClientRect()
+    expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth + 0.5)
+    expect(boxRect.left).toBeGreaterThanOrEqual(dialogBox.left - 0.5)
+    expect(labelRect.right).toBeLessThanOrEqual(dialogBox.right + 0.5)
+
+    const icon = box.closest('.MuiCheckbox-root')!.querySelector('svg')!
+    const labelText = labelNode!.querySelector('.MuiFormControlLabel-label')!
+    const range = document.createRange()
+    range.selectNodeContents(labelText)
+    const lines = [...range.getClientRects()]
+    expect(lines.length).toBeGreaterThan(1)
+    const firstLineCenter = (lines[0]!.top + lines[0]!.bottom) / 2
+    const iconBox = icon.getBoundingClientRect()
+    const iconCenter = (iconBox.top + iconBox.bottom) / 2
+    expect(Math.abs(firstLineCenter - iconCenter)).toBeLessThanOrEqual(2)
   })
 })
