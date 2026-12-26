@@ -14,16 +14,16 @@ import (
 	"github.com/vislake/speed/pkg/tenant"
 )
 
-var _ authn.Accounts = (*stubAccounts)(nil)
+var _ authn.Accounts = (*targetViewAccounts)(nil)
 
-type stubAccounts struct {
+type targetViewAccounts struct {
 	accounts       map[authn.AccountID]authn.Account
 	identifiers    map[authn.AccountID][]authn.Identifier
 	getErr         error
 	identifiersErr error
 }
 
-func (s *stubAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
+func (s *targetViewAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
 	if s.getErr != nil {
 		return authn.Account{}, s.getErr
 	}
@@ -34,19 +34,19 @@ func (s *stubAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account
 	return account, nil
 }
 
-func (s *stubAccounts) Lookup(context.Context, authn.IdentifierKind, string) (authn.AccountID, error) {
+func (s *targetViewAccounts) Lookup(context.Context, authn.IdentifierKind, string) (authn.AccountID, error) {
 	return "", authn.ErrAccountNotFound
 }
 
-func (s *stubAccounts) ByExternal(context.Context, string, string) (authn.AccountID, error) {
+func (s *targetViewAccounts) ByExternal(context.Context, string, string) (authn.AccountID, error) {
 	return "", authn.ErrAccountNotFound
 }
 
-func (s *stubAccounts) Identifiers(context.Context, authn.AccountID) ([]authn.Identifier, error) {
+func (s *targetViewAccounts) Identifiers(context.Context, authn.AccountID) ([]authn.Identifier, error) {
 	return nil, nil
 }
 
-func (s *stubAccounts) IdentifiersMany(_ context.Context, ids []authn.AccountID) (map[authn.AccountID][]authn.Identifier, error) {
+func (s *targetViewAccounts) IdentifiersMany(_ context.Context, ids []authn.AccountID) (map[authn.AccountID][]authn.Identifier, error) {
 	if s.identifiersErr != nil {
 		return nil, s.identifiersErr
 	}
@@ -59,11 +59,11 @@ func (s *stubAccounts) IdentifiersMany(_ context.Context, ids []authn.AccountID)
 	return out, nil
 }
 
-func (s *stubAccounts) Externals(context.Context, authn.AccountID) ([]authn.ExternalBinding, error) {
+func (s *targetViewAccounts) Externals(context.Context, authn.AccountID) ([]authn.ExternalBinding, error) {
 	return nil, nil
 }
 
-func (s *stubAccounts) List(context.Context, authn.AccountQuery) ([]authn.Account, string, error) {
+func (s *targetViewAccounts) List(context.Context, authn.AccountQuery) ([]authn.Account, string, error) {
 	return nil, "", nil
 }
 
@@ -128,8 +128,8 @@ func readTargetRequest(t *testing.T, r *rig, request tenant.TransferRequest) (My
 // display name and username, and no identifier.
 func TestTheTargetTransferViewNamesTheOrganizationAndTheRequestOwner(t *testing.T) {
 	from := authn.AccountID("acc-owner")
-	named := func() *stubAccounts {
-		return &stubAccounts{
+	named := func() *targetViewAccounts {
+		return &targetViewAccounts{
 			accounts: map[authn.AccountID]authn.Account{
 				from: {ID: from, Kind: authn.KindUser, DisplayName: "林同事"},
 			},
@@ -172,7 +172,7 @@ func TestTheTargetTransferViewNamesTheOrganizationAndTheRequestOwner(t *testing.
 	})
 
 	t.Run("the from account names no display name or username", func(t *testing.T) {
-		accounts := &stubAccounts{accounts: map[authn.AccountID]authn.Account{
+		accounts := &targetViewAccounts{accounts: map[authn.AccountID]authn.Account{
 			from: {ID: from, Kind: authn.KindUser},
 		}}
 		r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"}, accounts)
@@ -188,7 +188,7 @@ func TestTheTargetTransferViewNamesTheOrganizationAndTheRequestOwner(t *testing.
 
 	t.Run("the from account is absent", func(t *testing.T) {
 		r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"},
-			&stubAccounts{accounts: map[authn.AccountID]authn.Account{}})
+			&targetViewAccounts{accounts: map[authn.AccountID]authn.Account{}})
 		got, _, _ := readTargetRequest(t, r, requestForTarget())
 		if got.FromDisplayName != "" || got.FromUsername != "" {
 			t.Errorf("the view names the absent from account %q/%q, want both empty",
@@ -224,7 +224,7 @@ func TestTheTargetTransferViewNamesTheOrganizationAndTheRequestOwner(t *testing.
 // The owner-side view names the target by display name and username.
 func TestTheOwnerSideTransferViewNamesTheTarget(t *testing.T) {
 	to := authntest.DefaultAccount
-	r := targetViewRig(t, tenant.Profile{}, &stubAccounts{
+	r := targetViewRig(t, tenant.Profile{}, &targetViewAccounts{
 		accounts:    map[authn.AccountID]authn.Account{to: {ID: to, Kind: authn.KindUser, DisplayName: "周成员"}},
 		identifiers: map[authn.AccountID][]authn.Identifier{to: {{Kind: authn.IdentifierUsername, Value: "zhoumember"}}},
 	})
@@ -251,10 +251,10 @@ func TestTheOwnerSideTransferViewNamesTheTarget(t *testing.T) {
 func TestAFailedAccountOrRosterReadOnTheTargetViewIs503(t *testing.T) {
 	cases := map[string]func(r *rig){
 		"the account read fails": func(r *rig) {
-			r.p.accounts = &stubAccounts{getErr: errors.New("the account store is down")}
+			r.p.accounts = &targetViewAccounts{getErr: errors.New("the account store is down")}
 		},
 		"the identifier read fails": func(r *rig) {
-			r.p.accounts = &stubAccounts{
+			r.p.accounts = &targetViewAccounts{
 				accounts:       map[authn.AccountID]authn.Account{"acc-owner": {ID: "acc-owner", DisplayName: "林同事"}},
 				identifiersErr: errors.New("the account store is down"),
 			}
