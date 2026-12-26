@@ -500,6 +500,16 @@ function parseOrganizations(value: unknown): AuthnOrganization[] | undefined {
   return value.map((entry) => parseOrganization(entry))
 }
 
+function parseRequiredByPlatform(value: unknown): true | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  if (typeof value !== 'boolean') {
+    throw protocolViolation('enroll required_by_platform is not a boolean')
+  }
+  return value ? true : undefined
+}
+
 function parseStep(body: unknown): AuthnStep {
   const rec = asObject(body, 'flow step carries no object')
   const kind = requireString(rec.kind, 'flow step carries no kind')
@@ -554,9 +564,13 @@ function parseStep(body: unknown): AuthnStep {
           )
         : []
       const organizations = parseOrganizations(rec.organizations)
-      return organizations === undefined
+      const requiredByPlatform = parseRequiredByPlatform(rec.required_by_platform)
+      const step: AuthnStep = organizations === undefined
         ? { kind: 'enroll', kinds }
         : { kind: 'enroll', kinds, organizations }
+      return requiredByPlatform === undefined
+        ? step
+        : { ...step, kind: 'enroll', kinds, required_by_platform: requiredByPlatform }
     }
     case 'complete':
       return { kind: 'complete' }

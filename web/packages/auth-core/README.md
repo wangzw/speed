@@ -539,7 +539,10 @@ into the discriminated view a form renders. An `enroll` step may carry
 `organizations`: `AuthnOrganization[]` whose entries each hold a
 non-empty `name` and an optional non-empty `display_name`; the member is
 left out when the step names none, and any other shape is a protocol
-violation.
+violation. It may instead carry `required_by_platform: true` when the
+platform-wide layer of the organizations' requirement is what applies;
+`organizations` is then absent. The member is kept only when it is
+`true`, and a value that is not a boolean is a protocol violation.
 
 ## The failure contract
 

@@ -808,6 +808,45 @@ describe('start flow', () => {
     }
     expect('organizations' in state.next).toBe(false)
   })
+
+  it('keeps required_by_platform on an enroll step when it is true', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          state: 'enroll',
+          next: {
+            kind: 'enroll',
+            kinds: ['totp'],
+            required_by_platform: true,
+          },
+        }),
+    })
+    const state = await harness.session.startFlow({ method: 'password' })
+    if (!('seq' in state) || state.next.kind !== 'enroll') {
+      throw new Error('expected an open enroll flow')
+    }
+    expect(state.next.required_by_platform).toBe(true)
+  })
+
+  it('omits required_by_platform when it is absent or false', async () => {
+    for (const next of [
+      { kind: 'enroll' as const, kinds: ['totp'] },
+      {
+        kind: 'enroll' as const,
+        kinds: ['totp'],
+        required_by_platform: false,
+      },
+    ]) {
+      const harness = makeHarness({
+        [LOGIN_START]: () => openFlow({ state: 'enroll', next }),
+      })
+      const state = await harness.session.startFlow({ method: 'password' })
+      if (!('seq' in state) || state.next.kind !== 'enroll') {
+        throw new Error('expected an open enroll flow')
+      }
+      expect('required_by_platform' in state.next).toBe(false)
+    }
+  })
 })
 
 describe('start authenticated flow', () => {
@@ -1822,6 +1861,18 @@ describe('response guards reject a contract-violating 2xx', () => {
           kind: 'enroll',
           kinds: ['totp'],
           organizations: { name: 'acme' },
+        },
+      },
+    ],
+    [
+      'enroll required_by_platform that is not a boolean',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: {
+          kind: 'enroll',
+          kinds: ['totp'],
+          required_by_platform: 'yes',
         },
       },
     ],
