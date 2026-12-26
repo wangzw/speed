@@ -665,15 +665,11 @@ export async function signInWithTotp(
     identifier: input.identifier,
     password: input.password,
   })
-  const panel = page.getByRole('tabpanel', {
-    name: copy('authUi', 'passwordSignIn.title'),
-    exact: true,
-  })
-  const choice = panel.getByRole('button', {
+  const choice = page.getByRole('button', {
     name: copy('authUi', 'signInFlow.factorKind.totp'),
     exact: true,
   })
-  const codeField = panel.getByRole('textbox', {
+  const codeField = page.getByRole('textbox', {
     name: copy('authUi', 'smsSignIn.codeLabel'),
     exact: true,
   })
@@ -683,9 +679,9 @@ export async function signInWithTotp(
   }
   await expect(codeField).toBeVisible()
   await codeField.fill(await nextTotpCode(input.tracker, input.totpSecret))
-  await panel
+  await page
     .getByRole('button', {
-      name: copy('authUi', 'signInFlow.submit'),
+      name: copy('authUi', 'signInFlow.verifySubmit'),
       exact: true,
     })
     .click()

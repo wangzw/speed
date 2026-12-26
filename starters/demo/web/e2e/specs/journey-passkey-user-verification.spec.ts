@@ -123,26 +123,23 @@ async function completeTotpFactor(
   tracker: TotpWindowTracker,
   secret: string,
 ): Promise<void> {
-  const panel = page.getByRole('tabpanel', {
-    name: copy('authUi', 'passwordSignIn.title'),
-    exact: true,
-  })
-  const choice = panel.getByRole('button', {
+  const choice = page.getByRole('button', {
     name: copy('authUi', 'signInFlow.factorKind.totp'),
     exact: true,
   })
-  await expect(choice).toBeVisible()
-  await choice.click()
-
-  const codeField = panel.getByRole('textbox', {
+  const codeField = page.getByRole('textbox', {
     name: copy('authUi', 'smsSignIn.codeLabel'),
     exact: true,
   })
+  await expect(choice.or(codeField)).toBeVisible()
+  if (await choice.isVisible()) {
+    await choice.click()
+  }
   await expect(codeField).toBeVisible()
   await codeField.fill(await nextTotpCode(tracker, secret))
-  await panel
+  await page
     .getByRole('button', {
-      name: copy('authUi', 'signInFlow.submit'),
+      name: copy('authUi', 'signInFlow.verifySubmit'),
       exact: true,
     })
     .click()

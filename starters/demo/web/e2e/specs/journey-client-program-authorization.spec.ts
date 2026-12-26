@@ -178,27 +178,25 @@ async function signInOperatorWithFactor(
     identifier: OPERATOR.username,
     password: OPERATOR.password,
   })
-  const panel = page.getByRole('tabpanel', {
-    name: copy('authUi', 'passwordSignIn.title'),
+  const choice = page.getByRole('button', {
+    name: copy('authUi', 'signInFlow.factorKind.totp'),
     exact: true,
   })
-  await panel
-    .getByRole('button', {
-      name: copy('authUi', 'signInFlow.factorKind.totp'),
-      exact: true,
-    })
-    .click()
-  const codeField = panel.getByRole('textbox', {
+  const codeField = page.getByRole('textbox', {
     name: copy('authUi', 'smsSignIn.codeLabel'),
     exact: true,
   })
+  await expect(choice.or(codeField)).toBeVisible()
+  if (await choice.isVisible()) {
+    await choice.click()
+  }
   await expect(codeField).toBeVisible()
   await codeField.fill(
     totpCode(e2eImpersonationFactors.totpSeed),
   )
-  await panel
+  await page
     .getByRole('button', {
-      name: copy('authUi', 'signInFlow.submit'),
+      name: copy('authUi', 'signInFlow.verifySubmit'),
       exact: true,
     })
     .click()

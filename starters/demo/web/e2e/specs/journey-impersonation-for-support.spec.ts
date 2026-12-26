@@ -359,25 +359,23 @@ test('impersonation-for-support: the operator acts as a member and the record an
       identifier: OPERATOR.username,
       password: OPERATOR.password,
     })
-    const passwordPanel = page.getByRole('tabpanel', {
-      name: copy('authUi', 'passwordSignIn.title'),
+    const choice = page.getByRole('button', {
+      name: copy('authUi', 'signInFlow.factorKind.totp'),
       exact: true,
     })
-    await passwordPanel
-      .getByRole('button', {
-        name: copy('authUi', 'signInFlow.factorKind.totp'),
-        exact: true,
-      })
-      .click()
-    const codeField = passwordPanel.getByRole('textbox', {
+    const codeField = page.getByRole('textbox', {
       name: copy('authUi', 'smsSignIn.codeLabel'),
       exact: true,
     })
+    await expect(choice.or(codeField)).toBeVisible()
+    if (await choice.isVisible()) {
+      await choice.click()
+    }
     await expect(codeField).toBeVisible()
     await codeField.fill(totpCode(TOTP_SEED))
-    await passwordPanel
+    await page
       .getByRole('button', {
-        name: copy('authUi', 'signInFlow.submit'),
+        name: copy('authUi', 'signInFlow.verifySubmit'),
         exact: true,
       })
       .click()

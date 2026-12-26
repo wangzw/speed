@@ -18,11 +18,8 @@ const STEP_MS = 30_000
 
 test.use({ seedMember: true, tenantRequireMFA: true })
 
-function passwordPanel(page: Page): Locator {
-  return page.getByRole('tabpanel', {
-    name: copy('authUi', 'passwordSignIn.title'),
-    exact: true,
-  })
+function stepGroup(page: Page, title: string): Locator {
+  return page.getByRole('group', { name: title, exact: true })
 }
 
 interface TotpWindowTracker {
@@ -69,7 +66,6 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
 }) => {
   test.setTimeout(scaledTimeout(180_000))
   const { page, server, accounts } = demo
-  const panel = passwordPanel(page)
   const codeWindow = newTotpWindowTracker()
 
   await test.step('the member signs in with the password and the flow stops at a required registration', async () => {
@@ -78,16 +74,36 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
       password: MEMBER.password,
     })
 
-    const totpKind = panel.getByRole('button', {
+    const enroll = stepGroup(page, copy('authUi', 'signInFlow.enrollTitle'))
+    await expect(
+      page.getByRole('heading', {
+        level: 2,
+        name: copy('authUi', 'signInFlow.enrollTitle'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(enroll).toBeVisible()
+    const totpKind = enroll.getByRole('button', {
       name: copy('authUi', 'signInFlow.factorKind.totp'),
       exact: true,
     })
     await expect(totpKind).toBeVisible()
+    const passkeyKind = copy('authUi', 'signInFlow.factorKind.webauthn')
     await expect(
-      panel.getByText(copy('authUi', 'signInFlow.enrollTitle'), {
+      enroll.getByRole('button', { name: passkeyKind, exact: true }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: passkeyKind, exact: true }),
+    ).toHaveCount(1)
+    await expect(
+      page.getByText(copy('authUi', 'passkey.title'), { exact: true }),
+    ).toHaveCount(0)
+    await expect(
+      page.getByRole('button', {
+        name: copy('authUi', 'mode.registerEntry'),
         exact: true,
       }),
-    ).toBeVisible()
+    ).toHaveCount(0)
   })
 
   await test.step('no session exists while the login is parked at enrollment', async () => {
@@ -109,71 +125,84 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
   let secret = ''
 
   await test.step('the member registers an authenticator app', async () => {
-    await panel
+    const enroll = stepGroup(page, copy('authUi', 'signInFlow.enrollTitle'))
+    await enroll
       .getByRole('button', {
         name: copy('authUi', 'signInFlow.factorKind.totp'),
         exact: true,
       })
       .click()
 
-    const guidance = panel.getByText(copy('authUi', 'signInFlow.enrollTotpHelp'), {
+    const totp = stepGroup(page, copy('authUi', 'signInFlow.enrollTotpTitle'))
+    const guidance = totp.getByText(copy('authUi', 'signInFlow.enrollTotpHelp'), {
       exact: true,
     })
     await expect(guidance).toBeVisible()
-    secret = await revealedTotpSecret(panel)
+    secret = await revealedTotpSecret(totp)
 
-    await panel
+    await totp
       .getByRole('textbox', {
         name: copy('authUi', 'signInFlow.codeLabel'),
         exact: true,
       })
       .fill(await nextCode(codeWindow, secret))
-    await panel
+    await totp
       .getByRole('button', {
-        name: copy('authUi', 'signInFlow.submit'),
+        name: copy('authUi', 'signInFlow.enrollTotpSubmit'),
         exact: true,
       })
       .click()
   })
 
   await test.step('the registration does not complete the login: the password is proved again', async () => {
-    const identifier = panel.getByRole('textbox', {
+    const reprove = stepGroup(page, copy('authUi', 'signInFlow.reproveTitle'))
+    await expect(reprove).toBeVisible()
+    const notice = reprove.getByRole('status')
+    await expect(notice).toHaveText(
+      copy('authUi', 'signInFlow.enrolledNotice', {
+        kind: copy('authUi', 'signInFlow.factorKind.totp'),
+      }),
+    )
+    const identifier = reprove.getByRole('textbox', {
       name: copy('authUi', 'passwordSignIn.identifierLabel'),
       exact: true,
     })
     await expect(identifier).toBeVisible()
-    await identifier.fill(MEMBER.username)
-    await panel
+    await expect(identifier).toHaveValue(MEMBER.username)
+    await expect(identifier).toHaveAttribute('readonly', '')
+    await reprove
       .getByRole('textbox', {
         name: copy('authUi', 'passwordSignIn.passwordLabel'),
         exact: true,
       })
       .fill(MEMBER.password)
-    await panel
+    await reprove
       .getByRole('button', {
-        name: copy('authUi', 'signInFlow.submit'),
+        name: copy('authUi', 'signInFlow.reproveSubmit'),
         exact: true,
       })
       .click()
   })
 
   await test.step('the factor just registered is the second factor, and the login completes with it', async () => {
-    const totpChoice = panel.getByRole('button', {
-      name: copy('authUi', 'signInFlow.factorKind.totp'),
-      exact: true,
-    })
-    await expect(totpChoice).toBeVisible()
-    await totpChoice.click()
+    const factor = stepGroup(page, copy('authUi', 'signInFlow.factorTitle'))
+    await expect(factor).toBeVisible()
+    await expect(
+      factor.getByRole('button', {
+        name: copy('authUi', 'signInFlow.factorKind.totp'),
+        exact: true,
+      }),
+    ).toHaveCount(0)
 
-    const code = panel.getByRole('textbox', {
+    const code = factor.getByRole('textbox', {
       name: copy('authUi', 'smsSignIn.codeLabel'),
       exact: true,
     })
     await expect(code).toBeVisible()
     await code.fill(await nextCode(codeWindow, secret))
-    await panel
+    await factor
       .getByRole('button', {
-        name: copy('authUi', 'signInFlow.submit'),
+        name: copy('authUi', 'signInFlow.verifySubmit'),
         exact: true,
       })
       .click()

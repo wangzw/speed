@@ -193,7 +193,7 @@ async function registerPasskeyOnSignIn(scope: Page | Locator): Promise<void> {
   await expect(prompt).toBeVisible()
   await scope
     .getByRole('button', {
-      name: copy('authUi', 'signInFlow.submit'),
+      name: copy('authUi', 'signInFlow.enrollPasskeySubmit'),
       exact: true,
     })
     .click()
@@ -400,15 +400,11 @@ async function prepareOperator(
     identifier: OPERATOR.username,
     password: OPERATOR.password,
   })
-  const passwordPanel = operatorPage.getByRole('tabpanel', {
-    name: copy('authUi', 'passwordSignIn.title'),
-    exact: true,
-  })
   const authenticator = await addVirtualAuthenticator(
     operatorContext,
     operatorPage,
   )
-  await registerPasskeyOnSignIn(passwordPanel)
+  await registerPasskeyOnSignIn(operatorPage)
   await expect(homeHeading(operatorPage)).toBeVisible()
 
   const banner = verificationBanner(operatorPage)
