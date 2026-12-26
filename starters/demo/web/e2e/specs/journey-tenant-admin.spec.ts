@@ -3905,11 +3905,14 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(created).toHaveCount(1)
       await created
         .getByRole('button', {
-          name: new RegExp(
-            `^${escapeRegExp(
-              copy('adminUi', 'tenantLifecycle.deleteLabel'),
-            )} .+$`,
-          ),
+          name: copy('adminUi', 'tenants.actionsAria', { name: OWNED_NAME }),
+          exact: true,
+        })
+        .click()
+      await operator
+        .getByRole('menuitem', {
+          name: copy('adminUi', 'tenantLifecycle.deleteLabel'),
+          exact: true,
         })
         .click()
       const platformDelete = operator.getByRole('dialog', {
