@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 
 import type { Locator, Page, Request } from '@playwright/test'
 
+import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import { scaledTimeout } from '../fixtures/time-scale'
@@ -574,7 +575,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
       .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
       .click()
     await expect(homeHeading(page)).toBeVisible()
-    await switchOrganization(page, 'system')
+    await switchOrganization(page, platformOrganization.displayName)
     await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
     await adminEntry(page).click()

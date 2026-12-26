@@ -2,12 +2,13 @@
 // @covers REQ-platform-admin-001, REQ-platform-admin-029, REQ-platform-admin-031, REQ-platform-config-001, REQ-platform-config-003, REQ-platform-config-007, REQ-signup-002, REQ-signup-003, REQ-presentation-027
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
+import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import {
   adminEntry,
   openAccountMenu,
-  organizationRow,
+  switchOrganization,
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
 
@@ -22,26 +23,8 @@ const OPERATOR = {
   organization: 'acme',
 } as const
 
-const SYSTEM_ORGANIZATION = 'system'
-
 async function enterSystemOrganization(page: Page): Promise<void> {
-  await openAccountMenu(page)
-  const currentRow = organizationRow(page, OPERATOR.organization)
-  await expect(currentRow).toBeVisible()
-  await currentRow.click()
-  const row = page
-    .getByRole('menu')
-    .getByRole('menuitem', { name: SYSTEM_ORGANIZATION, exact: true })
-  await expect(row).toBeVisible()
-  await row.click()
-  await expect(page.getByRole('menu')).toHaveCount(0)
-  await expect(
-    page.getByRole('status').filter({
-      hasText: copy('tenancyUi', 'tenantSwitcher.switchedTo', {
-        tenant: SYSTEM_ORGANIZATION,
-      }),
-    }),
-  ).toBeVisible()
+  await switchOrganization(page, platformOrganization.displayName)
 }
 
 const SETTING_KEY = 'authn.account.password-signup'

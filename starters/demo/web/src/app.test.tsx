@@ -123,6 +123,7 @@ function settlePlatformOrganization(): void {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   window.history.replaceState({}, '', '/')
   setCurrentTenant(TENANT_ID)
   setTenantNames(new Map([[TENANT_ID, TENANT_ID]]))
@@ -231,6 +232,56 @@ describe('the tenant shell with a session', () => {
         name: tAdmin('shell.navLabel'),
       }),
     ).toBeInTheDocument()
+  })
+
+  it.each([TENANT_ID, 'personal-g2visitor'])(
+    'offers a platform administrator the admin entry whose current organization is %s, pointing where the home card points',
+    async (organization) => {
+      setCurrentTenant(organization)
+      setTenantNames(new Map([[organization, organization]]))
+      const user = userEvent.setup()
+      renderDemoApp({
+        session: createTestSession(
+          authenticatedSnapshot({ system: ['tenant.read'] }),
+        ),
+      })
+
+      const card = screen.getByRole('heading', {
+        level: 2,
+        name: demoEnUS.home.cards.admin.title,
+      })
+      const menu = await openHeaderAccountMenu(user)
+      expect(
+        within(menu).getByRole('menuitem', { name: demoEnUS.nav.admin }),
+      ).toHaveAttribute('href', card.closest('a')?.getAttribute('href'))
+    },
+  )
+
+  it('offers a member in a business organization no admin entry', async () => {
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: createTestSession(authenticatedSnapshot({ system: [] })),
+    })
+
+    const menu = await openHeaderAccountMenu(user)
+    expect(
+      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
+    ).toBeNull()
+  })
+
+  it('offers an impersonating identity in a business organization no admin entry', async () => {
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: createTestSession({
+        ...authenticatedSnapshot({ system: ['tenant.read'] }),
+        impersonating: true,
+      }),
+    })
+
+    const menu = await openHeaderAccountMenu(user)
+    expect(
+      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
+    ).toBeNull()
   })
 
   it('offers an ordinary member no admin entry anywhere', async () => {
@@ -551,6 +602,155 @@ describe('signing out ends in one screen in both areas', () => {
       }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/tenants')
+  })
+})
+
+const ORGANIZATION_MEMORY_KEY = 'demo-web.current-organization:account-1'
+const OTHER_ORGANIZATION_MEMORY_KEY =
+  'demo-web.current-organization:account-2'
+
+const REFRESH_TENANTS = [
+  { name: 'acme', display_name: '', kind: 'business' },
+  { name: 'globex', display_name: '', kind: 'business' },
+  { name: 'personal-test', display_name: '', kind: 'personal' },
+]
+
+function bindSelfList(tenantsAtRead: (string | null)[]): void {
+  bindRequestFn(<T,>(path: string): Promise<T> => {
+    if (path === '/api/v1/auth/me/tenants') {
+      return Promise.resolve({ tenants: REFRESH_TENANTS } as T)
+    }
+    tenantsAtRead.push(getCurrentTenant())
+    return Promise.reject(new Error(`unexpected request: ${path}`))
+  })
+}
+
+function simulateFullPageRefresh(): void {
+  setCurrentTenant(null)
+  setTenantNames(new Map())
+  clearSelfTenants()
+}
+
+describe('the remembered organization', () => {
+  afterEach(() => {
+    window.localStorage.removeItem(ORGANIZATION_MEMORY_KEY)
+    window.localStorage.removeItem(OTHER_ORGANIZATION_MEMORY_KEY)
+    vi.restoreAllMocks()
+  })
+
+  it('is the current organization again after a full page refresh when it is still in the list', async () => {
+    window.localStorage.setItem(ORGANIZATION_MEMORY_KEY, 'globex')
+    simulateFullPageRefresh()
+    bindSelfList([])
+
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await waitFor(() => expect(getCurrentTenant()).toBe('globex'))
+  })
+
+  it('remembers what the selection committed, so the next load restores it', async () => {
+    simulateFullPageRefresh()
+    bindSelfList([])
+    const first = renderDemoApp({
+      session: createTestSession(authenticatedSnapshot()),
+    })
+    await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
+    await waitFor(() =>
+      expect(window.localStorage.getItem(ORGANIZATION_MEMORY_KEY)).toBe('acme'),
+    )
+    window.localStorage.setItem(ORGANIZATION_MEMORY_KEY, 'globex')
+    first.unmount()
+
+    simulateFullPageRefresh()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await waitFor(() => expect(getCurrentTenant()).toBe('globex'))
+  })
+
+  it('falls back to the default when it is no longer in the list, and no tenant read names it', async () => {
+    window.localStorage.setItem(ORGANIZATION_MEMORY_KEY, 'gone')
+    simulateFullPageRefresh()
+    const tenantsAtRead: (string | null)[] = []
+    bindSelfList(tenantsAtRead)
+
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
+    expect(tenantsAtRead).not.toContain('gone')
+  })
+
+  it('belongs to one account: another account on the device settles on the default', async () => {
+    window.localStorage.setItem(ORGANIZATION_MEMORY_KEY, 'globex')
+    simulateFullPageRefresh()
+    bindSelfList([])
+    const base = authenticatedSnapshot()
+    if (base.state !== 'authenticated' || base.principal === null) {
+      throw new Error('the snapshot must carry a principal')
+    }
+
+    renderDemoApp({
+      session: createTestSession({
+        ...base,
+        principal: { ...base.principal, account_id: 'account-2' },
+      }),
+    })
+
+    await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
+    expect(window.localStorage.getItem(ORGANIZATION_MEMORY_KEY)).toBe('globex')
+    expect(window.localStorage.getItem(OTHER_ORGANIZATION_MEMORY_KEY)).toBe(
+      'acme',
+    )
+  })
+
+  it('is neither read nor written while impersonating', async () => {
+    window.localStorage.setItem(ORGANIZATION_MEMORY_KEY, 'globex')
+    simulateFullPageRefresh()
+    const tenantsAtRead: (string | null)[] = []
+    bindSelfList(tenantsAtRead)
+
+    renderDemoApp({
+      session: createTestSession({
+        ...authenticatedSnapshot(),
+        impersonating: true,
+      }),
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(getCurrentTenant()).not.toBe('globex')
+    expect(tenantsAtRead).not.toContain('globex')
+    expect(window.localStorage.getItem(ORGANIZATION_MEMORY_KEY)).toBe('globex')
+  })
+
+  it('is the organization an admin URL loaded directly settles on', async () => {
+    window.localStorage.setItem(ORGANIZATION_MEMORY_KEY, 'globex')
+    simulateFullPageRefresh()
+    window.history.replaceState({}, '', '/admin/tenants')
+    bindSelfList([])
+
+    renderDemoApp({
+      session: createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      ),
+    })
+
+    await waitFor(() => expect(getCurrentTenant()).toBe('globex'))
+  })
+
+  it('does not stop the default settling when the device storage throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage unavailable')
+    })
+    simulateFullPageRefresh()
+    bindSelfList([])
+
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
   })
 })
 
@@ -1115,6 +1315,10 @@ describe('the admin area', () => {
 })
 
 describe('the organization admin path', () => {
+  afterEach(() => {
+    window.localStorage.removeItem(ORGANIZATION_MEMORY_KEY)
+  })
+
   it("takes the viewer to the new tenant's home when a switch happens there", async () => {
     const user = userEvent.setup()
     window.history.replaceState({}, '', '/organization/admin')
@@ -1131,11 +1335,8 @@ describe('the organization admin path', () => {
     })
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-    const menu = await openHeaderAccountMenu(user)
-    await user.click(within(menu).getByRole('menuitem', { name: 'acme' }))
-    await user.click(
-      await within(menu).findByRole('menuitem', { name: 'globex' }),
-    )
+    await user.click(await screen.findByTestId('organization-switcher-trigger'))
+    await user.click(await screen.findByRole('menuitem', { name: 'globex' }))
 
     await waitFor(() => expect(window.location.pathname).toBe('/'))
     expect(getCurrentTenant()).toBe('globex')
@@ -1264,19 +1465,21 @@ describe('the tenant area header controls', () => {
   })
 
   it('offers only the tenants the seeded deployment registers', async () => {
-    const user = userEvent.setup()
+    bindRequestFn(<T,>(path: string): Promise<T> => {
+      if (path === '/api/v1/auth/me/tenants') {
+        return Promise.resolve({
+          tenants: [{ name: 'acme', kind: 'business' }],
+        } as T)
+      }
+      return Promise.reject(new Error(`unexpected request: ${path}`))
+    })
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-    const menu = await openHeaderAccountMenu(user)
-    expect(within(menu).getByText('acme')).toBeInTheDocument()
     expect(
-      within(menu).queryByRole('menuitem', { name: 'Globex Corp.' }),
-    ).toBeNull()
-    expect(
-      within(menu).queryByRole('group', {
-        name: demoEnUS.userMenu.organizations,
-      }),
-    ).toBeNull()
+      await screen.findByRole('group', { name: 'acme' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('organization-switcher-trigger')).toBeNull()
+    expect(screen.queryByText('Globex Corp.')).toBeNull()
     expect(getCurrentTenant()).toBe('acme')
   })
 
@@ -1789,6 +1992,9 @@ describe('the account page', () => {
 
 describe('the sidebar shell layout', () => {
   it('names the account entry by its glyph and identity in the side column', async () => {
+    bindRequestFn(<T,>(path: string): Promise<T> =>
+      Promise.reject(new Error(`unexpected request: ${path}`)),
+    )
     const snapshot = authenticatedSnapshot()
     renderDemoApp({
       session: createTestSession(snapshot),

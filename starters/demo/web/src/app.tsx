@@ -73,6 +73,7 @@ import {
 } from './app-api/index.js'
 import { useAppServices } from './app-services.js'
 import { ProfileLanguageSync } from './profile-language.js'
+import { OrganizationSwitcher } from './organization-switcher.js'
 import {
   AppBrand,
   getCurrentTenant,
@@ -82,7 +83,6 @@ import {
   persistColorModePreference,
   setCurrentTenant,
   setTenantNames,
-  TenantRosterFailure,
   UserMenu,
   AccountEntry,
   useCurrentTenant,
@@ -90,7 +90,6 @@ import {
 } from './chrome.js'
 import type {
   AccountMenuDestination,
-  AccountMenuOrganizations,
   DemoTenant,
 } from './chrome.js'
 import {
@@ -113,6 +112,7 @@ import {
 } from './impersonation.js'
 import { ContactVerificationBanner } from './contact-verification-banner.js'
 import { CallbackErrorAlert } from './callback-error-notice.js'
+import { readRememberedOrganization } from './organization-memory.js'
 import { usePermissionRead } from './platform-permissions.js'
 import {
   useOrganizationAdminAdmission,
@@ -176,6 +176,18 @@ function tenantNameable(tenantName: string, self: SelfTenantState): boolean {
     self.tenants.some((tenant) => tenant.name === tenantName) ||
     getRecordedTenantName(tenantName) !== null
   )
+}
+
+// An empty account id (impersonation, no principal) reads no memory.
+function settledTenantName(
+  self: SelfTenantState,
+  accountId: string,
+): string | null {
+  const remembered = readRememberedOrganization(accountId)
+  if (remembered !== null && tenantNameable(remembered, self)) {
+    return remembered
+  }
+  return defaultSelfTenantName(self.tenants)
 }
 
 export function DemoApp({
@@ -676,7 +688,7 @@ function TenantFrame({
       setIdentitySettling(false)
       return
     }
-    const next = defaultSelfTenantName(selfState.tenants)
+    const next = settledTenantName(selfState, principalId)
     selectTenantName(next)
     setTenantSettled(next !== null)
     setIdentitySettling(false)
@@ -688,6 +700,7 @@ function TenantFrame({
     identitySettling,
     grant?.tenant,
     selectTenantName,
+    principalId,
   ])
 
   // navigate changes identity with the location; read it through a ref so the effect does not re-run per route change.
@@ -725,24 +738,9 @@ function TenantFrame({
       ? organizationAdmission.children
       : undefined
   const { t } = useTranslation(DEMO_NAMESPACE)
-  const organizations: AccountMenuOrganizations | undefined =
-    impersonating || identitySettling
-      ? undefined
-      : {
-          tenants: menuTenants,
-          tenantName,
-          onSelect: selectTenantName,
-          createHref:
-            orgCreateServed && !impersonating ? ORGANIZATIONS_NEW_PATH : undefined,
-          notice: rosterFailed ? (
-            <TenantRosterFailure
-              onRetry={() => setRosterAttempt((current) => current + 1)}
-            />
-          ) : undefined,
-        }
   const adminTarget = useAdminTarget(adminRoutes)
   const adminDestination: AccountMenuDestination | undefined =
-    adminTarget === null || tenantName !== 'system'
+    adminTarget === null
       ? undefined
       : {
           id: 'admin',
@@ -822,13 +820,34 @@ function TenantFrame({
           }
           sidebarCollapsed={sidebarCollapsed}
           onSidebarCollapsedChange={onSidebarCollapsedChange}
+          navHeader={(rail) =>
+            identitySettling ? null : (
+              <OrganizationSwitcher
+                tenants={menuTenants}
+                tenantName={tenantName}
+                onSelect={selectTenantName}
+                narrow={rail.narrow}
+                closeDrawer={rail.closeDrawer}
+                createHref={
+                  orgCreateServed && !impersonating
+                    ? ORGANIZATIONS_NEW_PATH
+                    : undefined
+                }
+                onRetryRoster={
+                  rosterFailed
+                    ? () => setRosterAttempt((current) => current + 1)
+                    : undefined
+                }
+                impersonating={impersonating}
+              />
+            )
+          }
           navFooter={(rail) =>
             !accountEntryInNavFooter(shellLayout) ? null : (
               <AccountEntry
                 narrow={rail.narrow}
                 closeDrawer={rail.closeDrawer}
                 organizationItems={organizationItems}
-                organizations={organizations}
                 destination={adminDestination}
                 notifications={inboxServed}
                 accountSections={false}
@@ -846,7 +865,6 @@ function TenantFrame({
                         narrow={rail.narrow}
                         closeDrawer={rail.closeDrawer}
                         organizationItems={organizationItems}
-                        organizations={organizations}
                         destination={adminDestination}
                         notifications={inboxServed}
                         accountSections={false}
@@ -998,19 +1016,22 @@ function AdminFeatureGate({
   return <>{children}</>
 }
 
-function useAdminTenantSettle(authenticated: boolean): void {
+function useAdminTenantSettle(
+  authenticated: boolean,
+  accountId: string,
+): void {
   const tenantName = useCurrentTenant()
   const selfState = useSelfTenantState()
   useEffect(() => {
     if (!authenticated || tenantName !== null) {
       return
     }
-    const next = defaultSelfTenantName(selfState.tenants)
+    const next = settledTenantName(selfState, accountId)
     if (next === null) {
       return
     }
     setCurrentTenant(next)
-  }, [authenticated, tenantName, selfState])
+  }, [authenticated, tenantName, selfState, accountId])
 }
 
 function AdminAreaGate({
@@ -1019,7 +1040,12 @@ function AdminAreaGate({
   readonly children: ReactNode
 }): ReactElement | null {
   const snapshot = useAuthState()
-  useAdminTenantSettle(snapshot.state === 'authenticated')
+  useAdminTenantSettle(
+    snapshot.state === 'authenticated',
+    snapshot.state === 'authenticated' && !snapshot.impersonating
+      ? (snapshot.principal?.account_id ?? '')
+      : '',
+  )
   const permissionRead = usePermissionRead()
   const profile = useAuthnProfileGet({
     query: { enabled: snapshot.state === 'authenticated' },

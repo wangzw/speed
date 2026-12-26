@@ -215,7 +215,8 @@ func seedDefaultsDocument() map[string]any {
 		})
 	}
 	seed := map[string]any{
-		"accounts": accounts,
+		"accounts":            accounts,
+		"system-display-name": demoSystemDisplayName,
 		"settings": []any{
 			map[string]any{
 				"key":   "authn.mfa.sensitive-min-age",

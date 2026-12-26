@@ -30,11 +30,11 @@ import {
 } from '../helpers/account-sections'
 import {
   adminEntry,
-  closeAccountMenu,
-  expandOrganizationGroup,
+  currentOrganization,
   openAccountMenu,
+  openOrganizationMenu,
   organizationRow,
-  waitForOrganizationGroupExpanded,
+  switchOrganization,
 } from '../helpers/account-menu'
 import { copy, copyKey, copyPattern } from '../helpers/i18n'
 import { totpCode } from '../helpers/totp'
@@ -215,35 +215,6 @@ function adminNavigation(page: Page): Locator {
     name: copy('adminUi', 'shell.navLabel'),
     exact: true,
   })
-}
-
-function currentOrganizationRow(page: Page, name: string): Locator {
-  return page.getByRole('menu').getByText(name, { exact: true })
-}
-
-async function switchOrganization(
-  page: Page,
-  current: string,
-  target: string,
-): Promise<void> {
-  const menu = await openAccountMenu(page)
-  const currentRow = organizationRow(page, current)
-  await expect(currentRow).toBeVisible()
-  await currentRow.click()
-  await waitForOrganizationGroupExpanded(menu)
-  const row = page
-    .getByRole('menu')
-    .getByRole('menuitem', { name: target, exact: true })
-  await expect(row).toBeVisible()
-  await row.click()
-  await expect(page.getByRole('menu')).toHaveCount(0)
-  await expect(
-    page.getByRole('status').filter({
-      hasText: copy('tenancyUi', 'tenantSwitcher.switchedTo', {
-        tenant: target,
-      }),
-    }),
-  ).toBeVisible()
 }
 
 const OPERATOR = {
@@ -831,9 +802,7 @@ test.describe('the tenant administrator manages the organization', () => {
             exact: true,
           }),
         ).toBeVisible()
-        await openAccountMenu(invitee)
-        await expect(currentOrganizationRow(invitee, TENANT)).toBeVisible()
-        await closeAccountMenu(invitee)
+        await expect(currentOrganization(invitee)).toHaveAccessibleName(TENANT)
       })
 
       await test.step('step 8: the colleague is an ordinary member and sees no organization entry', async () => {
@@ -1884,9 +1853,11 @@ test.describe('the tenant administrator manages the organization', () => {
       })
 
       await test.step('step 18: a personal-tenant switch retracts the entry and a direct visit returns home', async () => {
-        const personal = e2eTenantAdmin.displayName
+        const personal = copy('demo', 'organization.personalMarked', {
+          name: e2eTenantAdmin.displayName,
+        })
 
-        await switchOrganization(page, TENANT, personal)
+        await switchOrganization(page, personal)
         await expect(homeHeading(page)).toBeVisible()
         await expectOrganizationEntryAbsent(page)
 
@@ -1902,7 +1873,7 @@ test.describe('the tenant administrator manages the organization', () => {
           }),
         ).toHaveCount(0)
 
-        await switchOrganization(page, personal, TENANT)
+        await switchOrganization(page, TENANT)
         await expect(homeHeading(page)).toBeVisible()
         await expectOrganizationEntryPresent(page)
       })
@@ -2954,8 +2925,7 @@ async function createOrganization(
     readonly description?: string
   },
 ): Promise<void> {
-  const menu = await openAccountMenu(page)
-  await expandOrganizationGroup(menu)
+  const menu = await openOrganizationMenu(page)
   await menu
     .getByRole('menuitem', {
       name: copy('demo', 'organization.create'),
@@ -3353,9 +3323,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       ),
     ).toBeVisible()
 
-    await openAccountMenu(page)
-    await expect(organizationRow(page, RENAMED_ORG)).toBeVisible()
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(RENAMED_ORG)
 
     await page.reload()
     await expect(
@@ -3365,7 +3333,7 @@ test.describe('the organization profile page belongs to its owner', () => {
         exact: true,
       }),
     ).toBeVisible()
-    await switchOrganization(page, 'acme', RENAMED_ORG)
+    await switchOrganization(page, RENAMED_ORG)
     await openOrganizationPage(page, 'profile')
 
     await expect(
@@ -3561,21 +3529,14 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(previous).toHaveCount(1)
       await expect(cell(previous, rolesColumn)).toContainText('tenant-admin')
 
-      const menu = await openAccountMenu(page)
-      await expandOrganizationGroup(menu)
-      await expect(
-        menu.getByRole('menuitem', { name: 'acme', exact: true }),
-      ).toBeVisible()
-      await menu.getByRole('menuitem', { name: 'acme', exact: true }).click()
+      await openOrganizationMenu(page)
+      await expect(organizationRow(page, 'acme')).toBeVisible()
+      await organizationRow(page, 'acme').click()
       await expect(homeHeading(page)).toBeVisible()
       await expectOrganizationEntryPresent(page)
 
-      const backMenu = await openAccountMenu(page)
-      await expandOrganizationGroup(backMenu)
-      const destination = backMenu.getByRole('menuitem', {
-        name: OWNED_DISPLAY_NAME,
-        exact: true,
-      })
+      await openOrganizationMenu(page)
+      const destination = organizationRow(page, OWNED_DISPLAY_NAME)
       await expect(destination).toBeVisible()
       await destination.click()
       await expect(homeHeading(page)).toBeVisible()
@@ -3655,7 +3616,7 @@ test.describe('the organization profile page belongs to its owner', () => {
         password: e2eTenantAdmin.password,
       })
       await expect(homeHeading(other)).toBeVisible()
-      await switchOrganization(other, 'acme', OWNED_DISPLAY_NAME)
+      await switchOrganization(other, OWNED_DISPLAY_NAME)
       await openOrganizationPage(other, 'profile')
       await requestOwnerTransfer(
         other,
@@ -3747,15 +3708,11 @@ test.describe('the organization profile page belongs to its owner', () => {
       ),
     ).toBeVisible()
 
-    const menu = await openAccountMenu(page)
-    await expect(organizationRow(page, OWNED_NAME)).toBeVisible()
-    await organizationRow(page, OWNED_NAME).click()
-    await waitForOrganizationGroupExpanded(menu)
-    await menu.getByRole('menuitem', { name: 'acme', exact: true }).click()
+    await expect(currentOrganization(page)).toHaveAccessibleName(OWNED_NAME)
+    await switchOrganization(page, 'acme')
     await expect(homeHeading(page)).toBeVisible()
 
-    const createMenu = await openAccountMenu(page)
-    await expandOrganizationGroup(createMenu)
+    const createMenu = await openOrganizationMenu(page)
     await createMenu
       .getByRole('menuitem', {
         name: copy('demo', 'organization.create'),
@@ -3849,7 +3806,7 @@ test.describe('the organization profile page belongs to its owner', () => {
         password: e2eTenantAdmin.password,
       })
       await expect(homeHeading(other)).toBeVisible()
-      await switchOrganization(other, 'acme', OWNED_DISPLAY_NAME)
+      await switchOrganization(other, OWNED_DISPLAY_NAME)
       await openOrganizationPage(other, 'invitations')
       await manageMemberButton(other, e2eInvitee.displayName).click()
       const panel = memberPanel(other)

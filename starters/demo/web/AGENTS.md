@@ -145,21 +145,21 @@ program beside this directory embeds with `go:embed` and serves through
   of reloading the page, so neither the admin pages nor the exit are a
   navigation dead end.
 - **The app composes its own chrome.** `src/chrome.tsx` holds the shared top-bar
-  pieces the tenant frame and the admin frame render: the brand, the tenant
-  switcher over the caller tenant list (`TenantMenu`), and the avatar account
-  menu (the notification centre, sign out and, in the admin area only, the
-  account panes). Neither
-  frame carries a color-mode toggle: the choice is the account page's
+  pieces the tenant frame and the admin frame render: the brand and the avatar
+  account menu (the notification centre, sign out and, in the admin area only,
+  the account panes). Neither frame carries a color-mode toggle: the choice is
+  the account page's
   `ColorModeSection`.
-  `TenantMenu` passes `announcement="visually-hidden"`, so a switch is
-  announced through the status region but never painted beside the trigger.
-  The tenant frame puts the actions in `headerActions` and the tenant switcher
-  in `userMenu`. The account entry is placed by the literal constant
-  `ACCOUNT_ENTRY` in `src/account-entry.ts`: `'sidebar'` renders
-  `AccountEntry` at the bottom of the navigation column through AppShell's
-  `navFooter` slot and no header avatar menu; `'header'` renders the
-  `UserMenu` in the `userMenu` slot and no column row; `'both'` renders both
-  from one shared item list. The assembly uses `'both'`.
+  The tenant frame renders the organization switcher, `OrganizationSwitcher`
+  in `src/organization-switcher.tsx`, in AppShell's `navHeader` slot at the
+  top of the navigation column; a switch is announced through the status
+  region (`TenantSwitchAnnouncement`) but never painted beside the trigger.
+  The tenant frame puts the actions in `headerActions`. The account entry is
+  placed by the literal constant `ACCOUNT_ENTRY` in `src/account-entry.ts`:
+  `'sidebar'` renders `AccountEntry` at the bottom of the navigation column
+  through AppShell's `navFooter` slot and no header avatar menu; `'header'`
+  renders the `UserMenu` in the `userMenu` slot and no column row; `'both'`
+  renders both from one shared item list. The assembly uses `'both'`.
   The admin frame follows the same `ACCOUNT_ENTRY` constant (`'both'` at
   present: a row at the bottom of the column and the header avatar menu),
   and it renders the

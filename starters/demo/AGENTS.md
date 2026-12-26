@@ -628,9 +628,13 @@ domain) plus `tenant-admin` in the system domain; a business tenant never holds
 gets a membership and the tenant-admin role in that tenant's domain, and the
 first entry is written first.
 The system tenant must not be listed under `seed.tenants`: the command
-registers it itself and refuses an entry naming it. A `personal-` prefixed name
-is refused too: the list names the deployment's business tenants, and personal
-tenants are built from account creation. A member entry names a
+registers it itself and refuses an entry naming it.
+It registers the system tenant with the display name `seed.system-display-name`
+names, `Platform` in the compiled defaults, and fills that name into a system
+tenant whose display name is empty; a display name an operator has set is left
+alone. A `personal-` prefixed name is refused too: the list names the
+deployment's business tenants, and personal tenants are built from account
+creation. A member entry names a
 tenant under `seed.tenants` and an account under `seed.accounts`; it is an
 active membership unless it carries `suspended: true`. The two membership rules
 differ: a `seed.members` row is written only while the run creates its account,

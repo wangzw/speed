@@ -406,9 +406,9 @@ describe('the account menu across theme presets', () => {
         }
 
         const dividers = within(paper).getAllByRole('separator')
-        if (dividers.length !== 2) {
+        if (dividers.length !== 1) {
           issues.push(
-            `${label}: expected 2 menu dividers, found ${dividers.length}`,
+            `${label}: expected 1 menu divider, found ${dividers.length}`,
           )
         }
         dividers.forEach((divider, index) => {

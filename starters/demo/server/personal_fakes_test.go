@@ -16,13 +16,14 @@ import (
 type fakeRoster struct {
 	tenant.Catalog
 
-	mu        sync.Mutex
-	rows      map[tenant.ID]tenant.Tenant
-	lagging   map[tenant.ID]bool
-	ownerless []tenant.ID
-	createErr error
-	creates   int
-	entered   int
+	mu            sync.Mutex
+	rows          map[tenant.ID]tenant.Tenant
+	lagging       map[tenant.ID]bool
+	ownerless     []tenant.ID
+	createErr     error
+	creates       int
+	profileWrites int
+	entered       int
 
 	steps          *stepLog
 	statusCalls    int
@@ -152,6 +153,22 @@ func (r *fakeRoster) Create(_ context.Context, t tenant.Tenant) error {
 	}
 	r.creates++
 	r.rows[t.ID] = t
+	return nil
+}
+
+func (r *fakeRoster) SetProfile(_ context.Context, id tenant.ID, profile tenant.Profile) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, found := r.rows[id]
+	if !found {
+		return fmt.Errorf("%w: identifier %q", tenant.ErrInvalidTenant, id)
+	}
+	if row.Status == tenant.StatusDeleted {
+		return fmt.Errorf("%w: identifier %q", tenant.ErrTenantDeleted, id)
+	}
+	r.profileWrites++
+	row.Profile = profile
+	r.rows[id] = row
 	return nil
 }
 

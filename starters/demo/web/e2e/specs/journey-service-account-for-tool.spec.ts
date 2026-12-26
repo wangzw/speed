@@ -7,6 +7,7 @@ import {
   e2eMemberFactors,
   e2eOrdinaryMember,
   e2eTenantAdmin,
+  platformOrganization,
 } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
@@ -355,7 +356,7 @@ async function setPlatformSetting(
   key: string,
   value: string,
 ): Promise<void> {
-  await switchToTenant(page, 'system')
+  await switchToTenant(page, platformOrganization.displayName)
   await openAccountMenu(page)
   await expect(adminEntry(page)).toBeVisible()
   await adminEntry(page).click()

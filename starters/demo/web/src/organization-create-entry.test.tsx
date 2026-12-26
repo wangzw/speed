@@ -41,6 +41,7 @@ const uiEn = uiKitResources['en-US'] as unknown as {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   window.history.replaceState({}, '', '/')
   clearSelfTenants()
   setCurrentTenant(null)
@@ -95,13 +96,12 @@ function createCard(): HTMLElement | null {
   return heading?.closest('a') ?? null
 }
 
-async function expandOrganizations(
+async function openOrganizationMenu(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
   await openHome()
-  await user.click(await screen.findByTestId('user-menu-trigger'))
-  const row = await screen.findByRole('menuitem', { name: 'Acme Inc' })
-  await user.click(row)
+  await user.click(await screen.findByTestId('organization-switcher-trigger'))
+  await screen.findByRole('menu', { name: demoEnUS.organization.switch })
 }
 
 describe('the self-service creation home card', () => {
@@ -126,12 +126,12 @@ describe('the self-service creation home card', () => {
   })
 })
 
-describe('the account menu organization row entry', () => {
-  it('offers the creation destination in its expansion while org.create is served', async () => {
+describe('the organization switch menu entry', () => {
+  it('offers the creation destination while org.create is served', async () => {
     const user = userEvent.setup()
     bindSelfTenants()
     renderDemoApp({ session: sessionWith(readyFeatures('org.create')) })
-    await expandOrganizations(user)
+    await openOrganizationMenu(user)
     expect(
       screen.getByRole('menuitem', {
         name: demoEnUS.organization.create,
@@ -143,7 +143,7 @@ describe('the account menu organization row entry', () => {
     const user = userEvent.setup()
     bindSelfTenants()
     renderDemoApp({ session: sessionWith(readyFeatures('tenant.admin')) })
-    await expandOrganizations(user)
+    await openOrganizationMenu(user)
     expect(
       screen.queryByRole('menuitem', {
         name: demoEnUS.organization.create,
@@ -152,13 +152,12 @@ describe('the account menu organization row entry', () => {
   })
 
   it('is absent while impersonating', async () => {
-    const user = userEvent.setup()
     bindSelfTenants()
     renderDemoApp({
       session: sessionWith(readyFeatures('org.create'), true),
     })
     await openHome()
-    await user.click(await screen.findByTestId('user-menu-trigger'))
+    expect(screen.queryByTestId('organization-switcher-trigger')).toBeNull()
     expect(
       screen.queryByRole('menuitem', {
         name: demoEnUS.organization.create,

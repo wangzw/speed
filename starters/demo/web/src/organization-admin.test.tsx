@@ -272,13 +272,7 @@ async function switchOrganization(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
 ): Promise<void> {
-  await user.click(screen.getByTestId('user-menu-trigger'))
-  const menu = await screen.findByRole('menu')
-  await user.click(
-    within(menu).getByRole('menuitem', {
-      name: getCurrentTenantName() ?? '',
-    }),
-  )
+  await user.click(await screen.findByTestId('organization-switcher-trigger'))
   await user.click(await screen.findByRole('menuitem', { name }))
 }
 

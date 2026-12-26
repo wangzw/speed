@@ -5,10 +5,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { Accounts } from '../helpers/accounts'
-import {
-  closeAccountMenu,
-  openAccountMenu,
-} from '../helpers/account-menu'
+import { currentOrganization } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
 
 const ORGANIZATION_DISPLAY_NAME = 'E2E Team'
@@ -217,11 +214,9 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       }),
     ).toBeVisible()
 
-    await openAccountMenu(page)
-    await expect(
-      page.getByRole('menu').getByText(account.username, { exact: true }),
-    ).toBeVisible()
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      copy('demo', 'organization.personalMarked', { name: account.username }),
+    )
   })
 
   await test.step('a verified account creates a business organization and lands in it', async () => {
@@ -275,13 +270,9 @@ test('first-registration: a new visitor reaches a personal organization, and occ
     await expect(page.getByRole('main')).toContainText(
       copy('demo', 'organization.created', { name: ORGANIZATION_DISPLAY_NAME }),
     )
-    await openAccountMenu(page)
-    await expect(
-      page.getByRole('menu').getByText(ORGANIZATION_DISPLAY_NAME, {
-        exact: true,
-      }),
-    ).toBeVisible()
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      ORGANIZATION_DISPLAY_NAME,
+    )
   })
 
   await test.step('the new credentials sign in through the password form', async () => {

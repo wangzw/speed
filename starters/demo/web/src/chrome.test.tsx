@@ -1,9 +1,16 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
-import { attachSession, tenantQueryKey, useAuthState } from '@speed/auth-core'
+import { attachSession, useAuthState } from '@speed/auth-core'
 import type { AuthDomain } from '@speed/auth-core'
 import { LAYOUT_KIT_NAMESPACE, type AppShellNavItem } from '@speed/layout-kit'
 import {
@@ -31,7 +38,7 @@ import {
   UserMenu,
   useTenantSelection,
 } from './chrome.js'
-import type { AccountMenuDestination, DemoTenant } from './chrome.js'
+import type { AccountMenuDestination } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import {
   NOTIFICATIONS_PATH,
@@ -131,130 +138,6 @@ function installStorageDouble(): Map<string, string> {
   return entries
 }
 
-const TWO_TENANTS: readonly DemoTenant[] = [
-  { id: 'acme', name: 'Acme Inc.', kind: 'business' },
-  { id: 'globex', name: 'Globex Corp.', kind: 'business' },
-]
-
-const SOLE_TENANT: readonly DemoTenant[] = [
-  {
-    id: 'acme',
-    name: 'Acme Inc.',
-    displayName: 'Acme Inc.',
-    kind: 'business',
-  },
-]
-const SOLE_TENANT_NAME = 'Acme Inc.'
-
-function TenantSwitchHarness(): ReactElement {
-  const [tenantName, setTenantName] = useTenantSelection('acme')
-  return (
-    <UserMenu
-      organizations={{
-        tenants: TWO_TENANTS,
-        tenantName,
-        onSelect: setTenantName,
-      }}
-    />
-  )
-}
-
-function SingleOrganizationSwitchHarness(): ReactElement {
-  const [tenantName, setTenantName] = useTenantSelection('acme')
-  return (
-    <UserMenu
-      organizations={{
-        tenants: SOLE_TENANT,
-        tenantName,
-        onSelect: setTenantName,
-      }}
-    />
-  )
-}
-
-function renderTenantSwitch(harness: ReactElement = <TenantSwitchHarness />) {
-  const i18n = createSpeedI18n({
-    supportedLanguages: ['zh-CN', 'en-US'],
-    defaultLanguage: 'en-US',
-    storage: null,
-    urlParameterName: null,
-    navigatorLanguages: [],
-    namespaces: [
-      { namespace: TENANCY_UI_NAMESPACE, resources: tenancyUiResources },
-      { namespace: DEMO_NAMESPACE, resources: demoResources },
-    ],
-  })
-  const queryClient = createQueryClient()
-  const session = createTestSession(authenticatedSnapshot())
-  attachSession(session)
-  const services: SpeedAppServices = {
-    session,
-    api: createHarnessClient(),
-    queryClient,
-  }
-  const result = render(
-    <SpeedAppProviders i18n={i18n} queryClient={queryClient}>
-      <AppServicesProvider services={services}>
-        <RouteProvider table={[]} fallback={() => null}>
-          {harness}
-        </RouteProvider>
-      </AppServicesProvider>
-    </SpeedAppProviders>,
-  )
-  return { ...result, queryClient }
-}
-
-describe('the tenant switch', () => {
-  afterEach(() => {
-    setCurrentTenant(null)
-  })
-
-  it("evicts the departing tenant's cached rows when the menu switches", async () => {
-    const user = userEvent.setup()
-    const { queryClient } = renderTenantSwitch()
-    queryClient.setQueryData(tenantQueryKey('acme', 'rows'), [{ id: 'row-1' }])
-
-    await user.click(screen.getByTestId('user-menu-trigger'))
-    await user.click(await screen.findByRole('menuitem', { name: 'acme' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'globex' }))
-
-    expect(getCurrentTenant()).toBe('globex')
-    expect(
-      queryClient.getQueryData(tenantQueryKey('acme', 'rows')),
-    ).toBeUndefined()
-  })
-
-  it('keeps the switch confirmation announced but clipped', async () => {
-    const user = userEvent.setup()
-    renderTenantSwitch()
-    await user.click(screen.getByTestId('user-menu-trigger'))
-    await user.click(await screen.findByRole('menuitem', { name: 'acme' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'globex' }))
-
-    const switchedTo = (
-      tenancyUiResources['en-US'] as {
-        readonly tenantSwitcher: { readonly switchedTo: string }
-      }
-    ).tenantSwitcher.switchedTo.replace('{{tenant}}', 'globex')
-    const status = screen.getByRole('status')
-    expect(status).toHaveTextContent(switchedTo)
-    const style = getComputedStyle(status)
-    expect(style.position).toBe('absolute')
-    expect(parseFloat(style.width)).toBeLessThanOrEqual(1)
-    expect(parseFloat(style.height)).toBeLessThanOrEqual(1)
-  })
-
-  it('names a lone organization row by the organization, as a menu group rather than a menuitem', async () => {
-    const user = userEvent.setup()
-    renderTenantSwitch(<SingleOrganizationSwitchHarness />)
-    await user.click(screen.getByTestId('user-menu-trigger'))
-
-    const row = await screen.findByRole('group', { name: SOLE_TENANT_NAME })
-    expect(row).toHaveAccessibleName(SOLE_TENANT_NAME)
-    expect(screen.queryByRole('menuitem', { name: SOLE_TENANT_NAME })).toBeNull()
-  })
-})
-
 describe('the tenant switch permission reset', () => {
   afterEach(() => {
     setCurrentTenant(null)
@@ -340,6 +223,82 @@ describe('the tenant switch permission reset', () => {
     expect(pairings).not.toContain('globex|acme:read')
     expect(pairings).toContain('globex|unknown')
     expect(screen.getByTestId('tenant')).toHaveTextContent('globex')
+  })
+})
+
+describe('the tenant selection memory', () => {
+  const MEMORY_KEY = 'demo-web.current-organization:account-1'
+
+  afterEach(() => {
+    window.localStorage.removeItem(MEMORY_KEY)
+    setCurrentTenant(null)
+    attachSession(createTestSession())
+  })
+
+  function renderSelection(session: TestSession) {
+    attachSession(session)
+    const i18n = createSpeedI18n({
+      supportedLanguages: ['zh-CN', 'en-US'],
+      defaultLanguage: 'en-US',
+      storage: null,
+      urlParameterName: null,
+      navigatorLanguages: [],
+      namespaces: [{ namespace: DEMO_NAMESPACE, resources: demoResources }],
+    })
+    const queryClient = createQueryClient()
+    const services: SpeedAppServices = {
+      session,
+      api: createHarnessClient(),
+      queryClient,
+    }
+    return renderHook(() => useTenantSelection('acme'), {
+      wrapper: ({ children }) => (
+        <SpeedAppProviders i18n={i18n} queryClient={queryClient}>
+          <AppServicesProvider services={services}>
+            {children}
+          </AppServicesProvider>
+        </SpeedAppProviders>
+      ),
+    })
+  }
+
+  it('remembers a committed organization for the signed-in account', () => {
+    const { result } = renderSelection(
+      createTestSession(authenticatedSnapshot()),
+    )
+
+    act(() => result.current[1]('globex'))
+
+    expect(window.localStorage.getItem(MEMORY_KEY)).toBe('globex')
+  })
+
+  it('keeps the memory when the selection is cleared', () => {
+    window.localStorage.setItem(MEMORY_KEY, 'globex')
+    const { result } = renderSelection(
+      createTestSession(authenticatedSnapshot()),
+    )
+
+    act(() => result.current[1](null))
+
+    expect(window.localStorage.getItem(MEMORY_KEY)).toBe('globex')
+  })
+
+  it('writes nothing for an impersonating identity', () => {
+    const { result } = renderSelection(
+      createTestSession({ ...authenticatedSnapshot(), impersonating: true }),
+    )
+
+    act(() => result.current[1]('globex'))
+
+    expect(window.localStorage.getItem(MEMORY_KEY)).toBeNull()
+  })
+
+  it('writes nothing without a session', () => {
+    const { result } = renderSelection(createTestSession())
+
+    act(() => result.current[1]('globex'))
+
+    expect(window.localStorage.getItem(MEMORY_KEY)).toBeNull()
   })
 })
 

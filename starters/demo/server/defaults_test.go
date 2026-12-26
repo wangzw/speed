@@ -200,6 +200,8 @@ type compiledDefaults struct {
 		Accounts []compiledSeedAccount `config:"accounts"`
 		Tenants  []compiledSeedTenant  `config:"tenants"`
 		Settings []compiledSeedSetting `config:"settings"`
+
+		SystemDisplayName string `config:"system-display-name"`
 	} `config:"seed"`
 	DB struct {
 		SQLite struct {
@@ -344,6 +346,7 @@ func TestTheCompiledDefaultsHoldTheTopologyAndTheLocalRun(t *testing.T) {
 			t.Errorf("seed.tenants[%d] = %+v, want %+v", i, doc.Seed.Tenants[i], want)
 		}
 	}
+	wantString(t, "seed.system-display-name", doc.Seed.SystemDisplayName, "Platform")
 	wantSettings := []compiledSeedSetting{{Key: "authn.mfa.sensitive-min-age", Value: "1h"}}
 	if !slices.Equal(doc.Seed.Settings, wantSettings) {
 		t.Errorf("seed.settings = %+v, want %+v", doc.Seed.Settings, wantSettings)

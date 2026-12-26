@@ -37,6 +37,7 @@ import {
   e2eImpersonationFactors,
   e2eOrdinaryMember,
   e2eProgrammaticUser,
+  platformOrganization,
 } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
@@ -120,7 +121,7 @@ function adminNav(page: Page): Locator {
 }
 
 async function openConsole(page: Page): Promise<void> {
-  await switchToTenant(page, 'system')
+  await switchToTenant(page, platformOrganization.displayName)
   await openAccountMenu(page)
   await expect(adminEntry(page)).toBeVisible()
   await adminEntry(page).click()

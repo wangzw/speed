@@ -217,9 +217,9 @@
 
 ### REQ-tenancy-022
 
-系统必须在账户菜单的组织行显示当前组织。
+系统必须在租户区导航栏的顶部常显当前组织，不需要打开任何菜单。
 
-- **验收**：当前组织的名字出现在账户菜单的组织行上。
+- **验收**：进入租户区任一页面，导航栏顶部显示当前组织的名字；切换到另一个组织后，这里随即显示新组织的名字，不需要刷新页面；窄视口打开导航抽屉时，当前组织在抽屉顶部；导航栏收起为窄栏时，这里以组织的首字示出当前组织，可及名是组织的名字。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-first-registration-to-personal-organization.spec.ts` `first-registration: a new visitor reaches a personal organization, and occupancy is refused`
 
@@ -230,6 +230,14 @@
 - **验收**：切换后控件显示新租户，随后打开的租户数据页读取的是新租户的数据，原租户的数据不再出现。切回原租户后读回原租户的数据。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-account-offboarding.spec.ts` `account-offboarding: an operator disables a member and the member returns after the restore`
+
+### REQ-tenancy-084
+
+系统必须按账户在设备上记住所选组织：同一账户在同一设备上整页刷新或重新打开应用后，所选组织仍是该账户可进入的组织时，当前组织恢复为它。
+
+- **验收**：在组织切换中选择一个非缺省的组织后整页刷新，当前组织仍是所选组织；从管理后台返回应用后同样如此；同一设备上另一个账户登录时不沿用前一个账户的选择；所选组织已不可进入（成员关系被移除或组织被停用）时，刷新后当前组织按缺省规则落定，不停在不可进入的组织；冒充期间的组织不被记住。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-first-run.spec.ts` `operator-first-run: the operator proves the email and lands the first settings write`（覆盖切换后整页刷新仍是所选组织，以及从管理后台返回应用后仍是所选组织；账户之间互不沿用、不可进入时回落与冒充期间不记忆由单元用例覆盖）
 
 ### REQ-tenancy-024
 
@@ -337,9 +345,9 @@
 
 ### REQ-tenancy-050
 
-系统必须在账户菜单的组织行与可切换项中把个人租户显示为登录账户的显示名，账户没有显示名时显示“组织”文案，不得显示该租户的名称。
+系统必须在组织切换的触发处与可选项中把个人租户显示为登录账户的显示名，并在其后标明“个人”，账户没有显示名时显示“个人组织”文案，不得显示该租户的名称。
 
-- **验收**：个人租户的那一项显示登录账户的显示名；账户没有显示名时显示“组织”文案；两种情况都不显示该租户的名称。
+- **验收**：个人租户的那一项显示登录账户的显示名，其后标明“个人”（英文界面为 Personal）；账户没有显示名时显示“个人组织”文案；两种情况都不显示该租户的名称；侧栏顶部的触发处放不下完整名字时截断显示名，“个人”标记仍然可见。
 - **状态**：已实现
 - **端到端测试**：未实现
 
@@ -377,33 +385,33 @@
 
 ### REQ-tenancy-035
 
-账户菜单的组织行展开后必须列出该账户持有有效成员关系（成员关系存在且租户处于启用状态）的其他全部租户，当前租户不在展开项中重复。
+导航栏顶部的组织切换打开后必须列出该账户持有有效成员关系（成员关系存在且租户处于启用状态）的其他全部租户，当前租户不在列表中重复。
 
-- **验收**：打开组织行的展开项，能看到该账户持有有效成员关系的全部租户中除当前租户以外的每一项；当前租户只出现在组织行上，不出现在展开项里。
+- **验收**：打开组织切换，能看到该账户持有有效成员关系的全部租户中除当前租户以外的每一项；当前租户只出现在组织切换的触发处，不出现在列表里。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an operator invites an address and the invitee joins the tenant`
 
 ### REQ-tenancy-036
 
-账户菜单的组织行展开后不得列入当前租户，使当前租户无法被选作切换目标。
+组织切换的列表不得列入当前租户，使当前租户无法被选作切换目标。
 
-- **验收**：展开组织行，当前租户不出现在可选项里，因此不能对当前租户发起切换。
+- **验收**：打开组织切换，当前租户不出现在可选项里，因此不能对当前租户发起切换。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-member-organization.spec.ts` `member-organization: a member receives, reads and configures notifications`
 
 ### REQ-tenancy-037
 
-没有当前租户时，账户菜单的组织行必须显示占位文案，展开后仍列出账户可进入的每个租户。
+没有当前租户时，导航栏顶部的组织切换必须显示占位文案，打开后仍列出账户可进入的每个租户。
 
-- **验收**：账户没有当前租户时，组织行显示占位文案而不是租户名；展开后列出该账户可进入的全部租户。
+- **验收**：账户没有当前租户时，组织切换显示占位文案而不是租户名；打开后列出该账户可进入的全部租户。
 - **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-tenancy-038
 
-冒充期间账户菜单不得出现组织行，冒充结束后恢复。
+冒充期间导航栏顶部只能陈述被冒充的组织，不得提供组织切换与创建组织的入口；冒充结束后恢复组织切换。
 
-- **验收**：冒充开始后租户区的账户菜单不出现组织行；冒充结束后组织行恢复出现。
+- **验收**：冒充开始后导航栏顶部显示授予的组织，与冒充横幅所述的组织相同；它不可点击，没有可选的其他组织，也没有创建组织的入口；冒充结束后组织切换恢复可用。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
 
@@ -515,9 +523,9 @@
 
 个人租户的对外名称必须等于账户的用户名，用户不得单独修改；个人租户的内部标识不得出现在界面中，也不得作为用户可查询的标识。
 
-- **验收**：个人租户在账户菜单、切换器与地址中使用由用户名派生的名称；界面没有查看或修改内部标识的入口；用户修改用户名时被拒绝，名称随之保持不变。
+- **验收**：个人租户在地址中使用由用户名派生的名称，在组织切换中按 REQ-tenancy-050 以账户显示名指称并标明“个人”；界面没有查看或修改内部标识的入口；用户修改用户名时被拒绝，名称随之保持不变。
 - **状态**：已实现
-- **端到端测试**：`starters/demo/web/e2e/specs/journey-first-registration-to-personal-organization.spec.ts` `first-registration: a new visitor reaches a personal organization, and occupancy is refused`（覆盖账户菜单以用户名指称个人组织；地址中的名称与用户名修改被拒绝由后端用例覆盖）
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-first-registration-to-personal-organization.spec.ts` `first-registration: a new visitor reaches a personal organization, and occupancy is refused`（覆盖组织切换以用户名指称个人组织并标明“个人”，新账户的显示名就是用户名；地址中的名称与用户名修改被拒绝由后端用例覆盖）
 
 ### REQ-tenancy-060
 

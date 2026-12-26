@@ -2,14 +2,14 @@
 // @covers REQ-platform-admin-001, REQ-platform-admin-032, REQ-platform-admin-033, REQ-signin-030, REQ-tenancy-008, REQ-tenancy-011, REQ-tenancy-013, REQ-tenancy-015, REQ-tenancy-016, REQ-tenancy-017, REQ-tenancy-018, REQ-tenancy-019, REQ-tenancy-020, REQ-tenancy-021, REQ-tenancy-035, REQ-tenancy-043, REQ-tenancy-057, REQ-tenancy-078
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
-import { e2eInvitee } from '../fixtures/config'
+import { e2eInvitee, platformOrganization } from '../fixtures/config'
 import { expect, test, type DemoTarget } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import {
   adminEntry,
   closeAccountMenu,
+  expectOrganizationOnlyAsCurrent,
   openAccountMenu,
-  organizationRow,
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
 import {
@@ -93,7 +93,7 @@ function adminNav(page: Page): Locator {
   })
 }
 
-const PLATFORM_TENANT = 'system'
+const PLATFORM_TENANT = platformOrganization.displayName
 
 async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, PLATFORM_TENANT)
@@ -668,21 +668,7 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
         }),
       ).toBeVisible()
 
-      const menu = await openAccountMenu(invitee)
-      await expect(menu.getByText(TENANT, { exact: true })).toBeVisible()
-      if ((await organizationRow(invitee, TENANT).count()) > 0) {
-        await organizationRow(invitee, TENANT).click()
-        await expect(
-          menu
-            .getByRole('group', {
-              name: copy('demo', 'userMenu.organizations'),
-              exact: true,
-            })
-            .getByRole('menuitem', { name: TENANT, exact: true }),
-        ).toHaveCount(0)
-      }
-      await closeAccountMenu(invitee)
-      await expect(organizationRow(invitee, TENANT)).toHaveCount(0)
+      await expectOrganizationOnlyAsCurrent(invitee, TENANT)
     })
 
     await test.step('step 9: a member has no admin entry, and a full-page admin load turns back home', async () => {

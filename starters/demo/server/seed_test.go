@@ -1291,7 +1291,7 @@ func TestSeedTenantWritesTheConfiguredOwner(t *testing.T) {
 	t.Parallel()
 
 	roster := newFakeRoster()
-	if err := seedTenant(t.Context(), roster, "acme", "acct-new"); err != nil {
+	if err := seedTenant(t.Context(), roster, "acme", "acct-new", ""); err != nil {
 		t.Fatalf("seedTenant: %v", err)
 	}
 	created, found, err := roster.Get(t.Context(), "acme")
@@ -1304,7 +1304,7 @@ func TestSeedTenantWritesTheConfiguredOwner(t *testing.T) {
 
 	legacy := newFakeRoster()
 	legacy.rows["acme"] = tenant.Tenant{ID: "acme", Name: "acme", Status: tenant.StatusActive}
-	if err := seedTenant(t.Context(), legacy, "acme", "acct-repair"); err != nil {
+	if err := seedTenant(t.Context(), legacy, "acme", "acct-repair", ""); err != nil {
 		t.Fatalf("seedTenant on the ownerless row: %v", err)
 	}
 	repaired, _, _ := legacy.Get(t.Context(), "acme")
@@ -1314,7 +1314,7 @@ func TestSeedTenantWritesTheConfiguredOwner(t *testing.T) {
 
 	held := newFakeRoster()
 	held.rows["acme"] = tenant.Tenant{ID: "acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: "acct-standing"}
-	if err := seedTenant(t.Context(), held, "acme", "acct-other"); err != nil {
+	if err := seedTenant(t.Context(), held, "acme", "acct-other", ""); err != nil {
 		t.Fatalf("seedTenant over a standing owner: %v", err)
 	}
 	kept, _, _ := held.Get(t.Context(), "acme")
@@ -1324,12 +1324,161 @@ func TestSeedTenantWritesTheConfiguredOwner(t *testing.T) {
 
 	tombstone := newFakeRoster()
 	tombstone.rows["acme"] = tenant.Tenant{ID: "acme", Name: "acme", Status: tenant.StatusDeleted}
-	if err := seedTenant(t.Context(), tombstone, "acme", "acct-any"); err != nil {
+	if err := seedTenant(t.Context(), tombstone, "acme", "acct-any", ""); err != nil {
 		t.Fatalf("seedTenant on a tombstone: %v", err)
 	}
 	deleted, _, _ := tombstone.Get(t.Context(), "acme")
 	if deleted.OwnerAccount != "" {
 		t.Errorf("the tombstone's owner is %q, want it left without one", deleted.OwnerAccount)
+	}
+}
+
+// TestSeedSystemDisplayNameIsWrittenWhenTheSystemTenantHasNone holds that the system tenant is
+// registered with the configured display name, that a registered row with an empty display name
+// is filled, and that a display name already set, a tombstone and an empty configuration are left
+// alone.
+func TestSeedSystemDisplayNameIsWrittenWhenTheSystemTenantHasNone(t *testing.T) {
+	t.Parallel()
+
+	system := string(authz.PlatformDomain)
+	active := func(profile tenant.Profile) *fakeRoster {
+		roster := newFakeRoster()
+		roster.rows[tenant.ID(system)] = tenant.Tenant{
+			ID: tenant.ID(system), Name: system, Status: tenant.StatusActive, Profile: profile,
+		}
+		return roster
+	}
+	displayName := func(t *testing.T, roster *fakeRoster) string {
+		t.Helper()
+		got, found, err := roster.Get(t.Context(), tenant.ID(system))
+		if err != nil || !found {
+			t.Fatalf("the system tenant is %+v, %v", got, err)
+		}
+		return got.Profile.DisplayName
+	}
+
+	t.Run("a new row carries the display name", func(t *testing.T) {
+		t.Parallel()
+		roster := newFakeRoster()
+		if err := seedTenant(t.Context(), roster, system, "", "Platform"); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		if got := displayName(t, roster); got != "Platform" {
+			t.Errorf("the new system tenant's display name is %q, want Platform", got)
+		}
+	})
+
+	t.Run("a registered row without one is filled and keeps the rest of its profile", func(t *testing.T) {
+		t.Parallel()
+		roster := active(tenant.Profile{Description: "kept"})
+		if err := seedTenant(t.Context(), roster, system, "", "Platform"); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		if got := displayName(t, roster); got != "Platform" {
+			t.Errorf("the registered system tenant's display name is %q, want Platform", got)
+		}
+		if got := roster.rows[tenant.ID(system)].Profile.Description; got != "kept" {
+			t.Errorf("the profile description became %q, want it kept", got)
+		}
+	})
+
+	t.Run("a display name already set is left alone", func(t *testing.T) {
+		t.Parallel()
+		roster := active(tenant.Profile{DisplayName: "Operators"})
+		if err := seedTenant(t.Context(), roster, system, "", "Platform"); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		if got := displayName(t, roster); got != "Operators" {
+			t.Errorf("the display name became %q, want it left as Operators", got)
+		}
+		if roster.profileWrites != 0 {
+			t.Errorf("the seed wrote the profile %d times over a set display name", roster.profileWrites)
+		}
+	})
+
+	t.Run("a tombstone is not written", func(t *testing.T) {
+		t.Parallel()
+		roster := newFakeRoster()
+		roster.rows[tenant.ID(system)] = tenant.Tenant{ID: tenant.ID(system), Name: system, Status: tenant.StatusDeleted}
+		if err := seedTenant(t.Context(), roster, system, "", "Platform"); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		if roster.profileWrites != 0 || displayName(t, roster) != "" {
+			t.Errorf("the seed wrote into a tombstone: %+v", roster.rows[tenant.ID(system)])
+		}
+	})
+
+	t.Run("an empty configuration writes none", func(t *testing.T) {
+		t.Parallel()
+		fresh := newFakeRoster()
+		if err := seedTenant(t.Context(), fresh, system, "", ""); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		if got := displayName(t, fresh); got != "" {
+			t.Errorf("a new row got display name %q from an empty configuration", got)
+		}
+		registered := active(tenant.Profile{})
+		if err := seedTenant(t.Context(), registered, system, "", ""); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		if registered.profileWrites != 0 {
+			t.Errorf("the seed wrote the profile %d times from an empty configuration", registered.profileWrites)
+		}
+	})
+
+	t.Run("a business tenant is not given the name", func(t *testing.T) {
+		t.Parallel()
+		roster := newFakeRoster()
+		if err := seedTenant(t.Context(), roster, "acme", "", ""); err != nil {
+			t.Fatalf("seedTenant: %v", err)
+		}
+		got, _, _ := roster.Get(t.Context(), "acme")
+		if got.Profile.DisplayName != "" {
+			t.Errorf("a business tenant got display name %q", got.Profile.DisplayName)
+		}
+	})
+}
+
+// TestTheSeedModuleRegistersTheSystemTenantUnderTheConfiguredDisplayName holds that the seed
+// module's Init hands seed.system-display-name through to the system tenant it registers.
+func TestTheSeedModuleRegistersTheSystemTenantUnderTheConfiguredDisplayName(t *testing.T) {
+	t.Parallel()
+	dsn := filepath.Join(t.TempDir(), "system-display-name.db")
+	body := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}},"tenant":{"catalog":{}},`+
+		`"seed":{"system-display-name":"Operators Hub","accounts":[`+
+		`{"identifier":"ops","password-hash":%q,"platform-admin":true}]}}`,
+		dsn, "$argon2id$v=19$m=19456,t=2,p=1$xeAjr/xEt4mML0QaEhw8pw$Khjd7856RU6MatFxmOtE0YFZJLsC05yxX5HwJhpBXno")
+	reader := authntest.ConfigReaderAll(t, body, sqlite.Module(), tenantcatalog.Module(), seedModule())
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Register(sqlite.Module())
+	reg.Register(tenantcatalog.Module())
+	reg.Register(seedModule())
+	demomigrations.Declare(reg)
+	reg.Supply(reader, config.ModuleName)
+
+	var got tenant.Tenant
+	var found bool
+	err := reg.Drive(t.Context(), core.Drive{
+		Depth:        core.StageInit,
+		Participants: []string{sqlite.ModuleName, tenantcatalog.ModuleName, seedModuleName},
+		Action: func(ctx context.Context, reg *core.Registry) error {
+			roster, err := core.Resolve[tenant.Catalog](reg)
+			if err != nil {
+				return err
+			}
+			got, found, err = roster.Get(ctx, tenant.ID(authz.PlatformDomain))
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatalf("driving the seed module through Init: %v", err)
+	}
+	if !found {
+		t.Fatal("the seed module's Init registered no system tenant")
+	}
+	if got.Profile.DisplayName != "Operators Hub" {
+		t.Errorf("the system tenant's display name is %q, want the configured Operators Hub", got.Profile.DisplayName)
 	}
 }
 
@@ -1344,7 +1493,7 @@ func TestSeedTenantLeavesATransferThatLandsDuringTheRepair(t *testing.T) {
 	}
 	roster.ownerless = []tenant.ID{"acme"}
 
-	if err := seedTenant(t.Context(), roster, "acme", "acct-seed"); err != nil {
+	if err := seedTenant(t.Context(), roster, "acme", "acct-seed", ""); err != nil {
 		t.Fatalf("seedTenant: %v", err)
 	}
 	if got := roster.rows["acme"].OwnerAccount; got != "acct-transferred" {
@@ -1359,7 +1508,7 @@ func TestSeedFailsOnASystemNameConflict(t *testing.T) {
 	roster := newFakeRoster()
 	roster.createErr = fmt.Errorf("%w: name %q is held by tenant %q",
 		tenant.ErrNameConflict, string(authz.PlatformDomain), "legacy")
-	err := seedTenant(context.Background(), roster, string(authz.PlatformDomain), "")
+	err := seedTenant(context.Background(), roster, string(authz.PlatformDomain), "", "")
 	if err == nil {
 		t.Fatal("seedTenant accepted a name conflict as an existing tenant")
 	}

@@ -82,6 +82,23 @@ const sectionLabels = [
   demoEnUS.userMenu.preferences,
 ]
 
+// The menu's entries, grouped into the sections its dividers separate, in order.
+function menuSections(menu: HTMLElement): string[][] {
+  const sections: string[][] = [[]]
+  for (const child of Array.from(menu.children)) {
+    if (child.tagName === 'HR') {
+      sections.push([])
+      continue
+    }
+    const entries =
+      child.getAttribute('role') === 'menuitem'
+        ? [child]
+        : Array.from(child.querySelectorAll('[role="menuitem"]'))
+    sections.at(-1)?.push(...entries.map((entry) => entry.textContent ?? ''))
+  }
+  return sections
+}
+
 describe('the account entry in the navigation column', () => {
   it('is the sidebar row, alongside the header avatar menu', async () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
@@ -125,9 +142,20 @@ describe('the account entry in the navigation column', () => {
       expect(getComputedStyle(item).paddingLeft).toBe('6px')
       expect(item.querySelector('svg')).toHaveAttribute('width', '24')
     }
-    expect(screen.getAllByRole('separator')).toHaveLength(2)
+    const menu = screen.getByRole('menu')
+    // The organizations are switched at the top of the sidebar, so they are no section of this menu.
+    expect(menuSections(menu)).toEqual([
+      [demoEnUS.userMenu.messages, demoEnUS.userMenu.transferRequests],
+      [demoEnUS.userMenu.signOut],
+    ])
+    expect(within(menu).getAllByRole('separator')).toHaveLength(1)
+    expect(
+      within(menu).queryByRole('group', {
+        name: demoEnUS.userMenu.organizations,
+      }),
+    ).not.toBeInTheDocument()
 
-    const paper = screen.getByRole('menu').parentElement as HTMLElement
+    const paper = menu.parentElement as HTMLElement
     expect(paper).toHaveStyle({ minWidth: '240px', marginLeft: '9px' })
     expect(getComputedStyle(paper).borderWidth).toBe('1px')
     expect(getComputedStyle(paper).borderStyle).toBe('solid')

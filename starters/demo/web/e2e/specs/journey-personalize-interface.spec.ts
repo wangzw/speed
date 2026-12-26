@@ -2,7 +2,11 @@
 // @covers REQ-account-003, REQ-account-033, REQ-presentation-003, REQ-presentation-004, REQ-presentation-007, REQ-presentation-008, REQ-presentation-009, REQ-presentation-010, REQ-presentation-015, REQ-presentation-016, REQ-presentation-030, REQ-presentation-039, REQ-presentation-044, REQ-security-022
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
-import { e2eMember, smsRolloutOperator } from '../fixtures/config'
+import {
+  e2eMember,
+  platformOrganization,
+  smsRolloutOperator,
+} from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import {
@@ -616,7 +620,7 @@ test('personalize-interface: the chosen time zone drives times on every surface'
   })
 
   await test.step('the audit page renders the recorded sign-in in Asia/Tokyo', async () => {
-    await switchOrganization(page, 'system')
+    await switchOrganization(page, platformOrganization.displayName)
     await openAccountMenu(page)
     await adminEntry(page).click()
     await expect(adminNav(page)).toBeVisible()

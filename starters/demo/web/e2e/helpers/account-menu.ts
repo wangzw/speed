@@ -1,8 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { copy } from './i18n'
-import { openAccountMenu } from './organization-admin.js'
-import type { AccountMenuSurface } from './organization-admin.js'
+import { expectClippedAnnouncement } from './tenant-switch'
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -47,41 +46,103 @@ export function backToApp(page: Page): Locator {
     })
 }
 
-export function organizationRow(page: Page, name: string): Locator {
+export function currentOrganization(page: Page): Locator {
+  const switcher = page.getByTestId('organization-switcher')
+  return switcher
+    .getByTestId('organization-switcher-trigger')
+    .or(switcher.getByRole('group'))
+}
+
+export function organizationMenu(page: Page): Locator {
+  return page.getByRole('menu', {
+    name: copy('demo', 'organization.switch'),
+    exact: true,
+  })
+}
+
+export function organizationTrigger(page: Page): Locator {
   return page
-    .getByRole('menu')
-    .getByRole('menuitem', { name, exact: true })
+    .getByTestId('organization-switcher')
+    .getByTestId('organization-switcher-trigger')
 }
 
-// MUI's Collapse keeps the organization rows mounted while their height animates; a click before the transition settles can land on the moving wrapper and miss the row.
-export async function waitForOrganizationGroupExpanded(
-  menu: Locator,
-): Promise<void> {
-  await expect(
-    menu
-      .getByRole('group', {
-        name: copy('demo', 'userMenu.organizations'),
-        exact: true,
-      })
-      .locator('xpath=ancestor::div[contains(@class, "MuiCollapse-root")][1]'),
-  ).toHaveClass(/\bMuiCollapse-entered\b/)
-}
-
-export async function expandOrganizationGroup(menu: Locator): Promise<void> {
-  const toggle = menu.getByRole('menuitem').first()
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
-    await toggle.click()
+export async function openOrganizationMenu(page: Page): Promise<Locator> {
+  const trigger = organizationTrigger(page)
+  await expect(trigger).toBeVisible()
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
+    await trigger.click()
   }
-  await waitForOrganizationGroupExpanded(menu)
+  const menu = organizationMenu(page)
+  await expect(menu).toBeVisible()
+  return menu
 }
 
+// MUI's Grow keeps role=menu in the DOM after aria-expanded=false; wait for it to leave so the next open matches exactly one menu.
+export async function closeOrganizationMenu(page: Page): Promise<void> {
+  const trigger = organizationTrigger(page)
+  if ((await trigger.getAttribute('aria-expanded')) === 'true') {
+    await page.keyboard.press('Escape')
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  }
+  await expect(page.getByRole('menu')).toHaveCount(0)
+}
+
+export function organizationRow(page: Page, name: string): Locator {
+  return organizationMenu(page).getByRole('menuitem', { name, exact: true })
+}
+
+// The organization is the current one on a switchable trigger, and the menu that trigger opens does not list it again.
+export async function expectOrganizationOnlyAsCurrent(
+  page: Page,
+  name: string,
+): Promise<void> {
+  const trigger = organizationTrigger(page)
+  await expect(trigger).toBeVisible()
+  await expect(trigger).toHaveAccessibleName(name)
+  await openOrganizationMenu(page)
+  await expect(organizationRow(page, name)).toHaveCount(0)
+  await closeOrganizationMenu(page)
+}
+
+// The menu lists only the organizations that are NOT current, so a target absent from it is the current one; that is decided from the current organization's accessible name, never from a text scan.
 export async function switchOrganization(
   page: Page,
   name: string,
-  surface: AccountMenuSurface = 'sidebar',
 ): Promise<void> {
-  const menu = await openAccountMenu(page, surface)
-  await expandOrganizationGroup(menu)
-  await menu.getByRole('menuitem', { name, exact: true }).click()
+  const current = currentOrganization(page)
+  await expect(current).toBeVisible()
+  let settled: 'current' | 'switchable' | null = null
+  await expect
+    .poll(
+      async () => {
+        settled = null
+        if ((await current.getAttribute('aria-label')) === name) {
+          settled = 'current'
+        } else if ((await organizationTrigger(page).count()) === 1) {
+          settled = 'switchable'
+        }
+        return settled
+      },
+      {
+        message: `the organization list did not load or does not offer ${name}`,
+      },
+    )
+    .toBeTruthy()
+  if (settled === 'current') {
+    return
+  }
+  await openOrganizationMenu(page)
+  const row = organizationRow(page, name)
+  if ((await row.count()) === 0) {
+    await closeOrganizationMenu(page)
+    await expect(current).toHaveAccessibleName(name)
+    return
+  }
+  await row.click()
+  await expectClippedAnnouncement(
+    page,
+    copy('tenancyUi', 'tenantSwitcher.switchedTo', { tenant: name }),
+  )
   await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(current).toHaveAccessibleName(name)
 }
