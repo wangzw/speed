@@ -38,11 +38,7 @@ import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
 import { RefreshButton } from '@speed/ui-kit'
-import {
-  PERMISSION_GROUPS,
-  permissionGroupKey,
-  permissionGroupOf,
-} from './internal/roles/PermissionName.js'
+import { PermissionCatalogReference } from './internal/roles/PermissionCatalogReference.js'
 import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
@@ -143,16 +139,6 @@ function PermissionLabel({
       )}
     </Box>
   )
-}
-
-// An ungrouped permission falls into "other" rather than disappearing.
-function groupCatalog(entries: readonly AdminPermission[]) {
-  return PERMISSION_GROUPS.flatMap((group) => {
-    const grouped = entries.filter(
-      (entry) => permissionGroupOf(entry.group) === group,
-    )
-    return grouped.length === 0 ? [] : [{ group, entries: grouped }]
-  })
 }
 
 // Its accessible name uses the readable identity, or the recorded identifier
@@ -288,6 +274,7 @@ function PermissionsPageBody({
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
   const [selectedRole, setSelectedRole] = useState('')
+  const [catalogExpanded, setCatalogExpanded] = useState(false)
   // A removal settles after the dialog closed, so it judges the selection as it
   // stands then, not the one the click captured.
   const selectedRoleRef = useRef(selectedRole)
@@ -391,10 +378,6 @@ function PermissionsPageBody({
   // keeps its recorded pair.
   const permissionByCode = useMemo(
     () => new Map(permissions.map((entry) => [entry.permission, entry])),
-    [permissions],
-  )
-  const catalogGroups = useMemo(
-    () => groupCatalog(permissions),
     [permissions],
   )
   const grantablePermissions = useMemo(
@@ -1048,35 +1031,6 @@ function PermissionsPageBody({
     ? grantBaseColumns
     : [...grantBaseColumns, grantRevokeColumn]
 
-  const catalogColumns: DataTableColumn<AdminPermission>[] = [
-    {
-      id: 'permission',
-      header: t('permissions.catalog.column.permission'),
-      cellWrap: 'wrap',
-      cellFullValue: (entry) => entry.permission,
-      cell: (entry) => (
-        <Box>
-          <PermissionLabel
-            entry={entry}
-            code={entry.permission}
-            capIdentity
-          />
-          {/* A permission the caller cannot grant is still listed and marked, so
-              its absence from the picker reads as the caller's limit. */}
-          {!entry.grantable && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ display: 'block' }}
-            >
-              {t('permissions.catalog.notGrantable')}
-            </Typography>
-          )}
-        </Box>
-      ),
-    },
-  ]
-
   const bindingColumns = (
     lookup: boolean,
   ): DataTableColumn<AdminBinding>[] => {
@@ -1423,55 +1377,6 @@ function PermissionsPageBody({
           </SectionCard>
 
           <SectionCard
-            title={t('permissions.catalog.title')}
-            flushContent
-            sx={{ mb: 3 }}
-          >
-            <AdminAsyncSection
-              pending={catalog.isPending && catalog.data === undefined}
-              payload={catalog.data}
-              error={catalog.error}
-              refreshing={catalog.isFetching}
-              empty={catalog.data !== undefined && catalog.data.length === 0}
-              headingLevel="h3"
-              loading={
-                <ListSkeleton
-                  label={t('permissions.catalog.loading')}
-                  rows={[<Skeleton key="a" variant="text" width="45%" />]}
-                />
-              }
-              errorState={{
-                title: t('permissions.catalog.error.title'),
-                description: t('permissions.catalog.error.description'),
-                retryLabel: t('permissions.catalog.retry'),
-                onRetry: () => void catalog.refetch(),
-              }}
-              emptyState={{
-                title: t('permissions.catalog.empty.title'),
-                description: t('permissions.catalog.empty.description'),
-              }}
-            >
-              {() =>
-                catalogGroups.map((group) => (
-                  <Box
-                    key={group.group}
-                    sx={{ '&:not(:last-of-type)': { mb: 3 } }}
-                  >
-                    <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
-                      {t(permissionGroupKey(group.group))}
-                    </Typography>
-                    <DataTable
-                      rows={group.entries}
-                      columns={catalogColumns}
-                      rowKey={(entry) => entry.permission}
-                    />
-                  </Box>
-                ))
-              }
-            </AdminAsyncSection>
-          </SectionCard>
-
-          <SectionCard
             ref={bindingsSection.sectionRef}
             title={t('permissions.bindings.title')}
             sx={{ mb: 3 }}
@@ -1637,6 +1542,12 @@ function PermissionsPageBody({
               <WriteFeedbackRegion outcome={lookupFeedback.outcome} />
             </Box>
           </SectionCard>
+
+          <PermissionCatalogReference
+            catalog={catalog}
+            expanded={catalogExpanded}
+            onToggle={() => setCatalogExpanded((open) => !open)}
+          />
 
           <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />
         </>

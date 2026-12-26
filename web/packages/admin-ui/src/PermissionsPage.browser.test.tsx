@@ -1,4 +1,4 @@
-import { afterEach, describe, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
@@ -163,4 +163,92 @@ describe('PermissionsPage unbounded identifiers in Chromium', () => {
 
     await expectNoHorizontalOverflow()
   })
+})
+
+const PLATFORM_VIEWPORT = { width: 1512, height: 982 } as const
+
+// With the catalog collapsed below the bindings, this fixture (two roles,
+// the grants prompt, one binding) puts the bindings heading at 722px in the
+// 1512x982 viewport, inside the first screen. The limit leaves about ten
+// percent above that measurement and stays far under the thousands of pixels
+// an expanded catalog above the bindings would add.
+const BINDINGS_TOP_LIMIT = 800
+
+function platformOperations() {
+  return createAdminOperations(
+    makeAdminBackend({
+      listTenants: () => Promise.resolve(TENANTS),
+      listPermissions: () =>
+        Promise.resolve([
+          {
+            permission: 'authz.role.read',
+            description: 'Read roles',
+            group: 'authorization',
+            dangerous: false,
+            grantable: true,
+          },
+          {
+            permission: 'settings.tenant.write',
+            description: 'Change settings',
+            group: 'settings',
+            dangerous: true,
+            grantable: true,
+          },
+        ]),
+      listRoles: () => Promise.resolve(ROLES),
+      listGrants: () => Promise.resolve(GRANTS),
+      listBindings: () => Promise.resolve(BINDINGS),
+    }),
+  )
+}
+
+describe('PermissionsPage catalog placement in Chromium', () => {
+  it('keeps the collapsed catalog below the bindings so the bindings sit near the first screen', async () => {
+    await page.viewport(PLATFORM_VIEWPORT.width, PLATFORM_VIEWPORT.height)
+    seedTenant('acme')
+    renderWithProviders(<PermissionsPage />, {
+      operations: platformOperations(),
+      language: 'en-US',
+    })
+
+    await screen.findAllByText('editor')
+    const bindings = await screen.findByRole('heading', {
+      name: enUS.permissions.bindings.title,
+    })
+    const catalog = screen.getByRole('heading', {
+      name: enUS.permissions.catalog.title,
+    })
+    const top = bindings.getBoundingClientRect().top
+    expect(top, `the bindings heading top was ${top}`).toBeLessThan(
+      BINDINGS_TOP_LIMIT,
+    )
+    expect(catalog.getBoundingClientRect().top).toBeGreaterThan(top)
+  })
+
+  for (const mode of ['light', 'dark'] as const) {
+    it(`aligns the first group heading with the search box in ${mode} mode`, async () => {
+      await page.viewport(PLATFORM_VIEWPORT.width, PLATFORM_VIEWPORT.height)
+      seedTenant('acme')
+      renderWithProviders(<PermissionsPage />, {
+        operations: platformOperations(),
+        language: 'en-US',
+        defaultMode: mode,
+      })
+
+      await screen.findAllByText('editor')
+      const user = userEvent.setup()
+      await user.click(
+        await screen.findByRole('button', {
+          name: enUS.permissions.catalog.expand,
+        }),
+      )
+      const group = await screen.findByRole('heading', {
+        name: enUS.permissions.catalog.group.authorization,
+      })
+      const search = screen.getByLabelText(enUS.permissions.catalog.search.label)
+      const groupLeft = group.getBoundingClientRect().left
+      const searchLeft = search.getBoundingClientRect().left
+      expect(Math.abs(groupLeft - searchLeft)).toBeLessThanOrEqual(0.5)
+    })
+  }
 })

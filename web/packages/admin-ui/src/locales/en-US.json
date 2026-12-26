@@ -843,9 +843,6 @@
         "settings": "Settings",
         "profile": "Organization profile",
         "other": "Other"
-      },
-      "column": {
-        "permission": "Permission"
       }
     },
     "usage": {

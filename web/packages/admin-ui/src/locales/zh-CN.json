@@ -843,9 +843,6 @@
         "settings": "设置",
         "profile": "组织资料",
         "other": "其他"
-      },
-      "column": {
-        "permission": "权限"
       }
     },
     "usage": {

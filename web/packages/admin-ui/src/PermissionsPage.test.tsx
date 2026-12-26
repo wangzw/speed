@@ -146,6 +146,15 @@ function section(name: string): HTMLElement {
   return element as HTMLElement
 }
 
+async function expandCatalog(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLElement> {
+  await user.click(
+    await screen.findByRole('button', { name: zhCN.permissions.catalog.expand }),
+  )
+  return section(zhCN.permissions.catalog.title)
+}
+
 function stubScrollIntoView(): ReturnType<typeof vi.fn> {
   const spy = vi.fn()
   Object.defineProperty(Element.prototype, 'scrollIntoView', {
@@ -598,8 +607,101 @@ describe('PermissionsPage', () => {
     renderWithProviders(<PermissionsPage />, { operations })
     await pickTenant(user)
     expect(await screen.findByText('editor')).toBeInTheDocument()
+    await expandCatalog(user)
     expect(screen.getByText('crm.deal.read')).toBeInTheDocument()
     expect(screen.getByText('Operator')).toBeInTheDocument()
+  })
+
+  it('collapses the catalog by default and places it after the bindings and the account lookup', async () => {
+    const user = userEvent.setup()
+    const operations = withAuthz({
+      listRoles: () => Promise.resolve([role()]),
+    })
+    renderWithProviders(<PermissionsPage />, { operations })
+    expect(
+      screen.queryByRole('heading', { name: zhCN.permissions.catalog.title }),
+    ).toBeNull()
+    await pickTenant(user)
+    await screen.findByText('editor')
+
+    const toggle = await screen.findByRole('button', {
+      name: zhCN.permissions.catalog.expand,
+    })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(await screen.findByText('crm.deal.read')).not.toBeVisible()
+    const region = document.getElementById(
+      toggle.getAttribute('aria-controls') ?? '',
+    )
+    expect(region).not.toBeNull()
+    expect(region).toContainElement(
+      screen.getByLabelText(zhCN.permissions.catalog.search.label),
+    )
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(document.activeElement).toBe(toggle)
+    await user.click(toggle)
+
+    const headings = screen
+      .getAllByRole('heading', { level: 2 })
+      .map((heading) => heading.textContent)
+    const at = (title: string): number => headings.indexOf(title)
+    expect(at(zhCN.permissions.bindings.title)).toBeGreaterThan(
+      at(zhCN.permissions.grants.title),
+    )
+    expect(at(zhCN.permissions.lookup.title)).toBeGreaterThan(
+      at(zhCN.permissions.bindings.title),
+    )
+    expect(at(zhCN.permissions.catalog.title)).toBeGreaterThan(
+      at(zhCN.permissions.lookup.title),
+    )
+    expect(headings[headings.length - 1]).toBe(zhCN.permissions.catalog.title)
+  })
+
+  it('searches the expanded catalog by code and by readable name and reports no matches', async () => {
+    const user = userEvent.setup()
+    const operations = withAuthz({
+      listRoles: () => Promise.resolve([role()]),
+      listPermissions: () =>
+        Promise.resolve([
+          permission('crm.deal.read', 'Read the deal pipeline'),
+          permission('authn.member.read', 'Read members', {
+            group: 'membership',
+            dangerous: true,
+            grantable: false,
+          }),
+        ]),
+    })
+    renderWithProviders(<PermissionsPage />, { operations })
+    await pickTenant(user)
+    const catalog = await expandCatalog(user)
+    const search = within(catalog).getByLabelText(
+      zhCN.permissions.catalog.search.label,
+    )
+
+    await user.type(search, 'authn.member')
+    await waitFor(() =>
+      expect(within(catalog).queryByText('crm.deal.read')).toBeNull(),
+    )
+    expect(within(catalog).getByText('authn.member.read')).toBeInTheDocument()
+    expect(
+      within(catalog).getByText(zhCN.permissions.catalog.dangerous),
+    ).toBeInTheDocument()
+    expect(
+      within(catalog).getByText(zhCN.permissions.catalog.notGrantable),
+    ).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'deal pipeline')
+    await waitFor(() =>
+      expect(within(catalog).queryByText('authn.member.read')).toBeNull(),
+    )
+    expect(within(catalog).getByText('crm.deal.read')).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, 'no-such-permission')
+    expect(
+      await within(catalog).findByText(zhCN.permissions.catalog.noMatches),
+    ).toBeInTheDocument()
   })
 
   it("keeps a read-only grants entry on a builtin role and drops its write controls", async () => {
@@ -676,7 +778,7 @@ describe('PermissionsPage', () => {
     await screen.findByText('editor')
     await user.click(screen.getByRole('button', { name: text(zhCN.permissions.roles.manageGrantsAria, { role: 'editor' }) }))
     const grantsSection = screen.getByRole('heading', { name: zhCN.permissions.grants.title }).closest('section')
-    const catalogSection = screen.getByRole('heading', { name: zhCN.permissions.catalog.title }).closest('section')
+    const catalogSection = await expandCatalog(user)
     expect(grantsSection).not.toBeNull()
     expect(catalogSection).not.toBeNull()
     const grantText = (
@@ -702,9 +804,9 @@ describe('PermissionsPage', () => {
     renderWithProviders(<PermissionsPage />, { operations })
     await pickTenant(user)
 
-    const catalog = section(zhCN.permissions.catalog.title)
+    const catalog = await expandCatalog(user)
     const code = await within(catalog).findByText('crm.deal.read')
-    const cell = code.closest('td')
+    const cell = code.closest('li')
     expect(cell).not.toBeNull()
     expect(within(cell as HTMLElement).getByText(described)).toBeInTheDocument()
 
@@ -738,9 +840,9 @@ describe('PermissionsPage', () => {
     renderWithProviders(<PermissionsPage />, { operations })
     await pickTenant(user)
 
-    const catalog = section(zhCN.permissions.catalog.title)
+    const catalog = await expandCatalog(user)
     const code = await within(catalog).findByText('crm.deal.read')
-    const cell = code.closest('td')
+    const cell = code.closest('li')
     expect(cell).not.toBeNull()
     expect(code.parentElement?.children).toHaveLength(1)
     expect(
@@ -903,7 +1005,7 @@ describe('PermissionsPage', () => {
     renderWithProviders(<PermissionsPage />, { operations })
     await pickTenant(user)
 
-    const catalog = section(zhCN.permissions.catalog.title)
+    const catalog = await expandCatalog(user)
     expect(
       await within(catalog).findByText(
         zhCN.permissions.catalog.group.authorization,

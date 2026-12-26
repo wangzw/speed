@@ -24,7 +24,7 @@ import type { PermissionGroup } from './PermissionName.js'
 import { useAdminUiTranslation } from '../translation.js'
 
 export interface PermissionCatalogReferenceProps {
-  /** The governed permission catalog read. */
+  /** The permission catalog read the page shows: the tenant's governed set or the platform's declared set. */
   readonly catalog: {
     readonly isPending: boolean
     readonly isFetching: boolean
