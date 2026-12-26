@@ -41,6 +41,8 @@
       "sso_required": "This action requires re-authentication through enterprise single sign-on. Sign in again.",
       "insufficient_user_authentication": "This organization requires multi-factor authentication. Sign in again to complete it.",
       "cannot_suspend_self": "You cannot suspend your own membership. Ask another administrator to do it.",
+      "cannot_delete_self": "You cannot delete your own account. Ask another operator to do it.",
+      "cannot_disable_self": "You cannot disable your own account. Ask another operator to do it.",
       "service_account_membership": "A service account's membership cannot be changed. A service account keeps the one membership written when it was created.",
       "service_account_no_login": "A service account cannot sign in, so it has no login identifiers, password or multi-factor authentication. Manage its service secrets instead.",
       "secret_escalation": "Issuing a service secret needs permissions that cover the target service account's permissions. Ask an administrator who holds them, or who can adjust the account's roles.",

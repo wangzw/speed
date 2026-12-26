@@ -277,6 +277,28 @@ describe('AccountsPage', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
+  it('names the self-deletion refusal in the list feedback instead of the fallback', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      deleteAccount: () =>
+        Promise.reject({
+          status: 409,
+          code: 'authn.cannot_delete_self',
+          message: 'cannot delete self',
+        }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await search(user)
+    await screen.findByText('Ada Lovelace')
+    await deleteThroughConfirm(user)
+
+    expect(zhCN.errors.authn.cannot_delete_self).toBeTypeOf('string')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(zhCN.errors.authn.cannot_delete_self)
+    expect(alert).not.toHaveTextContent(zhCN.errors.unknown)
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+  })
+
   it('keeps the previous-page control on an empty later page', async () => {
     const user = userEvent.setup()
     const operations = createAdminOperations(

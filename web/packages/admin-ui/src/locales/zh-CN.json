@@ -41,6 +41,8 @@
       "sso_required": "本次操作要求通过企业单点登录重新认证，请重新登录。",
       "insufficient_user_authentication": "本组织要求多因素认证，请重新登录完成验证。",
       "cannot_suspend_self": "不能停用自己的成员身份。请让另一位管理员操作。",
+      "cannot_delete_self": "不能删除自己的账户。请让另一位运营者操作。",
+      "cannot_disable_self": "不能停用自己的账户。请让另一位运营者操作。",
       "service_account_membership": "服务账户的成员关系在创建时确定，之后不能修改。",
       "service_account_no_login": "服务账户不能登录，因此不能设置登录标识、密码或两步验证。请管理它的服务密钥。",
       "secret_escalation": "签发服务密钥需要你持有的权限覆盖目标服务账户的权限。请联系持有这些权限的管理员，或请其调整该账户的角色。",

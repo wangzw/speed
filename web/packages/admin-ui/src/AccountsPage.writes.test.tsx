@@ -535,4 +535,39 @@ describe('AccountsPage', () => {
     ).toBeInTheDocument()
     expect(within(panel).getByRole('alert')).toHaveTextContent(FORBIDDEN_TEXT)
   })
+
+  it('names the self-disabling refusal in the status feedback instead of the fallback', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      setAccountStatus: () =>
+        Promise.reject({
+          status: 409,
+          code: 'authn.cannot_disable_self',
+          message: 'cannot disable self',
+        }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+
+    expect(zhCN.errors.authn.cannot_disable_self).toBeTypeOf('string')
+    const alert = await within(panel).findByRole('alert')
+    expect(alert).toHaveTextContent(zhCN.errors.authn.cannot_disable_self)
+    expect(alert).not.toHaveTextContent(zhCN.errors.unknown)
+    expect(
+      within(panel).getByText(
+        fill(zhCN.accounts.detail.statusLine, {
+          value: zhCN.accounts.status.active,
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
 })

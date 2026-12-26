@@ -31,6 +31,8 @@ export const ERROR_TEXT_CODES = [
   'authz.protected',
   'authn.bad_request',
   'authn.cannot_suspend_self',
+  'authn.cannot_delete_self',
+  'authn.cannot_disable_self',
   'authn.service_account_membership',
   'authn.service_account_no_login',
   'authn.secret_escalation',
