@@ -374,6 +374,12 @@ const PROFILE: AuthnProfileProfile = {
 }
 
 
+const IMPERSONATION_LIMITS = {
+  max_auth_age_seconds: 300,
+  max_ttl_seconds: 1800,
+  max_reason_chars: 500,
+}
+
 const IMPERSONATION_GRANT: AuthnImpersonationGrantEnvelope = {
   grant: {
     id: 'grant-1',
@@ -382,6 +388,7 @@ const IMPERSONATION_GRANT: AuthnImpersonationGrantEnvelope = {
     started_at: INSTANT,
     ends_at: INSTANT,
   },
+  limits: IMPERSONATION_LIMITS,
 }
 
 const INVITATION: AuthnInviteView = {
@@ -513,7 +520,9 @@ export const EXACT: Readonly<Record<string, RouteAnswer>> = {
     { profile: TENANT_PROFILE },
     { profile: TENANT_PROFILE },
   ),
-  '/api/v1/auth/impersonation': answer(IMPERSONATION_GRANT, NOT_FOUND),
+  '/api/v1/auth/impersonation': answer(IMPERSONATION_GRANT, {
+    limits: IMPERSONATION_LIMITS,
+  }),
   '/api/v1/system/sms/templates': answer(
     { templates: [SMS_TEMPLATE], next_cursor: '' } satisfies SmsAdminTemplatesList200,
     { templates: [], next_cursor: '' } satisfies SmsAdminTemplatesList200,

@@ -158,6 +158,8 @@ export function useIdentityChange(): IdentityChangeContextValue {
 }
 
 export function isNotImpersonating(error: unknown): boolean {
+  // Only the end route still answers a bare 404; the status route answers 200
+  // without a grant once an impersonation has ended.
   return httpStatusOf(error) === 404
 }
 
@@ -182,15 +184,12 @@ export function useImpersonationStatus(
   }
   const periodStart = enabledSince.current ?? Number.POSITIVE_INFINITY
 
-  const errorIsCurrent = status.errorUpdatedAt >= periodStart
-  const notImpersonating =
-    errorIsCurrent && isNotImpersonating(status.error)
-  const grant =
-    status.data !== undefined &&
-    status.dataUpdatedAt >= periodStart &&
-    !notImpersonating
-      ? status.data.grant
+  const settled =
+    status.data !== undefined && status.dataUpdatedAt >= periodStart
+      ? status.data
       : undefined
+  const notImpersonating = settled !== undefined && settled.grant === undefined
+  const grant = settled?.grant
 
   const handledPeriod = useRef(false)
   useEffect(() => {

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthDomain, AuthSession, AuthSnapshot } from '@speed/auth-core'
 import type { RequestFn, RequestOptions, SpeedClient } from '@speed/api-client'
 import { getAuthnImpersonationStatusQueryKey } from '@speed/api-sdk'
+import type { AuthnImpersonationLimits } from '@speed/api-sdk'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
 import {
@@ -79,6 +80,12 @@ interface GrantFixture {
   readonly tenant: string
   readonly starts_at: string
   readonly ends_at: string
+}
+
+const LIMITS: AuthnImpersonationLimits = {
+  max_auth_age_seconds: 300,
+  max_ttl_seconds: 1800,
+  max_reason_chars: 500,
 }
 
 function grantFixture(endsAt: string): GrantFixture {
@@ -284,7 +291,8 @@ function makeBackend(options: {
   readonly rosterGate?: Promise<void>
   readonly selfGateAfterEnd?: Promise<void>
   readonly statusLags?: boolean
-  readonly status404AfterExpiry?: boolean
+  readonly statusUnavailable?: boolean
+  readonly statusWithoutGrantAfterExpiry?: boolean
   readonly statusGateAfterStart?: Promise<void>
   readonly startTenant?: string
   readonly selfTenants?: readonly {
@@ -348,17 +356,21 @@ function makeBackend(options: {
           return Promise.reject(new Error('the status read is looping'))
         }
         const answer = (): Promise<T> => {
-          if (grant === undefined) {
-            return Promise.reject({ status: 404, code: 'client.http.404' })
+          if (options.statusUnavailable === true) {
+            return Promise.reject({
+              status: 503,
+              code: 'authn.unavailable',
+            })
           }
           if (
-            options.status404AfterExpiry === true &&
-            Date.now() >= Date.parse(grant.ends_at)
+            grant === undefined ||
+            (options.statusWithoutGrantAfterExpiry === true &&
+              Date.now() >= Date.parse(grant.ends_at))
           ) {
-            return Promise.reject({ status: 404, code: 'client.http.404' })
+            return Promise.resolve({ limits: LIMITS } as T)
           }
           statusReadsWithGrant += 1
-          return Promise.resolve({ grant } as T)
+          return Promise.resolve({ grant, limits: LIMITS } as T)
         }
         if (
           options.statusGateAfterStart !== undefined &&
@@ -1149,11 +1161,15 @@ describe('the impersonation shell', () => {
     expect(backend.statusReads()).toBe(0)
   })
 
-  it('runs the ended path when the status read answers a bare 404', async () => {
+  it('runs the ended path exactly once when the status read answers without a grant', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend()
     bindRequestFn(backend.fn)
-    const session = scriptedSession(targetSnapshot(), () => operatorSnapshot())
+    let restores = 0
+    const session = scriptedSession(targetSnapshot(), () => {
+      restores += 1
+      return operatorSnapshot()
+    })
 
     renderDemoApp({ session })
 
@@ -1163,7 +1179,30 @@ describe('the impersonation shell', () => {
         accountTriggerName('Staff One'),
       ),
     )
+    expect(restores).toBe(1)
     expect(window.location.pathname).toBe('/')
+  })
+
+  it('does not end the impersonation when the status read answers 503', async () => {
+    window.history.replaceState({}, '', '/')
+    const backend = makeBackend({ statusUnavailable: true })
+    bindRequestFn(backend.fn)
+    let restores = 0
+    const session = scriptedSession(targetSnapshot(), () => {
+      restores += 1
+      return targetSnapshot()
+    })
+
+    const { queryClient } = renderDemoApp({ session })
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(getAuthnImpersonationStatusQueryKey())
+          ?.status,
+      ).toBe('error'),
+    )
+    expect(restores).toBe(0)
+    expect(banner()).not.toBeNull()
   })
 
   it('expires: the identity change runs at the recorded time and the banner goes within the check-ttl bound', async () => {
@@ -1517,7 +1556,7 @@ describe('the impersonation shell', () => {
     expect(onlineManager.isOnline()).toBe(true)
   })
 
-  it('runs the status read\'s bare 404 once per impersonation interval and bounds its re-read', async () => {
+  it('runs the ended path once per impersonation interval and bounds its re-read', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       window.history.replaceState({}, '', '/')
@@ -1614,14 +1653,14 @@ describe('the impersonation shell', () => {
     }
   })
 
-  it('bounds the re-read when expiry answers 404 while the session read still impersonates', async () => {
+  it('bounds the re-read when expiry answers without a grant while the session read still impersonates', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       window.history.replaceState({}, '', '/')
       const endsAt = new Date(Date.now() + 30_000).toISOString()
       const backend = makeBackend({
         grant: grantFixture(endsAt),
-        status404AfterExpiry: true,
+        statusWithoutGrantAfterExpiry: true,
         statusReadLimit: 40,
       })
       bindRequestFn(backend.fn)
