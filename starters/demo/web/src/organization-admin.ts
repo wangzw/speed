@@ -1,4 +1,5 @@
 import { useAuthState, useFeatureState, featurePresence } from '@speed/auth-core'
+import type { StepUpReason } from '@speed/auth-core'
 import type { AppShellNavItem } from '@speed/layout-kit'
 import { presentDeclarations, useNavItems } from '@speed/route-kit'
 import { organizationAdminRoutes } from '@speed/admin-ui'
@@ -33,6 +34,12 @@ export type OrganizationAdminAdmission =
   | { readonly status: 'pending' }
   | { readonly status: 'failed' }
   | { readonly status: 'denied' }
+  | {
+      readonly status: 'refused'
+      readonly reason: StepUpReason
+      readonly tenantName: string
+      readonly target: string
+    }
   | ({ readonly status: 'allowed' } & OrganizationAdminEntry)
 
 export function useOrganizationAdminPermission(
@@ -92,6 +99,12 @@ export function useOrganizationAdminAdmission(): OrganizationAdminAdmission {
   if (read.tenantName !== tenantName) {
     return { status: 'pending' }
   }
+  if (read.refusal !== null) {
+    const target = entryTarget(narrowed)
+    return target === undefined
+      ? { status: 'denied' }
+      : { status: 'refused', reason: read.refusal, tenantName, target }
+  }
   if (read.failed) {
     return { status: 'failed' }
   }
@@ -110,9 +123,7 @@ export function useOrganizationAdminAdmission(): OrganizationAdminAdmission {
   if (openable.length === 0) {
     return { status: 'denied' }
   }
-  const target =
-    openable.find((route) => route.label !== undefined)?.path ??
-    openable[0]?.path
+  const target = entryTarget(openable)
   if (target === undefined) {
     return { status: 'denied' }
   }
@@ -135,4 +146,8 @@ export function useOrganizationAdminAdmission(): OrganizationAdminAdmission {
       }),
     )
   return { status: 'allowed', tenantName, target, routes: narrowed, children }
+}
+
+function entryTarget(routes: readonly AdminRoute[]): string | undefined {
+  return routes.find((route) => route.label !== undefined)?.path ?? routes[0]?.path
 }

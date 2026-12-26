@@ -8,6 +8,7 @@ import { listItemIconClasses } from '@mui/material/ListItemIcon'
 import { listItemTextClasses } from '@mui/material/ListItemText'
 import { ACCOUNT_UI_NAMESPACE, accountUiResources } from '@speed/account-ui'
 import type { AuthDomain, AuthSession, AuthSnapshot } from '@speed/auth-core'
+import { ApiError } from '@speed/api-client'
 import type { RequestOptions } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
@@ -1983,6 +1984,50 @@ describe('a failed admin access read', () => {
       }),
     ).toBeInTheDocument()
     expect(permissionReads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('answers a strength refusal of the permission read with the failure view, not the waiting one', async () => {
+    setCurrentTenant(null)
+    setTenantNames(new Map())
+    clearSelfTenants()
+    window.history.replaceState({}, '', '/admin/settings')
+    const backend = createBackend('data')
+    bindRequestFn(<T,>(path: string, options?: RequestOptions): Promise<T> => {
+      if (path === '/api/v1/authz/me/permissions') {
+        return Promise.reject(
+          new ApiError({
+            status: 401,
+            code: 'authn.insufficient_user_authentication',
+            attempts: 1,
+          }),
+        )
+      }
+      if (path === '/api/v1/auth/me') {
+        return Promise.resolve({
+          account_id: 'account-1',
+          identifiers: [],
+          verification: { state: 'verified', email: 'a@x.test', since: null },
+        } as T)
+      }
+      return backend(path, options) as Promise<T>
+    })
+    const session = attachedSession(
+      createTestSession(authenticatedSnapshot({ system: null })),
+    )
+    renderDemoApp({
+      session,
+      wrap: (app) => (
+        <PlatformPermissions session={session}>{app}</PlatformPermissions>
+      ),
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      demoEnUS.admin.accessFailed,
+    )
+    expect(
+      screen.queryByRole('progressbar', { name: demoEnUS.admin.accessPending }),
+    ).toBeNull()
+    expect(window.location.pathname).toBe('/admin/settings')
   })
 
   it('does not read a failed profile as a verified account, and the retry decides', async () => {

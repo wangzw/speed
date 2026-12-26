@@ -190,6 +190,18 @@
       "title": "无法核实组织访问权限",
       "description": "打开这个组织所需的信息没能加载，请重试。",
       "retry": "重试"
+    },
+    "refused": {
+      "mfa": {
+        "title": "{{organization}}要求两步验证",
+        "description": "这个组织要求成员使用两步验证。完成一次验证后即可继续；还没有两步验证方式的，验证窗口会指引你先添加。",
+        "action": "验证身份"
+      },
+      "sso": {
+        "title": "{{organization}}要求企业单点登录",
+        "description": "这个组织只接受经它的企业身份提供方登录的会话。请用企业账号重新登录。",
+        "action": "重新登录"
+      }
     }
   },
   "notFound": {

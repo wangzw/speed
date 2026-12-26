@@ -113,7 +113,7 @@ function AdminStartCard(): ReactElement | null {
 
 function OrganizationAdminStartCard(): ReactElement | null {
   const admission = useOrganizationAdminAdmission()
-  if (admission.status !== 'allowed') {
+  if (admission.status !== 'allowed' && admission.status !== 'refused') {
     return null
   }
   return (
