@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
+import type { AuthSnapshot } from '@speed/auth-core'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { accountUiResources } from '@speed/account-ui'
 import { authUiResources } from '@speed/auth-ui'
@@ -27,7 +28,11 @@ import {
 } from '../chrome.js'
 import { clearSelfTenants } from '../tenant-self.js'
 import { renderDemoApp } from '../test-utils/render.js'
-import { authenticatedSnapshot, createTestSession } from '../test-utils/session.js'
+import {
+  ANONYMOUS_SNAPSHOT,
+  authenticatedSnapshot,
+  createTestSession,
+} from '../test-utils/session.js'
 import { INVITATION_PREFIX } from '../paths.js'
 
 const authEn = authUiResources['en-US'] as unknown as {
@@ -36,8 +41,11 @@ const authEn = authUiResources['en-US'] as unknown as {
     readonly accept: string
     readonly invited: string
     readonly invitedBy: string
-    readonly invitedByWithRole: string
+    readonly role: string
     readonly email: string
+    readonly account: string
+    readonly switchAccount: string
+    readonly home: string
     readonly signIn: string
     readonly createAccount: string
     readonly expired: { readonly title: string }
@@ -48,7 +56,7 @@ const authEn = authUiResources['en-US'] as unknown as {
       readonly open: string
     }
     readonly missing: { readonly title: string; readonly hint: string }
-    readonly unproved: { readonly title: string }
+    readonly unproved: { readonly title: string; readonly otherAddress: string }
   }
   readonly mode: {
     readonly registerEntry: string
@@ -251,9 +259,10 @@ describe('the invitation landing', () => {
         authEn.acceptInvitation.invitedBy.replace(
           '{{inviter}}',
           'Ada Lovelace',
-        ).replace('{{tenant}}', 'Acme'),
+        ),
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText('Acme')).toBeInTheDocument()
     expect(
       screen.getByText(
         authEn.acceptInvitation.email.replace(
@@ -306,17 +315,14 @@ describe('the invitation landing', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the invited role in the landing sentence', async () => {
+  it('shows the invited role on the landing', async () => {
     const backend = makeInvitationBackend({ view: VIEW_WITH_ROLE })
     bindRequestFn(backend.fn)
     renderDemoApp()
 
     expect(
       await screen.findByText(
-        authEn.acceptInvitation.invitedByWithRole
-          .replace('{{inviter}}', 'Ada Lovelace')
-          .replace('{{role}}', 'tenant-admin')
-          .replace('{{tenant}}', 'Acme'),
+        authEn.acceptInvitation.role.replace('{{role}}', 'tenant-admin'),
       ),
     ).toBeInTheDocument()
   })
@@ -386,9 +392,10 @@ describe('the invitation landing', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        authEn.acceptInvitation.invitedBy
-          .replace('{{inviter}}', 'Ada Lovelace')
-          .replace('{{tenant}}', 'Acme'),
+        authEn.acceptInvitation.invitedBy.replace(
+          '{{inviter}}',
+          'Ada Lovelace',
+        ),
       ),
     ).toBeInTheDocument()
 
@@ -419,13 +426,7 @@ describe('the invitation landing', () => {
         name: authEn.acceptInvitation.title,
       }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        authEn.acceptInvitation.invitedBy
-          .replace('{{inviter}}', 'Ada Lovelace')
-          .replace('{{tenant}}', 'acme'),
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText('acme')).toBeInTheDocument()
   })
 
   it('offers the organization when a member opens an accepted link again', async () => {
@@ -1263,5 +1264,225 @@ describe('the invitation landing', () => {
       elsewhere.remove()
       releaseCompletion?.()
     }
+  })
+})
+
+const USERNAME_IDENTIFIER = {
+  id: 'identifier-username',
+  kind: 'username',
+  value: 'test-user',
+  proven: true,
+  verified_at: '',
+  verified_via: '',
+  sign_in: true,
+  contact: false,
+  default_contact: false,
+}
+
+function emailIdentifier(id: string, value: string, proven: boolean) {
+  return {
+    ...USERNAME_IDENTIFIER,
+    id,
+    kind: 'email',
+    value,
+    proven,
+    sign_in: false,
+    contact: proven,
+  }
+}
+
+function signedInSnapshot(
+  overrides: Partial<AuthSnapshot> = {},
+): AuthSnapshot {
+  const snapshot = authenticatedSnapshot()
+  const principal = snapshot.principal
+  if (principal === null) {
+    throw new Error('the authenticated snapshot carries a principal')
+  }
+  return {
+    ...snapshot,
+    principal: {
+      ...principal,
+      identifiers: [
+        USERNAME_IDENTIFIER,
+        emailIdentifier('identifier-carol', 'carol@example.com', false),
+        emailIdentifier('identifier-colleague', 'colleague@example.com', true),
+      ],
+    },
+    ...overrides,
+  }
+}
+
+function sessionWithLogout(outcome: 'resolves' | 'rejects') {
+  const session = createTestSession(signedInSnapshot())
+  const logout = vi.fn((): Promise<void> => {
+    session.set(ANONYMOUS_SNAPSHOT)
+    return outcome === 'resolves'
+      ? Promise.resolve()
+      : Promise.reject({ status: 503, code: 'authn.unavailable' })
+  })
+  return { session: { ...session, logout }, logout }
+}
+
+describe('the signed-in account and the ways on', () => {
+  it('names the account the session principal carries', async () => {
+    const backend = makeInvitationBackend()
+    bindRequestFn(backend.fn)
+    renderDemoApp({ session: createTestSession(signedInSnapshot()) })
+
+    expect(
+      await screen.findByText(
+        authEn.acceptInvitation.account
+          .replace('{{name}}', 'Test User')
+          .replace('{{username}}', 'test-user'),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: authEn.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+  })
+
+  it('hands over only the proved addresses for the other-address sentence', async () => {
+    const backend = makeInvitationBackend({
+      view: {
+        ...VIEW,
+        invitation: { ...VIEW.invitation, email: 'c***@example.com' },
+      },
+      eligibility: () => ({ state: 'pending', email_proved: false }),
+    })
+    bindRequestFn(backend.fn)
+    renderDemoApp({ session: createTestSession(signedInSnapshot()) })
+
+    expect(
+      await screen.findByText(
+        authEn.acceptInvitation.unproved.otherAddress.replace(
+          '{{email}}',
+          'colleague@example.com',
+        ),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it.each(['resolves', 'rejects'] as const)(
+    'signs out and opens the sign-in in place when switching accounts, whether the logout %s',
+    async (outcome) => {
+      const backend = makeInvitationBackend()
+      bindRequestFn(backend.fn)
+      const { session, logout } = sessionWithLogout(outcome)
+      const user = userEvent.setup()
+      renderDemoApp({ session })
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: authEn.acceptInvitation.switchAccount,
+        }),
+      )
+      expect(logout).toHaveBeenCalledTimes(1)
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: demoEnUS.signIn.heading,
+        }),
+      ).toBeInTheDocument()
+      expect(window.location.pathname).toBe(PATH)
+    },
+  )
+
+  it('signs out once when the switch is activated again while the logout is in flight', async () => {
+    const backend = makeInvitationBackend()
+    bindRequestFn(backend.fn)
+    const base = createTestSession(signedInSnapshot())
+    let settle = (): void => undefined
+    const logout = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          settle = () => {
+            base.set(ANONYMOUS_SNAPSHOT)
+            resolve()
+          }
+        }),
+    )
+    const user = userEvent.setup()
+    renderDemoApp({ session: { ...base, logout } })
+
+    const switchAccount = await screen.findByRole('button', {
+      name: authEn.acceptInvitation.switchAccount,
+    })
+    await user.click(switchAccount)
+    await user.click(switchAccount)
+    expect(logout).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      settle()
+    })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('offers no account switch while impersonating', async () => {
+    const backend = makeInvitationBackend()
+    bindRequestFn(backend.fn)
+    renderDemoApp({
+      session: createTestSession(signedInSnapshot({ impersonating: true })),
+    })
+
+    expect(
+      await screen.findByText(
+        authEn.acceptInvitation.account
+          .replace('{{name}}', 'Test User')
+          .replace('{{username}}', 'test-user'),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: authEn.acceptInvitation.switchAccount,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('takes a signed-in viewer home from a revoked link', async () => {
+    const backend = makeInvitationBackend({ view: { state: 'revoked' } })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(signedInSnapshot()) })
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: authEn.acceptInvitation.home,
+      }),
+    )
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.home.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('opens the sign-in in place from an unknown token for an anonymous viewer', async () => {
+    const backend = makeInvitationBackend({
+      viewError: { status: 404, code: 'client.http.404' },
+    })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp()
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: authEn.acceptInvitation.signIn,
+      }),
+    )
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe(PATH)
   })
 })

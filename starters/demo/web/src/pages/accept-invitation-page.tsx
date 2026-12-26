@@ -5,6 +5,7 @@ import Card from '@mui/material/Card'
 import { evictTenantQueries, useAuthState } from '@speed/auth-core'
 import { AcceptInvitationScreen } from '@speed/auth-ui'
 import type {
+  InvitationAccount,
   InvitationEligibility,
   InvitationOperations,
   InvitationSummary,
@@ -12,7 +13,7 @@ import type {
 import type { SignInMode } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { useNavigate } from '@speed/route-kit'
-import { focusPageLanding } from '@speed/ui-kit'
+import { focusPageLanding, useActivationGuard } from '@speed/ui-kit'
 import {
   authnInviteAccept,
   authnInviteAcceptView,
@@ -51,9 +52,10 @@ export function AcceptInvitationPage({
   const snapshot = useAuthState()
   const navigate = useNavigate()
   const notice = useAppNotice()
-  const { queryClient } = useAppServices()
+  const { queryClient, session } = useAppServices()
   const selfTenants = useSelfTenantState()
   const [authMode, setAuthMode] = useState<SignInMode | null>(null)
+  const [switchingAccount, setSwitchingAccount] = useState(false)
   const signInSurface = useRef<HTMLDivElement | null>(null)
   const landing = useRef<HTMLDivElement | null>(null)
   const restoreLandingFocus = useRef(false)
@@ -159,6 +161,37 @@ export function AcceptInvitationPage({
     [navigate, queryClient],
   )
 
+  const account = useMemo<InvitationAccount | undefined>(() => {
+    if (snapshot.state !== 'authenticated' || snapshot.principal === null) {
+      return undefined
+    }
+    const { display_name: displayName, identifiers } = snapshot.principal
+    return {
+      displayName,
+      username:
+        identifiers.find((identifier) => identifier.kind === 'username')
+          ?.value ?? '',
+      provedEmails: identifiers
+        .filter((identifier) => identifier.kind === 'email' && identifier.proven)
+        .map((identifier) => identifier.value),
+    }
+  }, [snapshot])
+
+  // A refused logout still clears the session locally, so the sign-in opens
+  // either way. A second activation while the logout is in flight is
+  // ignored, so one switch sends one logout.
+  const switchAccount = useActivationGuard(
+    (): void => {
+      setSwitchingAccount(true)
+      const openSignIn = (): void => {
+        setSwitchingAccount(false)
+        setAuthMode('sign-in')
+      }
+      void session.logout().then(openSignIn, openSignIn)
+    },
+    { busy: switchingAccount },
+  )
+
   const isMemberOf = useCallback(
     (tenant: string): boolean | undefined => {
       if (selfTenants.failed) {
@@ -204,12 +237,19 @@ export function AcceptInvitationPage({
           token={token}
           invitations={invitations}
           signedIn={snapshot.state === 'authenticated'}
+          account={account}
           isMemberOf={isMemberOf}
           onOpenTenant={openInvitedTenant}
           onAccepted={landInInvitedTenant}
           onSignIn={() => setAuthMode('sign-in')}
           onRegister={() => setAuthMode('register')}
           onProveEmail={() => navigate(`${ACCOUNT_PATH}?change=email`)}
+          onSwitchAccount={
+            // Impersonation ends through its own control, not by signing out
+            // here.
+            snapshot.impersonating ? undefined : switchAccount
+          }
+          onHome={() => navigate(TENANT_HOME_PATH)}
         />
       </Card>
     </Box>

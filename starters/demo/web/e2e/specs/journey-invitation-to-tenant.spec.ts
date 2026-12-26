@@ -11,7 +11,7 @@ import {
   expectOrganizationOnlyAsCurrent,
   openAccountMenu,
 } from '../helpers/account-menu'
-import { copy } from '../helpers/i18n'
+import { copy, copyPattern } from '../helpers/i18n'
 import {
   expiryChoices,
   expectOneOfText,
@@ -607,11 +607,12 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
         invitee.getByText(
           copy('authUi', 'acceptInvitation.invitedBy', {
             inviter: OPERATOR.displayName,
-            tenant: TENANT,
           }),
           { exact: true },
         ),
       ).toBeVisible()
+      // The seeded acme sets no display name, so its own line names the tenant.
+      await expect(invitee.getByText(TENANT, { exact: true })).toBeVisible()
       await expect(
         invitee.getByText(
           copy('authUi', 'acceptInvitation.email', { email: MASKED_INVITEE }),
@@ -885,6 +886,42 @@ test('invitation-to-tenant: an account that proves a different address cannot ac
           { exact: true },
         ),
       ).toBeVisible()
+      await expect(
+        outsider.getByText(
+          copy('authUi', 'acceptInvitation.account', {
+            name: OUTSIDER.displayName,
+            username: OUTSIDER.username,
+          }),
+          { exact: true },
+        ),
+      ).toBeVisible()
+      await expect(
+        outsider.getByRole('button', {
+          name: copy('authUi', 'acceptInvitation.switchAccount'),
+          exact: true,
+        }),
+      ).toBeVisible()
+      const proveEmail = outsider.getByRole('button', {
+        name: copy('authUi', 'acceptInvitation.unproved.proveEmail'),
+        exact: true,
+      })
+      await expect(proveEmail).toBeVisible()
+      await expect(proveEmail).toHaveClass(/MuiButton-contained/)
+      await expect(
+        outsider.getByRole('button', {
+          name: copy('authUi', 'acceptInvitation.unproved.retry'),
+          exact: true,
+        }),
+      ).not.toHaveClass(/MuiButton-contained/)
+      // outsider@demo.test shares the domain of i***@demo.test but not its first
+      // character, so no other-address sentence shows.
+      await expect(
+        outsider.getByText(
+          copyPattern('authUi', 'acceptInvitation.unproved.otherAddress', {
+            email: '.+',
+          }),
+        ),
+      ).toHaveCount(0)
       await expect(
         outsider.getByRole('button', {
           name: copy('authUi', 'acceptInvitation.accept'),

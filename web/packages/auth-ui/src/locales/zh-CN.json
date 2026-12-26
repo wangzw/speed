@@ -193,12 +193,15 @@
   "acceptInvitation": {
     "title": "接受邀请",
     "loading": "正在读取邀请…",
-    "invitedByWithRole": "{{inviter}} 邀请你以「{{role}}」身份加入「{{tenant}}」。",
-    "invitedBy": "{{inviter}} 邀请你加入「{{tenant}}」。",
-    "invitedWithRole": "有人邀请你以「{{role}}」身份加入「{{tenant}}」。",
-    "invited": "有人邀请你加入「{{tenant}}」。",
+    "invitedBy": "{{inviter}}邀请你加入",
+    "invited": "你受邀加入",
+    "role": "角色：{{role}}",
     "email": "邀请发送至：{{email}}",
     "expires": "有效期至：{{expires}}",
+    "account": "当前账户：{{name}}（{{username}}）",
+    "accountName": "当前账户：{{name}}",
+    "switchAccount": "换一个账户",
+    "home": "回到首页",
     "accept": "接受",
     "signIn": "登录",
     "createAccount": "创建账户",
@@ -208,13 +211,13 @@
       "description": "你已成为该组织的成员。"
     },
     "member": {
-      "title": "你已是「{{tenant}}」的成员",
+      "title": "你已是“{{tenant}}”的成员",
       "description": "这条邀请已经用于加入该组织。",
       "open": "进入组织"
     },
     "used": {
       "title": "该邀请已被使用",
-      "description": "这条邀请已经接受过了。"
+      "description": "这条邀请已经有人接受。如果是你接受的，请用接受时的账户登录。"
     },
     "expired": {
       "title": "邀请已过期",
@@ -227,7 +230,7 @@
     "missing": {
       "title": "邀请不存在",
       "description": "该邀请链接无效或已被删除。",
-      "hint": "如果你收到过多封邀请邮件，请使用最新的一封。"
+      "hint": "如果你收到过不止一个邀请链接，请使用最新的那个。"
     },
     "unavailable": {
       "title": "邀请已失效",
@@ -238,8 +241,9 @@
     },
     "unproved": {
       "title": "需要先证明受邀邮箱",
-      "description": "接受邀请需要当前登录的账户先证明「{{email}}」属于你。请前往账户设置添加并验证这个邮箱，然后回到这里重新接受。这只是确认你的受邀身份，不会把这个邮箱设为登录方式。",
-      "manageAccount": "前往账户设置",
+      "description": "接受邀请需要当前账户先证明“{{email}}”属于你。在账户设置里添加并验证这个邮箱后，回到这里重新接受。这个邮箱不会因此成为登录方式。",
+      "otherAddress": "这封邀请发往另一个地址，不是你已验证的{{email}}。",
+      "proveEmail": "去验证这个邮箱",
       "retry": "验证完成后重新接受"
     },
     "tenantInactive": {

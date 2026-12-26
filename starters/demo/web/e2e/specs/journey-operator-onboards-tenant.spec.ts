@@ -906,6 +906,12 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         ).toBeVisible()
         await expect(
           stalePage.getByRole('button', {
+            name: copy('authUi', 'acceptInvitation.signIn'),
+            exact: true,
+          }),
+        ).toBeVisible()
+        await expect(
+          stalePage.getByRole('button', {
             name: copy('authUi', 'acceptInvitation.accept'),
             exact: true,
           }),
@@ -947,10 +953,12 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         invitee.getByText(
           copy('authUi', 'acceptInvitation.invitedBy', {
             inviter: OPERATOR.displayName,
-            tenant: TENANT_DISPLAY_NAME,
           }),
           { exact: true },
         ),
+      ).toBeVisible()
+      await expect(
+        invitee.getByText(TENANT_DISPLAY_NAME, { exact: true }),
       ).toBeVisible()
       await expect(
         invitee.getByText(
@@ -1018,10 +1026,12 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         invitee.getByText(
           copy('authUi', 'acceptInvitation.invitedBy', {
             inviter: OPERATOR.displayName,
-            tenant: TENANT_DISPLAY_NAME,
           }),
           { exact: true },
         ),
+      ).toBeVisible()
+      await expect(
+        invitee.getByText(TENANT_DISPLAY_NAME, { exact: true }),
       ).toBeVisible()
       await expect(
         invitee.getByText(

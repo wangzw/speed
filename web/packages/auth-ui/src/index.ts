@@ -54,6 +54,7 @@ export {
 export {
   AcceptInvitationScreen,
   type AcceptInvitationScreenProps,
+  type InvitationAccount,
   type InvitationEligibility,
   type InvitationOperations,
   type InvitationSummary,

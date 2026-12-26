@@ -53,13 +53,6 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-function invitedSentence(
-  bundle: typeof zhCN | typeof enUS,
-  tenant: string,
-): string {
-  return bundle.acceptInvitation.invited.replace('{{tenant}}', tenant)
-}
-
 /** Clicks accept in a layout effect once the token prop changes, before the
  * screen's read effect has committed the new invitation. */
 function AcceptOnTokenChange({ token }: { readonly token: string }): null {
@@ -88,7 +81,7 @@ describe('AcceptInvitationScreen', () => {
       }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(invitedSentence(zhCN, 'Acme')),
+      screen.getByText('Acme'),
     ).toBeInTheDocument()
     expect(
       screen.getByText(
@@ -144,10 +137,12 @@ describe('AcceptInvitationScreen', () => {
     )
     expect(
       await screen.findByText(
-        zhCN.acceptInvitation.invitedByWithRole
-          .replace('{{inviter}}', 'Ada Lovelace')
-          .replace('{{role}}', 'tenant-admin')
-          .replace('{{tenant}}', 'Acme'),
+        zhCN.acceptInvitation.invitedBy.replace('{{inviter}}', 'Ada Lovelace'),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        zhCN.acceptInvitation.role.replace('{{role}}', 'tenant-admin'),
       ),
     ).toBeInTheDocument()
   })
@@ -164,11 +159,69 @@ describe('AcceptInvitationScreen', () => {
     )
     expect(
       await screen.findByText(
-        zhCN.acceptInvitation.invitedBy
-          .replace('{{inviter}}', 'Ada Lovelace')
-          .replace('{{tenant}}', 'Acme'),
+        zhCN.acceptInvitation.invitedBy.replace('{{inviter}}', 'Ada Lovelace'),
       ),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.role.replace('{{role}}', ''), {
+        exact: false,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('lays the landing out as sentence, organization, role, address and expiry', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              invitedByName: 'Ada Lovelace',
+              role: 'tenant-admin',
+            }),
+        })}
+        {...anonymousActions}
+      />,
+    )
+    const sentence = await screen.findByText(
+      zhCN.acceptInvitation.invitedBy.replace('{{inviter}}', 'Ada Lovelace'),
+    )
+    const organization = screen.getByText('Acme')
+    const role = screen.getByText(
+      zhCN.acceptInvitation.role.replace('{{role}}', 'tenant-admin'),
+    )
+    const address = screen.getByText(
+      zhCN.acceptInvitation.email.replace('{{email}}', INVITATION.email),
+    )
+    const expiry = screen.getByText(
+      zhCN.acceptInvitation.expires.replace('{{expires}}', ''),
+      { exact: false },
+    )
+    const order = [sentence, organization, role, address, expiry]
+    for (let index = 1; index < order.length; index += 1) {
+      expect(
+        order[index - 1]?.compareDocumentPosition(order[index] as Node),
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    }
+    expect(organization.tagName).toBe('P')
+    expect(
+      screen.queryByRole('heading', { name: 'Acme' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('says the viewer was invited when the invitation names no inviter', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations()}
+        {...anonymousActions}
+      />,
+    )
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.invited),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Acme')).toBeInTheDocument()
   })
 
   it('shows the proof step on arrival when the signed-in caller has not proved the address', async () => {
@@ -186,7 +239,7 @@ describe('AcceptInvitationScreen', () => {
       await screen.findByText(zhCN.acceptInvitation.unproved.title),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(invitedSentence(zhCN, 'Acme')),
+      screen.getByText('Acme'),
     ).toBeInTheDocument()
     expect(
       screen.getByText(
@@ -624,7 +677,7 @@ describe('AcceptInvitationScreen', () => {
       screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
     ).not.toHaveAttribute('aria-disabled', 'true')
     expect(
-      screen.getByText(invitedSentence(zhCN, 'Other')),
+      screen.getByText('Other'),
     ).toBeInTheDocument()
   })
 
@@ -657,7 +710,7 @@ describe('AcceptInvitationScreen', () => {
       />,
     )
     expect(
-      await screen.findByText(invitedSentence(zhCN, 'Other')),
+      await screen.findByText('Other'),
     ).toBeInTheDocument()
     await act(async () => {
       acceptance.reject({ status: 503, code: 'authn.unavailable' })
@@ -874,7 +927,7 @@ describe('AcceptInvitationScreen', () => {
       />,
     )
     expect(
-      await screen.findByText(invitedSentence(zhCN, 'Other')),
+      await screen.findByText('Other'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -1329,7 +1382,7 @@ describe('AcceptInvitationScreen', () => {
       />,
     )
     expect(
-      await screen.findByText(invitedSentence(zhCN, 'Acme')),
+      await screen.findByText('Acme'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
@@ -1345,7 +1398,7 @@ describe('AcceptInvitationScreen', () => {
       await screen.findByText(zhCN.acceptInvitation.loading),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText(invitedSentence(zhCN, 'Acme')),
+      screen.queryByText('Acme'),
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
@@ -1366,7 +1419,7 @@ describe('AcceptInvitationScreen', () => {
       />,
     )
     expect(
-      await screen.findByText(invitedSentence(zhCN, 'Acme')),
+      await screen.findByText('Acme'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
@@ -1382,7 +1435,7 @@ describe('AcceptInvitationScreen', () => {
       await screen.findByText(zhCN.acceptInvitation.loading),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText(invitedSentence(zhCN, 'Acme')),
+      screen.queryByText('Acme'),
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
@@ -1486,6 +1539,8 @@ describe('AcceptInvitationScreen', () => {
         token="tok-1"
         invitations={operations({ acceptInvitation })}
         signedIn={true}
+        account={{ displayName: '', username: 'grace', provedEmails: [] }}
+        onSwitchAccount={vi.fn()}
         onProveEmail={onProveEmail}
       />,
     )
@@ -1494,10 +1549,10 @@ describe('AcceptInvitationScreen', () => {
         name: zhCN.acceptInvitation.accept,
       }),
     )
-    const manage = await screen.findByRole('button', {
-      name: zhCN.acceptInvitation.unproved.manageAccount,
+    const prove = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.unproved.proveEmail,
     })
-    await waitFor(() => expect(manage).toHaveFocus())
+    await waitFor(() => expect(prove).toHaveFocus())
   })
 
   it('points at the host account surface from the proof step', async () => {
@@ -1519,7 +1574,7 @@ describe('AcceptInvitationScreen', () => {
     )
     await user.click(
       await screen.findByRole('button', {
-        name: zhCN.acceptInvitation.unproved.manageAccount,
+        name: zhCN.acceptInvitation.unproved.proveEmail,
       }),
     )
     expect(onProveEmail).toHaveBeenCalledTimes(1)
@@ -1557,7 +1612,7 @@ describe('AcceptInvitationScreen', () => {
     expect(onAccepted).toHaveBeenCalledTimes(1)
   })
 
-  it('holds the manage-account action back without a reason while an acceptance runs', async () => {
+  it('holds the prove-email action back without a reason while an acceptance runs', async () => {
     const pending = deferred<void>()
     const acceptInvitation = vi.fn(() => pending.promise)
     const onProveEmail = vi.fn()
@@ -1577,21 +1632,21 @@ describe('AcceptInvitationScreen', () => {
     const retry = await screen.findByRole('button', {
       name: zhCN.acceptInvitation.unproved.retry,
     })
-    const manage = screen.getByRole('button', {
-      name: zhCN.acceptInvitation.unproved.manageAccount,
+    const prove = screen.getByRole('button', {
+      name: zhCN.acceptInvitation.unproved.proveEmail,
     })
     await user.click(retry)
     expect(retry).toHaveFocus()
     expect(retry).toHaveAttribute('aria-disabled', 'true')
     expect(retry).toHaveAttribute('aria-busy', 'true')
 
-    expect(manage).toHaveAttribute('aria-disabled', 'true')
-    expect(manage).not.toHaveAttribute('aria-busy', 'true')
-    expect(manage).not.toHaveAccessibleDescription()
+    expect(prove).toHaveAttribute('aria-disabled', 'true')
+    expect(prove).not.toHaveAttribute('aria-busy', 'true')
+    expect(prove).not.toHaveAccessibleDescription()
 
-    manage.focus()
-    expect(manage).toHaveFocus()
-    await user.click(manage)
+    prove.focus()
+    expect(prove).toHaveFocus()
+    await user.click(prove)
     await user.keyboard('{Enter}')
     await user.keyboard(' ')
     expect(onProveEmail).not.toHaveBeenCalled()
@@ -1727,7 +1782,7 @@ describe('AcceptInvitationScreen', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('renders the invalid-link text and the most-recent-email hint for a bare 404', async () => {
+  it('renders the invalid-link text and the most-recent-link hint for a bare 404', async () => {
     renderWithProviders(
       <AcceptInvitationScreen
         token="tok-1"
@@ -1743,9 +1798,9 @@ describe('AcceptInvitationScreen', () => {
     expect(
       screen.getByText(zhCN.acceptInvitation.missing.description),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText(zhCN.acceptInvitation.missing.hint),
-    ).toBeInTheDocument()
+    const hint = screen.getByText(zhCN.acceptInvitation.missing.hint)
+    expect(hint).toHaveTextContent('邀请链接')
+    expect(hint).not.toHaveTextContent('邮件')
   })
 
   it('renders the unavailable text for a 409 read answer', async () => {
@@ -2095,7 +2150,7 @@ describe('AcceptInvitationScreen', () => {
       { language: 'en-US' },
     )
     expect(
-      await screen.findByText(invitedSentence(enUS, 'Acme')),
+      await screen.findByText(enUS.acceptInvitation.invited),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: enUS.acceptInvitation.signIn }),
@@ -2229,9 +2284,546 @@ describe('AcceptInvitationScreen', () => {
       </DisplayTimeZoneProvider>,
     )
     expect(
-      await screen.findByText(invitedSentence(zhCN, 'Acme')),
+      await screen.findByText('Acme'),
     ).toBeInTheDocument()
     const emptyExpiry = zhCN.acceptInvitation.expires.replace('{{expires}}', '')
     expect(screen.queryByText(emptyExpiry)).not.toBeInTheDocument()
+  })
+
+  describe('ways on from a link that can no longer be accepted', () => {
+    const TERMINAL_CASES = [
+      {
+        kind: 'missing',
+        title: zhCN.acceptInvitation.missing.title,
+        read: () => Promise.reject({ status: 404, code: 'client.http.404' }),
+      },
+      {
+        kind: 'unavailable',
+        title: zhCN.acceptInvitation.unavailable.title,
+        read: () =>
+          Promise.reject({ status: 409, code: 'authn.invitation_terminal' }),
+      },
+      {
+        kind: 'expired',
+        title: zhCN.acceptInvitation.expired.title,
+        read: () => Promise.resolve({ ...INVITATION, status: 'expired' }),
+      },
+      {
+        kind: 'revoked',
+        title: zhCN.acceptInvitation.revoked.title,
+        read: () => Promise.resolve({ ...INVITATION, status: 'revoked' }),
+      },
+      {
+        kind: 'used',
+        title: zhCN.acceptInvitation.used.title,
+        read: () => Promise.resolve({ ...INVITATION, status: 'accepted' }),
+      },
+    ] as const
+
+    it.each(TERMINAL_CASES)(
+      'takes a signed-in viewer home from the $kind link',
+      async ({ title, read }) => {
+        const onHome = vi.fn()
+        const user = userEvent.setup()
+        renderWithProviders(
+          <AcceptInvitationScreen
+            token="tok-1"
+            invitations={operations({ readInvitation: read })}
+            signedIn={true}
+            isMemberOf={() => false}
+            onHome={onHome}
+            onSignIn={vi.fn()}
+          />,
+        )
+        expect(
+          await screen.findByRole('heading', { name: title }),
+        ).toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: zhCN.acceptInvitation.signIn }),
+        ).not.toBeInTheDocument()
+        await user.click(
+          screen.getByRole('button', { name: zhCN.acceptInvitation.home }),
+        )
+        expect(onHome).toHaveBeenCalledTimes(1)
+      },
+    )
+
+    it.each(TERMINAL_CASES)(
+      'offers an anonymous viewer the sign-in on the $kind link',
+      async ({ title, read }) => {
+        const onSignIn = vi.fn()
+        const user = userEvent.setup()
+        renderWithProviders(
+          <AcceptInvitationScreen
+            token="tok-1"
+            invitations={operations({ readInvitation: read })}
+            isMemberOf={() => false}
+            onHome={vi.fn()}
+            onSignIn={onSignIn}
+          />,
+        )
+        expect(
+          await screen.findByRole('heading', { name: title }),
+        ).toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: zhCN.acceptInvitation.home }),
+        ).not.toBeInTheDocument()
+        await user.click(
+          screen.getByRole('button', { name: zhCN.acceptInvitation.signIn }),
+        )
+        expect(onSignIn).toHaveBeenCalledTimes(1)
+      },
+    )
+
+    it.each(TERMINAL_CASES)(
+      'renders no way on from the $kind link when the host gives none',
+      async ({ title, read }) => {
+        const view = renderWithProviders(
+          <AcceptInvitationScreen
+            token="tok-1"
+            invitations={operations({ readInvitation: read })}
+            signedIn={true}
+            isMemberOf={() => false}
+            onSignIn={vi.fn()}
+          />,
+        )
+        expect(
+          await screen.findByRole('heading', { name: title }),
+        ).toBeInTheDocument()
+        expect(screen.queryAllByRole('button')).toHaveLength(0)
+        view.unmount()
+
+        renderWithProviders(
+          <AcceptInvitationScreen
+            token="tok-1"
+            invitations={operations({ readInvitation: read })}
+            isMemberOf={() => false}
+            onHome={vi.fn()}
+          />,
+        )
+        expect(
+          await screen.findByRole('heading', { name: title }),
+        ).toBeInTheDocument()
+        expect(screen.queryAllByRole('button')).toHaveLength(0)
+      },
+    )
+
+    it('names the signed-in account on a used link and offers another one after the way home', async () => {
+      const onHome = vi.fn()
+      const onSwitchAccount = vi.fn()
+      const user = userEvent.setup()
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readInvitation: () =>
+              Promise.resolve({ ...INVITATION, status: 'accepted' }),
+          })}
+          signedIn={true}
+          isMemberOf={() => false}
+          account={{
+            displayName: 'Grace Hopper',
+            username: 'grace',
+            provedEmails: [],
+          }}
+          onHome={onHome}
+          onSwitchAccount={onSwitchAccount}
+        />,
+      )
+      expect(
+        await screen.findByRole('heading', {
+          name: zhCN.acceptInvitation.used.title,
+        }),
+      ).toBeInTheDocument()
+      const description = screen.getByText(
+        zhCN.acceptInvitation.used.description,
+      )
+      expect(description).toHaveTextContent('接受时的账户')
+      expect(description).not.toHaveTextContent('接受过了')
+      const account = screen.getByText(
+        zhCN.acceptInvitation.account
+          .replace('{{name}}', 'Grace Hopper')
+          .replace('{{username}}', 'grace'),
+      )
+      expect(description.compareDocumentPosition(account)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      expect(
+        screen.getAllByRole('button').map((button) => button.textContent),
+      ).toEqual([
+        zhCN.acceptInvitation.home,
+        zhCN.acceptInvitation.switchAccount,
+      ])
+      await user.click(
+        screen.getByRole('button', {
+          name: zhCN.acceptInvitation.switchAccount,
+        }),
+      )
+      expect(onSwitchAccount).toHaveBeenCalledTimes(1)
+      expect(onHome).not.toHaveBeenCalled()
+    })
+
+    it('names no account and offers no switch on a used link to an anonymous viewer', async () => {
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readInvitation: () =>
+              Promise.resolve({ ...INVITATION, status: 'accepted' }),
+          })}
+          account={{
+            displayName: 'Grace Hopper',
+            username: 'grace',
+            provedEmails: [],
+          }}
+          onSignIn={vi.fn()}
+          onSwitchAccount={vi.fn()}
+        />,
+      )
+      expect(
+        await screen.findByRole('heading', {
+          name: zhCN.acceptInvitation.used.title,
+        }),
+      ).toBeInTheDocument()
+      expect(screen.queryByText('Grace Hopper', { exact: false })).toBeNull()
+      expect(
+        screen.getAllByRole('button').map((button) => button.textContent),
+      ).toEqual([zhCN.acceptInvitation.signIn])
+    })
+
+    it('keeps the screen when a host way-on callback throws', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readInvitation: () =>
+              Promise.resolve({ ...INVITATION, status: 'accepted' }),
+          })}
+          signedIn={true}
+          isMemberOf={() => false}
+          onHome={() => {
+            throw new Error('host failure')
+          }}
+          onSwitchAccount={() => {
+            throw new Error('host failure')
+          }}
+        />,
+      )
+      await user.click(
+        await screen.findByRole('button', { name: zhCN.acceptInvitation.home }),
+      )
+      await user.click(
+        screen.getByRole('button', {
+          name: zhCN.acceptInvitation.switchAccount,
+        }),
+      )
+      expect(
+        screen.getByRole('heading', { name: zhCN.acceptInvitation.used.title }),
+      ).toBeInTheDocument()
+    })
+
+    it('has no axe violations on a used link with the account and both ways on', async () => {
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readInvitation: () =>
+              Promise.resolve({ ...INVITATION, status: 'accepted' }),
+          })}
+          signedIn={true}
+          isMemberOf={() => false}
+          account={{
+            displayName: 'Grace Hopper',
+            username: 'grace',
+            provedEmails: [],
+          }}
+          onHome={() => undefined}
+          onSwitchAccount={() => undefined}
+        />,
+      )
+      await screen.findByRole('heading', {
+        name: zhCN.acceptInvitation.used.title,
+      })
+      await expectNoAxeViolations()
+    })
+  })
+
+  describe('the signed-in account', () => {
+    it.each([
+      {
+        form: 'display name and username',
+        account: { displayName: 'Grace Hopper', username: 'grace' },
+        text: zhCN.acceptInvitation.account
+          .replace('{{name}}', 'Grace Hopper')
+          .replace('{{username}}', 'grace'),
+      },
+      {
+        form: 'username alone',
+        account: { displayName: '', username: 'grace' },
+        text: zhCN.acceptInvitation.accountName.replace('{{name}}', 'grace'),
+      },
+      {
+        form: 'display name alone',
+        account: { displayName: 'Grace Hopper', username: '' },
+        text: zhCN.acceptInvitation.accountName.replace(
+          '{{name}}',
+          'Grace Hopper',
+        ),
+      },
+      {
+        form: 'display name equal to the username',
+        account: { displayName: 'grace', username: 'grace' },
+        text: zhCN.acceptInvitation.accountName.replace('{{name}}', 'grace'),
+      },
+    ])(
+      'names the account above the accept action by its $form',
+      async ({ account, text }) => {
+        renderWithProviders(
+          <AcceptInvitationScreen
+            token="tok-1"
+            invitations={operations({
+              readEligibility: () =>
+                Promise.resolve({ state: 'pending', emailProved: true }),
+            })}
+            signedIn={true}
+            account={{ ...account, provedEmails: [] }}
+          />,
+        )
+        const accept = await screen.findByRole('button', {
+          name: zhCN.acceptInvitation.accept,
+        })
+        const line = screen.getByText(text)
+        expect(line.compareDocumentPosition(accept)).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        )
+        expect(
+          screen.queryByRole('button', {
+            name: zhCN.acceptInvitation.switchAccount,
+          }),
+        ).not.toBeInTheDocument()
+      },
+    )
+
+    it('writes no account text when the account has neither name', async () => {
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readEligibility: () =>
+              Promise.resolve({ state: 'pending', emailProved: true }),
+          })}
+          signedIn={true}
+          account={{ displayName: '', username: '', provedEmails: [] }}
+        />,
+      )
+      expect(
+        await screen.findByRole('button', {
+          name: zhCN.acceptInvitation.accept,
+        }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText(
+          zhCN.acceptInvitation.accountName.replace('{{name}}', ''),
+          { exact: false },
+        ),
+      ).not.toBeInTheDocument()
+    })
+
+    it('ends the line with the switch action and reports it', async () => {
+      const onSwitchAccount = vi.fn()
+      const user = userEvent.setup()
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readEligibility: () =>
+              Promise.resolve({ state: 'pending', emailProved: true }),
+          })}
+          signedIn={true}
+          account={{ displayName: '', username: 'grace', provedEmails: [] }}
+          onSwitchAccount={onSwitchAccount}
+        />,
+      )
+      const accept = await screen.findByRole('button', {
+        name: zhCN.acceptInvitation.accept,
+      })
+      const line = screen.getByText(
+        zhCN.acceptInvitation.accountName.replace('{{name}}', 'grace'),
+      )
+      const switchAccount = screen.getByRole('button', {
+        name: zhCN.acceptInvitation.switchAccount,
+      })
+      expect(line.compareDocumentPosition(switchAccount)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      expect(switchAccount.compareDocumentPosition(accept)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      await user.click(switchAccount)
+      expect(onSwitchAccount).toHaveBeenCalledTimes(1)
+    })
+
+    it('names no account to an anonymous viewer', async () => {
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations()}
+          account={{
+            displayName: 'Grace Hopper',
+            username: 'grace',
+            provedEmails: [],
+          }}
+          onSwitchAccount={vi.fn()}
+          {...anonymousActions}
+        />,
+      )
+      expect(
+        await screen.findByRole('button', {
+          name: zhCN.acceptInvitation.signIn,
+        }),
+      ).toBeInTheDocument()
+      expect(screen.queryByText('Grace Hopper', { exact: false })).toBeNull()
+      expect(
+        screen.queryByRole('button', {
+          name: zhCN.acceptInvitation.switchAccount,
+        }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('names the account above the proof step title', async () => {
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readEligibility: () =>
+              Promise.resolve({ state: 'pending', emailProved: false }),
+          })}
+          signedIn={true}
+          account={{ displayName: '', username: 'grace', provedEmails: [] }}
+          onSwitchAccount={vi.fn()}
+        />,
+      )
+      const proofTitle = await screen.findByText(
+        zhCN.acceptInvitation.unproved.title,
+      )
+      const line = screen.getByText(
+        zhCN.acceptInvitation.accountName.replace('{{name}}', 'grace'),
+      )
+      expect(line.compareDocumentPosition(proofTitle)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+    })
+  })
+
+  describe('the proof step', () => {
+    const otherAddressPrefix =
+      zhCN.acceptInvitation.unproved.otherAddress.split('{{email}}')[0] ?? ''
+
+    function renderProofStep(masked: string, provedEmails: readonly string[]) {
+      return renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({
+            readInvitation: () =>
+              Promise.resolve({ ...INVITATION, email: masked }),
+            readEligibility: () =>
+              Promise.resolve({ state: 'pending', emailProved: false }),
+          })}
+          signedIn={true}
+          account={{ displayName: '', username: 'grace', provedEmails }}
+          onProveEmail={() => undefined}
+        />,
+      )
+    }
+
+    it.each([
+      {
+        case: 'the first character and the domain match',
+        masked: 'g***@demo.test',
+        proved: ['g3colleague@demo.test'],
+        named: 'g3colleague@demo.test',
+      },
+      {
+        case: 'they match in another letter case',
+        masked: 'g***@Demo.Test',
+        proved: ['G3colleague@demo.TEST'],
+        named: 'G3colleague@demo.TEST',
+      },
+      {
+        case: 'the mask keeps no first character and the domain matches',
+        masked: '***@demo.test',
+        proved: ['h3colleague@demo.test'],
+        named: 'h3colleague@demo.test',
+      },
+      {
+        case: 'several addresses match',
+        masked: 'g***@demo.test',
+        proved: ['g1@other.test', 'g1@demo.test', 'g2@demo.test'],
+        named: 'g1@demo.test',
+      },
+    ])(
+      'says the invitation went to another address when $case',
+      async ({ masked, proved, named }) => {
+        renderProofStep(masked, proved)
+        expect(
+          await screen.findByText(
+            zhCN.acceptInvitation.unproved.otherAddress.replace(
+              '{{email}}',
+              named,
+            ),
+          ),
+        ).toBeInTheDocument()
+      },
+    )
+
+    it.each([
+      {
+        case: 'the domain differs',
+        masked: 'g***@demo.test',
+        proved: ['g3colleague@other.test'],
+      },
+      {
+        case: 'the first character differs',
+        masked: 'g***@demo.test',
+        proved: ['h3colleague@demo.test'],
+      },
+      {
+        case: 'the address is not masked',
+        masked: 'g3colleague@demo.test',
+        proved: ['g3colleague@demo.test'],
+      },
+      {
+        case: 'the mask has no domain',
+        masked: 'g***',
+        proved: ['g3colleague@demo.test'],
+      },
+    ])(
+      'says nothing about another address when $case',
+      async ({ masked, proved }) => {
+        renderProofStep(masked, proved)
+        expect(
+          await screen.findByText(zhCN.acceptInvitation.unproved.title),
+        ).toBeInTheDocument()
+        expect(
+          screen.queryByText(otherAddressPrefix, { exact: false }),
+        ).not.toBeInTheDocument()
+      },
+    )
+
+    it('leads with the prove-email action and follows it with the lighter accept-again action', async () => {
+      renderProofStep('g***@demo.test', [])
+      const prove = await screen.findByRole('button', {
+        name: zhCN.acceptInvitation.unproved.proveEmail,
+      })
+      const retry = screen.getByRole('button', {
+        name: zhCN.acceptInvitation.unproved.retry,
+      })
+      expect(prove.compareDocumentPosition(retry)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      expect(prove).toHaveClass('MuiButton-contained')
+      expect(retry).not.toHaveClass('MuiButton-contained')
+    })
   })
 })

@@ -71,6 +71,22 @@ export interface InvitationOperations {
   readonly acceptInvitation: (token: string) => Promise<void>
 }
 
+/**
+ * The signed-in account as the host reports it, so the screen can say which
+ * account the viewer acts as.
+ */
+export interface InvitationAccount {
+  /** The account's display name; empty when it has none. */
+  readonly displayName: string
+  /** The account's username; empty when it has none. */
+  readonly username: string
+  /**
+   * The addresses the account has proved, unmasked. The screen only compares
+   * them with the masked invited address and names the one that matches it.
+   */
+  readonly provedEmails: readonly string[]
+}
+
 /** The host supplies the token, the bound invitation operations, its session
  * state and the navigation callbacks; the screen owns the read, proof and
  * terminal state. */
@@ -85,15 +101,29 @@ export interface AcceptInvitationScreenProps {
    * actions.
    */
   readonly signedIn?: boolean
+  /**
+   * The signed-in account. With `signedIn`, the screen names it above the
+   * accept action, above the proof step and on a used link.
+   */
+  readonly account?: InvitationAccount
   /** Fired once after the acceptance lands; the host navigates. */
   readonly onAccepted?: () => void
   /** Navigates to the host's account surface, where the address is verified;
    * the proof step renders its action only when this is supplied. */
   readonly onProveEmail?: () => void
-  /** The host's sign-in action for an anonymous viewer. */
+  /**
+   * Ends the current session so that another account can sign in; rendered
+   * beside the named account, and on a used link after the way home.
+   */
+  readonly onSwitchAccount?: () => void
+  /** The host's sign-in action for an anonymous viewer, on the landing and on
+   * a link that can no longer be accepted. */
   readonly onSignIn?: () => void
   /** The host's create-account action for an anonymous viewer. */
   readonly onRegister?: () => void
+  /** Navigates to the host's home page: a signed-in viewer's way on from a
+   * link that can no longer be accepted. */
+  readonly onHome?: () => void
   /**
    * Opens the accepted invitation's organization. Rendered on an accepted
    * link when `isMemberOf` says the current session already belongs to it;
@@ -173,6 +203,92 @@ function organizationName(invitation: InvitationSummary): string {
   return displayName === '' ? invitation.tenant : displayName
 }
 
+type TerminalKind = 'missing' | 'unavailable' | 'expired' | 'revoked' | 'used'
+
+/** Every link that can no longer be accepted renders from this table through
+ * one block, so each kind gets the same way on. */
+const TERMINAL_TEXT: Readonly<
+  Record<
+    TerminalKind,
+    {
+      readonly title: string
+      readonly description: string
+      readonly hint?: string
+    }
+  >
+> = {
+  missing: {
+    title: 'acceptInvitation.missing.title',
+    description: 'acceptInvitation.missing.description',
+    hint: 'acceptInvitation.missing.hint',
+  },
+  unavailable: {
+    title: 'acceptInvitation.unavailable.title',
+    description: 'acceptInvitation.unavailable.description',
+  },
+  expired: {
+    title: 'acceptInvitation.expired.title',
+    description: 'acceptInvitation.expired.description',
+  },
+  revoked: {
+    title: 'acceptInvitation.revoked.title',
+    description: 'acceptInvitation.revoked.description',
+  },
+  used: {
+    title: 'acceptInvitation.used.title',
+    description: 'acceptInvitation.used.description',
+  },
+}
+
+function accountText(
+  t: ReturnType<typeof useAuthUiTranslation>['t'],
+  account: InvitationAccount | undefined,
+): string {
+  const name = account?.displayName.trim() ?? ''
+  const username = account?.username.trim() ?? ''
+  if (name !== '' && username !== '' && name !== username) {
+    return t('acceptInvitation.account', { name, username })
+  }
+  const single = name !== '' ? name : username
+  return single === '' ? '' : t('acceptInvitation.accountName', { name: single })
+}
+
+const MASKED_ADDRESS = /^([^@*]?)\*\*\*@([^@]+)$/u
+
+/**
+ * The first proved address whose domain, and first character when the mask
+ * keeps one, match the masked invited address, case-insensitively. Shown only
+ * where the server has judged the invited address unproved, so a match is
+ * necessarily another address. A mask of any other shape matches nothing.
+ */
+function otherProvedAddress(
+  masked: string,
+  provedEmails: readonly string[],
+): string | undefined {
+  const match = MASKED_ADDRESS.exec(masked)
+  if (match === null) {
+    return undefined
+  }
+  const initial = (match[1] ?? '').toLowerCase()
+  const domain = (match[2] ?? '').toLowerCase()
+  return provedEmails.find((address) => {
+    const at = address.indexOf('@')
+    if (at < 0 || address.slice(at + 1).toLowerCase() !== domain) {
+      return false
+    }
+    const first = Array.from(address.slice(0, at))[0] ?? ''
+    return initial === '' || first.toLowerCase() === initial
+  })
+}
+
+function runHostCallback(callback: () => void): void {
+  try {
+    callback()
+  } catch {
+    // A throwing host callback is not a failure of this view.
+  }
+}
+
 type Eligibility =
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'unproved'; readonly state: string }
@@ -200,10 +316,13 @@ export function AcceptInvitationScreen({
   token,
   invitations,
   signedIn = false,
+  account,
   onAccepted,
   onProveEmail,
+  onSwitchAccount,
   onSignIn,
   onRegister,
+  onHome,
   onOpenTenant,
   isMemberOf,
   headingLevel = 'h1',
@@ -462,43 +581,27 @@ export function AcceptInvitationScreen({
     return retryFace(state.code, true)
   }
 
+  const terminal = (kind: TerminalKind) => (
+    <TerminalBlock
+      kind={kind}
+      headingLevel={headingLevel}
+      titleRef={readyHeading}
+      signedIn={signedIn}
+      account={
+        kind === 'used' && signedIn ? accountText(t, account) : ''
+      }
+      onHome={onHome}
+      onSignIn={onSignIn}
+      onSwitchAccount={kind === 'used' ? onSwitchAccount : undefined}
+    />
+  )
+
   if (state.status === 'failed') {
-    if (state.failure.kind === 'missing') {
-      return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <Typography
-            ref={readyHeading}
-            component={headingLevel}
-            variant="h5"
-            tabIndex={-1}
-          >
-            {t('acceptInvitation.missing.title')}
-          </Typography>
-          <Typography color="text.secondary">
-            {t('acceptInvitation.missing.description')}
-          </Typography>
-          <Typography color="text.secondary">
-            {t('acceptInvitation.missing.hint')}
-          </Typography>
-        </Box>
-      )
-    }
-    if (state.failure.kind === 'unavailable') {
-      return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <Typography
-            ref={readyHeading}
-            component={headingLevel}
-            variant="h5"
-            tabIndex={-1}
-          >
-            {t('acceptInvitation.unavailable.title')}
-          </Typography>
-          <Typography color="text.secondary">
-            {t('acceptInvitation.unavailable.description')}
-          </Typography>
-        </Box>
-      )
+    if (
+      state.failure.kind === 'missing' ||
+      state.failure.kind === 'unavailable'
+    ) {
+      return terminal(state.failure.kind)
     }
     return retryFace(state.failure.code, false)
   }
@@ -507,25 +610,8 @@ export function AcceptInvitationScreen({
   const judgedState = terminalStateOf(invitation, eligibility)
 
   if (!accepted) {
-    if (judgedState === 'expired') {
-      return (
-        <TerminalBlock
-          headingLevel={headingLevel}
-          titleRef={readyHeading}
-          title={t('acceptInvitation.expired.title')}
-          description={t('acceptInvitation.expired.description')}
-        />
-      )
-    }
-    if (judgedState === 'revoked') {
-      return (
-        <TerminalBlock
-          headingLevel={headingLevel}
-          titleRef={readyHeading}
-          title={t('acceptInvitation.revoked.title')}
-          description={t('acceptInvitation.revoked.description')}
-        />
-      )
+    if (judgedState === 'expired' || judgedState === 'revoked') {
+      return terminal(judgedState)
     }
     if (judgedState === 'accepted') {
       const member = isMemberOf?.(invitation.tenant)
@@ -592,28 +678,15 @@ export function AcceptInvitationScreen({
           </Box>
         )
       }
-      return (
-        <TerminalBlock
-          headingLevel={headingLevel}
-          titleRef={readyHeading}
-          title={t('acceptInvitation.used.title')}
-          description={t('acceptInvitation.used.description')}
-        />
-      )
+      return terminal('used')
     }
     if (judgedState !== 'pending') {
-      return (
-        <TerminalBlock
-          headingLevel={headingLevel}
-          titleRef={readyHeading}
-          title={t('acceptInvitation.unavailable.title')}
-          description={t('acceptInvitation.unavailable.description')}
-        />
-      )
+      return terminal('unavailable')
     }
   }
 
   const expiry = formatInstant(invitation.expiresAt)
+  const role = invitation.role?.trim() ?? ''
   const anonymous =
     eligibility.kind === 'anonymous' ||
     (eligibility.kind === 'unknown' && !signedIn)
@@ -621,6 +694,11 @@ export function AcceptInvitationScreen({
     !accepted &&
     !anonymous &&
     (unproved || eligibility.kind === 'unproved')
+  const signedInAccount = signedIn && !anonymous ? accountText(t, account) : ''
+  const otherAddress =
+    proofRequired && signedIn && account !== undefined
+      ? otherProvedAddress(invitation.email, account.provedEmails)
+      : undefined
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -632,11 +710,6 @@ export function AcceptInvitationScreen({
       >
         {t('acceptInvitation.title')}
       </Typography>
-      {expiry !== '' ? (
-        <Typography color="text.secondary">
-          {t('acceptInvitation.expires', { expires: expiry })}
-        </Typography>
-      ) : null}
 
       {/* Born empty while the landing is up: a live region announces only
           changes that follow its own insertion. */}
@@ -669,19 +742,42 @@ export function AcceptInvitationScreen({
 
       {accepted ? null : (
         <>
-          <Typography>
-            {invitationSentence(t, {
-              inviter: invitation.invitedByName?.trim() ?? '',
-              role: invitation.role?.trim() ?? '',
-              organization: organizationName(invitation),
-            })}
-          </Typography>
-          {invitation.email !== '' ? (
-            <Typography color="text.secondary">
-              {t('acceptInvitation.email', { email: invitation.email })}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+            <Typography>
+              {invitationSentence(t, invitation.invitedByName?.trim() ?? '')}
             </Typography>
-          ) : null}
+            <Typography component="p" variant="h6">
+              {organizationName(invitation)}
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+            {role !== '' ? (
+              <Typography color="text.secondary">
+                {t('acceptInvitation.role', { role })}
+              </Typography>
+            ) : null}
+            {invitation.email !== '' ? (
+              <Typography color="text.secondary">
+                {t('acceptInvitation.email', { email: invitation.email })}
+              </Typography>
+            ) : null}
+            {expiry !== '' ? (
+              <Typography variant="body2" color="text.secondary">
+                {t('acceptInvitation.expires', { expires: expiry })}
+              </Typography>
+            ) : null}
+          </Box>
         </>
+      )}
+
+      {accepted ||
+      anonymous ||
+      (signedInAccount === '' && onSwitchAccount === undefined) ? null : (
+        <AccountLine
+          text={signedInAccount}
+          switchLabel={t('acceptInvitation.switchAccount')}
+          onSwitchAccount={onSwitchAccount}
+        />
       )}
 
       {accepted ? null : anonymous ? (
@@ -745,20 +841,27 @@ export function AcceptInvitationScreen({
               email: invitation.email,
             })}
           </Typography>
+          {otherAddress !== undefined ? (
+            <Typography>
+              {t('acceptInvitation.unproved.otherAddress', {
+                email: otherAddress,
+              })}
+            </Typography>
+          ) : null}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
             {onProveEmail !== undefined ? (
               <ActionButton
                 type="button"
+                emphasis="primary"
                 unavailable={accepting}
                 onClick={onProveEmail}
                 sx={{ alignSelf: 'flex-start' }}
               >
-                {t('acceptInvitation.unproved.manageAccount')}
+                {t('acceptInvitation.unproved.proveEmail')}
               </ActionButton>
             ) : null}
             <ActionButton
               type="button"
-              emphasis="primary"
               busy={accepting || rereading}
               onClick={accept}
               sx={{ alignSelf: 'flex-start' }}
@@ -798,51 +901,81 @@ export function AcceptInvitationScreen({
   )
 }
 
-/** One key per combination of optional inviter and role, so no sentence is
- * built by concatenating translated fragments. */
+/** One key with an inviter and one without, so no sentence is built by
+ * concatenating translated fragments; the organization stands on its own
+ * line. */
 function invitationSentence(
   t: ReturnType<typeof useAuthUiTranslation>['t'],
-  values: {
-    readonly inviter: string
-    readonly role: string
-    readonly organization: string
-  },
+  inviter: string,
 ): string {
-  if (values.inviter !== '' && values.role !== '') {
-    return t('acceptInvitation.invitedByWithRole', {
-      inviter: values.inviter,
-      role: values.role,
-      tenant: values.organization,
-    })
-  }
-  if (values.inviter !== '') {
-    return t('acceptInvitation.invitedBy', {
-      inviter: values.inviter,
-      tenant: values.organization,
-    })
-  }
-  if (values.role !== '') {
-    return t('acceptInvitation.invitedWithRole', {
-      role: values.role,
-      tenant: values.organization,
-    })
-  }
-  return t('acceptInvitation.invited', { tenant: values.organization })
+  return inviter !== ''
+    ? t('acceptInvitation.invitedBy', { inviter })
+    : t('acceptInvitation.invited')
+}
+
+function AccountLine({
+  text,
+  switchLabel,
+  onSwitchAccount,
+}: {
+  readonly text: string
+  readonly switchLabel: string
+  readonly onSwitchAccount?: () => void
+}) {
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: 1,
+        rowGap: 0.5,
+      }}
+    >
+      {text !== '' ? (
+        <Typography variant="body2" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+          {text}
+        </Typography>
+      ) : null}
+      {onSwitchAccount !== undefined ? (
+        <Button
+          type="button"
+          variant="text"
+          size="small"
+          onClick={() => runHostCallback(onSwitchAccount)}
+        >
+          {switchLabel}
+        </Button>
+      ) : null}
+    </Box>
+  )
 }
 
 /** A terminal state's title and explanation, static rather than a live region
  * because a screen reader reaches them on arrival. */
 function TerminalBlock({
+  kind,
   headingLevel,
-  title,
-  description,
   titleRef,
+  signedIn,
+  account,
+  onHome,
+  onSignIn,
+  onSwitchAccount,
 }: {
+  readonly kind: TerminalKind
   readonly headingLevel: HeadingLevel
-  readonly title: string
-  readonly description: string
   readonly titleRef?: Ref<HTMLHeadingElement>
+  readonly signedIn: boolean
+  readonly account: string
+  readonly onHome?: () => void
+  readonly onSignIn?: () => void
+  readonly onSwitchAccount?: () => void
 }) {
+  const { t } = useAuthUiTranslation()
+  const text = TERMINAL_TEXT[kind]
+  const way = signedIn ? onHome : onSignIn
+  const switchAccount = signedIn ? onSwitchAccount : undefined
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       <Typography
@@ -851,9 +984,43 @@ function TerminalBlock({
         variant="h5"
         tabIndex={-1}
       >
-        {title}
+        {t(text.title)}
       </Typography>
-      <Typography color="text.secondary">{description}</Typography>
+      <Typography color="text.secondary">{t(text.description)}</Typography>
+      {text.hint !== undefined ? (
+        <Typography color="text.secondary">{t(text.hint)}</Typography>
+      ) : null}
+      {account !== '' ? (
+        <Typography variant="body2">{account}</Typography>
+      ) : null}
+      {way !== undefined || switchAccount !== undefined ? (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+          {way !== undefined ? (
+            <Button
+              type="button"
+              variant="contained"
+              onClick={() => runHostCallback(way)}
+              sx={{ alignSelf: 'flex-start' }}
+            >
+              {t(
+                signedIn
+                  ? 'acceptInvitation.home'
+                  : 'acceptInvitation.signIn',
+              )}
+            </Button>
+          ) : null}
+          {switchAccount !== undefined ? (
+            <Button
+              type="button"
+              variant="text"
+              onClick={() => runHostCallback(switchAccount)}
+              sx={{ alignSelf: 'flex-start' }}
+            >
+              {t('acceptInvitation.switchAccount')}
+            </Button>
+          ) : null}
+        </Box>
+      ) : null}
     </Box>
   )
 }

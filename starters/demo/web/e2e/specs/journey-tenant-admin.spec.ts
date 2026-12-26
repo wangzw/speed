@@ -710,11 +710,12 @@ test.describe('the tenant administrator manages the organization', () => {
           invitee.getByText(
             copy('authUi', 'acceptInvitation.invitedBy', {
               inviter: e2eTenantAdmin.displayName,
-              tenant: TENANT,
             }),
             { exact: true },
           ),
         ).toBeVisible()
+        // The seeded acme sets no display name, so its own line names the tenant.
+        await expect(invitee.getByText(TENANT, { exact: true })).toBeVisible()
         await expect(
           invitee.getByRole('button', {
             name: copy('authUi', 'acceptInvitation.signIn'),
@@ -767,11 +768,11 @@ test.describe('the tenant administrator manages the organization', () => {
           invitee.getByText(
             copy('authUi', 'acceptInvitation.invitedBy', {
               inviter: e2eTenantAdmin.displayName,
-              tenant: TENANT,
             }),
             { exact: true },
           ),
         ).toBeVisible()
+        await expect(invitee.getByText(TENANT, { exact: true })).toBeVisible()
         await expect(
           invitee.getByText(
             copy('authUi', 'acceptInvitation.email', {

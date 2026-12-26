@@ -123,7 +123,7 @@
 
 邀请链接必须以可区分的结果区分“不存在”与三种终态：已过期、已撤销与已接受各自给出对应说明；失效链接一律不产生成员关系。
 
-- **验收**：不存在的链接提示链接无效或已被删除，并提示收到过多次邀请时使用最新的一封。已过期的链接提示邀请已过期并请对方联系邀请人重新邀请；已撤销的链接提示邀请已被撤销；已接受的链接，当前会话已是该组织成员时显示已是成员并提供进入组织的入口，否则提示邀请已被使用。已过期与已撤销的读取不展示邀请摘要；已接受的读取返回组织名称与显示名，不返回地址与邀请人。不存在与三种终态都不产生账户或成员关系。未失效的待接受链接进入接受流程。
+- **验收**：不存在的链接提示链接无效或已被删除，并提示收到过多个邀请链接时使用最新的那个。已过期的链接提示邀请已过期并请对方联系邀请人重新邀请；已撤销的链接提示邀请已被撤销；已接受的链接，当前会话已是该组织成员时显示已是成员并提供进入组织的入口，否则提示邀请已被使用。已过期与已撤销的读取不展示邀请摘要；已接受的读取返回组织名称与显示名，不返回地址与邀请人。不存在与三种终态都不产生账户或成员关系。已是成员时的去路是进入组织；其余情形（不存在、已过期、已撤销、已被使用）已登录时给出回到首页，未登录时给出登录，已被使用时另说明接受过的人用接受时的账户登录。未失效的待接受链接进入接受流程。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an operator invites an address and the invitee joins the tenant`（覆盖已接受的终态与重复打开）；`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: an operator registers a tenant, invites its first member, and the member joins`（覆盖已接受的终态与进入组织）
 
@@ -147,7 +147,7 @@
 
 邀请落点在访问者未登录时必须直接展示邀请摘要与登录、注册入口，不落到通用登录页；登录或注册后仍停留在该链接。
 
-- **验收**：匿名访问有效邀请链接看到组织名称（组织设了显示名时显示显示名）、邀请人显示名、受邀角色（邀请带角色时）、打码后的被邀请地址与有效期，以及登录与注册两个入口；页面不是通用登录页。登录或注册后仍在该链接上，看到的摘要与签发时一致。链接无效时提示链接无效，并提示收到过多次邀请时使用最新的一封。
+- **验收**：匿名访问有效邀请链接先看到邀请人显示名与组织名称（组织设了显示名时显示显示名），再看到受邀角色（邀请带角色时）与打码后的被邀请地址，有效期在最后，以及登录与注册两个入口；页面不是通用登录页。登录或注册后仍在该链接上，看到的摘要与签发时一致。链接无效时提示链接无效，并提示收到过多个邀请链接时使用最新的那个。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an operator invites an address and the invitee joins the tenant`；`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: an operator registers a tenant, invites its first member, and the member joins`
 
@@ -515,7 +515,7 @@
 
 系统必须允许成员管理员按邀请标识对一条未过期的待接受邀请重发：在同一条邀请上换一枚接受令牌并重新投递，邀请标识、地址与到期时间不变，旧令牌立即失效；重发结果按 REQ-tenancy-057 的规则交出或隐藏新的接受链接。已接受、已过期与已撤销的邀请不能重发，被拒绝为冲突。
 
-- **验收**：对待接受邀请重发后，邀请标识不变，列表行数不变，到期时间不变，发送次数加一；旧令牌读取为不存在，新令牌读取为待接受，新链接可接受，打开旧链接时说明链接无效并提示收到过多次邀请时使用最新的一封。对已接受、已过期或已撤销的邀请重发得到冲突结果，邀请的令牌、发送次数与终态不变。重发的投递与链接交出规则与首次签发一致，计入同一地址的发送预算。
+- **验收**：对待接受邀请重发后，邀请标识不变，列表行数不变，到期时间不变，发送次数加一；旧令牌读取为不存在，新令牌读取为待接受，新链接可接受，打开旧链接时说明链接无效并提示收到过多个邀请链接时使用最新的那个。对已接受、已过期或已撤销的邀请重发得到冲突结果，邀请的令牌、发送次数与终态不变。重发的投递与链接交出规则与首次签发一致，计入同一地址的发送预算。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: an operator registers a tenant, invites its first member, and the member joins`（覆盖重发换令牌、不新增行、有效期不变、旧链接失效与新链接可接受；重发后角色不变由 `journey-tenant-admin.spec.ts` 的 `tenant-admin: the administrator invites, governs and switches the organization` 覆盖）
 
@@ -675,7 +675,7 @@
 
 受邀人打开邀请链接时必须能分辨这条邀请此刻是否仍可接受，以及当前账户是否已证明被邀请地址；两种分辨结果都必须在界面上呈现。
 
-- **验收**：已登录账户打开一条仍可接受的邀请时，已证明被邀请地址的账户看到接受动作，未证明的账户看到证明步骤而没有接受动作；打开一条已过期、已撤销或已接受的邀请时，按 REQ-tenancy-013 呈现对应结果，不出现接受动作。
+- **验收**：已登录账户打开一条仍可接受的邀请时，已证明被邀请地址的账户看到接受动作，未证明的账户看到证明步骤而没有接受动作；打开一条已过期、已撤销或已接受的邀请时，按 REQ-tenancy-013 呈现对应结果，不出现接受动作。证明步骤写明当前登录的账户并提供换一个账户，去验证被邀请地址是主要动作；账户已证明的某个地址与打码地址的可见部分相同时，界面说明这条邀请发往另一个地址。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an account that proves a different address cannot accept the invitation`（覆盖打开即显示证明步骤与未证明时没有接受动作）
 

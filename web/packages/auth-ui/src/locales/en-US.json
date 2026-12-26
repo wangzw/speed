@@ -193,12 +193,15 @@
   "acceptInvitation": {
     "title": "Accept invitation",
     "loading": "Loading the invitation…",
-    "invitedByWithRole": "{{inviter}} invited you to join \"{{tenant}}\" as \"{{role}}\".",
-    "invitedBy": "{{inviter}} invited you to join \"{{tenant}}\".",
-    "invitedWithRole": "You have been invited to join \"{{tenant}}\" as \"{{role}}\".",
-    "invited": "You have been invited to join \"{{tenant}}\".",
+    "invitedBy": "{{inviter}} invited you to join",
+    "invited": "You have been invited to join",
+    "role": "Role: {{role}}",
     "email": "Invitation sent to: {{email}}",
     "expires": "Expires: {{expires}}",
+    "account": "Signed in as {{name}} ({{username}})",
+    "accountName": "Signed in as {{name}}",
+    "switchAccount": "Use another account",
+    "home": "Go to the home page",
     "accept": "Accept",
     "signIn": "Sign in",
     "createAccount": "Create account",
@@ -214,7 +217,7 @@
     },
     "used": {
       "title": "This invitation has already been used",
-      "description": "This invitation has already been accepted."
+      "description": "Someone has already accepted this invitation. If it was you, sign in with the account you accepted it with."
     },
     "expired": {
       "title": "This invitation has expired",
@@ -227,7 +230,7 @@
     "missing": {
       "title": "Invitation not found",
       "description": "This invitation link is invalid or no longer exists.",
-      "hint": "If you received several invitation emails, use the most recent one."
+      "hint": "If you received more than one invitation link, use the most recent one."
     },
     "unavailable": {
       "title": "Invitation no longer valid",
@@ -238,8 +241,9 @@
     },
     "unproved": {
       "title": "Prove the invited email first",
-      "description": "Accepting requires the signed-in account to prove that \"{{email}}\" belongs to you. Add and verify this email in your account settings, then come back here to accept again. This only confirms you are the invited person; it does not make the address a way to sign in.",
-      "manageAccount": "Go to account settings",
+      "description": "Accepting requires the signed-in account to prove that \"{{email}}\" belongs to you. Add and verify this email in your account settings, then come back here to accept again. The address does not become a way to sign in.",
+      "otherAddress": "This invitation was sent to a different address, not your verified {{email}}.",
+      "proveEmail": "Verify this email",
       "retry": "Accept again after verifying"
     },
     "tenantInactive": {

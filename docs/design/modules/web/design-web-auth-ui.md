@@ -18,7 +18,7 @@ auth-ui 是登录组件族，位于 ui-kit 与 auth-core 之上，由[宿主](..
 - `SignOutButton` 驱动 `session.logout()`；`SignOutMenuItem` 是同一动作在宿主账户菜单里的形态，先调宿主的 `onActivate`（通常关闭菜单）再驱动登出，吞掉拒绝（登出是终局的，本地会话无论如何翻成匿名，菜单项也随之消失）。
 - `useFlowDriver` 是族内共享的步进引擎，重试语义与服务的“拒绝不推进序号”配套：被拒的一步保留它停驻的步与序号，下一次提交带同一个序号；收到下一步（含 `next.kind = complete`）时先把新步与新序号落入驱动，再发 `complete`，`complete` 失败时用该序号重试 `complete` 或重读流程，绝不退回到上一个答复的旧步。一次答复已提交登录而随后读主体失败时，驱动按读取失败上报其自身错误码（不报登录失败，也不保留可重发的步）；会话已经提交，宿主按会话状态重渲染（见 [auth-core](design-web-auth-core.md)）。
 - `SessionEndedScreen` 是宿主挂在一处已认证视图刚翻成匿名时的占位屏。显式登出与会话死亡在快照上是同一个翻转，本包区分不了，所以缺省文案对两者都成立：已退出，或登录状态已失效，再次登录即可继续。登出由宿主的菜单发起，宿主知道这次是用户自己退出时传 `signedOut`，屏上的说明只写“你已退出登录”；标题与重新登录动作不变。
-- `AcceptInvitationScreen` 渲染邀请受理页：读取令牌指向的邀请（acceptView）；宿主报告会话已登录时再读当前账户的资格（eligibility），让未证明受邀地址的访问者在打开页面时就见到证明步骤；受理走 accept。它驱动的不是会话操作，而是宿主交给它的三个邀请操作。落地页对匿名访客公开：邀请人显示名、受邀角色、组织、打码地址与期限，加宿主给的两个入口，不落成通用登录页。
+- `AcceptInvitationScreen` 渲染邀请受理页：读取令牌指向的邀请（acceptView）；宿主报告会话已登录时再读当前账户的资格（eligibility），让未证明受邀地址的访问者在打开页面时就见到证明步骤；受理走 accept。它驱动的不是会话操作，而是宿主交给它的三个邀请操作。落地页对匿名访客公开：先是邀请人与组织，再是受邀角色与打码地址，期限在最后，加宿主给的两个入口，不落成通用登录页。宿主报告已登录时，屏幕写明宿主给出的当前账户并可换一个账户；每种失效的链接都给一条去路。
 - `PasswordResetScreen` 渲染匿名口令重置页：用户选择部署提供的邮箱或短信渠道，提交该渠道的标识，取得验证码后提交验证码与新口令。它驱动的不是会话操作，而是宿主交给它的重置操作；成功不建立会话，屏幕只报告完成，由宿主导航回登录页。**短信渠道的标识用与登录页相同的两部分控件**：国家/地区由选择器选定、本地号码单独输入，提交时组装为 E.164（[REF-itu-t-e164](../../../references.md)）（[ui-kit](design-web-ui-kit.md) 的 `PhoneNumberField` 与 `toE164`）；邮箱渠道是普通邮箱字段。两者都不要求用户自己敲国际区号。“返回登录”在表单阶段（选择渠道、提交标识、验证码与新口令以及“已发送”的等待态）与提交键**同一行**，紧邻提交键左侧，与登录页的“忘记口令”一致；完成态它是唯一的主操作，不可用态它是唯一的次要操作。完成写入落地、宿主未绑 `onDone` 时，这次提交随表单卸载：焦点原在提交键上就交给完成标题（`tabIndex={-1}`，程序化目标，不进 Tab 序列），“返回登录”是它之后的下一站。宿主绑了 `onDone` 由导航后的新页面接手焦点，本屏不移；操作者在写入期间把焦点移到别的仍挂载的控件上，那处停留不抢。发送把 `request` 换成 `sent` 时，标识字段随请求面卸载，焦点交给 `sent` 面的首个控件（验证码框）；只有提交时的焦点仍在原处或已落回文档主体时才移交。“返回登录”与提交键在两段都常驻，操作者在发送在途时把焦点移到它们上，那处停留不抢。
 - `AuthorizeConsentScreen` 渲染授权同意页：客户端程序请求代表当前用户访问时，读出待批准的请求，展示客户端的名字、回跳地址的主机，以及客户端是部署者登记的还是自述的，由用户批准或拒绝，批准时可以把访问限定到本人所属的一个组织（REQ-programmatic-access-001）。它驱动的不是会话操作，而是宿主交给它的两个授权操作；决定落地后把服务端给出的回跳地址交给宿主导航。
 - `ImpersonationBanner` 渲染冒充期间应用壳顶部栏之下的横幅：谁被冒充、租户、到期时刻与“结束冒充”，并带一个隐藏控件。`ImpersonationIndicator` 是顶部栏里的身份指示，冒充期间始终渲染，同时是横幅的显示开关。`ImpersonationEndMenuItem` 是宿主账户菜单里的“结束冒充”项。`ImpersonationNoticeProvider` 把 `ImpersonationBanner`、`ImpersonationIndicator` 与 `ImpersonationEndMenuItem` 连到同一个隐藏状态与宿主的同一次结束尝试。`ImpersonationNoticeBanner` 与 `ImpersonationNoticeIndicator` 是读提供者的同名绑定：宿主不必手工把受控属性逐项接上。这些部件都不驱动会话，也不发请求，结束操作由宿主交给提供者。
@@ -28,7 +28,7 @@ auth-ui 是登录组件族，位于 ui-kit 与 auth-core 之上，由[宿主](..
 ### 非职责
 
 - **不拥有会话状态机。** 流程的推进、会话的建立与撤销归 `@speed/auth-core`（[authn 登录](../authn/design-authn-login.md)）；本包渲染的会话契约的每一项都是 auth-core 交付的操作。要在本包见不到的操作里做点别的，那是 auth-core 契约该长的地方，不是本包里的第二次 HTTP。
-- **不拥有邀请状态机，不做登录门禁，不引用生成契约的类型。** 邀请的读取、资格读取与受理由宿主交给 `AcceptInvitationScreen` 的 `InvitationOperations` 执行（生成操作在宿主侧绑定）；本包不发邀请的 HTTP、不把 `@speed/api-sdk` 的类型带上公开接口，也不自行判定令牌是否存在或能否兑现：不存在由读取的 404 给出，四态由读取应答体的 `state` 给出，过期由服务端按期限判出；受理时不可兑现才是 409。受理页按四态决定界面：待接受渲染落地页，已过期、已撤销与已接受各自说明。资格读取只在宿主报告已登录时调用，回答受邀地址是否已证明；它的 401 按未登录处理，其他失败不改变界面，受理仍由服务端把关。令牌授予加入，不是全部凭据：受理请求由已登录账户发出，成员关系落到该账户，前提是该账户持有被邀请地址的已证明邮箱（REQ-tenancy-017）；地址不必是该账户的登录方式。未证明时后端以 `authn.invitation_email_unproved` 拒绝，屏幕展示证明步骤并给出宿主 `onProveEmail` 的入口，邀请保持待接受。落地页对匿名访客渲染邀请摘要与宿主给的两个入口；宿主可在落地页前渲染它自己的登录页，本包不内建这道门禁。
+- **不拥有邀请状态机，不做登录门禁，不引用生成契约的类型。** 邀请的读取、资格读取与受理由宿主交给 `AcceptInvitationScreen` 的 `InvitationOperations` 执行（生成操作在宿主侧绑定）；本包不发邀请的 HTTP、不把 `@speed/api-sdk` 的类型带上公开接口，也不自行判定令牌是否存在或能否兑现：不存在由读取的 404 给出，四态由读取应答体的 `state` 给出，过期由服务端按期限判出；受理时不可兑现才是 409。受理页按四态决定界面：待接受渲染落地页，已过期、已撤销与已接受各自说明，并各给一条去路。资格读取只在宿主报告已登录时调用，回答受邀地址是否已证明；它的 401 按未登录处理，其他失败不改变界面，受理仍由服务端把关。令牌授予加入，不是全部凭据：受理请求由已登录账户发出，成员关系落到该账户，前提是该账户持有被邀请地址的已证明邮箱（REQ-tenancy-017）；地址不必是该账户的登录方式。未证明时后端以 `authn.invitation_email_unproved` 拒绝，屏幕展示证明步骤并给出宿主 `onProveEmail` 的入口，邀请保持待接受。落地页对匿名访客渲染邀请摘要与宿主给的两个入口；宿主可在落地页前渲染它自己的登录页，本包不内建这道门禁。
 - **不拥有匿名口令重置状态机。** 重置的发送、验证码核验与口令写入由服务端完成，宿主把生成的 SDK 操作绑定成 `PasswordResetOperations` 交给 `PasswordResetScreen`；本包不发重置的 HTTP、不把 `@speed/api-sdk` 的类型带上公开接口，也不判定某账户是否具备重置条件：宿主按发现文档的 `password_reset.methods` 取得渠道，经 `channels` 交给屏幕；合格与不合格目标的服务端应答一致。
 - **不拥有授权请求的状态机，不判断客户端是否可信。** 待批准请求的读取与决定由宿主交给 `AuthorizeConsentScreen` 的 `AuthorizeOperations` 执行；本包不发授权的 HTTP、不把 `@speed/api-sdk` 的类型带上公开接口。客户端是登记的还是自述的、回跳主机是什么，都取自读取应答，本包只负责让用户看见它们。同意页要求已登录，登录门禁由宿主的路由守卫承担，本包不内建（[authn-authorize](../authn/design-authn-authorize.md)）。
 - **不决定登录之后。** 登录成功之后导航到哪、是否刷新缓存、是否重新取权限，是宿主的；本包只触发一次回调。屏幕不主动改写 URL：宿主在需要保留当前页时把登录页挂在原 URL 上，登录完成的会话翻转由宿主重新渲染该页，加强认证要求重新登录时，当事人因而回到发起那一页（[account-ui](design-web-account-ui.md) 的加强认证恢复记录负责续做待办操作）。
@@ -40,7 +40,7 @@ auth-ui 是登录组件族，位于 ui-kit 与 auth-core 之上，由[宿主](..
 
 ## 外部接口契约
 
-`@speed/auth-ui` 的公开接口是 `web/packages/auth-ui/src/index.ts` 的导出：`SignInScreen`（连同 `SignInScreenProps`、`SignInChannel`、`SignInMode`、`SignInGroup`、`SignInScreenSlots`、`SignInBeforeStart`、`SignInStartContext`、`SignInContext`、`SocialSignInOptions`）、各渠道的表单（`PasswordSignInForm` 连同 `PasswordSignInFormProps`；`PasswordRegisterForm` 连同 `PasswordRegisterFormProps`；`SMSSignInForm` 连同 `SMSSignInFormProps`）、社交对（`SocialSignInSection` 连同 `SocialSignInSectionProps`、`SocialProvider`、`SocialProviderConfig`，以及 `SocialCallbackHandler` 连同 `SocialCallbackHandlerProps`）、`SignOutButton`（连同 `SignOutButtonProps`）、`SignOutMenuItem`（连同 `SignOutMenuItemProps`）、`SessionEndedScreen`（连同 `SessionEndedScreenProps`）、`AcceptInvitationScreen`（连同 `AcceptInvitationScreenProps`、`InvitationOperations`、`InvitationSummary`、`InvitationEligibility`）、`PasswordResetScreen`（连同 `PasswordResetScreenProps`、`PasswordResetOperations`、`PasswordResetRequest`、`PasswordResetChannel`（从 `@speed/auth-core` 再导出）、`PasswordResetSent`、`PasswordResetVerified`）、`AuthorizeConsentScreen`（连同 `AuthorizeConsentScreenProps`、`AuthorizeOperations`、`AuthorizeRequestSummary`、`AuthorizeDecision`）、`ImpersonationBanner`（连同 `ImpersonationBannerProps`、`ImpersonationBannerState`）、冒充通告的提供者与部件（`ImpersonationNoticeProvider`、`ImpersonationIndicator`、`ImpersonationEndMenuItem`、`ImpersonationNoticeBanner`、`ImpersonationNoticeIndicator`、`useImpersonationNotice`，连同 `ImpersonationNoticeProviderProps`、`ImpersonationIndicatorProps`、`ImpersonationNotice`、`ImpersonationEndMenuItemProps`、`ImpersonationNoticeBannerProps`），以及命名空间对（`AUTH_UI_NAMESPACE`、`authUiResources`）。`web/packages/auth-ui/src/internal/` 下的辅助模块（发现读取、方法标签、通用描述符表单、企业入口、通行密钥入口，以及把一步 `AuthnStep` 渲染成分支字段的步进渲染器）是族内共享管线，不外导。`SocialProvider` 是 `string`（方法名），不再是名字闭集：redirect 方法的集合由发现给出，见 [ADR-web-auth-channel-discovery](../../../adr/adr-web-auth-channel-discovery.md)。
+`@speed/auth-ui` 的公开接口是 `web/packages/auth-ui/src/index.ts` 的导出：`SignInScreen`（连同 `SignInScreenProps`、`SignInChannel`、`SignInMode`、`SignInGroup`、`SignInScreenSlots`、`SignInBeforeStart`、`SignInStartContext`、`SignInContext`、`SocialSignInOptions`）、各渠道的表单（`PasswordSignInForm` 连同 `PasswordSignInFormProps`；`PasswordRegisterForm` 连同 `PasswordRegisterFormProps`；`SMSSignInForm` 连同 `SMSSignInFormProps`）、社交对（`SocialSignInSection` 连同 `SocialSignInSectionProps`、`SocialProvider`、`SocialProviderConfig`，以及 `SocialCallbackHandler` 连同 `SocialCallbackHandlerProps`）、`SignOutButton`（连同 `SignOutButtonProps`）、`SignOutMenuItem`（连同 `SignOutMenuItemProps`）、`SessionEndedScreen`（连同 `SessionEndedScreenProps`）、`AcceptInvitationScreen`（连同 `AcceptInvitationScreenProps`、`InvitationOperations`、`InvitationSummary`、`InvitationEligibility`、`InvitationAccount`）、`PasswordResetScreen`（连同 `PasswordResetScreenProps`、`PasswordResetOperations`、`PasswordResetRequest`、`PasswordResetChannel`（从 `@speed/auth-core` 再导出）、`PasswordResetSent`、`PasswordResetVerified`）、`AuthorizeConsentScreen`（连同 `AuthorizeConsentScreenProps`、`AuthorizeOperations`、`AuthorizeRequestSummary`、`AuthorizeDecision`）、`ImpersonationBanner`（连同 `ImpersonationBannerProps`、`ImpersonationBannerState`）、冒充通告的提供者与部件（`ImpersonationNoticeProvider`、`ImpersonationIndicator`、`ImpersonationEndMenuItem`、`ImpersonationNoticeBanner`、`ImpersonationNoticeIndicator`、`useImpersonationNotice`，连同 `ImpersonationNoticeProviderProps`、`ImpersonationIndicatorProps`、`ImpersonationNotice`、`ImpersonationEndMenuItemProps`、`ImpersonationNoticeBannerProps`），以及命名空间对（`AUTH_UI_NAMESPACE`、`authUiResources`）。`web/packages/auth-ui/src/internal/` 下的辅助模块（发现读取、方法标签、通用描述符表单、企业入口、通行密钥入口，以及把一步 `AuthnStep` 渲染成分支字段的步进渲染器）是族内共享管线，不外导。`SocialProvider` 是 `string`（方法名），不再是名字闭集：redirect 方法的集合由发现给出，见 [ADR-web-auth-channel-discovery](../../../adr/adr-web-auth-channel-discovery.md)。
 
 ### 受控组件的结构
 
@@ -163,10 +163,13 @@ interface AcceptInvitationScreenProps {
   readonly token: string
   readonly invitations: InvitationOperations
   readonly signedIn?: boolean
+  readonly account?: InvitationAccount // 宿主报告的已登录账户；给出时屏幕写明以哪个账户操作
   readonly onAccepted?: () => void
   readonly onProveEmail?: () => void // 打开宿主的账户页证明被邀请地址；缺席时证明步骤只说明做法
-  readonly onSignIn?: () => void // 匿名访问者的登录入口
+  readonly onSwitchAccount?: () => void // 换一个账户：宿主结束当前会话并就地打开登录屏；缺席时只写当前账户
+  readonly onSignIn?: () => void // 匿名访问者的登录入口，也是匿名访问者在失效链接上的去路
   readonly onRegister?: () => void // 匿名访问者的注册入口
+  readonly onHome?: () => void // 已登录访问者在失效链接上的去路：回到宿主首页
   readonly onOpenTenant?: (tenant: string) => void // 已接受链接且当前会话已是成员时的“进入组织”
   readonly isMemberOf?: (tenant: string) => boolean | undefined // 当前会话是否已是该组织的成员；undefined 表示宿主尚未落定
   readonly headingLevel?: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' // 标题元素，缺省 h1；确认、终态与证明步骤的小标题取下一级
@@ -176,6 +179,12 @@ interface InvitationOperations {
   readonly readInvitation: (token: string) => Promise<InvitationSummary>
   readonly readEligibility?: (token: string) => Promise<InvitationEligibility> // 必须登录；401 按未登录处理
   readonly acceptInvitation: (token: string) => Promise<void>
+}
+
+interface InvitationAccount {
+  readonly displayName: string // 显示名；没有时为空串
+  readonly username: string // 用户名；没有时为空串
+  readonly provedEmails: readonly string[] // 已证明的邮箱地址，未打码；只用于说明打码地址另有所指
 }
 
 // AuthorizeConsentScreen：客户端程序请求代表当前用户访问时的同意页。两个授权
@@ -385,6 +394,7 @@ sequenceDiagram
 | 首登开户步 | 流程的 `challenge` 步 | 服务端在 `next` 里给出字段与可选的 `provided_email`：社交首登是完整的开户界面（居中的身份句与要求句、用户名、只读邮箱、口令与确认口令；用户名与两道口令必填，`provided_email` 缺省时不渲染邮箱字段），短信首登是用户名、可选的显示名、口令与确认口令，企业即时开通只有用户名。标签取本族字段词表；确认口令只在本地比较；答复经 `session.answerFlow` 发出，服务端在建号前判定格式、保留字、唯一性与口令策略 |
 | 邀请视图 | `InvitationSummary` | 受理页渲染的邀请字段：组织名称与显示名、打码地址、服务端判出的四态、期限、邀请人显示名、受邀角色；后四项可缺 |
 | 资格视图 | `InvitationEligibility` | 当前账户的资格：服务端判出的四态与受邀地址是否已证明；不含地址、邀请人与组织 |
+| 当前账户 | `InvitationAccount` | 宿主报告的已登录账户：显示名、用户名与已证明的邮箱地址；受理页用它写明以哪个账户接受，并在打码地址的可见部分与其中一个邮箱相同时说明邀请发往另一个地址 |
 | 邀请操作 | `InvitationOperations` | 宿主绑定的邀请操作：公开读取、必须登录的资格读取（可缺）与受理 |
 | 受理入参 | 令牌 | 受理只带令牌：接受不建账户，也不读显示名或口令，被邀请地址的证明由账户自己的验证路径完成 |
 | 命名空间 | `authUiResources` | `zh-CN` 与 `en-US` 两份目录，叶子键集相同；注册表单的文案在顶层 `register` 节，匿名口令重置的文案在顶层 `passwordReset` 节 |
@@ -466,9 +476,9 @@ sequenceDiagram
 
 ### 邀请受理
 
-1. 挂载时经 `invitations.readInvitation(token)` 读一次令牌指向的邀请。读取中渲染一条 `role="status"` 通知；读取失败按失败形态分支（无此邀请 404 渲染“邀请不存在”文案与“收到过多封邀请时使用最新的一封”提示、读取答 409 渲染“邀请已失效”文案、其余渲染该错误码的横幅加一个重试按钮，重试再读一次）。重试后再读落到 404 或 409 时，焦点交给该占位块的标题（`tabIndex={-1}`），不落在文档主体。读取成功后按应答的四态决定界面：已过期渲染“邀请已过期，请联系邀请人重新邀请”；已撤销渲染“邀请已被撤销”；已接受的链接在 `isMemberOf(tenant)` 为真时渲染“你已是「组织」的成员”与“进入组织”，为假时渲染“该邀请已被使用”，为 `undefined`（宿主尚未落定）时在屏内标题之下渲染等待通知，而不是猜成“已被使用”。这三种终态都不展示邀请摘要与受理动作。
-2. 待接受的链接渲染落地页：邀请人显示名与受邀角色（各自可缺，按有无组合成句）、组织显示名（缺时取组织名称）、打码地址与期限。宿主报告 `signedIn` 为真时，另经 `invitations.readEligibility(token)` 读一次资格；它的 401 按未登录处理，其他失败不改变界面。资格为待接受且受邀地址未证明时，落地页直接渲染证明步骤，不等一次被拒的受理；已证明或资格读不出结果时渲染受理动作；资格给出终态时按读取应答的终态说明渲染。匿名访问者渲染摘要与宿主给的登录、注册两个入口。
-3. 查看者以 `invitations.acceptInvitation(token)` 受理，受理不携带用户名、显示名或口令：接受不建账户，服务端也不读这些字段。被拒时按错误码分支：`authn.invitation_email_unproved` 打开证明步骤，说明要先证明被邀请地址，给出宿主 `onProveEmail` 的入口与一个再次受理的动作；`authn.invitation_tenant_inactive`（409）在落地页说明该组织已停用、暂时无法加入并请查看者联系邀请人，邀请保持待接受，受理动作保留；`authn.membership_inactive`（409）渲染该码的横幅，说明成员身份已停用并请查看者联系组织管理员，不重新读取邀请，因为后端在拒绝的同时撤销邀请，重读只会显示已撤销，而停用成员无法被再次邀请；`authn.invitation_terminal`（409）重新读一次邀请，按读取应答的终态说明渲染，重读仍为待接受时渲染该码的横幅；这次重读在已加载的屏上进行，不用整页的读取通知替换它，横幅在重读期间保持可见；重读仍答待接受时，应答之后也保持可见。重读在途时受理动作呈不可用（仍可聚焦）并标忙，重读应答后恢复；其余错误渲染应答的错误码文本，受理动作保持可重试。证明步骤里的“验证完成后重新接受”同样是一次受理，同样的错误码横幅与停用组织说明在该步骤中出现。受理落地后，页内长期挂载的 `role="status"` 区域填入受理成功文案，并触发一次 `onAccepted`（抛出的宿主回调被包住，不改变受理已落定的事实）。页内标题按 `headingLevel` 渲染（缺省 `h1`，受理页通常就是整页），确认、终态与证明步骤的小标题取它的下一级。期限经 ui-kit 的 `useFormatInstant` 按显示时区渲染（宿主上下文、浏览器时区、UTC 的解析链），时区非法或缺失时按该链回退，期限行照常渲染；只有期限值本身解析不出时该行才不渲染。
+1. 挂载时经 `invitations.readInvitation(token)` 读一次令牌指向的邀请。读取中渲染一条 `role="status"` 通知；读取失败按失败形态分支（无此邀请 404 渲染“邀请不存在”文案与“收到过多个邀请链接时使用最新的那个”提示、读取答 409 渲染“邀请已失效”文案、其余渲染该错误码的横幅加一个重试按钮，重试再读一次）。重试后再读落到 404 或 409 时，焦点交给该占位块的标题（`tabIndex={-1}`），不落在文档主体。读取成功后按应答的四态决定界面：已过期渲染“邀请已过期，请联系邀请人重新邀请”；已撤销渲染“邀请已被撤销”；已接受的链接在 `isMemberOf(tenant)` 为真时渲染“你已是‘组织’的成员”与“进入组织”，为假时渲染“该邀请已被使用”并说明接受过的人用接受时的账户登录，为 `undefined`（宿主尚未落定）时在屏内标题之下渲染等待通知，而不是猜成“已被使用”。这三种终态都不展示邀请摘要与受理动作。除“进入组织”之外，三种终态与 404、409 的占位都给一条去路：宿主报告已登录时是“回到首页”（`onHome`），未登录时是“登录”（`onSignIn`）；“已被使用”在已登录时另写当前账户并给“换一个账户”（`onSwitchAccount`）。宿主没给对应回调的去路不渲染。
+2. 待接受的链接渲染落地页，自上而下是邀请句（邀请人显示名可缺，按有无各取一句）、组织显示名（缺时取组织名称，单独一行并用加重的字形）、受邀角色（邀请带角色时）、打码地址，期限在最后，用次要文字。宿主报告 `signedIn` 为真时，另经 `invitations.readEligibility(token)` 读一次资格；它的 401 按未登录处理，其他失败不改变界面。资格为待接受且受邀地址未证明时，落地页直接渲染证明步骤，不等一次被拒的受理；已证明或资格读不出结果时渲染受理动作；资格给出终态时按读取应答的终态说明渲染。宿主给出 `account` 时，受理动作或证明步骤之上写明当前账户（显示名与用户名，两者相同或只有一个时只写一次）；宿主给出 `onSwitchAccount` 时，同一行末尾是“换一个账户”。匿名访问者渲染摘要与宿主给的登录、注册两个入口。
+3. 查看者以 `invitations.acceptInvitation(token)` 受理，受理不携带用户名、显示名或口令：接受不建账户，服务端也不读这些字段。被拒时按错误码分支：`authn.invitation_email_unproved` 打开证明步骤，说明要先证明被邀请地址，以宿主 `onProveEmail` 的“去验证这个邮箱”为主动作、“验证完成后重新接受”为次动作；当前账户已证明的某个邮箱与打码地址的可见部分（首字符与域名，不区分大小写）相同时，另写一句这封邀请发往另一个地址，并点名该邮箱；`authn.invitation_tenant_inactive`（409）在落地页说明该组织已停用、暂时无法加入并请查看者联系邀请人，邀请保持待接受，受理动作保留；`authn.membership_inactive`（409）渲染该码的横幅，说明成员身份已停用并请查看者联系组织管理员，不重新读取邀请，因为后端在拒绝的同时撤销邀请，重读只会显示已撤销，而停用成员无法被再次邀请；`authn.invitation_terminal`（409）重新读一次邀请，按读取应答的终态说明渲染，重读仍为待接受时渲染该码的横幅；这次重读在已加载的屏上进行，不用整页的读取通知替换它，横幅在重读期间保持可见；重读仍答待接受时，应答之后也保持可见。重读在途时受理动作呈不可用（仍可聚焦）并标忙，重读应答后恢复；其余错误渲染应答的错误码文本，受理动作保持可重试。证明步骤里的“验证完成后重新接受”同样是一次受理，同样的错误码横幅与停用组织说明在该步骤中出现。受理落地后，页内长期挂载的 `role="status"` 区域填入受理成功文案，并触发一次 `onAccepted`（抛出的宿主回调被包住，不改变受理已落定的事实）。页内标题按 `headingLevel` 渲染（缺省 `h1`，受理页通常就是整页），确认、终态与证明步骤的小标题取它的下一级。期限经 ui-kit 的 `useFormatInstant` 按显示时区渲染（宿主上下文、浏览器时区、UTC 的解析链），时区非法或缺失时按该链回退，期限行照常渲染；只有期限值本身解析不出时该行才不渲染。
 
 ### 授权同意
 
@@ -532,14 +542,14 @@ sequenceDiagram
 | 回跳路由上读不到流程 | 终态说明“这次登录已过期或已在别处完成，请重新登录。”与唯一的“重新登录”动作（触发 `onSignIn`）；宿主没给 `onSignIn` 时退回一条横幅加一个重跑 `session.readFlow` 的重试按钮 |
 | 回跳路由上读回流程的请求失败（传输失败、5xx） | 一条横幅渲染该错误码文本，加一个重试按钮（重跑一次 `session.readFlow`） |
 | 回跳路由上读不到流程或重入，宿主给了 `absent`，且发现文档里没有 redirect 类与 enterprise 类方法 | 渲染 `absent`，不渲染横幅，不触发 `onSignedIn` |
-| 读取应答的 `state` 为已过期（服务端按期限判出，含存储为待接受而期限已过） | 受理页渲染“邀请已过期”的标题与“请联系邀请人重新邀请”的说明，不展示邀请摘要与受理动作 |
-| 读取应答的邀请已撤销 | 受理页渲染“邀请已被撤销”的标题与说明，不展示邀请摘要与受理动作 |
-| 读取应答的邀请已接受，当前会话已是该组织成员 | 受理页渲染“你已是「组织」的成员”与“进入组织”，不展示邀请摘要与受理动作 |
-| 读取应答的邀请已接受，当前会话不是该组织成员 | 受理页渲染“该邀请已被使用”的标题与说明，不展示邀请摘要与受理动作 |
+| 读取应答的 `state` 为已过期（服务端按期限判出，含存储为待接受而期限已过） | 受理页渲染“邀请已过期”的标题与“请联系邀请人重新邀请”的说明，不展示邀请摘要与受理动作；已登录时给“回到首页”，未登录时给“登录” |
+| 读取应答的邀请已撤销 | 受理页渲染“邀请已被撤销”的标题与说明，不展示邀请摘要与受理动作；已登录时给“回到首页”，未登录时给“登录” |
+| 读取应答的邀请已接受，当前会话已是该组织成员 | 受理页渲染“你已是‘组织’的成员”与“进入组织”，不展示邀请摘要与受理动作 |
+| 读取应答的邀请已接受，当前会话不是该组织成员 | 受理页渲染“该邀请已被使用”的标题与说明，说明接受过的人用接受时的账户登录，不展示邀请摘要与受理动作；已登录时写当前账户并给“回到首页”与“换一个账户”，未登录时给“登录” |
 | 资格读取被拒为 401 | 按未登录处理：落地页渲染邀请摘要与宿主给的登录、注册入口 |
-| 资格读取为待接受且受邀地址未证明 | 落地页直接渲染证明步骤，不渲染受理动作 |
-| 邀请令牌不指向任何邀请（404） | 受理页渲染“邀请不存在”的标题、说明与“收到过多封邀请时使用最新的一封”提示 |
-| 邀请读取答 409 | 受理页渲染“邀请已失效”的标题与说明 |
+| 资格读取为待接受且受邀地址未证明 | 落地页直接渲染证明步骤，不渲染受理动作；步骤之上写当前账户与“换一个账户”，“去验证这个邮箱”是主动作，“验证完成后重新接受”是次动作；当前账户已证明的某个邮箱与打码地址的可见部分相同时，另写一句这封邀请发往另一个地址 |
+| 邀请令牌不指向任何邀请（404） | 受理页渲染“邀请不存在”的标题、说明与“收到过多个邀请链接时使用最新的那个”提示；已登录时给“回到首页”，未登录时给“登录” |
+| 邀请读取答 409 | 受理页渲染“邀请已失效”的标题与说明；已登录时给“回到首页”，未登录时给“登录” |
 | 邀请读取的其它失败 | 一条 `role="alert"` 横幅渲染应答的错误码文本，加一个重试按钮（重跑一次读取） |
 | 邀请受理被拒为 409 `invitation-tenant-inactive` | 组织已停用而邀请保持待接受：受理页说明该组织已停用、暂时无法加入并请查看者联系邀请人，受理动作保留；不重新读取邀请，因为重读只会再次答待接受 |
 | 邀请受理被拒为 409 `membership-inactive` | 一条 `role="alert"` 横幅渲染该码文本，说明成员身份已停用并请查看者联系组织管理员；不重新读取邀请，因为后端在拒绝的同时撤销邀请，而停用成员无法被再次邀请 |
@@ -586,7 +596,7 @@ sequenceDiagram
 | 会话结束屏的缺省文案对主动退出与会话失效都成立；宿主传 `signedOut` 时只说已退出登录 | 已实现 | `web/packages/auth-ui/src/SessionEndedScreen.tsx` `SessionEndedScreenProps`；`web/packages/auth-ui/src/locales/en-US.json`、`web/packages/auth-ui/src/locales/zh-CN.json` 的 `sessionEnded.description`、`sessionEnded.signedOutDescription` |
 | 邀请受理页 | 已实现 | `web/packages/auth-ui/src/AcceptInvitationScreen.tsx` `AcceptInvitationScreen` |
 | 邀请落地的匿名摘要与登录、注册入口 | 已实现 | `web/packages/auth-ui/src/AcceptInvitationScreen.tsx` `AcceptInvitationScreen`、`AcceptInvitationScreenProps`（`signedIn`、`onSignIn`、`onRegister`） |
-| 邀请受理的资格预检、证明步骤、终态分开说明、受理遇 409 重读、标题层级与显示时区 | 已实现 | `web/packages/auth-ui/src/AcceptInvitationScreen.tsx` `AcceptInvitationScreen`、`AcceptInvitationScreenProps`、`InvitationEligibility`；`web/packages/auth-ui/src/locales/en-US.json`、`zh-CN.json` 的 `acceptInvitation` 节 |
+| 邀请受理的资格预检、证明步骤、终态分开说明、失效链接的去路、当前账户与换一个账户、打码地址另有所指的说明、受理遇 409 重读、标题层级与显示时区 | 已实现 | `web/packages/auth-ui/src/AcceptInvitationScreen.tsx` `AcceptInvitationScreen`、`AcceptInvitationScreenProps`、`InvitationEligibility`、`InvitationAccount`；`web/packages/auth-ui/src/locales/en-US.json`、`zh-CN.json` 的 `acceptInvitation` 节 |
 | 短信通道读取手机号缺省国家/地区 | 已实现 | `web/packages/auth-ui/src/SMSSignInForm.tsx` `SMSSignInForm` |
 | 短信渠道的人机验证块与 `human_proof`（首次发送、重发与短信第二因素） | 已实现 | `web/packages/auth-ui/src/SMSSignInForm.tsx` `SMSSignInForm`、`SMSSignInFormProps`；`web/packages/auth-ui/src/internal/use-flow-driver.ts` `useFlowDriver`；`web/packages/ui-kit/src/components/HumanVerification.tsx` `HumanVerification` |
 | 各渠道表单停留步骤的人机验证块与 `human_proof`（短信第二因素、声明手机号的挑战） | 已实现 | `web/packages/auth-ui/src/internal/flow-step.tsx` `HumanGatedFlowStep`；`web/packages/auth-ui/src/internal/flow.ts` `answerSends`、`stepMaySend`；`web/packages/auth-ui/src/internal/use-flow-driver.ts` `useFlowDriver` |

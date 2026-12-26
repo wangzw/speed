@@ -48,7 +48,7 @@ storage and navigates nowhere.
 | `SignOutButton.tsx` | `SignOutButton`, `SignOutButtonProps` |
 | `SignOutMenuItem.tsx` | `SignOutMenuItem`, `SignOutMenuItemProps` |
 | `SessionEndedScreen.tsx` | `SessionEndedScreen`, `SessionEndedScreenProps` |
-| `AcceptInvitationScreen.tsx` | `AcceptInvitationScreen`, `AcceptInvitationScreenProps`, `InvitationOperations`, `InvitationSummary`, `InvitationEligibility` |
+| `AcceptInvitationScreen.tsx` | `AcceptInvitationScreen`, `AcceptInvitationScreenProps`, `InvitationOperations`, `InvitationSummary`, `InvitationEligibility`, `InvitationAccount` |
 | `PasswordResetScreen.tsx` | `PasswordResetScreen`, `PasswordResetScreenProps`, `PasswordResetOperations`, `PasswordResetRequest`, `PasswordResetSent`, `PasswordResetVerified`, `PasswordResetChannel` (re-exported from `@speed/auth-core`) |
 | `AuthorizeConsentScreen.tsx` | `AuthorizeConsentScreen`, `AuthorizeConsentScreenProps`, `AuthorizeOperations`, `AuthorizeRequestSummary`, `AuthorizeDecision` |
 | `ImpersonationBanner.tsx` | `ImpersonationBanner`, `ImpersonationBannerProps`, `ImpersonationBannerState` |
@@ -679,10 +679,11 @@ points to and accepts it through host-bound operations
 (`InvitationOperations`), so the package ships no invitation HTTP and its
 public surface references no generated contract type. The read is public --
 the token is the whole credential for what the link points to -- so an
-anonymous viewer gets the invitation itself: the inviter's display name, the
-attached role when there is one, the organization, the masked invited address
-and the deadline, beside the host's sign-in and create-account actions (`onSignIn`,
-`onRegister`). The screen does not render a gate of its own; it reads no
+anonymous viewer gets the invitation itself: the inviter's display name and
+the organization first, the organization on a line of its own in a heavier
+type, then the attached role when there is one and the masked invited address,
+and the deadline last in secondary text, beside the host's sign-in and
+create-account actions (`onSignIn`, `onRegister`). The screen does not render a gate of its own; it reads no
 session state, and the host reports `signedIn` so the screen can tell which
 surface to show. The token does not prove the invited address, because the
 inviter holds it too, and acceptance therefore needs a signed-in account
@@ -699,8 +700,16 @@ the host has not settled the fact (the answer is `undefined`), so a loading
 tenant list cannot make a member's own link read as used. The four states are
 the server's answer; the screen renders the state it is given and never
 derives "expired" from the deadline on the local clock. A bare 404 renders
-the invalid-link text with the "if you received several invitation emails,
-use the most recent one" hint. A read failure that is not a terminal answer
+the invalid-link text with the "if you received more than one invitation
+link, use the most recent one" hint, and a 409 read renders the no-longer-valid
+text. Every link that can no longer be accepted -- not found, no longer valid,
+expired, revoked, used -- ends with a way on: `onHome` ("go to the home page")
+when the host reports `signedIn`, `onSignIn` otherwise; an action whose
+callback the host did not supply is not rendered. A used link also says that
+whoever accepted it signs in with the account they accepted it with, and for a
+signed-in viewer it names the current account and offers `onSwitchAccount`
+after the way home. The member's own accepted link keeps its single "open
+organization" action. A read failure that is not a terminal answer
 renders the code's banner and a retry; the retry stays in the document and
 reports busy while it reads again, and focus moves to the screen's heading
 when that read succeeds, since the retry held it as it left the document.
@@ -710,9 +719,20 @@ When `signedIn` is true the screen also reads the caller's eligibility
 not proved the invited address meets the proof step on arrival instead of
 after a refused acceptance. A 401 from that read is treated as an anonymous
 visitor; any other eligibility failure leaves the decision to the acceptance.
-The proof step names the masked address, points at the host's account surface
-through `onProveEmail` when supplied, and offers to accept again once the
-proof is in place. The invitation stays pending throughout.
+The proof step names the masked address; its primary action is "verify this
+email", which opens the host's account surface through `onProveEmail` when
+supplied, followed by the lighter "accept again after verifying". When one of
+the account's proved addresses has the masked address's domain, and its first
+character when the mask keeps one (case-insensitively), the step adds that the
+invitation was sent to a different address than that verified one. The
+invitation stays pending throughout.
+
+With `signedIn` and an `account`, the screen names the signed-in account above
+the accept action and above the proof step: the display name with the username
+in parentheses, or the one that is set when they are equal or only one is.
+`onSwitchAccount` ends that line with a small "use another account" action,
+which wraps below the text on a narrow card; the host ends the session and
+offers its sign-in. An anonymous viewer sees no account line.
 
 A refused acceptance renders its code in the whole-attempt banner and leaves
 the accept action ready for another try; the proof step renders the same
@@ -736,9 +756,12 @@ proof blocks take the level one below.
 | `token` | `string` (required) | the token from the host's route |
 | `invitations` | `InvitationOperations` (required) | the host-bound read / eligibility / accept operations; accept takes the token alone, eligibility is guarded and optional |
 | `signedIn` | `boolean` | whether the host's session is authenticated; defaults to false and enables the eligibility pre-flight |
+| `account` | `InvitationAccount` | the signed-in account (`displayName`, `username`, each empty when absent, and the unmasked `provedEmails`); with `signedIn`, named above the accept action, the proof step and on a used link, and compared with the masked address in the proof step |
 | `onAccepted` | `() => void` | fired once after the acceptance lands; the host navigates |
-| `onSignIn` | `() => void` | the anonymous viewer's sign-in action; the host opens its own surface |
+| `onSignIn` | `() => void` | the anonymous viewer's sign-in action, on the landing and on a link that can no longer be accepted; the host opens its own surface |
 | `onRegister` | `() => void` | the anonymous viewer's create-account action |
+| `onHome` | `() => void` | the signed-in viewer's way on from a link that can no longer be accepted; the host navigates to its home page |
+| `onSwitchAccount` | `() => void` | ends the current session so another account can sign in; rendered at the end of the account line, and after the way home on a used link |
 | `onOpenTenant` | `(tenant: string) => void` | switches to the accepted link's organization; rendered when `isMemberOf` says the session already belongs to it |
 | `isMemberOf` | `(tenant: string) => boolean \| undefined` | whether the session is a member of the organization, which the public read cannot answer; `undefined` while the host has not settled it, and the screen waits |
 | `onProveEmail` | `() => void` | navigates to the host's account surface where an email is added and verified; the proof step renders its action when supplied |
