@@ -1,5 +1,5 @@
 // @journey journey-impersonation-for-support.md
-// @covers REQ-platform-admin-001, REQ-platform-admin-003, REQ-platform-admin-021, REQ-platform-admin-022, REQ-platform-admin-023, REQ-platform-admin-024, REQ-platform-admin-027, REQ-platform-admin-029, REQ-platform-admin-078, REQ-platform-admin-081, REQ-platform-admin-082, REQ-platform-admin-084, REQ-platform-admin-109, REQ-platform-admin-110, REQ-security-014, REQ-security-015, REQ-tenancy-024, REQ-tenancy-038
+// @covers REQ-platform-admin-001, REQ-platform-admin-003, REQ-platform-admin-021, REQ-platform-admin-022, REQ-platform-admin-023, REQ-platform-admin-024, REQ-platform-admin-027, REQ-platform-admin-029, REQ-platform-admin-078, REQ-platform-admin-081, REQ-platform-admin-082, REQ-platform-admin-084, REQ-platform-admin-109, REQ-platform-admin-110, REQ-security-014, REQ-security-015, REQ-security-047, REQ-tenancy-024, REQ-tenancy-038
 import type { Locator, Page } from '@playwright/test'
 
 import { e2eImpersonationFactors, platformOrganization } from '../fixtures/config'
@@ -655,6 +655,36 @@ test('impersonation-for-support: the operator acts as a member and the record an
         exact: true,
       }),
     ).toHaveCount(0)
+    await expect(banner(page)).toBeVisible()
+  })
+
+  await test.step("step 5c: the security page shows the member's credentials read-only", async () => {
+    await selectAccountSection(page, 'security')
+    await expect(
+      page.getByText(copy('demo', 'account.impersonation.securityNotice'), {
+        exact: true,
+      }),
+    ).toBeVisible()
+    const password = page.getByRole('region', {
+      name: copy('demo', 'account.rows.label.password'),
+      exact: true,
+    })
+    await expect(password).toBeVisible()
+    await expect(password.getByRole('button')).toHaveCount(0)
+    await expect(page.getByTestId('security-row-password')).toHaveCount(0)
+    for (const name of [
+      copy('accountUi', 'mfa.addAria', {
+        method: copy('accountUi', 'mfa.factor.kind.totp'),
+      }),
+      copy('accountUi', 'mfa.addAria', {
+        method: copy('accountUi', 'mfa.factor.kind.webauthn'),
+      }),
+      copy('accountUi', 'mfa.replaceAria'),
+    ]) {
+      await expect(
+        page.getByRole('button', { name, exact: true }),
+      ).toHaveCount(0)
+    }
     await expect(banner(page)).toBeVisible()
   })
 
