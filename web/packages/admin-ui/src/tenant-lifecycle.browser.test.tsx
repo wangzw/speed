@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
 import { TenantRosterPage } from './TenantRosterPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
@@ -20,12 +19,6 @@ import {
 import { chooseAccount } from '../test-utils/account-selector.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
-
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
 
 const TOLERANCE = 1
 
@@ -111,21 +104,13 @@ async function walkFocusTrap(root: HTMLElement, keys: string): Promise<void> {
   }
 }
 
-/** The two-step danger confirmation: arm, wait out the lockout, confirm. */
-async function confirmTwice(
+/** Confirm once in the open dialog. */
+async function confirmOnce(
   user: ReturnType<typeof userEvent.setup>,
   confirmLabel: string,
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.click(within(dialog).getByRole('button', { name: confirmLabel }))
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-  )
 }
 
 const TENANT = tenantFixture({
@@ -218,7 +203,7 @@ describe('tenant lifecycle geometry in Chromium', () => {
       const confirm = await screen.findByRole('dialog')
       expectInsideViewport(confirm)
       expect(
-        within(confirm).getByText(zhCN.tenantLifecycle.deleteConfirm.message),
+        within(confirm).getByText(zhCN.organizationDelete.message),
       ).toBeInTheDocument()
       await expectNoHorizontalOverflow()
       await user.click(
@@ -279,7 +264,6 @@ describe('tenant lifecycle write focus in Chromium', () => {
       name: zhCN.tenantLifecycle.transfer.submit,
     })
     await user.click(submit)
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
     await nextFrame()
@@ -421,11 +405,11 @@ describe('tenant lifecycle write focus in Chromium', () => {
     const dialog = await screen.findByRole('dialog')
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantLifecycle.deleteConfirm.nameLabel,
+        zhCN.organizationDelete.nameLabel,
       ),
       'bravo',
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.deleteConfirm.confirmLabel)
+    await confirmOnce(user, zhCN.organizationDelete.confirmLabel)
 
     await waitFor(() => expect(screen.queryByText('Bravo')).toBeNull())
     const next = screen.getByRole('button', {

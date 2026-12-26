@@ -7,7 +7,6 @@ import Box from '@mui/material/Box'
 import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
 import { hasCoarsePointerTouchTarget } from '@speed/test-utils/emitted-css'
 import { TenantProfilePage } from './TenantProfilePage.js'
 import { OrganizationAdminOperationsProvider } from './organization-operations.js'
@@ -29,12 +28,6 @@ import enUS from './locales/en-US.json' with { type: 'json' }
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 const VIEWPORT_HEIGHT = 900
 const TENANT = 'acme'
-
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['en-US'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
 
 function renderPage({
   defaultMode,
@@ -393,29 +386,19 @@ describe('TenantProfilePage ownership focus in Chromium', () => {
         name: enUS.tenantProfile.ownership.delete.button,
       }),
     )
-    const title = enUS.tenantProfile.ownership.delete.title.replace(
+    const title = enUS.organizationDelete.title.replace(
       '{{name}}',
       'Acme Incorporated',
     )
     const dialog = await screen.findByRole('dialog', { name: title })
     await user.type(
-      within(dialog).getByLabelText(
-        enUS.tenantProfile.ownership.delete.nameLabel,
-      ),
+      within(dialog).getByLabelText(enUS.organizationDelete.nameLabel),
       'acme-inc',
     )
     await user.click(
       within(dialog).getByRole('button', {
-        name: enUS.tenantProfile.ownership.delete.confirmLabel,
+        name: enUS.organizationDelete.confirmLabel,
       }),
-    )
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
     )
 
     const message = enUS.tenantProfile.ownership.delete.saved.replace(

@@ -107,7 +107,7 @@ platform declaration mounts the same page in platform mode, with no tenant
 selector and no roster read. The page lists, creates and manages service
 accounts and their secrets: the detail panel carries the copyable
 identifier, owning organization, display-name save, status toggle, roles
-section, secrets section and double-confirmed delete; issuing a secret hands
+section, secrets section and acknowledgement-gated delete; issuing a secret hands
 out its value once in a page-held pane that stays until its own close control
 is used, and closing the detail panel while the value is shown asks to discard
 it first. The roles section reads through the organization bundle
@@ -698,7 +698,7 @@ shared status tag, the fixed 1/7/30-day lifetimes, the role control's
 target-tenant `can_manage` gate, the one-time panel's close
 confirmation (and the sent panel closing directly), and that the inviter
 renders from the invitation view without a platform account read. The security page's suite covers the two declared
-policies only, the platform-enforced read-only switch, the two-step
+policies only, the platform-enforced read-only switch, the single
 confirmation before turning a policy off, optimistic save and rollback on
 refusal, the protected tenant's switch-less read-only page, both
 languages, and axe. The profile suite (`TenantProfilePage.test.tsx`)
@@ -718,8 +718,8 @@ section's states and paging, the collapsed catalog, `can_manage=false`, the
 members-page entry, and an axe scan. The platform `PermissionsPage.test.tsx`
 covers the platform surface's bindings and account lookup, the grouped
 catalog, the not-grantable mark and the grant picker's grantable filter, the
-dangerous grant's two-step confirmation, and the grant's server-reported
-permission code.
+dangerous grant's single confirmation with its readable name, and the
+grant's server-reported permission code.
 
 ## Deferrals (recorded, do not re-open silently)
 

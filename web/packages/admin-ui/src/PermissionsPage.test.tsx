@@ -6,7 +6,8 @@ import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { typographyClasses } from '@mui/material/Typography'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
+import { uiKitResources } from '@speed/ui-kit'
+import { buttonClasses } from '@mui/material/Button'
 import { mockMatchMedia } from '@speed/test-utils/matchMedia'
 import { PermissionsPage } from './PermissionsPage.js'
 import type {
@@ -60,11 +61,9 @@ function byNameAndIdentifier(name: string, identifier: string): string {
 
 const TENANT = tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })
 
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
+const uiKitZh = uiKitResources['zh-CN'] as unknown as {
+  readonly confirmDialog: { readonly acknowledgeRequired: string }
+}
 
 function role(overrides: Partial<AdminRole> = {}): AdminRole {
   return {
@@ -929,14 +928,14 @@ describe('PermissionsPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('requires the two-step confirmation before granting a dangerous permission', async () => {
+  it('confirms a dangerous permission once, naming it readably in the default tone', async () => {
     const user = userEvent.setup()
     const granted: string[] = []
     const operations = withAuthz({
       listRoles: () => Promise.resolve([role()]),
       listPermissions: () =>
         Promise.resolve([
-          permission('crm.deal.read', '', { dangerous: true }),
+          permission('crm.deal.read', 'See deals', { dangerous: true }),
           permission('crm.deal.write'),
         ]),
       grantPermission: (input) => {
@@ -958,21 +957,22 @@ describe('PermissionsPage', () => {
     )
     await user.click(screen.getByRole('button', { name: zhCN.permissions.grants.add }))
     const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText(
+        text(zhCN.permissions.grants.dangerousMessage, {
+          label: 'See deals',
+          permission: 'crm.deal.read',
+          role: 'editor',
+        }),
+      ),
+    ).toBeInTheDocument()
     expect(granted).toEqual([])
-    await user.click(
-      within(dialog).getByRole('button', {
-        name: zhCN.permissions.grants.dangerousConfirm,
-      }),
-    )
-    expect(granted).toEqual([])
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.permissions.grants.dangerousConfirm,
     })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(confirm)
     await waitForCondition(() => {
       expect(granted).toEqual(['crm.deal.read'])
     })
@@ -985,6 +985,52 @@ describe('PermissionsPage', () => {
       expect(granted).toEqual(['crm.deal.read', 'crm.deal.write'])
     })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('falls back to the permission code when the catalog has no readable name', async () => {
+    const user = userEvent.setup()
+    const granted: string[] = []
+    const operations = withAuthz({
+      listRoles: () => Promise.resolve([role()]),
+      listPermissions: () =>
+        Promise.resolve([
+          permission('legacy.danger', '', { dangerous: true }),
+        ]),
+      grantPermission: (input) => {
+        granted.push(input.permission)
+        return Promise.resolve()
+      },
+    })
+    renderWithProviders(<PermissionsPage />, { operations })
+    await pickTenant(user)
+    await user.click(
+      await screen.findByRole('button', {
+        name: text(zhCN.permissions.roles.manageGrantsAria, { role: 'editor' }),
+      }),
+    )
+
+    await user.click(screen.getByLabelText(zhCN.permissions.grants.permissionLabel))
+    await user.click(
+      await screen.findByRole('option', { name: contains('legacy.danger') }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.permissions.grants.add }))
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText(
+        text(zhCN.permissions.grants.dangerousMessageCode, {
+          permission: 'legacy.danger',
+          role: 'editor',
+        }),
+      ),
+    ).toBeInTheDocument()
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.permissions.grants.dangerousConfirm,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(granted).toEqual(['legacy.danger'])
+    })
   })
 
   it('groups the catalog by the server group and marks entries the caller cannot grant', async () => {
@@ -1372,7 +1418,7 @@ describe('PermissionsPage', () => {
     ).toBeNull()
   })
 
-  it('confirms before deleting a role', async () => {
+  it('confirms a role deletion once the acknowledgement is ticked', async () => {
     const user = userEvent.setup()
     const removed: string[] = []
     const operations = withAuthz({
@@ -1387,16 +1433,20 @@ describe('PermissionsPage', () => {
     await screen.findByText('editor')
     await user.click(screen.getByRole('button', { name: text(zhCN.permissions.roles.removeAria, { role: 'editor' }) }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.permissions.roles.removeConfirm }))
-    expect(removed).toEqual([])
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+    const confirm = within(dialog).getByRole('button', { name: zhCN.permissions.roles.removeConfirm })
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).toHaveAccessibleDescription(
+      uiKitZh.confirmDialog.acknowledgeRequired,
     )
+    await user.click(confirm)
+    expect(removed).toEqual([])
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
+    )
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
     await waitForCondition(() => {
       expect(removed).toEqual(['editor'])
     })
@@ -1422,15 +1472,12 @@ describe('PermissionsPage', () => {
     expect(await screen.findByText(text(zhCN.permissions.grants.forRole, { role: 'beta' }))).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: text(zhCN.permissions.roles.removeAria, { role: 'beta' }) }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.permissions.roles.removeConfirm }))
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
     await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
     )
+    await user.click(within(dialog).getByRole('button', { name: zhCN.permissions.roles.removeConfirm }))
     await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     await user.click(
@@ -1458,15 +1505,12 @@ describe('PermissionsPage', () => {
     await screen.findByText('editor')
     await user.click(screen.getByRole('button', { name: text(zhCN.permissions.roles.removeAria, { role: 'editor' }) }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.permissions.roles.removeConfirm }))
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
     await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
     )
+    await user.click(within(dialog).getByRole('button', { name: zhCN.permissions.roles.removeConfirm }))
 
     // The dialog closes on the confirming click, so the refusal lands in the
     // visible region rather than behind an aria-hidden modal.
@@ -2208,17 +2252,14 @@ async function confirmRoleRemoval(
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.click(
+    within(dialog).getByRole('checkbox', {
+      name: zhCN.common.acknowledgeIrreversible,
+    }),
+  )
+  await user.click(
     within(dialog).getByRole('button', {
       name: zhCN.permissions.roles.removeConfirm,
     }),
-  )
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
   )
 }
 

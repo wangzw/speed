@@ -3,7 +3,6 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { attachSession } from '@speed/auth-core'
 import type { AuthSession } from '@speed/auth-core'
 import { formatInstant } from '@speed/i18n'
-import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import { page, userEvent } from 'vitest/browser'
 import { ServiceAccountsPage } from './ServiceAccountsPage.js'
 import type {
@@ -25,7 +24,6 @@ import {
   createStepUpSession,
 } from '../test-utils/session.js'
 import {
-  CONFIRM_AGAIN_LABEL,
   PANEL_CLOSE_LABEL,
   fill,
   stepUpRefusal,
@@ -318,7 +316,7 @@ describe('ServiceAccountsPage focus in Chromium', () => {
     })
   })
 
-  it('keeps focus on the delete button through its write after confirming twice', async () => {
+  it('keeps focus on the delete button through its write after ticking the acknowledgement', async () => {
     await page.viewport(1280, 900)
     const written = deferred<void>()
     await openPage({ deleteServiceAccount: () => written.promise })
@@ -333,20 +331,14 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       }),
     })
     await userEvent.click(
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
+    )
+    await userEvent.click(
       within(dialog).getByRole('button', {
         name: zhCN.serviceAccounts.delete.confirmLabel,
       }),
-    )
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-      ).toBeInTheDocument(),
-    )
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-    await userEvent.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
     )
     await waitFor(() =>
       expect(within(remove).getByRole('progressbar')).toBeInTheDocument(),

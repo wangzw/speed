@@ -25,6 +25,7 @@ import {
   useInertBackground,
 } from '@speed/ui-kit'
 import { AccountSelector } from './account-selector.js'
+import { DeleteOrganizationDialog } from './delete-organization-dialog.js'
 import { useAdminUiErrorText } from './error-text.js'
 import { accountUsername, identityLabel } from './account-identity.js'
 import { useAdminUiTranslation } from './translation.js'
@@ -278,8 +279,9 @@ export interface TenantLifecycleActionsProps {
 }
 
 /**
- * The transfer-request dialog: target selection followed by the shared danger
- * confirmation; it stays open on a refusal and closes once the request lands.
+ * The transfer-request dialog: target selection and the confirm button are
+ * one confirmation; it stays open on a refusal and closes once the request
+ * lands.
  */
 function TransferOwnerDialog({
   open,
@@ -302,7 +304,6 @@ function TransferOwnerDialog({
   const descriptionId = useId()
   const [member, setMember] = useState<AdminMember | null>(null)
   const [account, setAccount] = useState<AdminAccount | null>(null)
-  const [confirming, setConfirming] = useState(false)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -314,7 +315,6 @@ function TransferOwnerDialog({
   useEffect(() => {
     setMember(null)
     setAccount(null)
-    setConfirming(false)
     setFailure(null)
   }, [open, tenant.name, canReadMembers])
 
@@ -333,7 +333,6 @@ function TransferOwnerDialog({
     if (targetAccount === null) {
       return
     }
-    setConfirming(false)
     setFailure(null)
     setPending(true)
     void (async () => {
@@ -357,144 +356,77 @@ function TransferOwnerDialog({
   }
 
   return (
-    <>
-      <Dialog
-        ref={dialogRef}
-        open={open}
-        onClose={() => {
-          if (!pending) {
-            onClose()
-          }
-        }}
-        fullWidth
-        maxWidth="sm"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-      >
-        <DialogTitle id={titleId}>
-          {t('tenantLifecycle.transfer.title', { name })}
-        </DialogTitle>
-        <DialogContent>
-          <DialogContentText id={descriptionId}>
-            {t('tenantLifecycle.transfer.description')}
-          </DialogContentText>
-          <Box sx={{ mt: 2 }}>
-            {canReadMembers ? (
-              <TenantMemberSelector
-                tenant={tenant.name}
-                value={member}
-                onChange={setMember}
-                readOnly={pending}
-              />
-            ) : (
-              <>
-                <AccountSelector
-                  label={t('tenantLifecycle.transfer.accountLabel')}
-                  value={account}
-                  onChange={setAccount}
-                  disabled={pending}
-                  fullWidth
-                  accountKind="user"
-                />
-                <Typography
-                  component="p"
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ display: 'block', mt: 1 }}
-                >
-                  {t('tenantLifecycle.transfer.accountHint')}
-                </Typography>
-              </>
-            )}
-          </Box>
-          {failure !== null && (
-            <Alert severity="error" sx={{ mt: 2 }}>
-              {failure}
-            </Alert>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <ActionButton type="button" unavailable={pending} onClick={onClose}>
-            {t('common.cancel')}
-          </ActionButton>
-          <ActionButton
-            type="button"
-            emphasis="primary"
-            busy={pending}
-            unavailable={targetAccount === null}
-            unavailableReason={t('tenantLifecycle.transfer.targetRequired')}
-            onClick={() => {
-              setFailure(null)
-              setConfirming(true)
-            }}
-          >
-            {t('tenantLifecycle.transfer.submit')}
-          </ActionButton>
-        </DialogActions>
-      </Dialog>
-
-      <ConfirmDialog
-        open={confirming}
-        variant="danger"
-        doubleConfirm
-        title={t('tenantLifecycle.transfer.confirmTitle', { name })}
-        message={t('tenantLifecycle.transfer.confirmMessage', {
-          target: targetLabel,
-        })}
-        confirmLabel={t('tenantLifecycle.transfer.confirmLabel')}
-        cancelLabel={t('common.cancel')}
-        onConfirm={write}
-        onCancel={() => setConfirming(false)}
-      />
-    </>
-  )
-}
-
-/**
- * The delete dialog: type the organization's name, then confirm twice. The
- * typed value is local, so every opening starts empty.
- */
-function DeleteTenantDialog({
-  name,
-  organizationName,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  readonly name: string
-  readonly organizationName: string
-  readonly busy: boolean
-  readonly onCancel: () => void
-  readonly onConfirm: () => void
-}) {
-  const { t } = useAdminUiTranslation()
-  const [typed, setTyped] = useState('')
-  return (
-    <ConfirmDialog
-      open
-      variant="danger"
-      doubleConfirm
-      title={t('tenantLifecycle.deleteConfirm.title', { name: organizationName })}
-      message={t('tenantLifecycle.deleteConfirm.message')}
-      confirmLabel={t('tenantLifecycle.deleteConfirm.confirmLabel')}
-      cancelLabel={t('common.cancel')}
-      confirmLoading={busy}
-      confirmDisabled={typed !== name}
-      confirmDisabledReason={t('tenantLifecycle.deleteConfirm.nameMismatch')}
-      onCancel={onCancel}
-      onConfirm={onConfirm}
+    <Dialog
+      ref={dialogRef}
+      open={open}
+      onClose={() => {
+        if (!pending) {
+          onClose()
+        }
+      }}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
     >
-      <TextField
-        size="small"
-        fullWidth
-        label={t('tenantLifecycle.deleteConfirm.nameLabel')}
-        value={typed}
-        onChange={(event) => setTyped(event.target.value)}
-        helperText={t('tenantLifecycle.deleteConfirm.nameHint', { name })}
-        autoComplete="off"
-        sx={{ mt: 2 }}
-      />
-    </ConfirmDialog>
+      <DialogTitle id={titleId}>
+        {t('tenantLifecycle.transfer.title', { name })}
+      </DialogTitle>
+      <DialogContent>
+        <DialogContentText id={descriptionId}>
+          {t('tenantLifecycle.transfer.description')}
+        </DialogContentText>
+        <Box sx={{ mt: 2 }}>
+          {canReadMembers ? (
+            <TenantMemberSelector
+              tenant={tenant.name}
+              value={member}
+              onChange={setMember}
+              readOnly={pending}
+            />
+          ) : (
+            <>
+              <AccountSelector
+                label={t('tenantLifecycle.transfer.accountLabel')}
+                value={account}
+                onChange={setAccount}
+                disabled={pending}
+                fullWidth
+                accountKind="user"
+              />
+              <Typography
+                component="p"
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: 'block', mt: 1 }}
+              >
+                {t('tenantLifecycle.transfer.accountHint')}
+              </Typography>
+            </>
+          )}
+        </Box>
+        {failure !== null && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {failure}
+          </Alert>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <ActionButton type="button" unavailable={pending} onClick={onClose}>
+          {t('common.cancel')}
+        </ActionButton>
+        <ActionButton
+          type="button"
+          emphasis="primary"
+          busy={pending}
+          unavailable={targetAccount === null}
+          unavailableReason={t('tenantLifecycle.transfer.targetRequired')}
+          onClick={write}
+        >
+          {t('tenantLifecycle.transfer.submit')}
+        </ActionButton>
+      </DialogActions>
+    </Dialog>
   )
 }
 
@@ -747,9 +679,9 @@ export function TenantLifecycleActions({
         }}
       />
       {deleteOpen && (
-        <DeleteTenantDialog
+        <DeleteOrganizationDialog
           name={tenant.name}
-          organizationName={organizationName}
+          displayName={organizationName}
           busy={remove.isPending}
           onCancel={() => setDeleteOpen(false)}
           onConfirm={() => {

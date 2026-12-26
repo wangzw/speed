@@ -384,8 +384,8 @@ export function MemberPanel({
     confirm.ask({
       title: t('members.removeTitle'),
       message: isSelf ? `${message} ${t('members.removeSelfNote')}` : message,
-      confirmLabel: t('common.confirm'),
-      doubleConfirm: true,
+      confirmLabel: t('members.removeConfirm'),
+      acknowledgement: t('common.acknowledgeIrreversible'),
       run: () => {
         startWrite(null)
         setPendingWrite({ kind: 'remove' })

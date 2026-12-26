@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import { AccountsPage } from './AccountsPage.js'
 import { adminOperations } from './operations.js'
 import type { AdminAccount, AdminAccountPage } from './operations.js'
@@ -23,9 +22,8 @@ import {
   search,
   openDetail,
   deleteThroughConfirm,
-  CONFIRM_AGAIN_LABEL,
+  confirmDeleteDialog,
   UNKNOWN_TOTAL_LABEL,
-  CONFIRM_LABEL,
 } from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
@@ -481,15 +479,7 @@ describe('AccountsPage', () => {
       }),
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
+    await confirmDeleteDialog(user, dialog)
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })

@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
 import { TenantDetailPage } from './TenantDetailPage.js'
 import type { AdminTenant } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -19,12 +18,6 @@ import {
   createStepUpSession,
 } from '../test-utils/session.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
-
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
 
 function deferred<T>(): {
   readonly promise: Promise<T>
@@ -52,23 +45,13 @@ async function confirmDelete(
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.type(
-    within(dialog).getByLabelText(
-      zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-    ),
+    within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
     name,
   )
   await user.click(
     within(dialog).getByRole('button', {
-      name: zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
+      name: zhCN.organizationDelete.confirmLabel,
     }),
-  )
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
   )
 }
 

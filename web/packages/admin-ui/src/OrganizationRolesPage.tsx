@@ -305,9 +305,7 @@ export function OrganizationRolesPage({
       title: t('permissions.roles.removeTitle'),
       message: t('permissions.roles.removeMessage', { role: role.role }),
       confirmLabel: t('permissions.roles.removeConfirm'),
-      // Role deletion revokes its grants and bindings and cannot be undone, so
-      // it takes the two-step arm.
-      doubleConfirm: true,
+      acknowledgement: t('common.acknowledgeIrreversible'),
       run: () => {
         setFailedRole(null)
         setPendingRoleWrite({ kind: 'remove', role: role.role })
@@ -353,12 +351,19 @@ export function OrganizationRolesPage({
     if (entry.dangerous) {
       confirm.ask({
         title: t('permissions.grants.dangerousTitle'),
-        message: t('permissions.grants.dangerousMessage', {
-          permission: entry.permission,
-          role: selectedRole,
-        }),
+        message:
+          entry.description === ''
+            ? t('permissions.grants.dangerousMessageCode', {
+                permission: entry.permission,
+                role: selectedRole,
+              })
+            : t('permissions.grants.dangerousMessage', {
+                label: entry.description,
+                permission: entry.permission,
+                role: selectedRole,
+              }),
         confirmLabel: t('permissions.grants.dangerousConfirm'),
-        doubleConfirm: true,
+        variant: 'default',
         run,
       })
       return

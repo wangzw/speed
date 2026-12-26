@@ -65,9 +65,12 @@ frame, the admin root being a dashboard:
   (`accountKind="user"`, REQ-service-account-031). The endpoint still refuses
   a target that is not an active member with 409, and the dialog states that
   refusal inline; the console never filters the membership check out of
-  the request. Deletion asks through the two-step danger confirmation,
-  whose copy names the impact (the memberships, bindings, roles and grants
-  removed, and the identifier and name that can never be reused);
+  the request. Deletion opens the shared organization delete dialog: its
+  copy names the actual impact (the memberships, roles, role bindings and
+  grants removed, pending invitations revoked, a pending transfer
+  cancelled, members' accounts unaffected, the name and identifier never
+  reusable) and its hint says when to type the name rather than the
+  display name;
 - the **account surface** over `/api/v1/system/auth/accounts` -- list, detail,
   and the writes whose request body the contract declares;
 - the **service-account surface** over `/api/v1/system/auth/service-accounts` --

@@ -1,25 +1,25 @@
-/** The console's confirmation binding for destructive actions. */
+/** The console's confirmation binding. */
 
 import { useState } from 'react'
 import { ConfirmDialog } from '@speed/ui-kit'
 
-/** One destructive action awaiting confirmation. */
+/** One action awaiting confirmation. */
 export interface PendingConfirm {
   readonly title: string
   readonly message: string
   readonly confirmLabel: string
   /** The confirm button's role; `danger` when omitted. */
   readonly variant?: 'default' | 'danger'
-  /** The heavier two-step guard: the first confirming click only arms the button. */
-  readonly doubleConfirm?: boolean
-  /** Fires on the confirming click (the second click under doubleConfirm). */
+  /** The label of a required acknowledgement checkbox; the confirm button stays unavailable until it is ticked. */
+  readonly acknowledgement?: string
+  /** Fires on the confirming click. */
   readonly run: () => void
 }
 
 /** The pending-confirmation state a page holds beside its mutations. */
 export interface PendingConfirmState {
   readonly pending: PendingConfirm | null
-  /** Holds a destructive action and opens the dialog. */
+  /** Holds an action and opens the dialog. */
   ask: (request: PendingConfirm) => void
   /** Drops the held action and closes the dialog. */
   cancel: () => void
@@ -54,7 +54,7 @@ export function PendingConfirmDialog({
     <ConfirmDialog
       open={pending !== null}
       variant={pending?.variant ?? 'danger'}
-      doubleConfirm={pending?.doubleConfirm ?? false}
+      acknowledgement={pending?.acknowledgement}
       title={pending?.title}
       message={pending?.message}
       confirmLabel={pending?.confirmLabel}
