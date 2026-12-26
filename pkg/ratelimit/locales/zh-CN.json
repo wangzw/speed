@@ -1,0 +1,14 @@
+{
+  "ratelimit.window.title": "限流的计数窗口",
+  "ratelimit.window.description": "一个计数窗口的长度，请求数按当前与上一个窗口加权估算。改动之后计数随之重新开始。",
+  "ratelimit.limit.title": "每个窗口的请求上限",
+  "ratelimit.limit.description": "同一身份在同一组织内经同一端点，一个计数窗口里最多能发多少个请求。被拒的请求也计入；没有身份的请求不计数。",
+  "ratelimit.endpoint-limits.title": "按端点的限流覆盖",
+  "ratelimit.endpoint-limits.description": "按端名单独设定上限与窗口的 JSON 对象，两项都可省略；没有条目的端点用通用的上限与窗口。组织层的条目按字段覆盖全局层的条目。",
+  "ratelimit.address-rate.title": "地址防护的每秒请求数",
+  "ratelimit.address-rate.description": "地址防护每秒放行同一客户端地址多少个请求，只作用于配置里列出的端点。每个进程各自计数，IPv6 地址按 /64 网段合并。",
+  "ratelimit.address-burst.title": "地址防护的突发量",
+  "ratelimit.address-burst.description": "地址防护在一次突发中最多放行同一客户端地址多少个请求，也就是令牌桶的容量。",
+  "ratelimit.address-penalty.title": "地址防护的拒绝罚分",
+  "ratelimit.address-penalty.description": "请求得到 404，或因凭据被拒得到 401 时，额外从该客户端地址的令牌桶里扣多少个令牌，最多扣到桶空；要求加强认证的 401 不扣。设为 0 则地址防护只按地址限速。"
+}

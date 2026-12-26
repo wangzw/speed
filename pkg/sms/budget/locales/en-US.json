@@ -1,0 +1,4 @@
+{
+  "sms.ceiling-hourly.title": "Hourly SMS ceiling for the deployment",
+  "sms.ceiling-hourly.description": "The most SMS messages the deployment may send in a rolling hour across the authentication and notification channels together, whatever the purpose or number. It is checked before every other send budget, and sends refunded after a failure are not counted."
+}

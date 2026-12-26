@@ -1,0 +1,12 @@
+{
+  "jobs.db.poll-interval.title": "作业表的轮询间隔",
+  "jobs.db.poll-interval.description": "执行器没有找到到期作业时，隔多久再读一次作业表；下一个作业的到期时间更晚时，也最多等这么久。读取或认领出错之后的退避从它开始翻倍。",
+  "jobs.db.claim-batch.title": "单次认领的作业数",
+  "jobs.db.claim-batch.description": "执行器一次认领最多拿走多少个到期作业；每一轮最多补发多少个作业的终态事件也由它限定。",
+  "jobs.db.lease.title": "认领的租期",
+  "jobs.db.lease.description": "一次认领占住作业多久，也就是一个副本宕机后，它占着的作业要等多久才被别的副本接手。作业运行得比租期长时，可能被另一个副本重新认领。",
+  "jobs.db.retry-base.title": "重试的初始延迟",
+  "jobs.db.retry-base.description": "作业第一次失败后等多久再重试，之后每多失败一次延迟翻倍。",
+  "jobs.db.retry-max.title": "重试延迟的上限",
+  "jobs.db.retry-max.description": "重试延迟翻倍到这个值就不再增加，上限比初始延迟还小时，下一次重试按上限延迟。执行器读取或认领出错之后的退避也不超过它。"
+}

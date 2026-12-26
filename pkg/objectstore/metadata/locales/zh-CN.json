@@ -1,0 +1,8 @@
+{
+  "objectstore.metadata.upload-window.title": "对象的上传时限",
+  "objectstore.metadata.upload-window.description": "声明一个对象之后多久内可以上传，超过就拒绝上传，清理任务会把窗口已关的待上传对象标记为删除。只影响之后声明的对象。",
+  "objectstore.metadata.object-ttl.title": "对象的保留时长",
+  "objectstore.metadata.object-ttl.description": "上传完成的对象保留多久，过期后由清理任务标记为删除。设为 0 则不设过期。只影响之后完成上传的对象。",
+  "objectstore.metadata.url-ttl.title": "直连地址的有效期",
+  "objectstore.metadata.url-ttl.description": "为对象铸出的直连读写地址多久内有效。调用方要求更短时取更短的；实际有效期还不超过对象的剩余寿命或它的上传窗口。"
+}

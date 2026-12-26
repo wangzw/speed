@@ -1,0 +1,8 @@
+{
+  "objectstore.metadata.upload-window.title": "Object upload window",
+  "objectstore.metadata.upload-window.description": "How long a declared object stays open for upload. An upload past the window is refused, and the sweep marks a pending object whose window has closed as deleted. It applies to objects declared afterwards.",
+  "objectstore.metadata.object-ttl.title": "Object lifetime",
+  "objectstore.metadata.object-ttl.description": "How long a completed object lives before the sweep marks it as deleted. Zero leaves completed objects without an expiry. It applies to objects completed afterwards.",
+  "objectstore.metadata.url-ttl.title": "Direct address lifetime",
+  "objectstore.metadata.url-ttl.description": "How long a minted direct-access address for an object lives. A caller asking for less gets less, and the address never outlives the object's remaining life or its upload window."
+}

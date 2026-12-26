@@ -2,5 +2,15 @@
   "notification.delivery.email-destination": "该派发未给出邮件收件地址。",
   "notification.delivery.sms-template": "该通知类型未声明短信模板。",
   "notification.delivery.sms-params": "短信参数缺失或无法字符串化。",
-  "notification.delivery.sms-destination": "该派发未给出短信接收号码。"
+  "notification.delivery.sms-destination": "该派发未给出短信接收号码。",
+  "notification.delivery.per-recipient-hourly.title": "单个收件人每小时的通知上限",
+  "notification.delivery.per-recipient-hourly.description": "同一组织里的同一收件人每小时最多收到多少条邮件或短信通知，两个渠道分别计。邮件按 UTC 整点小时计，短信按滚动的一小时计。",
+  "notification.delivery.per-recipient-daily.title": "单个收件人每天的通知上限",
+  "notification.delivery.per-recipient-daily.description": "同一组织里的同一收件人每天最多收到多少条邮件或短信通知，两个渠道分别计。邮件按 UTC 自然日计，短信按滚动的 24 小时计。",
+  "notification.delivery.global-hourly.title": "全部署每小时的通知邮件上限",
+  "notification.delivery.global-hourly.description": "整个部署每小时最多发出多少封通知邮件，不分收件人与组织，按 UTC 整点小时计。只管邮件。",
+  "notification.delivery.tenant-distinct-hourly.title": "单个组织每小时的短信收件人上限",
+  "notification.delivery.tenant-distinct-hourly.description": "一个组织在滚动的一小时内最多向多少个不同收件人发送短信通知；这一小时里已经收过短信的收件人不再占名额。",
+  "notification.delivery.attempt-hourly.title": "单个组织每小时的短信发送尝试上限",
+  "notification.delivery.attempt-hourly.description": "一个组织在滚动的一小时内最多发起多少次短信通知的发送，失败后退还了额度的尝试也计入。"
 }

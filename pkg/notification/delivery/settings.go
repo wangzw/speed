@@ -88,25 +88,35 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaultSettings}},
 		Items: map[string]settings.Item{
 			perRecipientHourlyKey: {
-				Description: "the most email or sms messages one recipient may be sent in an hour, counted per channel",
-				Domain:      settings.DomainOf("whole numbers from 1 to 1000", perRecipientHourlyInDomain),
+				TitleKey:       perRecipientHourlyPath + ".title",
+				DescriptionKey: perRecipientHourlyPath + ".description",
+				Description:    "the most email or sms messages one recipient may be sent in an hour, counted per channel",
+				Domain:         settings.DomainOf("whole numbers from 1 to 1000", perRecipientHourlyInDomain),
 			},
 			perRecipientDailyKey: {
-				Description: "the most email or sms messages one recipient may be sent in a day, counted per channel",
-				Domain:      settings.DomainOf("whole numbers from 1 to 10000", perRecipientDailyInDomain),
+				TitleKey:       perRecipientDailyPath + ".title",
+				DescriptionKey: perRecipientDailyPath + ".description",
+				Description:    "the most email or sms messages one recipient may be sent in a day, counted per channel",
+				Domain:         settings.DomainOf("whole numbers from 1 to 10000", perRecipientDailyInDomain),
 			},
 			globalHourlyKey: {
+				TitleKey:       globalHourlyPath + ".title",
+				DescriptionKey: globalHourlyPath + ".description",
 				Description: "the most email messages the whole deployment may send in an hour, " +
 					"across every recipient and tenant",
 				Domain: settings.DomainOf("whole numbers from 1 to 10000000", globalHourlyInDomain),
 			},
 			tenantDistinctHourlyKey: {
-				Description: "the most different recipients one tenant may be sent an sms message in an hour",
-				Domain:      settings.DomainOf("whole numbers from 1 to 10000", tenantDistinctHourlyInDomain),
+				TitleKey:       tenantDistinctHourlyPath + ".title",
+				DescriptionKey: tenantDistinctHourlyPath + ".description",
+				Description:    "the most different recipients one tenant may be sent an sms message in an hour",
+				Domain:         settings.DomainOf("whole numbers from 1 to 10000", tenantDistinctHourlyInDomain),
 			},
 			attemptHourlyKey: {
-				Description: "the most sms send attempts one tenant may make in an hour, counted whether " +
-					"or not the carrier accepted the message",
+				TitleKey:       attemptHourlyPath + ".title",
+				DescriptionKey: attemptHourlyPath + ".description",
+				Description: "the most sms send attempts one tenant may make in an hour, attempts " +
+					"refunded after a failure included",
 				Domain: settings.DomainOf("whole numbers from 1 to 100000", attemptHourlyInDomain),
 			},
 		},

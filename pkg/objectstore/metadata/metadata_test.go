@@ -9,6 +9,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/objectstore"
 	"github.com/vislake/speed/pkg/settings"
@@ -97,11 +98,12 @@ func TestTheAuditActionNamesAreDeclaredByTheRootPackage(t *testing.T) {
 }
 
 // TestTheModuleDeclaresOnlyItsOwnResources checks that the descriptor declares exactly one
-// configuration schema, one settings schema and one migration set.
+// configuration schema, one settings schema, one message catalog and one migration set.
 func TestTheModuleDeclaresOnlyItsOwnResources(t *testing.T) {
 	var (
 		schemaCount    int
 		settingsCount  int
+		catalogCount   int
 		migrationCount int
 	)
 	for _, res := range Module().Resources {
@@ -110,6 +112,8 @@ func TestTheModuleDeclaresOnlyItsOwnResources(t *testing.T) {
 			schemaCount++
 		case settings.Schema:
 			settingsCount++
+		case i18n.Catalog:
+			catalogCount++
 		case db.Migrations:
 			migrationCount++
 		default:
@@ -121,6 +125,9 @@ func TestTheModuleDeclaresOnlyItsOwnResources(t *testing.T) {
 	}
 	if settingsCount != 1 {
 		t.Errorf("the descriptor declares %d settings schemas, want one", settingsCount)
+	}
+	if catalogCount != 1 {
+		t.Errorf("the descriptor declares %d message catalogs, want one", catalogCount)
 	}
 	if migrationCount != 1 {
 		t.Errorf("the descriptor declares %d migration sets, want one", migrationCount)

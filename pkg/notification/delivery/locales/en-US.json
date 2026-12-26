@@ -2,5 +2,15 @@
   "notification.delivery.email-destination": "The dispatch names no email destination.",
   "notification.delivery.sms-template": "The notification type declares no sms template.",
   "notification.delivery.sms-params": "The sms parameters are missing or cannot be stringified.",
-  "notification.delivery.sms-destination": "The dispatch names no sms destination."
+  "notification.delivery.sms-destination": "The dispatch names no sms destination.",
+  "notification.delivery.per-recipient-hourly.title": "Notifications per recipient per hour",
+  "notification.delivery.per-recipient-hourly.description": "The most email or SMS notifications one recipient in an organization may be sent per hour, counted per channel: email by UTC clock hour, SMS over a rolling hour.",
+  "notification.delivery.per-recipient-daily.title": "Notifications per recipient per day",
+  "notification.delivery.per-recipient-daily.description": "The most email or SMS notifications one recipient in an organization may be sent per day, counted per channel: email by UTC day, SMS over a rolling 24 hours.",
+  "notification.delivery.global-hourly.title": "Notification emails per hour for the deployment",
+  "notification.delivery.global-hourly.description": "The most notification emails the whole deployment may send per UTC clock hour, across every recipient and organization. It covers email only.",
+  "notification.delivery.tenant-distinct-hourly.title": "SMS recipients per organization per hour",
+  "notification.delivery.tenant-distinct-hourly.description": "The most different recipients one organization may send SMS notifications to in a rolling hour; a recipient already sent one in that hour takes no new place.",
+  "notification.delivery.attempt-hourly.title": "SMS attempts per organization per hour",
+  "notification.delivery.attempt-hourly.description": "The most SMS notification send attempts one organization may make in a rolling hour; attempts refunded after a failure count as well."
 }

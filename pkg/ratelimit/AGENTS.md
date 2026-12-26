@@ -17,8 +17,9 @@ names its own endpoints and reads its own settings.
 The root package is the implementation — there is no separate interface
 package, because the module has one implementation and one path. It registers
 the module `ratelimit`, delivers `(*Limiter)(nil)` exclusively, and declares two
-configuration items and five settings items, all under the `ratelimit`
-namespace.
+configuration items and six settings items, all under the `ratelimit`
+namespace, with the titles and descriptions of the settings in its message
+catalog.
 
 The API is the package's godoc.
 

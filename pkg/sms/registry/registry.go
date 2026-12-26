@@ -66,7 +66,7 @@ func Module() core.Module {
 			{Token: (*log.Logger)(nil), Optional: true},
 		},
 		Provides:  []core.Provision{{Token: (*sms.Registry)(nil), Exclusive: true}},
-		Resources: []any{schema(), settingsSchema(), db.Migrations{FS: migrationsFS}},
+		Resources: []any{schema(), settingsSchema(), messageCatalog, db.Migrations{FS: migrationsFS}},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			off, reason, err := sms.OffBySelection(reg)

@@ -313,9 +313,10 @@ A part is keyed
 `body_text` and an optional `body_html` for `email`; and a template identifier for
 `sms` — and belongs to the business module that **declares** the type, not to this
 module. This module owns only its own text: the reasons it writes into the ledger
-for the channels it judged itself, under `locales/`, one file per locale with the
-same key set. The parameter whitelist has already been enforced by the time text
-is rendered, so only the visible parameters enter the rendering context.
+for the channels it judged itself and the titles and descriptions of its settings,
+under `locales/`, one file per locale with the same key set. The parameter
+whitelist has already been enforced by the time text is rendered, so only the
+visible parameters enter the rendering context.
 
 **A parameter named `tenant` is resolved to the tenant's name, never left as
 the internal identifier.** The submitting module knows the identifier; every

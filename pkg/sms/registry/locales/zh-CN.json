@@ -1,0 +1,4 @@
+{
+  "sms.registry.sending-enabled.title": "允许发送短信",
+  "sms.registry.sending-enabled.description": "模板注册表是否为发送解析短信模板。关闭后每一次解析都答“不可发送”，短信因此发不出去；重新打开即恢复，不需要重启。"
+}

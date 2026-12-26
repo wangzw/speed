@@ -1,0 +1,4 @@
+{
+  "sms.registry.sending-enabled.title": "Allow SMS sending",
+  "sms.registry.sending-enabled.description": "Whether the template registry resolves a message for sending. Off answers every resolve as not sendable, so no SMS goes out, until it is turned back on, without a restart."
+}

@@ -213,10 +213,11 @@ outside the domain applies the default and writes one `Error` naming the key.
 
 ## What it does not do
 
-- The module declares no permission, translation, message catalog, feature or
-  OpenAPI resource. It has no general API: the metadata and lifecycle are the
-  `Objects` seam, reached in process by a business backend, and the only HTTP
-  surface is the content route a browser loads bytes from.
+- The module declares no permission, feature or OpenAPI resource; its one
+  message catalog carries only the titles and descriptions of its settings. It
+  has no general API: the metadata and lifecycle are the `Objects` seam, reached
+  in process by a business backend, and the only HTTP surface is the content
+  route a browser loads bytes from.
 - It declares no audit row and writes none. The action type names —
   `objectstore.object.created`, `objectstore.object.completed` and
   `objectstore.object.deleted`, exported by the root package — are there for the

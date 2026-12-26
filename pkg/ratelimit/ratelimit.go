@@ -100,35 +100,48 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			windowKey: {
+				TitleKey:       windowPath + ".title",
+				DescriptionKey: windowPath + ".description",
 				Description: "the length of one counting window, which must be positive " +
 					"and short enough for two of them to fit in a duration",
 				Domain: settings.DomainOf("the positive durations up to "+maxWindow.String()+
 					", the longest whose double a duration holds", windowInDomain),
 			},
 			limitKey: {
-				Description: "the requests one identity string may make in one window " +
-					"within one tenant, which must be positive",
+				TitleKey:       limitPath + ".title",
+				DescriptionKey: limitPath + ".description",
+				Description: "the requests one identity string may make to one endpoint in one " +
+					"window within one tenant, refused requests included, which must be positive",
 				Domain: settings.DomainOf("the positive integers", limitInDomain),
 			},
 			endpointLimitsKey: {
+				TitleKey:       endpointLimitsPath + ".title",
+				DescriptionKey: endpointLimitsPath + ".description",
 				Description: "a JSON object from endpoint name to that endpoint's own limit " +
 					"and window, each of them optional; an endpoint without an entry takes " +
-					"the generic limit and window",
+					"the generic limit and window, and a tenant's entry overrides the global " +
+					"one field by field",
 				Domain: settings.DomainOf("a JSON object from endpoint name to an object "+
 					"holding only a positive integer limit and a window duration, both optional",
 					endpointLimitsInDomain),
 			},
 			addressRateKey: {
+				TitleKey:       addressRatePath + ".title",
+				DescriptionKey: addressRatePath + ".description",
 				Description: "the requests per second the address shield admits from one " +
 					"client address, which must be positive",
 				Domain: settings.DomainOf("the positive integers", addressRateInDomain),
 			},
 			addressBurstKey: {
+				TitleKey:       addressBurstPath + ".title",
+				DescriptionKey: addressBurstPath + ".description",
 				Description: "how many requests the address shield admits from one client " +
 					"address in a burst, which must be positive",
 				Domain: settings.DomainOf("the positive integers", addressBurstInDomain),
 			},
 			addressPenaltyKey: {
+				TitleKey:       addressPenaltyPath + ".title",
+				DescriptionKey: addressPenaltyPath + ".description",
 				Description: "the extra tokens a refusal (a 404, or a 401 that refused a " +
 					"credential rather than asking for a step-up) costs a client address " +
 					"against the shield's bucket, which must not be negative; zero leaves " +

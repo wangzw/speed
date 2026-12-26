@@ -1,0 +1,14 @@
+{
+  "ratelimit.window.title": "Rate limit window",
+  "ratelimit.window.description": "The length of one counting window; the request count is estimated from the current and the previous window, weighted. A change starts the counts over.",
+  "ratelimit.limit.title": "Requests per window",
+  "ratelimit.limit.description": "The requests one identity may make to one endpoint within one organization in one window. Refused requests count as well, and requests with no identity are not counted.",
+  "ratelimit.endpoint-limits.title": "Per-endpoint limits",
+  "ratelimit.endpoint-limits.description": "A JSON object from endpoint name to that endpoint's own limit and window, each optional; an endpoint without an entry takes the generic limit and window. An organization's entry overrides the global entry field by field.",
+  "ratelimit.address-rate.title": "Address shield rate",
+  "ratelimit.address-rate.description": "The requests per second the address shield admits from one client address, on the endpoints the configuration lists. Each process counts on its own, and IPv6 addresses are grouped by their /64 network.",
+  "ratelimit.address-burst.title": "Address shield burst",
+  "ratelimit.address-burst.description": "How many requests the address shield admits from one client address in a burst, which is the size of its token bucket.",
+  "ratelimit.address-penalty.title": "Address shield penalty",
+  "ratelimit.address-penalty.description": "The extra tokens a refusal costs a client address against the shield's bucket: a 404, or a 401 that refused a credential rather than asking for a step-up. It takes at most what the bucket holds. Zero leaves the shield a plain per-address rate cap."
+}

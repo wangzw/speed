@@ -19,6 +19,8 @@ const ModuleName = "sms.budget"
 const (
 	ceilingNamespace  = "sms"
 	ceilingHourlyItem = "ceiling-hourly"
+
+	ceilingHourlyPath = ceilingNamespace + "." + ceilingHourlyItem
 )
 
 const (
@@ -45,6 +47,8 @@ func ceilingSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &ceilingDefaultValues}},
 		Items: map[string]settings.Item{
 			ceilingHourlyItem: {
+				TitleKey:       ceilingHourlyPath + ".title",
+				DescriptionKey: ceilingHourlyPath + ".description",
 				Description: "the most SMS messages the deployment may send in an hour across the " +
 					"authentication and notification channels together, whatever the purpose or number; " +
 					"consulted before every other send budget",
@@ -81,6 +85,7 @@ func Module() core.Module {
 		Resources: []any{
 			db.Migrations{FS: migrationsFS},
 			ceilingSchema(),
+			messageCatalog,
 		},
 
 		New: func(_ context.Context, reg *core.Registry) (any, error) {

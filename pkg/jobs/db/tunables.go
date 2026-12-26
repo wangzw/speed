@@ -54,28 +54,41 @@ func settingsSchema() settings.Schema {
 		Mounts: []settings.Mount{{Path: ConfigNamespace, Value: &tunableDefaults}},
 		Items: map[string]settings.Item{
 			pollIntervalPath: {
+				TitleKey:       pollIntervalPath + ".title",
+				DescriptionKey: pollIntervalPath + ".description",
 				Description: "how often an executor reads the job table when it found no due job, " +
-					"which must be positive",
+					"which also caps the wait for a job due later and starts the back-off after " +
+					"a failed read or claim; it must be positive",
 				Domain: settings.DomainOf("the positive durations", pollIntervalInDomain),
 			},
 			claimBatchPath: {
-				Description: "how many due jobs one claim takes, which must be positive",
-				Domain:      settings.DomainOf("the positive integers", claimBatchInDomain),
+				TitleKey:       claimBatchPath + ".title",
+				DescriptionKey: claimBatchPath + ".description",
+				Description: "how many due jobs one claim takes, which also bounds the jobs owing a " +
+					"terminal event republished per pass; it must be positive",
+				Domain: settings.DomainOf("the positive integers", claimBatchInDomain),
 			},
 			leasePath: {
+				TitleKey:       leasePath + ".title",
+				DescriptionKey: leasePath + ".description",
 				Description: "how long one claim holds the jobs it took, and so how long a job held " +
 					"by a replica that died waits before another replica takes it over; it must be " +
 					"at least one millisecond",
 				Domain: settings.DomainOf("the durations of at least one millisecond", leaseInDomain),
 			},
 			retryBasePath: {
+				TitleKey:       retryBasePath + ".title",
+				DescriptionKey: retryBasePath + ".description",
 				Description: "the delay after a job's first failure, doubled with each further " +
 					"failure; it must be at least one millisecond",
 				Domain: settings.DomainOf("the durations of at least one millisecond", retryBaseInDomain),
 			},
 			retryMaxPath: {
+				TitleKey:       retryMaxPath + ".title",
+				DescriptionKey: retryMaxPath + ".description",
 				Description: "the cap on that doubling, which must be at least one millisecond; a " +
-					"cap below the base delays the next retry by the cap",
+					"cap below the base delays the next retry by the cap, and the cap also bounds " +
+					"an executor's back-off after a failed read or claim",
 				Domain: settings.DomainOf("the durations of at least one millisecond", retryMaxInDomain),
 			},
 		},

@@ -18,7 +18,7 @@ func Module() core.Module {
 		Name:      ModuleName,
 		Requires:  []core.Requirement{{Token: (*clock.Clock)(nil), Optional: true}},
 		Provides:  []core.Provision{{Token: (*Limiter)(nil), Exclusive: true}},
-		Resources: []any{schema(), settingsSchema()},
+		Resources: []any{schema(), settingsSchema(), messageCatalog},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			cfg, err := configOf(reg)

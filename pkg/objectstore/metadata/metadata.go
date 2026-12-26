@@ -63,6 +63,7 @@ func Module() core.Module {
 		Resources: []any{
 			schema(),
 			settingsSchema(),
+			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 		},
 

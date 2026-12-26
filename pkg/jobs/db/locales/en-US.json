@@ -1,0 +1,12 @@
+{
+  "jobs.db.poll-interval.title": "Job table poll interval",
+  "jobs.db.poll-interval.description": "How often an executor reads the job table when it found no due job; it also caps the wait for a job that falls due later. After a failed read or claim, the back-off starts from it and doubles.",
+  "jobs.db.claim-batch.title": "Jobs per claim",
+  "jobs.db.claim-batch.description": "How many due jobs one claim takes; it also bounds how many jobs owing a terminal event are republished per pass.",
+  "jobs.db.lease.title": "Claim lease",
+  "jobs.db.lease.description": "How long one claim holds the jobs it took, and so how long a job held by a replica that died waits before another replica takes it over. A job that runs longer than the lease may be claimed again by another replica.",
+  "jobs.db.retry-base.title": "Initial retry delay",
+  "jobs.db.retry-base.description": "The delay after a job's first failure, doubled with each further failure.",
+  "jobs.db.retry-max.title": "Retry delay cap",
+  "jobs.db.retry-max.description": "The cap on that doubling; a cap below the initial delay delays the next retry by the cap. It also caps an executor's back-off after a failed read or claim."
+}

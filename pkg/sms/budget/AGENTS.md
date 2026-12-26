@@ -108,8 +108,9 @@ destination was registered. One row per attempt, whichever channel made it.
   text it carries.
 - **The module declares the shared ceiling and no other setting.** The
   consumers own every other setting and read them; this package's module
-  delivers `Store`, the migration set and the `sms.ceiling-hourly` declaration. A
-  consumer that takes `Store` in its `Requires` pulls `sms.budget` into the run's
+  delivers `Store`, the migration set, the `sms.ceiling-hourly` declaration and
+  a message catalog holding that setting's title and description. A consumer
+  that takes `Store` in its `Requires` pulls `sms.budget` into the run's
   dependency closure, because the provision is non-exclusive.
 
 The five indexes are the five count shapes: `(channel, attempted_at)`,

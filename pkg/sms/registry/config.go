@@ -95,9 +95,12 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &settingDefaultValues}},
 		Items: map[string]settings.Item{
 			sendingEnabledItem: {
+				TitleKey:       sendingEnabledPath + ".title",
+				DescriptionKey: sendingEnabledPath + ".description",
+				Control:        settings.ControlSwitch,
 				Description: "whether this registry may resolve a message for sending; false answers " +
-					"every resolve with the not-sendable sentinel until it is turned back, without a " +
-					"restart",
+					"every resolve with the not-sendable sentinel until it is turned back on, without " +
+					"a restart",
 			},
 		},
 	}
