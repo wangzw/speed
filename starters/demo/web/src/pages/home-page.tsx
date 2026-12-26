@@ -59,7 +59,7 @@ export function HomePage(): ReactElement {
     }
   }, [notice.visible])
   return (
-    <PageLayout title={t('home.heading')} description={t('home.intro')}>
+    <PageLayout title={t('home.heading')}>
       {notice.visible ? (
         <Alert
           ref={confirmation}

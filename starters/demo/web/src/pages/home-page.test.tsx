@@ -44,10 +44,12 @@ describe('the start page', () => {
       ),
     })
 
-    expect(
-      screen.getByRole('heading', { level: 1, name: demoEnUS.home.heading }),
-    ).toBeInTheDocument()
-    expect(screen.getByText(demoEnUS.home.intro)).toBeInTheDocument()
+    const heading = screen.getByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+    expect(heading).toBeInTheDocument()
+    expect(heading.closest('header')?.textContent).toBe(demoEnUS.home.heading)
 
     expect(cardFor(demoEnUS.home.cards.account.title)).toHaveAttribute(
       'href',
