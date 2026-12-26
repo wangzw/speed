@@ -1500,6 +1500,8 @@
     "start": {
       "title": "Start an impersonation",
       "precondition": "To start an impersonation, your own account must already have a second factor other than SMS, enabled for at least as long as this system requires. A second factor added just now does not count, and signing in again does not shorten the wait.",
+      "authAge": "You must have verified with an authenticator app or a passkey within the last {{authAge}} before you start.",
+      "reverifyNeeded": "You will be asked to verify your identity again when you start.",
       "auditNote": "The reason is written to the audit trail with this impersonation.",
       "accountLabel": "Target account",
       "accountRequired": "Choose a target account first.",
@@ -1513,9 +1515,9 @@
       "ttlOption": {
         "m15": "15 minutes",
         "m30": "30 minutes",
-        "deploymentDefault": "Deployment default"
+        "deploymentDefault": "Deployment default ({{maxTtl}})"
       },
-      "ttlHelper": "The deployment sets the longest duration; a longer choice is cut to it.",
+      "ttlHelper": "An impersonation lasts at most {{maxTtl}}.",
       "submit": "Start impersonation"
     }
   },

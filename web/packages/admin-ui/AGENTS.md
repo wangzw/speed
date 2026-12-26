@@ -352,7 +352,8 @@ hooks the host binds.
 Two caller-session surfaces sit outside the bundle. The impersonation
 page's own-session half calls the generated caller-session operations
 directly (`useAuthnImpersonationStatus`, `useAuthnImpersonationStart`,
-`useAuthnImpersonationEnd`), and the step-up dialog reads the caller's own
+`useAuthnImpersonationEnd`, and `useAuthnSessionGet` for the warning that a
+start will ask for re-verification), and the step-up dialog reads the caller's own
 factors through `GET /api/v1/auth/factors`. Neither is an administration surface
 the bundle substitutes: they act on the operator's own session, so they
 run the generated hooks on the host's query client and are not

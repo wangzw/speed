@@ -417,6 +417,105 @@ describe('AccountSelector account-status filter', () => {
   })
 })
 
+describe('AccountSelector member-of filter', () => {
+  it('leaves the account searches unfiltered by member when none is given', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn(
+      (params?: { readonly member_of?: string }) => {
+        void params
+        return Promise.resolve({ accounts: [account()], next_cursor: '' })
+      },
+    )
+    const operations = createAdminOperations(makeAdminBackend({ listAccounts }))
+    renderWithProviders(<Harness onChoose={() => {}} />, { operations })
+    await user.type(screen.getByLabelText(ACCOUNT_LABEL), 'Ada')
+    await waitForCondition(() => expect(listAccounts).toHaveBeenCalled())
+    for (const [params] of listAccounts.mock.calls) {
+      expect(params).not.toHaveProperty('member_of')
+    }
+  })
+
+  it('carries member_of with the status on every search read when given', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn(
+      (params?: {
+        readonly kind?: string
+        readonly status?: string
+        readonly member_of?: string
+        readonly identifier_kind?: string
+      }) => {
+        void params
+        return Promise.resolve({ accounts: [account()], next_cursor: '' })
+      },
+    )
+    const operations = createAdminOperations(makeAdminBackend({ listAccounts }))
+    function MemberHarness() {
+      const [value, setValue] = useState<AdminAccount | null>(null)
+      return (
+        <AccountSelector
+          label={ACCOUNT_LABEL}
+          value={value}
+          onChange={setValue}
+          accountKind="user"
+          accountStatus="active"
+          memberOf="acme"
+        />
+      )
+    }
+    renderWithProviders(<MemberHarness />, { operations })
+    await user.type(screen.getByLabelText(ACCOUNT_LABEL), 'Ada')
+    await waitForCondition(() =>
+      expect(
+        listAccounts.mock.calls.some(
+          ([params]) => params?.identifier_kind === 'email',
+        ),
+      ).toBe(true),
+    )
+    for (const [params] of listAccounts.mock.calls) {
+      expect(params?.kind).toBe('user')
+      expect(params?.status).toBe('active')
+      expect(params?.member_of).toBe('acme')
+    }
+  })
+
+  it('carries member_of on the phone identifier read as well', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn(
+      (params?: {
+        readonly member_of?: string
+        readonly identifier_kind?: string
+      }) => {
+        void params
+        return Promise.resolve({ accounts: [account()], next_cursor: '' })
+      },
+    )
+    const operations = createAdminOperations(makeAdminBackend({ listAccounts }))
+    function MemberHarness() {
+      const [value, setValue] = useState<AdminAccount | null>(null)
+      return (
+        <AccountSelector
+          label={ACCOUNT_LABEL}
+          value={value}
+          onChange={setValue}
+          memberOf="acme"
+        />
+      )
+    }
+    renderWithProviders(<MemberHarness />, { operations })
+    await user.type(screen.getByLabelText(ACCOUNT_LABEL), '+15550100')
+    await waitForCondition(() =>
+      expect(
+        listAccounts.mock.calls.some(
+          ([params]) => params?.identifier_kind === 'phone',
+        ),
+      ).toBe(true),
+    )
+    for (const [params] of listAccounts.mock.calls) {
+      expect(params?.member_of).toBe('acme')
+    }
+  })
+})
+
 describe('AccountSelector account-kind filter on a phone-shaped search', () => {
   it('carries the user kind on the phone identifier read as well', async () => {
     const user = userEvent.setup()

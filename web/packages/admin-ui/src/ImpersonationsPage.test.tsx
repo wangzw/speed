@@ -26,6 +26,7 @@ import {
   type AdminBackend,
 } from '../test-utils/operations.js'
 import {
+  DEFAULT_LIMITS,
   START_ACCOUNTS,
   START_REASON,
   TENANT,
@@ -39,6 +40,7 @@ import {
   pickStartAccount,
   pickTenant,
   settleIdentity,
+  withCallerSession,
 } from '../test-utils/impersonations-page.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { createStepUpSession } from '../test-utils/session.js'
@@ -74,9 +76,9 @@ function makeCallerSessionBackend() {
     if (method === 'GET') {
       statusReads += 1
       if (grant === undefined) {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
-      return Promise.resolve({ grant } as T)
+      return Promise.resolve({ grant, limits: DEFAULT_LIMITS } as T)
     }
     if (method === 'POST') {
       started.push(options?.body)
@@ -205,7 +207,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
     const end = await screen.findByRole('button', { name: zhCN.impersonations.current.end })
     expect(hasCoarsePointerTouchTarget(end)).toBe(true)
@@ -501,7 +503,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     renderWithProviders(<ImpersonationsPage />, {
       operations: withPage({ getAccount: () => Promise.reject(new Error('forbidden')) }),
     })
@@ -659,11 +661,11 @@ describe('ImpersonationsPage', () => {
     ) => {
       if (path === '/api/v1/auth/impersonation' && (options?.method ?? 'GET') === 'GET') {
         statusReads += 1
-        return Promise.reject<T>({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(countingIdle)
+    bindRequestFn(withCallerSession(countingIdle))
     const operations = withPage({
       listImpersonations: () => Promise.resolve([record()]),
       revokeImpersonation: (input) => {
@@ -706,7 +708,7 @@ describe('ImpersonationsPage', () => {
     expected: string,
   ): Promise<HTMLElement> {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const getAccount = vi.fn(identityBackend(displayName, identifiers))
     renderWithProviders(<ImpersonationsPage />, {
       operations: withPage({ getAccount }),
@@ -736,7 +738,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const getAccount = vi.fn(identityBackend(displayName, identifiers))
     renderWithProviders(<ImpersonationsPage />, {
       operations: withPage({ getAccount }),
@@ -840,11 +842,11 @@ describe('ImpersonationsPage', () => {
     ) => {
       if (path === '/api/v1/auth/impersonation' && (options?.method ?? 'GET') === 'GET') {
         statusReads += 1
-        return Promise.reject<T>({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(countingIdle)
+    bindRequestFn(withCallerSession(countingIdle))
     const listImpersonations = vi.fn(() => Promise.resolve([record()]))
     const operations = withPage({
       listImpersonations,
@@ -927,6 +929,7 @@ describe('ImpersonationsPage', () => {
               starts_at: '2026-10-15T12:00:00Z',
               ends_at: '2026-10-15T13:00:00Z',
             },
+            limits: DEFAULT_LIMITS,
           } as T)
         }
         if (method === 'DELETE') {
@@ -935,7 +938,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(ending)
+    bindRequestFn(withCallerSession(ending))
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
     const end = await screen.findByRole('button', { name: zhCN.impersonations.current.end })
     const readCounts = () => [statusReads, 0] as const
@@ -981,7 +984,7 @@ describe('ImpersonationsPage', () => {
   it('re-reads the session status and the record list on refresh', async () => {
     const user = userEvent.setup()
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const listImpersonations = vi.fn(() => Promise.resolve([record()]))
     const operations = withPage({ listImpersonations })
     renderWithProviders(<ImpersonationsPage />, { operations })
@@ -1134,7 +1137,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
     await screen.findByText(targetLine('Target Seven'))
     await expectNoAxeViolations()
@@ -1179,14 +1182,26 @@ describe('ImpersonationsPage', () => {
     }
   })
 
-  it('withholds the start until a tenant is selected', async () => {
+  it('withholds the start and disables the target until a tenant is selected', async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
-    renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
+    const listAccounts = vi.fn(() =>
+      Promise.resolve({ accounts: [...START_ACCOUNTS], next_cursor: '' }),
+    )
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({ listAccounts }),
+    })
 
     await screen.findByText(zhCN.impersonations.current.none)
-    await pickStartAccount(user, 'acc-9')
+    const target = screen.getByRole('combobox', {
+      name: zhCN.impersonations.start.accountLabel,
+    })
+    expect(target).toBeDisabled()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(listAccounts).not.toHaveBeenCalled()
     const submit = screen.getByRole('button', { name: zhCN.impersonations.start.submit })
     expect(submit).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(submit)
@@ -1196,12 +1211,18 @@ describe('ImpersonationsPage', () => {
     expect(backend.started).toEqual([])
 
     await pickTenant(user)
+    expect(
+      screen.getByRole('combobox', {
+        name: zhCN.impersonations.start.accountLabel,
+      }),
+    ).not.toBeDisabled()
+    await pickStartAccount(user, 'acc-9')
     expect(submit).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it("starts an impersonation, sending the endpoint's request body", async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
 
@@ -1230,7 +1251,7 @@ describe('ImpersonationsPage', () => {
 
   it('requires a reason and sends no request when it is blank', async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
 
@@ -1250,7 +1271,7 @@ describe('ImpersonationsPage', () => {
 
   it('reports a settled start to the host without waiting for it', async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     const onChange = vi.fn(() => new Promise<void>(() => undefined))
     renderWithProviders(
@@ -1275,7 +1296,7 @@ describe('ImpersonationsPage', () => {
 
   it("wraps the host's rejection, leaving the settled start a success", async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     const onChange = vi.fn(() => Promise.reject(new Error('host action failed')))
     renderWithProviders(
@@ -1307,7 +1328,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     const onChange = vi.fn()
     renderWithProviders(
@@ -1345,9 +1366,11 @@ describe('ImpersonationsPage', () => {
       }
       const method = options?.method ?? 'GET'
       if (method === 'GET') {
-        return inForce
-          ? Promise.resolve({ grant } as T)
-          : Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve(
+          (inForce
+            ? { grant, limits: DEFAULT_LIMITS }
+            : { limits: DEFAULT_LIMITS }) as T,
+        )
       }
       if (method === 'DELETE') {
         deletes += 1
@@ -1356,7 +1379,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     const onChange = vi.fn()
     renderWithProviders(
@@ -1391,7 +1414,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
 
@@ -1414,7 +1437,7 @@ describe('ImpersonationsPage', () => {
     try {
       let rosterDeleted = false
       const caller = makeCallerSessionBackend()
-      bindRequestFn(caller.fn)
+      bindRequestFn(withCallerSession(caller.fn))
       const user = userEvent.setup()
       const { queryClient } = renderWithProviders(<ImpersonationsPage />, {
         operations: withPage({
@@ -1466,7 +1489,7 @@ describe('ImpersonationsPage', () => {
     }
   })
 
-  it('treats the status read\'s bare 404 as a settled "not impersonating" answer', async () => {
+  it('treats a status answer without a grant as a settled "not impersonating" answer', async () => {
     let reads = 0
     const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       if (path !== '/api/v1/auth/impersonation') {
@@ -1485,10 +1508,11 @@ describe('ImpersonationsPage', () => {
               starts_at: '2026-10-15T12:00:00Z',
               ends_at: '2026-10-15T13:00:00Z',
             },
+            limits: DEFAULT_LIMITS,
           } as T)
-        : Promise.reject({ status: 404, code: 'client.http.404' })
+        : Promise.resolve({ limits: DEFAULT_LIMITS } as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
 
@@ -1498,6 +1522,10 @@ describe('ImpersonationsPage', () => {
     expect(await screen.findByText(zhCN.impersonations.current.none)).toBeInTheDocument()
     expect(screen.queryByText(targetLine('Target One'))).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(
+      screen.queryByText(zhCN.impersonations.current.error.title),
+    ).toBeNull()
+    expect(screen.queryByText(zhCN.stale.description)).toBeNull()
   })
 
   it('drops the cached grant and re-reads the status after a successful end', async () => {
@@ -1523,10 +1551,10 @@ describe('ImpersonationsPage', () => {
       if (method === 'GET') {
         reads += 1
         if (phase === 'in-force') {
-          return Promise.resolve({ grant } as T)
+          return Promise.resolve({ grant, limits: DEFAULT_LIMITS } as T)
         }
         return endRead.then(() =>
-          Promise.reject<T>({ status: 404, code: 'client.http.404' }),
+          Promise.resolve({ limits: DEFAULT_LIMITS } as T),
         )
       }
       if (method === 'DELETE') {
@@ -1536,7 +1564,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
 
@@ -1563,7 +1591,7 @@ describe('ImpersonationsPage', () => {
 
   it('keeps the start confirmation in the section after the start form unmounts', async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const user = userEvent.setup()
     const listImpersonations = vi.fn(() => Promise.resolve([]))
     renderWithProviders(<ImpersonationsPage />, {
@@ -1612,7 +1640,7 @@ describe('ImpersonationsPage', () => {
         } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         posts.push(options?.body)
@@ -1632,7 +1660,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, {
       operations: withPage(),
@@ -1663,14 +1691,14 @@ describe('ImpersonationsPage', () => {
     const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         return pending.promise as Promise<T>
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     const release = vi.fn()
     const starting = vi.fn(() => release)
@@ -1715,7 +1743,7 @@ describe('ImpersonationsPage', () => {
     const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         return Promise.reject({
@@ -1727,7 +1755,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     const release = vi.fn()
     const starting = vi.fn(() => release)
@@ -1766,7 +1794,7 @@ describe('ImpersonationsPage', () => {
         } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         posts.push(options?.body)
@@ -1789,7 +1817,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     const releases: (() => void)[] = []
     const starting = vi.fn(() => {
@@ -1864,15 +1892,13 @@ describe('ImpersonationsPage', () => {
         }
         if (path === '/api/v1/auth/impersonation' && method === 'GET') {
           counts.statusReads += 1
-          const notImpersonating = {
-            status: 404,
-            code: 'client.http.404',
-          }
           if (counts.statusReads === 1) {
-            return Promise.reject(notImpersonating)
+            return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
           }
-          return new Promise<T>((_resolve, reject) => {
-            counts.rereads.push(() => reject(notImpersonating))
+          return new Promise<T>((resolve) => {
+            counts.rereads.push(() =>
+              resolve({ limits: DEFAULT_LIMITS } as T),
+            )
           })
         }
         if (path === '/api/v1/auth/impersonation' && method === 'POST') {
@@ -1884,7 +1910,7 @@ describe('ImpersonationsPage', () => {
         }
         return Promise.resolve(undefined as T)
       }
-      bindRequestFn(fn)
+      bindRequestFn(withCallerSession(fn))
       return counts
     }
 
@@ -1932,8 +1958,8 @@ describe('ImpersonationsPage', () => {
       })
     }
 
-    /** Holds the re-read in flight, checks the form, lets it settle as the bare
-     * 404 again, and checks the form once more. */
+    /** Holds the re-read in flight, checks the form, lets it settle without a
+     * grant again, and checks the form once more. */
     async function expectFormKeptThroughReread(
       counts: ReturnType<typeof bindStatusBackend>,
       readsBefore: number,
@@ -2081,7 +2107,7 @@ describe('ImpersonationsPage', () => {
     const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         return Promise.reject({
@@ -2093,7 +2119,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
 
@@ -2114,7 +2140,7 @@ describe('ImpersonationsPage', () => {
     const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         return Promise.reject({
@@ -2126,7 +2152,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, {
       language: 'en-US',
@@ -2165,7 +2191,7 @@ describe('ImpersonationsPage', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const listImpersonations = vi.fn(() => Promise.resolve([record()]))
     window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
     try {
@@ -2211,7 +2237,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
     try {
       renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
@@ -2232,7 +2258,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     const listImpersonations = vi.fn(() => Promise.resolve([record()]))
     renderWithProviders(<ImpersonationsPage />, {
@@ -2251,7 +2277,7 @@ describe('ImpersonationsPage', () => {
 
   it('returns the record half after an end and reads again instead of the cached list', async () => {
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     let reads = 0
     let release: () => void = () => undefined
     const held = new Promise<void>((resolve) => {
@@ -2314,7 +2340,7 @@ describe('ImpersonationsPage', () => {
         } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-        return Promise.reject({ status: 404, code: 'client.http.404' })
+        return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
       }
       if (path === '/api/v1/auth/impersonation' && method === 'POST') {
         return Promise.reject({
@@ -2326,7 +2352,7 @@ describe('ImpersonationsPage', () => {
       }
       return Promise.resolve(undefined as T)
     }
-    bindRequestFn(fn)
+    bindRequestFn(withCallerSession(fn))
     const user = userEvent.setup()
     renderWithProviders(<ImpersonationsPage />, {
       operations: withPage(),
@@ -2367,7 +2393,7 @@ describe('ImpersonationsPage service-account target marker', () => {
       starts_at: '2026-10-15T12:00:00Z',
       ends_at: '2026-10-15T13:00:00Z',
     })
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     renderWithProviders(<ImpersonationsPage />, {
       operations: withPage({
         getAccount: ({ id }) =>

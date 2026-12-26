@@ -1500,6 +1500,8 @@
     "start": {
       "title": "开始代为操作",
       "precondition": "开始代为操作前，你本人的账户必须已启用短信以外的第二因素，且启用至今已满本系统要求的时长。刚添加的第二因素不算，重新登录也不会缩短这段等待。",
+      "authAge": "发起前{{authAge}}内须用验证器应用或通行密钥验证过身份。",
+      "reverifyNeeded": "发起时会先要求你重新验证身份。",
       "auditNote": "理由会写入审计记录，与这次代为操作一同保留。",
       "accountLabel": "目标账户",
       "accountRequired": "请先选择目标账户。",
@@ -1513,9 +1515,9 @@
       "ttlOption": {
         "m15": "15 分钟",
         "m30": "30 分钟",
-        "deploymentDefault": "部署缺省"
+        "deploymentDefault": "部署缺省（{{maxTtl}}）"
       },
-      "ttlHelper": "时长上限由部署设定，选得更长时按上限计。",
+      "ttlHelper": "一次代为操作最长{{maxTtl}}。",
       "submit": "开始代为操作"
     }
   },

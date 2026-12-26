@@ -4,6 +4,10 @@ import { expect, vi } from 'vitest'
 import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
+import type {
+  AuthnImpersonationLimits,
+  AuthnSessionView,
+} from '@speed/api-sdk'
 import { waitForCondition } from '@speed/test-utils/wait'
 import type { AdminAccount } from '../src/operations.js'
 import { accountFixture, tenantFixture } from './operations.js'
@@ -55,15 +59,49 @@ export const START_ACCOUNTS: AdminAccount[] = [
 
 export const START_REASON = 'investigate ticket'
 
+export const DEFAULT_LIMITS: AuthnImpersonationLimits = {
+  max_auth_age_seconds: 300,
+  max_ttl_seconds: 1800,
+  max_reason_chars: 500,
+}
+
+export function freshCallerSession(
+  overrides: Partial<AuthnSessionView> = {},
+): AuthnSessionView {
+  return {
+    authenticated: true,
+    assurance: 'multi',
+    methods: ['pwd', 'otp'],
+    auth_time: new Date().toISOString(),
+    ...overrides,
+  }
+}
+
 export const idleCallerSession: RequestFn = <T,>(
   _path: string,
   options?: RequestOptions,
 ) => {
   const method = options?.method ?? 'GET'
   if (_path === '/api/v1/auth/impersonation' && method === 'GET') {
-    return Promise.reject({ status: 404, code: 'client.http.404' })
+    return Promise.resolve({ limits: DEFAULT_LIMITS } as T)
+  }
+  if (_path === '/api/v1/auth/session' && method === 'GET') {
+    return Promise.resolve(freshCallerSession() as T)
   }
   return Promise.resolve(undefined as T)
+}
+
+/** Wraps a fake fetch so the caller-session read gets a fresh default answer. */
+export function withCallerSession(fn: RequestFn): RequestFn {
+  return <T,>(path: string, options?: RequestOptions) => {
+    if (
+      path === '/api/v1/auth/session' &&
+      (options?.method ?? 'GET') === 'GET'
+    ) {
+      return Promise.resolve(freshCallerSession() as T)
+    }
+    return fn(path, options) as Promise<T>
+  }
 }
 
 export async function pickTenant(
@@ -117,7 +155,13 @@ export async function chooseStartTtl(
   )
   await user.click(
     await screen.findByRole('option', {
-      name: zhCN.impersonations.start.ttlOption[option],
+      name:
+        option === 'deploymentDefault'
+          ? zhCN.impersonations.start.ttlOption.deploymentDefault.replace(
+              '{{maxTtl}}',
+              '30分钟',
+            )
+          : zhCN.impersonations.start.ttlOption[option],
     }),
   )
 }

@@ -49,13 +49,27 @@ const RECORDS: readonly AdminImpersonation[] = [
   },
 ]
 
+const CALLER_LIMITS = {
+  max_auth_age_seconds: 300,
+  max_ttl_seconds: 1800,
+  max_reason_chars: 500,
+} as const
+
 const idleCallerSession: RequestFn = <T,>(
   path: string,
   options?: RequestOptions,
 ) => {
   const method = options?.method ?? 'GET'
   if (path === '/api/v1/auth/impersonation' && method === 'GET') {
-    return Promise.reject({ status: 404, code: 'client.http.404' })
+    return Promise.resolve({ limits: CALLER_LIMITS } as T)
+  }
+  if (path === '/api/v1/auth/session' && method === 'GET') {
+    return Promise.resolve({
+      authenticated: true,
+      assurance: 'multi',
+      methods: ['pwd', 'otp'],
+      auth_time: new Date().toISOString(),
+    } as T)
   }
   return Promise.resolve(undefined as T)
 }
@@ -382,13 +396,21 @@ describe('ImpersonationsPage focus in Chromium', () => {
     }
     const caller: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
+      if (path === '/api/v1/auth/session' && method === 'GET') {
+        return Promise.resolve({
+          authenticated: true,
+          assurance: 'multi',
+          methods: ['pwd', 'otp'],
+          auth_time: new Date().toISOString(),
+        } as T)
+      }
       if (path !== '/api/v1/auth/impersonation') {
         return Promise.resolve(undefined as T)
       }
       if (method === 'GET') {
         return grant === undefined
-          ? Promise.reject({ status: 404, code: 'client.http.404' })
-          : Promise.resolve({ grant } as T)
+          ? Promise.resolve({ limits: CALLER_LIMITS } as T)
+          : Promise.resolve({ grant, limits: CALLER_LIMITS } as T)
       }
       if (method === 'DELETE') {
         return pending.promise.then(() => {
@@ -447,13 +469,21 @@ describe('ImpersonationsPage focus in Chromium', () => {
     }
     const caller: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
+      if (path === '/api/v1/auth/session' && method === 'GET') {
+        return Promise.resolve({
+          authenticated: true,
+          assurance: 'multi',
+          methods: ['pwd', 'otp'],
+          auth_time: new Date().toISOString(),
+        } as T)
+      }
       if (path !== '/api/v1/auth/impersonation') {
         return Promise.resolve(undefined as T)
       }
       if (method === 'GET') {
         return grant === undefined
-          ? Promise.reject({ status: 404, code: 'client.http.404' })
-          : Promise.resolve({ grant } as T)
+          ? Promise.resolve({ limits: CALLER_LIMITS } as T)
+          : Promise.resolve({ grant, limits: CALLER_LIMITS } as T)
       }
       if (method === 'DELETE') {
         return pending.promise.then(() => {

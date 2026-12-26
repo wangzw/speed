@@ -11,11 +11,17 @@ import { useForm } from 'react-hook-form'
 import {
   getAuthnAdminImpersonationsListQueryKey,
   getAuthnImpersonationStatusQueryKey,
+  getAuthnSessionGetQueryKey,
   useAuthnImpersonationEnd,
   useAuthnImpersonationStart,
   useAuthnImpersonationStatus,
+  useAuthnSessionGet,
 } from '@speed/api-sdk'
-import type { AuthnImpersonationGrant } from '@speed/api-sdk'
+import type {
+  AuthnImpersonationGrant,
+  AuthnImpersonationLimits,
+  AuthnSessionView,
+} from '@speed/api-sdk'
 import { useStepUpGate } from '@speed/auth-core'
 import type { StepUpGate } from '@speed/auth-core'
 import {
@@ -47,6 +53,7 @@ import {
 import { AccountSelector } from './internal/account-selector.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { isNullInstant } from './internal/datetime.js'
+import { formatDuration } from './internal/duration.js'
 import { InstantCell } from './internal/instant-cell.js'
 import {
   useAdminImpersonationChange,
@@ -66,6 +73,7 @@ import { AdminPageHeader } from './internal/page-header.js'
 
 interface ImpersonationStatusView {
   readonly grant: AuthnImpersonationGrant | undefined
+  readonly limits: AuthnImpersonationLimits
 }
 
 function TerminateButton({
@@ -103,8 +111,8 @@ function TerminateButton({
   )
 }
 
-/** Whether a failure is the status read's bare 404 ("no impersonation in
- * force"), surfaced as an HTTP 404 or the client.http.404 code. */
+/** Whether a failure is the end route's bare 404 (already ended), surfaced as
+ * an HTTP 404 or the client.http.404 code. Only the end request answers it. */
 function isNotImpersonating(error: unknown): boolean {
   return httpStatusOf(error) === 404
 }
@@ -182,27 +190,11 @@ export function ImpersonationsPage({
 
   const status = useAuthnImpersonationStatus()
 
-  // A status read with no data keeps only its bare 404, and query-core resets
-  // that error to `pending` on every re-read. The last settled "not
-  // impersonating" answer therefore stands until the re-read settles, so the
-  // start form stays mounted and keeps what the operator typed.
-  const [retainedNone, setRetainedNone] = useState(false)
-  const settledNone = isNotImpersonating(status.error)
-  if (settledNone && status.data === undefined && !retainedNone) {
-    setRetainedNone(true)
-  } else if (
-    retainedNone &&
-    (status.data !== undefined || (status.error != null && !settledNone))
-  ) {
-    setRetainedNone(false)
-  }
-  const notImpersonating = settledNone || (retainedNone && status.isPending)
-  const statusError = notImpersonating ? undefined : status.error
-  const statusPayload: ImpersonationStatusView | undefined = notImpersonating
-    ? { grant: undefined }
-    : status.data === undefined
+  const statusError = status.error
+  const statusPayload: ImpersonationStatusView | undefined =
+    status.data === undefined
       ? undefined
-      : { grant: status.data.grant }
+      : { grant: status.data.grant, limits: status.data.limits }
   const grant = statusPayload?.grant
   const endIdentity = useAccountIdentity(grant?.target)
   const statusPending = status.isPending && statusPayload === undefined
@@ -538,15 +530,15 @@ export function ImpersonationsPage({
         <WriteFeedbackRegion outcome={currentFeedback.outcome} />
       </SectionCard>
 
-      {notInForce && (
+      {notInForce && statusPayload !== undefined && (
         <SectionCard title={t('impersonations.start.title')} sx={{ mb: 3 }}>
           <StartImpersonationForm
             tenant={tenant}
+            limits={statusPayload.limits}
             feedback={currentFeedback}
             gate={gate}
             identityChange={identityChange}
             onStarted={() => void impersonations.refetch()}
-            onStartLanded={() => setRetainedNone(false)}
           />
         </SectionCard>
       )}
@@ -615,15 +607,18 @@ export function ImpersonationsPage({
           open={gate.open}
           reason={gate.reason}
           session={session}
-          onSuccess={gate.succeed}
+          onSuccess={() => {
+            gate.succeed()
+            void queryClient.invalidateQueries({
+              queryKey: getAuthnSessionGetQueryKey(),
+            })
+          }}
           onCancel={gate.cancel}
         />
       )}
     </Box>
   )
 }
-
-const REASON_MAX_CHARS = 500
 
 const SHORTENED_TOLERANCE_MS = 60_000
 
@@ -664,33 +659,66 @@ function sanitizeReason(text: string): string {
   return text.replace(/\r\n|[\r\n\t]/g, ' ')
 }
 
+function authTimeBoundary(
+  session: AuthnSessionView | undefined,
+  maxAuthAgeSeconds: number,
+): number | null {
+  if (session === undefined) {
+    return null
+  }
+  if (session.assurance !== 'multi') {
+    return null
+  }
+  const hasStrongMethod =
+    session.methods?.some(
+      (method) => method === 'otp' || method === 'webauthn',
+    ) ?? false
+  if (!hasStrongMethod || session.auth_time === undefined) {
+    return null
+  }
+  const authTime = Date.parse(session.auth_time)
+  return Number.isNaN(authTime) ? null : authTime + maxAuthAgeSeconds * 1000
+}
+
+function needsReverification(
+  session: AuthnSessionView | undefined,
+  maxAuthAgeSeconds: number,
+  now: number,
+): boolean {
+  if (session === undefined) {
+    return false
+  }
+  const boundary = authTimeBoundary(session, maxAuthAgeSeconds)
+  return boundary === null || boundary <= now
+}
+
 function StartImpersonationForm({
   tenant,
+  limits,
   feedback,
   gate,
   identityChange,
   onStarted,
-  onStartLanded,
 }: {
   readonly tenant: string
+  readonly limits: AuthnImpersonationLimits
   readonly feedback: WriteFeedback
   readonly gate: StepUpGate<() => void>
   readonly identityChange:
     | ((change: AdminImpersonationChange) => void | Promise<void>)
     | undefined
   readonly onStarted: () => void
-  readonly onStartLanded: () => void
 }) {
-  const { t } = useAdminUiTranslation()
+  const { t, i18n } = useAdminUiTranslation()
   const formatTime = useFormatInstant()
   const onStarting = useAdminImpersonationStarting()
   const queryClient = useQueryClient()
   const ttlMenu = useInertSelectMenu()
+  const sessionRead = useAuthnSessionGet()
   const startImpersonation = useAuthnImpersonationStart({
     mutation: {
       onSuccess: () => {
-        onStartLanded()
-        void queryClient.invalidateQueries({
+        void queryClient.resetQueries({
           queryKey: getAuthnImpersonationStatusQueryKey(),
         })
       },
@@ -704,10 +732,20 @@ function StartImpersonationForm({
   const reason = form.watch('reason')
   const identity = useAccountIdentity(account?.id)
   const tenantHintId = useId()
+  const reverifyId = useId()
   const reasonInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(
     null,
   )
   const pendingReasonCaret = useRef<number | null>(null)
+  const previousTenant = useRef(tenant)
+
+  useEffect(() => {
+    if (previousTenant.current === tenant) {
+      return
+    }
+    previousTenant.current = tenant
+    form.resetField('account')
+  }, [form, tenant])
 
   useEffect(() => {
     const caret = pendingReasonCaret.current
@@ -717,6 +755,35 @@ function StartImpersonationForm({
     pendingReasonCaret.current = null
     reasonInputRef.current?.setSelectionRange(caret, caret)
   }, [reason])
+
+  const authAge = formatDuration(limits.max_auth_age_seconds, i18n.language)
+  const maxTtl = formatDuration(limits.max_ttl_seconds, i18n.language)
+  const [now, setNow] = useState(() => Date.now())
+  const boundary = authTimeBoundary(
+    sessionRead.data,
+    limits.max_auth_age_seconds,
+  )
+  const reverifyNeeded = needsReverification(
+    sessionRead.data,
+    limits.max_auth_age_seconds,
+    now,
+  )
+  useEffect(() => {
+    if (reverifyNeeded || boundary === null) {
+      return undefined
+    }
+    const delay = boundary - Date.now()
+    if (delay <= 0) {
+      setNow(Date.now())
+      return undefined
+    }
+    const timer = setTimeout(() => setNow(Date.now()), delay)
+    return () => clearTimeout(timer)
+  }, [boundary, reverifyNeeded])
+
+  const ttlPresets = (['m15', 'm30'] as const).filter(
+    (option) => TTL_SECONDS[option] <= limits.max_ttl_seconds,
+  )
 
   const submitExplanation =
     tenant === ''
@@ -731,9 +798,9 @@ function StartImpersonationForm({
     if (count === 0) {
       return t('impersonations.start.reasonRequired')
     }
-    if (count > REASON_MAX_CHARS) {
+    if (count > limits.max_reason_chars) {
       return t('impersonations.start.reasonTooLong', {
-        max: REASON_MAX_CHARS,
+        max: limits.max_reason_chars,
         count,
       })
     }
@@ -832,11 +899,21 @@ function StartImpersonationForm({
                 {t('impersonations.start.tenantHint')}
               </Typography>
             )}
+            {reverifyNeeded && (
+              <Typography
+                id={reverifyId}
+                variant="body2"
+                color="text.secondary"
+              >
+                {t('impersonations.start.reverifyNeeded')}
+              </Typography>
+            )}
             <ActionButton
               type="submit"
               emphasis="primary"
               busy={feedback.pending}
               unavailable={account === null || tenant === ''}
+              aria-describedby={reverifyNeeded ? reverifyId : undefined}
               {...submitExplanation}
             >
               {t('impersonations.start.submit')}
@@ -846,6 +923,9 @@ function StartImpersonationForm({
       >
         <Typography variant="body2" color="text.secondary">
           {t('impersonations.start.precondition')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {t('impersonations.start.authAge', { authAge })}
         </Typography>
         <Typography variant="body2" color="text.secondary">
           {t('impersonations.start.auditNote')}
@@ -859,6 +939,8 @@ function StartImpersonationForm({
               onChange={field.onChange}
               accountKind="user"
               accountStatus="active"
+              memberOf={tenant === '' ? undefined : tenant}
+              disabled={tenant === ''}
               readOnly={feedback.pending}
               fullWidth
             />
@@ -905,7 +987,7 @@ function StartImpersonationForm({
                   >
                     {t('impersonations.start.reasonCount', {
                       count: Array.from(String(field.value).trim()).length,
-                      max: REASON_MAX_CHARS,
+                      max: limits.max_reason_chars,
                     })}
                   </Box>
                 </Box>
@@ -927,16 +1009,22 @@ function StartImpersonationForm({
               size="small"
               fullWidth
               label={t('impersonations.start.ttlLabel')}
-              helperText={t('impersonations.start.ttlHelper')}
+              helperText={t('impersonations.start.ttlHelper', { maxTtl })}
             >
-              <MenuItem value="m15">
-                {t('impersonations.start.ttlOption.m15')}
-              </MenuItem>
-              <MenuItem value="m30">
-                {t('impersonations.start.ttlOption.m30')}
-              </MenuItem>
+              {ttlPresets.includes('m15') && (
+                <MenuItem value="m15">
+                  {t('impersonations.start.ttlOption.m15')}
+                </MenuItem>
+              )}
+              {ttlPresets.includes('m30') && (
+                <MenuItem value="m30">
+                  {t('impersonations.start.ttlOption.m30')}
+                </MenuItem>
+              )}
               <MenuItem value="deploymentDefault">
-                {t('impersonations.start.ttlOption.deploymentDefault')}
+                {t('impersonations.start.ttlOption.deploymentDefault', {
+                  maxTtl,
+                })}
               </MenuItem>
             </TextField>
           )}

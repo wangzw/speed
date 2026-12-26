@@ -117,6 +117,8 @@ export interface AccountSelectorProps {
   readonly accountKind?: AdminAccount['kind']
   /** When set, every account search carries this status filter. */
   readonly accountStatus?: 'active' | 'disabled'
+  /** When set, every account search carries this organization-membership filter. */
+  readonly memberOf?: string
   /** Whether the picker is read-only while a write is in flight. */
   readonly readOnly?: boolean
 }
@@ -129,6 +131,7 @@ export function AccountSelector({
   fullWidth = false,
   accountKind,
   accountStatus,
+  memberOf,
   readOnly = false,
 }: AccountSelectorProps) {
   const { t } = useAdminUiTranslation()
@@ -243,11 +246,12 @@ export function AccountSelector({
           {t('accountSelector.narrow')}
         </Typography>
       )}
-      {query !== '' && (
+      {query !== '' && !disabled && (
         <AccountSearch
           query={query}
           accountKind={accountKind}
           accountStatus={accountStatus}
+          memberOf={memberOf}
           onState={applySearch}
         />
       )}
@@ -263,11 +267,13 @@ function AccountSearch({
   query,
   accountKind,
   accountStatus,
+  memberOf,
   onState,
 }: {
   readonly query: string
   readonly accountKind?: AdminAccount['kind']
   readonly accountStatus?: 'active' | 'disabled'
+  readonly memberOf?: string
   readonly onState: (state: AccountSearchState) => void
 }) {
   const operations = useAdminOperations()
@@ -275,6 +281,7 @@ function AccountSearch({
   const filter = {
     ...(accountKind === undefined ? {} : { kind: accountKind }),
     ...(accountStatus === undefined ? {} : { status: accountStatus }),
+    ...(memberOf === undefined ? {} : { member_of: memberOf }),
   }
   const byName = operations.useAccounts({
     limit: SEARCH_LIMIT,

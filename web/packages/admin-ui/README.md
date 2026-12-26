@@ -443,7 +443,8 @@ query client of its own and none writes a query key.
 Two caller-session surfaces sit outside the bundle. The impersonation
 page's own-session half calls the generated caller-session operations
 directly (`useAuthnImpersonationStatus`, `useAuthnImpersonationStart`,
-`useAuthnImpersonationEnd`), and the step-up dialog reads the operator's
+`useAuthnImpersonationEnd`, and `useAuthnSessionGet` for the warning that a
+start will ask for re-verification), and the step-up dialog reads the operator's
 own factors through `GET /api/v1/auth/factors`. Both act on the caller's own
 session rather than an administration surface, so neither is replaceable
 through the bundle.
