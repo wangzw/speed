@@ -467,7 +467,6 @@ type auditing struct {
 	audit.Audit
 	mu      sync.Mutex
 	ids     []authn.Identity
-	found   []bool
 	entries []audit.Entry
 	err     error
 }
@@ -478,7 +477,6 @@ func (a *auditing) Record(ctx context.Context, e audit.Entry) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ids = append(a.ids, id)
-	a.found = append(a.found, ok)
 	a.entries = append(a.entries, e)
 	return a.err
 }
@@ -524,12 +522,6 @@ func (a *auditing) identities() []string {
 		out[i] = id.Key()
 	}
 	return out
-}
-
-func (a *auditing) writtenUnder() ([]authn.Identity, []bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]authn.Identity(nil), a.ids...), append([]bool(nil), a.found...)
 }
 
 func (a *auditing) rows() []audit.Entry {

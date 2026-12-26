@@ -112,9 +112,9 @@ var removeFactorOperation = speedhttp.NewReplyOperation[removeFactorInput](
 		"after the factor is gone is reported as an outage. "+
 		"The call requires a fresh multi-factor authentication verified "+
 		"locally, so one merely declared by an identity provider does not satisfy it; the requirement is "+
-		"the effective account's and the proof is the caller's own, so an impersonating identity removes "+
-		"the impersonated account's factor. A service account caller is refused 403 account-unavailable "+
-		"before anything is written. A factor that is not the caller's answers the same as one "+
+		"the effective account's and the proof is the caller's own; an impersonating identity is refused "+
+		"403 impersonation-restricted before the caller's account is read. A service account caller is "+
+		"refused 403 account-unavailable before anything is written. A factor that is not the caller's answers the same as one "+
 		"already gone, so the route never answers 404 and repeating a removal is idempotent: it finishes "+
 		"any session revocation and rotation an earlier attempt could not. When the account has "+
 		"mfa_required set, its last active factor cannot be removed.",
@@ -124,7 +124,8 @@ var removeFactorOperation = speedhttp.NewReplyOperation[removeFactorInput](
 		unauthorized(removeChallengeHeader,
 			"No usable credential, or a fresh multi-factor authentication is required"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
-			"The caller's account is a service account and cannot use this route (account-unavailable)"),
+			"The caller's account is a service account and cannot use this route (account-unavailable), "+
+				"or the caller is impersonating (impersonation-restricted)"),
 		speedhttp.ProblemResponse(http.StatusConflict,
 			"The factor is the account's last active factor, which cannot be removed while the account "+
 				"requires multi-factor authentication"),
@@ -150,8 +151,8 @@ var updateFactorOperation = speedhttp.NewOperation[updateFactorInput, AuthnMfaFa
 	"Rename one of the caller's own factors",
 	"Writes the display label of one factor of the caller's account and answers the updated row, "+
 		"as `GET /auth/factors` shows it. The label is metadata, so the call asks for no freshness "+
-		"beyond the login session itself, and an impersonating identity renames the impersonated "+
-		"account's factor. A service account caller is refused 403 account-unavailable before "+
+		"beyond the login session itself; an impersonating identity is refused 403 impersonation-restricted "+
+		"before the caller's account is read. A service account caller is refused 403 account-unavailable before "+
 		"anything is written. The value is trimmed of surrounding whitespace and must be at most 64 "+
 		"characters with no control character; an empty value clears the name, and the module "+
 		"generates none. A factor that is not the caller's answers 404 with the problem type "+
@@ -175,7 +176,8 @@ var updateFactorOperation = speedhttp.NewOperation[updateFactorInput, AuthnMfaFa
 			typePrefix+mount.CodeBadRequest),
 		unauthorized(plainChallengeHeader, "No usable credential"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
-			"The caller's account is a service account and cannot use this route (account-unavailable)"),
+			"The caller's account is a service account and cannot use this route (account-unavailable), "+
+				"or the caller is impersonating (impersonation-restricted)"),
 		speedhttp.ProblemResponseOf(http.StatusNotFound,
 			"No factor of the caller's account has this identifier: it is not there, or it belongs "+
 				"to another account. Both cases answer the problem type urn:speed:authn:factor-not-found",

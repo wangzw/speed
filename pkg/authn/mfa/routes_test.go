@@ -277,11 +277,16 @@ func TestDeletingALastFactorNeedsAFreshFirstFactor(t *testing.T) {
 		id := r.activeFactor(acct, authn.FactorTOTP, time.Hour)
 		r.sessions.add(sessionUUID, "admin-1")
 		r.mounter.As(authntest.WithAccount(acct), authntest.WithActor("admin-1"), authntest.WithSession(sessionUUID), authntest.WithScope("tenant-1"), authntest.WithAuthTime(base), authntest.WithMethods(authn.MethodTOTP))
-		if w := r.do(http.MethodDelete, listPath+"/"+id, nil); w.Code != http.StatusUnauthorized {
-			t.Errorf("DELETE of the target's last factor while impersonating = %d, want 401", w.Code)
+		w := r.do(http.MethodDelete, listPath+"/"+id, nil)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("DELETE of the target's last factor while impersonating = %d, want 403", w.Code)
+		}
+		if got := problemOf(t, w).Type; got != problemType+mount.CodeImpersonationRestricted {
+			t.Errorf("DELETE of the target's last factor while impersonating answered type %q, want %q",
+				got, problemType+mount.CodeImpersonationRestricted)
 		}
 		if _, there := r.status(id); !there {
-			t.Error("an impersonating operator removed the target's last factor on a first factor")
+			t.Error("an impersonating operator removed the target's last factor")
 		}
 	})
 	t.Run("the last factor, an old first factor", func(t *testing.T) {
@@ -689,37 +694,63 @@ func TestAnAnonymousRequestIsTurnedAwayAndTheFactorStays(t *testing.T) {
 	}
 }
 
-// TestAnImpersonatingIdentityRemovesTheEffectiveAccountsFactor checks that an impersonating identity lists and removes the effective account's factors with its own freshness.
-func TestAnImpersonatingIdentityRemovesTheEffectiveAccountsFactor(t *testing.T) {
+// TestAnImpersonatingIdentityCannotRemoveOrRenameTheEffectiveAccountsFactor checks that an impersonating identity may list the effective account's factors but is refused removal and renaming before the account is read.
+func TestAnImpersonatingIdentityCannotRemoveOrRenameTheEffectiveAccountsFactor(t *testing.T) {
 	r := routed(t, authn.FactorTOTP)
 	id := r.activeFactor(acct, authn.FactorTOTP, time.Hour)
+	if err := r.h.Exec("UPDATE authn_factors SET label = 'mine' WHERE id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
 	r.sessions.add(sessionUUID, "admin-1")
 	impersonating := append(multiAt(time.Minute),
 		authntest.WithActor("admin-1"), authntest.WithSession(sessionUUID), authntest.WithScope("tenant-1"))
 
 	r.mounter.As(impersonating...)
-	if w := r.do(http.MethodGet, listPath, nil); w.Code != http.StatusOK {
+	w := r.do(http.MethodGet, listPath, nil)
+	if w.Code != http.StatusOK {
 		t.Fatalf("GET %s while impersonating = %d: %s", listPath, w.Code, w.Body.String())
 	}
-	if w := r.do(http.MethodDelete, listPath+"/"+id, nil); w.Code != http.StatusNoContent {
-		t.Fatalf("DELETE %s while impersonating = %d: %s", listPath+"/"+id, w.Code, w.Body.String())
-	}
-	if _, there := r.status(id); there {
-		t.Error("the effective account's factor is still there")
+	if !strings.Contains(w.Body.String(), id) || !strings.Contains(w.Body.String(), "mine") {
+		t.Errorf("GET %s while impersonating = %s, want the effective account's factor listed", listPath, w.Body.String())
 	}
 
-	id = r.activeFactor(acct, authn.FactorTOTP, time.Hour)
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodDelete, listPath+"/"+id, nil)
-	c.Request = c.Request.WithContext(authntest.Context(t, c.Request.Context(), impersonating...))
-	c.Params = gin.Params{{Key: "id", Value: id}}
-	removeFactorOperation.Handle(r.p.deleteFactor)(c)
-	if w.Code != http.StatusNoContent {
-		t.Errorf("the handler alone: DELETE = %d %s, want 204", w.Code, w.Body.String())
+	w = r.do(http.MethodDelete, listPath+"/"+id, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("DELETE %s while impersonating = %d: %s, want 403", listPath+"/"+id, w.Code, w.Body.String())
 	}
-	if _, there := r.status(id); there {
-		t.Error("the factor was not removed by the handler alone")
+	if got := problemOf(t, w).Type; got != problemType+mount.CodeImpersonationRestricted {
+		t.Errorf("DELETE while impersonating answered type %q, want %q", got, problemType+mount.CodeImpersonationRestricted)
+	}
+	w = r.doJSON(http.MethodPatch, listPath+"/"+id, map[string]string{"label": "renamed"})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("PATCH %s while impersonating = %d: %s, want 403", listPath+"/"+id, w.Code, w.Body.String())
+	}
+	if got := problemOf(t, w).Type; got != problemType+mount.CodeImpersonationRestricted {
+		t.Errorf("PATCH while impersonating answered type %q, want %q", got, problemType+mount.CodeImpersonationRestricted)
+	}
+	if _, there := r.status(id); !there {
+		t.Error("the effective account's factor is gone after the refused removal")
+	}
+	if got := r.recordOfID(id).Label; got != "mine" {
+		t.Errorf("the factor's label is %q after the refused rename, want mine", got)
+	}
+	if calls := r.p.factors[authn.FactorTOTP].(*fakeFactor).callList(); len(calls) != 0 {
+		t.Errorf("the factor capability was called %v, want no call", calls)
+	}
+	if got := r.accounts.gets; got != 0 {
+		t.Errorf("the caller's account was read %d time(s), want none", got)
+	}
+	if got := r.sessions.rotationCalls(); len(got) != 0 {
+		t.Errorf("sessions were rotated %v, want none", got)
+	}
+	if got := r.sessions.revocations(); len(got) != 0 {
+		t.Errorf("sessions were revoked %v, want none", got)
+	}
+	if got := len(r.audit.entries()); got != 0 {
+		t.Errorf("audit rows = %d, want none", got)
+	}
+	if got := len(r.bus.published); got != 0 {
+		t.Errorf("events = %d, want none", got)
 	}
 }
 

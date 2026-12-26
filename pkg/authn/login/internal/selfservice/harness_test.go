@@ -13,11 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
-	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/authn/login/internal/selfservice"
 	"github.com/vislake/speed/pkg/log"
@@ -60,7 +57,6 @@ type harness struct {
 type config struct {
 	noSMS         bool
 	email         bool
-	impersonable  bool
 	mutateDeps    func(*selfservice.Deps)
 	withoutOptins bool
 }
@@ -128,23 +124,13 @@ func newHarness(t *testing.T, cfgs ...func(*config)) *harness {
 		t.Fatalf("New: %v", err)
 	}
 	h.svc = svc
-	var mounter mount.Mounter = h.m
-	if cfg.impersonable {
-		mounter = impersonableMounter{h.m}
-	}
-	svc.Mount(mounter, declaredRel, nil)
+	svc.Mount(h.m, declaredRel, nil)
 	h.as()
 	return h
 }
 
 func declaredRel(declared string) string {
 	return strings.TrimPrefix(declared, "/auth")
-}
-
-type impersonableMounter struct{ *mounttest.Mounter }
-
-func (m impersonableMounter) Guarded(method, rel string, h gin.HandlerFunc, opts ...mount.Option) {
-	m.Mounter.Guarded(method, rel, h, append(opts, mount.Impersonable())...)
 }
 
 func (h *harness) as(opts ...authntest.Option) {

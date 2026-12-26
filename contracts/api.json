@@ -708,7 +708,7 @@
     },
     "/api/v1/auth/factors/{id}": {
       "delete": {
-        "description": "Removes one factor of the caller's account: whatever the factor's kind keeps for it is removed, then its register row. After an active factor has been removed, the account's other sessions are ended first and the session that made the request is then rotated: the 204 carries that session's new cookie, and the token the request was made with no longer authenticates. A pending or disabled factor ends no session and rotates none, and a session store that fails after the factor is gone is reported as an outage. The call requires a fresh multi-factor authentication verified locally, so one merely declared by an identity provider does not satisfy it; the requirement is the effective account's and the proof is the caller's own, so an impersonating identity removes the impersonated account's factor. A service account caller is refused 403 account-unavailable before anything is written. A factor that is not the caller's answers the same as one already gone, so the route never answers 404 and repeating a removal is idempotent: it finishes any session revocation and rotation an earlier attempt could not. When the account has mfa_required set, its last active factor cannot be removed.",
+        "description": "Removes one factor of the caller's account: whatever the factor's kind keeps for it is removed, then its register row. After an active factor has been removed, the account's other sessions are ended first and the session that made the request is then rotated: the 204 carries that session's new cookie, and the token the request was made with no longer authenticates. A pending or disabled factor ends no session and rotates none, and a session store that fails after the factor is gone is reported as an outage. The call requires a fresh multi-factor authentication verified locally, so one merely declared by an identity provider does not satisfy it; the requirement is the effective account's and the proof is the caller's own; an impersonating identity is refused 403 impersonation-restricted before the caller's account is read. A service account caller is refused 403 account-unavailable before anything is written. A factor that is not the caller's answers the same as one already gone, so the route never answers 404 and repeating a removal is idempotent: it finishes any session revocation and rotation an earlier attempt could not. When the account has mfa_required set, its last active factor cannot be removed.",
         "operationId": "authn.mfa.removeFactor",
         "parameters": [
           {
@@ -761,7 +761,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -799,7 +799,7 @@
         "x-endpoint": "account"
       },
       "patch": {
-        "description": "Writes the display label of one factor of the caller's account and answers the updated row, as `GET /auth/factors` shows it. The label is metadata, so the call asks for no freshness beyond the login session itself, and an impersonating identity renames the impersonated account's factor. A service account caller is refused 403 account-unavailable before anything is written. The value is trimmed of surrounding whitespace and must be at most 64 characters with no control character; an empty value clears the name, and the module generates none. A factor that is not the caller's answers 404 with the problem type urn:speed:authn:factor-not-found, the same as one that is not there, so another account's identifier says nothing about whether it exists.",
+        "description": "Writes the display label of one factor of the caller's account and answers the updated row, as `GET /auth/factors` shows it. The label is metadata, so the call asks for no freshness beyond the login session itself; an impersonating identity is refused 403 impersonation-restricted before the caller's account is read. A service account caller is refused 403 account-unavailable before anything is written. The value is trimmed of surrounding whitespace and must be at most 64 characters with no control character; an empty value clears the name, and the module generates none. A factor that is not the caller's answers 404 with the problem type urn:speed:authn:factor-not-found, the same as one that is not there, so another account's identifier says nothing about whether it exists.",
         "operationId": "authn.mfa.updateFactor",
         "parameters": [
           {
@@ -881,7 +881,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "404": {
             "content": {
@@ -1277,7 +1277,7 @@
     },
     "/api/v1/auth/flows/authenticated": {
       "post": {
-        "description": "Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to its first step. The flow is bound to the effective account and the caller's session: an impersonating identity starts it for the impersonated account and proves its own factors. A link and an enrollment require the fresh authentication the effective account's factors call for — a fresh local multi-factor when the account holds an active factor, a fresh first factor otherwise — and answer 401 insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account holds at least one factor usable for this session starts at the second factor and answers the offered factors without calling the method. An account whose factors were all activated at or after the session authenticated starts at a first factor the body names, or at its password when the body names none or names one this deployment does not take in, and offers those factors as the second step; naming a password the account cannot prove is a 400 bad-request, and an account with no first factor to prove again is refused with 401 insufficient_user_authentication. An account with no factor starts at the first factor the body names. The delivery mode is not read from the body: it follows the kind of the request's session. A service account caller is refused 403 account-unavailable for `link` and `enroll` before anything is written.",
+        "description": "Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to its first step. The flow is bound to the effective account and the caller's session. An impersonating identity starts only a `step-up` flow, for the impersonated account and proving its own factors; it is refused 403 impersonation-restricted for `link` and `enroll`. A link and an enrollment require the fresh authentication the effective account's factors call for — a fresh local multi-factor when the account holds an active factor, a fresh first factor otherwise — and answer 401 insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account holds at least one factor usable for this session starts at the second factor and answers the offered factors without calling the method. An account whose factors were all activated at or after the session authenticated starts at a first factor the body names, or at its password when the body names none or names one this deployment does not take in, and offers those factors as the second step; naming a password the account cannot prove is a 400 bad-request, and an account with no first factor to prove again is refused with 401 insufficient_user_authentication. An account with no factor starts at the first factor the body names. The delivery mode is not read from the body: it follows the kind of the request's session. A service account caller is refused 403 account-unavailable for `link` and `enroll` before anything is written.",
         "operationId": "authn.login.startAuthenticated",
         "requestBody": {
           "content": {
@@ -1372,7 +1372,7 @@
                 }
               }
             },
-            "description": "The method or the account is unavailable: a service account cannot link or enroll (account-unavailable), or a `purpose=link` flow is refused because the caller has an email address that is not proved (contact-required), or an SMS `purpose=enroll` flow is refused because the account has no proved phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required)"
+            "description": "The method or the account is unavailable: a service account cannot link or enroll (account-unavailable), or a `purpose=link` flow is refused because the caller has an email address that is not proved (contact-required), or an SMS `purpose=enroll` flow is refused because the account has no proved phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required), or an impersonating identity cannot start `link` or `enroll` (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -1828,7 +1828,7 @@
                 }
               }
             },
-            "description": "A human-verification proof is missing or invalid (human-verification-required), or the caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "A human-verification proof is missing or invalid (human-verification-required), or the caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -1977,7 +1977,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -2108,7 +2108,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -2244,7 +2244,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -2998,7 +2998,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -3773,7 +3773,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {
@@ -4366,7 +4366,7 @@
                 }
               }
             },
-            "description": "A human-verification proof is missing or invalid (human-verification-required), or the caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "A human-verification proof is missing or invalid (human-verification-required), or the caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "413": {
             "content": {
@@ -4498,7 +4498,7 @@
                 }
               }
             },
-            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable), or the caller is impersonating (impersonation-restricted)"
           },
           "409": {
             "content": {

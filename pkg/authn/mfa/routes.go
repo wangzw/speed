@@ -91,6 +91,9 @@ func (m *product) deleteFactor(ctx context.Context, in removeFactorInput, _ *spe
 	if !ok {
 		return nil, m.unauthorized()
 	}
+	if id.Impersonating() {
+		return nil, authnFailure(http.StatusForbidden, mount.CodeImpersonationRestricted)
+	}
 	if err := m.refuseServiceAccount(ctx, id); err != nil {
 		return nil, err
 	}
@@ -123,10 +126,6 @@ func (m *product) deleteFactor(ctx context.Context, in removeFactorInput, _ *spe
 }
 
 func (m *product) lastFactorOnAFreshFirstFactor(ctx context.Context, id authn.Identity, factorID string) (bool, error) {
-	if id.Impersonating() {
-		return false, nil
-	}
-	// Only the account's own holder takes that door; an impersonating operator still proves fresh local multi-factor.
 	if factorID == "" {
 		return false, nil
 	}
@@ -172,6 +171,9 @@ func (m *product) updateFactor(ctx context.Context, in updateFactorInput) (Authn
 	id, ok := authn.FromContext(ctx)
 	if !ok {
 		return AuthnMfaFactor{}, m.unauthorized()
+	}
+	if id.Impersonating() {
+		return AuthnMfaFactor{}, authnFailure(http.StatusForbidden, mount.CodeImpersonationRestricted)
 	}
 	if err := m.refuseServiceAccount(ctx, id); err != nil {
 		return AuthnMfaFactor{}, err

@@ -198,21 +198,26 @@ dashboard or an audit query written against it.
   `urn:speed:authn:factor-not-found` for another account's identifier, the same
   as one that is not there; telling the two apart would say the factor exists. A
   label outside its domain is 400 and leaves the stored one as it is; the rename
-  writes no audit row and publishes no event. A service-account caller is
-  refused `403 account-unavailable` on `DELETE B/factors/:id` and
-  `PATCH B/factors/:id` after the account read and before the factor
-  capability, the factor row, the sessions or the events are touched;
-  `GET B/factors` is not refused. The rule is stated in
+  writes no audit row and publishes no event. An impersonating caller is refused
+  `403 impersonation-restricted` on `DELETE B/factors/:id` and
+  `PATCH B/factors/:id` before the account read, touching no factor capability,
+  factor row, session or event; the three routes stay registered as impersonable
+  so the request reaches the handler, and `GET B/factors` is not refused. A
+  service-account caller is refused `403 account-unavailable` on
+  `DELETE B/factors/:id` and `PATCH B/factors/:id` after the account read and
+  before the factor capability, the factor row, the sessions or the events are
+  touched; `GET B/factors` is not refused. The rule is stated in
   `docs/design/modules/authn/design-authn-mfa.md`
   (`TestTheRoutesAreTheThreeTheDesignNamesAndAllAreGuarded`,
   `TestDeletingAFactorNeedsAFreshMultiFactorAuthenticationVerifiedHere`,
-  `TestAnImpersonatingIdentityRemovesTheEffectiveAccountsFactor`,
+  `TestAnImpersonatingIdentityCannotRemoveOrRenameTheEffectiveAccountsFactor`,
   `TestTheRenameWritesOnlyTheLabelAndAnswersTheRow`,
   `TestRenamingAnotherAccountsFactorReadsAsNotFound`,
   `TestTheRenameRefusesALabelOutsideItsDomain`,
   `TestTheListIsTheCallersOwnAndCarriesNothingSecret`,
   `TestFactorWritesRefuseAServiceAccount`,
-  `TestTheFactorWritesDeclareTheServiceAccountRefusal`).
+  `TestTheFactorWritesDeclareTheServiceAccountRefusal`,
+  `TestTheFactorWritesDeclareTheImpersonationRefusal`).
 - **The failure direction is closed: a dependency that cannot be read is an
   outage, never a refusal.** The database and the back-off store being unreadable
   answer 503 and check nothing; a factor that is unavailable answers 503 and is

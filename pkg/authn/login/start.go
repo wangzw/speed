@@ -114,6 +114,10 @@ func (r *routes) startAuthenticated(ctx context.Context, in startAuthenticatedIn
 		c.fail(mount.CodeBadRequest)
 		return c.result()
 	}
+	if (in.Purpose == authn.PurposeLink || in.Purpose == authn.PurposeEnroll) && id.Impersonating() {
+		c.forbidden(mount.CodeImpersonationRestricted)
+		return c.result()
+	}
 	if in.Purpose == authn.PurposeLink {
 		signup, err := r.verification.SignupStateOf(c.ctx, id.Account())
 		if err != nil {

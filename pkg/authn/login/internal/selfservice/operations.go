@@ -134,12 +134,14 @@ func busyFailure(description string) speedhttp.Response {
 func humanRefused() speedhttp.Response {
 	return speedhttp.ProblemResponse(http.StatusForbidden,
 		"A human-verification proof is missing or invalid (human-verification-required), "+
-			"or the caller's account is a service account and cannot use this route (account-unavailable)")
+			"or the caller's account is a service account and cannot use this route (account-unavailable), "+
+			"or the caller is impersonating (impersonation-restricted)")
 }
 
 func accountUnavailable() speedhttp.Response {
 	return speedhttp.ProblemResponse(http.StatusForbidden,
-		"The caller's account is a service account and cannot use this route (account-unavailable)")
+		"The caller's account is a service account and cannot use this route (account-unavailable), "+
+			"or the caller is impersonating (impersonation-restricted)")
 }
 
 func mediaType() speedhttp.Response {

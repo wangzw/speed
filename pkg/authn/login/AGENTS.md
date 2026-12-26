@@ -229,6 +229,15 @@ does.
   `service`, before any flow record or write; `purpose=step-up` writes no
   account fact and is not refused. A read failure goes through the route's
   existing failure mapping.
+- **An impersonating identity cannot write the account's credentials.**
+  `(*routes).identify` answers `403 impersonation-restricted` after the
+  identity and session checks and before reading the account, so the eight
+  self-service routes write nothing, record no audit row, publish no event and
+  rotate or revoke no session; the routes stay registered as impersonable so
+  the request reaches the handler instead of the gateway's 401.
+  `POST B/flows/authenticated` refuses `link` and `enroll` the same way right
+  after the purpose check; `step-up` is unaffected. The rule is stated in
+  `docs/design/modules/authn/design-authn-impersonation.md`.
 - **Removing a login identifier is refused when it would strand a password
   account.** `DELETE /auth/identifiers/:id` maps the account module's
   `ErrUsernameImmutable` to 409 `username-immutable`: a username is never

@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/vislake/speed/pkg/authn/authntest"
 )
 
 // TestABodyOverTheCapabilityLimitIsRefusedBeforeTheHandler holds that a body padded past 64 KiB answers 400 and the write is never asked.
@@ -24,9 +22,8 @@ func TestABodyOverTheCapabilityLimitIsRefusedBeforeTheHandler(t *testing.T) {
 
 // TestTheFreshnessCheckComesBeforeTheBody holds that an unmet freshness is a 401 before the body is read.
 func TestTheFreshnessCheckComesBeforeTheBody(t *testing.T) {
-	h := newHarness(t, func(c *config) { c.impersonable = true })
-	h.impersonating()
-	h.as(append(single(time.Hour), authntest.WithActor("admin-1"), authntest.WithScope("tenant-a"))...)
+	h := newHarness(t)
+	h.as(single(time.Hour)...)
 	w := h.put("/password", `{"new_password":`)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("answer = %d %s, want the step-up 401", w.Code, w.Body)

@@ -484,7 +484,8 @@ var (
 		"The method or the account is unavailable: a service account cannot link or enroll (account-unavailable), "+
 			"or a `purpose=link` flow is refused because the caller has an email address that is not proved "+
 			"(contact-required), or an SMS `purpose=enroll` flow is refused because the account has no proved "+
-			"phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required)")
+			"phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required), "+
+			"or an impersonating identity cannot start `link` or `enroll` (impersonation-restricted)")
 	conflictAnswer = speedhttp.ProblemResponse(http.StatusConflict,
 		"The request conflicts with the account's state")
 	mediaTypeAnswer = capabilityProblem(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType,
@@ -598,8 +599,9 @@ var startAuthenticatedOperation = speedhttp.NewReplyOperation[startAuthenticated
 	pathFlowsAuth,
 	"Start a flow on the identity already signed in",
 	"Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to "+
-		"its first step. The flow is bound to the effective account and the caller's session: an impersonating "+
-		"identity starts it for the impersonated account and proves its own factors. A link and an enrollment "+
+		"its first step. The flow is bound to the effective account and the caller's session. An impersonating "+
+		"identity starts only a `step-up` flow, for the impersonated account and proving its own factors; it is "+
+		"refused 403 impersonation-restricted for `link` and `enroll`. A link and an enrollment "+
 		"require the fresh authentication the effective account's factors call for — a fresh local multi-factor "+
 		"when the account holds an active factor, a fresh first factor otherwise — and answer 401 "+
 		"insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account "+

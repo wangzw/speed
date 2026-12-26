@@ -21,7 +21,7 @@
 
 - **不实现第一因素，也不驱动登录流程。** 第一因素的方法、流程记录与状态机、登记与加强认证的入口路由都在登录引擎（[authn-login](design-authn-login.md)）；本模块只被引擎经 `MFA` 调用。`authn.mfa.webauthn` 同时交付的通行密钥登录方法遵守同一份方法契约。
 - **不执行请求期的租户准入判定。** 租户的 `require-mfa` 在请求期由 `tenant.admission` 执行；本模块只在登录时经接口读取同一份有效值，回答“该账户是否只能登记一个因素”。开启策略不使既有会话失效，请求期只约束建立时刻不早于起算时刻的会话，这条判定属于准入层，它读本模块经登录会话行记录的强度与会话行的建立时刻。
-- **不做授权判定。** 管理员重置因素的授权经 `Decider`，其接口与管理面路由在 [authn-admin](design-authn-admin.md)；本模块不认识角色。本模块写出的 403 只有因素写路由上调用者账户为服务账户时的拒绝（`account-unavailable`），不判定权限或角色。
+- **不做授权判定。** 管理员重置因素的授权经 `Decider`，其接口与管理面路由在 [authn-admin](design-authn-admin.md)；本模块不认识角色。本模块写出的 403 只有因素写路由上的两种拒绝：调用者账户为服务账户（`account-unavailable`），调用者是冒充身份（`impersonation-restricted`）；不判定权限或角色。
 - **不实现短信验证码引擎与发送方。** 短信因素复用 `authn.sms` 的 `SMSCodes`（[authn-sms](design-authn-sms.md)）。
 - **不持有登录会话。** 加强认证完成后更新会话的是 `Sessions.Elevate`（[authn-session](design-authn-session.md)）；`MFA.Reset` 与删除因素时的撤销、轮换只经 `Sessions` 发起。`MFA.Remove` 本身不撤销会话、也不对会话作任何承诺，删除后的撤销与轮换由用户侧 DELETE 路由编排（见“删除与重置”）。
 - **不实现失败退避的算法与存储。** 本模块经 `Throttle` 使用范围 `ScopeFactor`，退避算法与表由 `authn.account` 承载（[authn-account](design-authn-account.md)）。
@@ -131,14 +131,14 @@ type MFA interface {
 
 ### 登记、删除与加强认证的路由与要求
 
-“新鲜的第一因素”指 `Requirement{Assurance: AssuranceSingle, MaxAge: 5 分钟}`，5 分钟是固定值，不是设置。“新鲜的本地多因素”指 `Requirement{Assurance: AssuranceMulti, MaxAge: recent-window, Local: true}`，`recent-window` 是设置 `authn.mfa.recent-window`。读这个键的是各使用方，不是本模块：因素路由的处理器、登录引擎的自助路由与准入层各自经设置存储从全局层读同一个键，构成 `MaxAge`；读取出错或取值越出取值域时取声明的缺省值（10 分钟）。`MaxAge` 为零或负按没有任何身份满足处理，不是“不要求新鲜”：取值域由读取方保证，构造 `Requirement` 时落进来的域外取值因此落在拒绝一侧。路由相对基路径 `B`，访问级别均为 `Required`。除管理面的 `POST B/accounts/:id/mfa-reset` 外，下表路由登记为 `Impersonable`：代为操作期间它们作用于被代为操作的账户（[design-authn-impersonation](design-authn-impersonation.md)）。下表是这些动作的完整集合。
+“新鲜的第一因素”指 `Requirement{Assurance: AssuranceSingle, MaxAge: 5 分钟}`，5 分钟是固定值，不是设置。“新鲜的本地多因素”指 `Requirement{Assurance: AssuranceMulti, MaxAge: recent-window, Local: true}`，`recent-window` 是设置 `authn.mfa.recent-window`。读这个键的是各使用方，不是本模块：因素路由的处理器、登录引擎的自助路由与准入层各自经设置存储从全局层读同一个键，构成 `MaxAge`；读取出错或取值越出取值域时取声明的缺省值（10 分钟）。`MaxAge` 为零或负按没有任何身份满足处理，不是“不要求新鲜”：取值域由读取方保证，构造 `Requirement` 时落进来的域外取值因此落在拒绝一侧。路由相对基路径 `B`，访问级别均为 `Required`。除管理面的 `POST B/accounts/:id/mfa-reset` 外，下表路由登记为 `Impersonable`：代为操作期间登记、删除与改名答 403 `impersonation-restricted`（见各行），其余路由作用于被代为操作的账户（[design-authn-impersonation](design-authn-impersonation.md)）。下表是这些动作的完整集合。
 
 | 动作 | 路由 | 要求 |
 |---|---|---|
 | 列出自己的因素 | `GET B/factors` | 无附加要求 |
-| 登记因素 | `POST B/flows/authenticated {purpose:"enroll", input:{kind, label?}}`，随后经 `POST B/flows/answer {step:"enroll"}` 推进；登记只经登录引擎这一个入口 | 账户已有有效因素：新鲜的本地多因素；账户没有因素：新鲜的第一因素；CSRF。代为操作期间登记的是被代为操作账户的因素，认证事实取自发起者自己的会话。 |
-| 删除因素 | `DELETE B/factors/:id` | 新鲜的本地多因素；目标正是账户最后一个启用因素时改以新鲜的第一因素放行（有口令的账户须再证明口令，没有口令的账户凭一次重新登录），因为那一个不能证明自己的删除；该例外不适用于代为操作中的发起者，那时仍要发起者自己的新鲜本地多因素；`mfa_required` 的账户仍不得删最后一个；CSRF。代为操作期间删除的是被代为操作账户的因素。因素标识不存在或不属于调用者时按已删除处理，答 204，删除因此是幂等的；两种情况不区分，区分会变成存在性探测。行已不在也可能是“删除已落地、会话收口失败”的重试，故这次 204 仍收口会话，并在轮换时带上新 cookie。调用者账户种类为 `service` 时答 403 `account-unavailable`，不删因素、不处理会话（见“失败方向”）。 |
-| 改名因素 | `PATCH B/factors/:id` | 无附加要求，标签是元数据；CSRF。代为操作期间改名的是被代为操作账户的因素。因素标识不存在或不属于调用者时答 404，`Problem.Type` 为 `urn:speed:authn:factor-not-found`；两种情况共用一个码，区分会变成存在性探测。调用者账户种类为 `service` 时答 403 `account-unavailable`，不改标签（见“失败方向”）。 |
+| 登记因素 | `POST B/flows/authenticated {purpose:"enroll", input:{kind, label?}}`，随后经 `POST B/flows/answer {step:"enroll"}` 推进；登记只经登录引擎这一个入口 | 账户已有有效因素：新鲜的本地多因素；账户没有因素：新鲜的第一因素；CSRF。代为操作身份起步即答 403 `impersonation-restricted`，见 [authn-login](design-authn-login.md)。 |
+| 删除因素 | `DELETE B/factors/:id` | 新鲜的本地多因素；目标正是账户最后一个启用因素时改以新鲜的第一因素放行（有口令的账户须再证明口令，没有口令的账户凭一次重新登录），因为那一个不能证明自己的删除；`mfa_required` 的账户仍不得删最后一个；CSRF。代为操作身份在读取调用者账户之前答 403 `impersonation-restricted`，不删因素、不处理会话。因素标识不存在或不属于调用者时按已删除处理，答 204，删除因此是幂等的；两种情况不区分，区分会变成存在性探测。行已不在也可能是“删除已落地、会话收口失败”的重试，故这次 204 仍收口会话，并在轮换时带上新 cookie。调用者账户种类为 `service` 时答 403 `account-unavailable`，不删因素、不处理会话（见“失败方向”）。 |
+| 改名因素 | `PATCH B/factors/:id` | 无附加要求，标签是元数据；CSRF。代为操作身份在读取调用者账户之前答 403 `impersonation-restricted`，不改标签。因素标识不存在或不属于调用者时答 404，`Problem.Type` 为 `urn:speed:authn:factor-not-found`；两种情况共用一个码，区分会变成存在性探测。调用者账户种类为 `service` 时答 403 `account-unavailable`，不改标签（见“失败方向”）。 |
 | 加强认证 | `POST B/flows/authenticated {purpose:"step-up"}` | 复用登录引擎；见“加强认证” |
 | 管理员重置因素 | `POST B/accounts/:id/mfa-reset`（路由由 `authn.admin` 挂） | 见“删除与重置” |
 
@@ -625,6 +625,7 @@ CREATE TABLE authn_webauthn_credentials (
 
 - **依赖不可用时拒绝。** db 不可用时，因素校验与登记返回 503，不校验；退避状态读不到就不能放行校验。kv 不可用时，开始与继续登录流程（含 WebAuthn 仪式）返回 503；已建立的会话不受影响。对外不区分是哪个依赖。
 - **服务账户调用者在因素写路由上被拒。** `DELETE B/factors/:id` 与 `PATCH B/factors/:id` 经 `Accounts.Get` 读调用者账户，种类为 `service` 时答 403 `account-unavailable`，在调用因素能力接口、改动因素行、撤销或轮换会话与发布事件之前判定；读失败走路由既有的失败映射。`GET B/factors` 照常应答。
+- **冒充身份在因素写路由上被拒。** `DELETE B/factors/:id` 与 `PATCH B/factors/:id` 对冒充身份答 403 `impersonation-restricted`，在读取调用者账户之前判定，不调用因素能力接口、不改因素行、不撤销或轮换会话、不发布事件；`GET B/factors` 照常应答（[authn-impersonation](design-authn-impersonation.md)）。
 - **审计与事件。** 强制档的重置在审计写成功之前不动作；尽力档的因素登记与删除审计写失败只记 Error 与计数，业务继续。事件发布失败只记 Warn，不使业务失败；事件是提示，权威在 db。
 - **库成功而补充校验失败，按失败。** TOTP 的重放判定与 WebAuthn 的计数写回是库之外补上的校验，失败即拒绝，记 Error。
 - **读设置出错的方向。** `global-required` 属强制类开关，读不出来按拒绝（503）；调参类的期限与上限读不出来取声明的缺省值并记 Error。

@@ -137,6 +137,10 @@ func (r *routes) identify(c *call) (authn.Identity, bool) {
 		c.unauthorized("")
 		return authn.Identity{}, false
 	}
+	if id.Impersonating() {
+		c.forbidden(mount.CodeImpersonationRestricted)
+		return authn.Identity{}, false
+	}
 	account, err := r.deps.Accounts.Get(c.ctx, id.Account())
 	if err != nil {
 		r.fail(c, err)
