@@ -518,6 +518,9 @@ describe('the organization settings wrapper', () => {
           read_only_reason: '',
         }
       }
+      if (call.path === '/api/v1/auth/factors') {
+        return { factors: [] }
+      }
       throw new Error(`unexpected request: ${call.method} ${call.path}`)
     })
     renderWithProviders(
@@ -534,7 +537,10 @@ describe('the organization settings wrapper', () => {
     ).toBeInTheDocument()
     expect(calls.length).toBeGreaterThan(0)
     for (const call of calls) {
-      expect(call.path.startsWith(`/api/v1/tenants/${TENANT}/`)).toBe(true)
+      expect(
+        call.path === '/api/v1/auth/factors' ||
+          call.path.startsWith(`/api/v1/tenants/${TENANT}/`),
+      ).toBe(true)
       expect(call.path.startsWith('/api/v1/system')).toBe(false)
     }
   })

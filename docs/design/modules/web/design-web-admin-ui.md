@@ -190,6 +190,11 @@ interface OrganizationAdminProviderProps {
   // 路径或绝对 URL），形态同 `AdminShell` 的 `invitationLink`。邀请与成员页
   // 在签发成功后据此展示链接；不给则展示裸令牌。
   readonly invitationLink?: (token: string) => string
+  // 宿主的账户设置页里登记第二因素的位置（宿主相对的路径或绝对 URL），
+  // 形态同 `AdminShell` 的 `accountHref`。安全与访问页的缺第二因素提醒、
+  // 加强认证对话框与写入失败区在本人没有已启用的因素时据此渲染前往入口；
+  // 不给则只渲染文案。
+  readonly accountHref?: string
   // 该租户里不可改动、不可删除的角色名（宿主种入的 `tenant-admin` 等）；
   // 包装页把它交给角色与权限页，页面把那些行渲染为只读。缺席时没有行被
   // 视为受保护。
@@ -260,7 +265,7 @@ export function OrganizationSettingsPage(): ReactElement
 export function OrganizationProfilePage(): ReactElement
 ```
 
-- **`OrganizationAdminProvider` 只安装上下文，不渲染外壳。** 宿主已用 `ProductShell` 渲染了租户侧的壳，组织管理面因此不另造一帧：provider 把当前租户、操作束、会话、特性判定、导航回调、路由表、面包屑、邀请链接构造器、受保护角色、租户更新回调与离任回调交给包装页，本身不渲染 DOM；操作束经 `OrganizationAdminOperationsProvider` 一并发布给页面。它不 import `product-shell` 与 `tenancy-ui`；当前租户是一个属性，不是它从会话或路由推导的值。
+- **`OrganizationAdminProvider` 只安装上下文，不渲染外壳。** 宿主已用 `ProductShell` 渲染了租户侧的壳，组织管理面因此不另造一帧：provider 把当前租户、操作束、会话、特性判定、导航回调、路由表、面包屑、邀请链接构造器、账户设置页的位置、受保护角色、租户更新回调与离任回调交给包装页，本身不渲染 DOM；操作束经 `OrganizationAdminOperationsProvider` 一并发布给页面。它不 import `product-shell` 与 `tenancy-ui`；当前租户是一个属性，不是它从会话或路由推导的值。
 - **面包屑上下文优先，且只在一个地方判断。** 包装页经 `OrganizationAdminBreadcrumbProvider` 发布组织管理面的面包屑（当前组织名称到该页，起点不可点）；管理面各页面统一经 `AdminPageHeader` 渲染页头，由它优先取这个上下文，没有它时渲染页面自己的平台管理面面包屑。页面只声明自己的平台面包屑，不需要感知上下文，新增页面也不会漏掉这条规则。两个面的面包屑因此不会互相泄漏。`OrganizationAdminProvider` 在给出 `breadcrumbs` 时挂载同一个提供者；渲染自有外壳、只用页面组件的宿主单独挂载它，形态同 `AdminSessionProvider`。
 - **包装页是薄组合。** 包装页读 provider 的上下文。成员与邀请包装页把当前租户交给 `OrganizationMembersPage`；资料包装页把当前租户、`onTenantUpdated` 与 `onOrganizationLeft` 交给共享的 `TenantProfilePage`；SSO 包装页把当前租户作为受控租户交给共享页；服务账户包装页把当前租户按租户模式交给共享的 `ServiceAccountsPage`；设置包装页挂载组织管理面自己的 `OrganizationSecurityPage`；角色权限包装页挂载组织管理面自己的 `OrganizationRolesPage`，把当前租户与 provider 的 `protectedRoles` 交给它。它们不复制页面逻辑：成员与邀请的读写都在 `OrganizationMembersPage` 及共享的 `internal/member-section.tsx`、`internal/invitation-sections.tsx`、`internal/member-panel.tsx` 里，资料的读写都在 `TenantProfilePage` 里，SSO 与服务账户的读写都在共享页里，设置与角色的读写分别在 `OrganizationSecurityPage` 与 `OrganizationRolesPage` 里。
 - **组织操作束是租户作用域的。** `OrganizationAdminOperations` 以 `/api/v1/tenants/{tenant}/...` 的生成操作为底，成员按能力分组：邀请指向 `authn.invitations`，成员与 SSO 指向 `authn.admin` 的租户作用域端点，服务账户与服务密钥指向 [authn.serviceaccount](../authn/design-authn-serviceaccount.md) 的租户组，设置指向 [settings.tenantadmin](../settings/design-settings-tenantadmin.md)，角色、授予与绑定指向 [authz.tenantadmin](../design-authz.md)，组织资料指向 [tenant.profile](../tenant/design-tenant-profile.md) 的生成操作。它不持有平台操作，也不接受 `/api/v1/system` 的路径。租户作用域的读键以租户标识为最外层段：`tenantQueryKey` 套在生成的裸键之外，写经同一工厂失效；所有者转移请求另失效待处理读与成员读，取消另失效待处理读与资料读，组织删除把墓碑写回资料读并移除待处理读（调用方已经离开，重读只会被拒，见“组织资料”），切租户即换键、离任租户的缓存由宿主逐出。`organizationAdminOperations` 是出厂绑定；宿主可改挂自己的，页面经 `useOrganizationAdminOperations` 取用。
@@ -289,7 +294,7 @@ export function OrganizationProfilePage(): ReactElement
 - **服务账户。** 当前租户受控给出，页面不渲染租户选择器；页面的读写全部落在该租户的服务账户与服务密钥上，读写 `/api/v1/tenants/{tenant}/service-accounts`，不发出任何 `/api/v1/system` 读。平台模式的差别与页面构成见“服务账户页”。
 - **成员与邀请。** 当前租户由上下文给出，页面不渲染租户选择器，不发出任何 `/api/v1/system` 读。成员读逐行携带 `display_name` 与 `roles`；邀请行自带邀请人的 `invited_by_name` 与 `invited_by_username`，邀请人列因此不依赖成员读，也不经平台账户读。成员表的姓名列取成员记录的 `display_name`，第二列显示成员记录的 `username`；账户标识不出现在表格、面板或复制目标里。邀请行缺邀请人键时（宿主命令签发、账户不存在或显示名为空）单元格写空值占位，不渲染账户标识。签发、重发、撤销邀请与成员的停用、恢复、移除、角色绑定都在这个页面上完成。
 - **SSO 提供方。** 当前租户受控给出，选择器不渲染；页面的读写全部落在该租户的提供方上。
-- **设置（安全与访问）。** 当前租户受控给出，页面只读写 `/api/v1/tenants/{tenant}/settings`，从不读写 `/api/v1/system/settings`。组织侧页面是 `OrganizationSecurityPage`，不是平台设置页的租户分支：它只渲染服务端返回的两项准入策略，每项是一个开关，带标题、说明、状态徽标、生效范围与关闭影响；没有键值表、命名空间导航、搜索、分页或批量保存。平台强制一项策略时开关只读为开并显示原因；关闭策略的确认由声明的 `danger` 驱动：声明为空时直接保存，声明非空时经一次确认（服务端当前的封闭集只有空值与 `critical`），对话框写明关闭影响，确认按钮写“关闭”，用默认色调：关闭一项策略不收回任何人的访问或数据；开启即时保存，行内短暂显示已保存，失败回滚并显示解析后的拒绝。`writable` 为假时整体只读：顶部按 `read_only_reason` 说明原因，不渲染开关。两种原因分开说明：`protected` 表示宿主写守卫拒绝该租户，部署方保护它是持久事实，提示按信息级呈现；`unavailable` 表示宿主写 seam 一时读不出答案，写限制只是暂时未知，提示按警告级呈现，并在原地给出“重试”按钮重新读取。查询键以当前租户为最外层段，与平台管理面的设置读不共用键，切租户即换键，离任租户的缓存由宿主逐出。
+- **设置（安全与访问）。** 当前租户受控给出，页面只读写 `/api/v1/tenants/{tenant}/settings`，从不读写 `/api/v1/system/settings`。组织侧页面是 `OrganizationSecurityPage`，不是平台设置页的租户分支：它只渲染服务端返回的两项准入策略，每项是一个开关：标题、状态徽标与开关在第一行依次排列，开关紧跟徽标，其下是说明、生效范围与关闭影响；没有键值表、命名空间导航、搜索、分页或批量保存。平台强制一项策略时开关只读为开并显示原因；关闭策略的确认由声明的 `danger` 驱动：声明为空时直接保存，声明非空时经一次确认（服务端当前的封闭集只有空值与 `critical`），对话框写明关闭影响，确认按钮写“关闭”，用默认色调：关闭一项策略不收回任何人的访问或数据；开启即时保存。每项策略是一个反馈作用域，结果区在这项策略之下：开启或关闭落定后写明开启或关闭了哪项策略与它的生效范围，失败回滚开关并在同一处显示解析后的拒绝；结果不按定时器消失，这一项再次切换、页面刷新或换租户时清掉。“要求多因素认证”一项可写、不是平台强制，且调用方本人没有已启用的第二因素时，这一项下另写一句：这项策略开启期间，他下次登录要先登记一个，现在登记不影响这次登录；宿主给了 `accountHref` 时附上去登记的链接。这句由一个只在特性 `authn.mfa` 在场时挂载的子组件给出，它读调用方自己的因素（`GET /api/v1/auth/factors`），特性缺席时既不渲染也不发这条读。`writable` 为假时整体只读：顶部按 `read_only_reason` 说明原因，不渲染开关。两种原因分开说明：`protected` 表示宿主写守卫拒绝该租户，部署方保护它是持久事实，提示按信息级呈现；`unavailable` 表示宿主写 seam 一时读不出答案，写限制只是暂时未知，提示按警告级呈现，并在原地给出“重试”按钮重新读取。查询键以当前租户为最外层段，与平台管理面的设置读不共用键，切租户即换键，离任租户的缓存由宿主逐出。
 - **角色与权限。** 组织角色与权限页是组织管理面自己的页面（`OrganizationRolesPage`），不是共享权限页的租户模式；它的分区、控件来源与只读规则见“组织管理面的角色与权限页”。平台 `PermissionsPage` 只服务平台域：角色、授权、目录、绑定与按账户查询都读 `/api/v1/system`，绑定与账户查询保留。页面在租户选择器之下由上到下是角色、授权、绑定、按账户查询与底部的权限目录参考区；参考区与组织角色页是同一个组件（`PermissionCatalogReference`），默认折叠、可按权限码或可读名称搜索，展开后按分组列出、每组一个标题，不重复表头。
 - **组织资料。** 当前租户由上下文给出，资料页读写 `/api/v1/tenants/{tenant}/profile`，不读 `/api/v1/system` 下的租户资料。页面由一张只读的身份卡、一张可编辑的资料卡与（仅所有者可见的）一张组织所有权卡组成，各卡之间等距，各用自己的图标，不借用组织管理导航里其他页面的图标：身份卡陈列名称、所有者、状态与注册时间，不陈列内部标识，说明只写一句名称创建后固定、用于在链接中指代这个组织；所有者按“显示名（用户名）”指认，两者相同或只有一个有值时只写一次，都没有时写中性的“组织所有者”，任何分支都不渲染账户标识；资料卡编辑显示名、描述、联系邮箱与网站，显示名可清空、清空后各处以名称代替。保存落地后页面调用 provider 的 `onTenantUpdated`，账户菜单与面包屑随即重读调用方的租户表；宿主不给回调时只重读资料页自己的读。读被拒与其他失败按“读的失败情形”分开呈现，写拒绝按白名单渲染。
 
@@ -373,6 +378,7 @@ export function OrganizationProfilePage(): ReactElement
 | 平台管理面的邀请与成员页成员表的 SSO 豁免列与切换控件 | `authn.admin.sso` | 不渲染 |
 | 平台管理面的邀请与成员页成员写入表单的 SSO 豁免复选框 | `authn.admin.sso` | 不渲染，写入请求不带 `sso_exempt` |
 | 组织管理面安全与访问页的“要求企业单点登录”策略与它的提供方检查 | `authn.admin.sso` | 不渲染，不发 SSO 提供方读 |
+| 安全与访问页“要求多因素认证”下的缺第二因素提醒 | `authn.mfa` | 不渲染，不发本人因素读 |
 
 口令重置随因素组门控：它的路由挂在因素组的挂载分支之内（[authn-admin](../authn/design-authn-admin.md)）。组织管理面的邀请人身份不在上表：邀请行自带 `invited_by_name` 与 `invited_by_username`，页面直接渲染。成员管理区的绑定账户身份也不在上表：成员读逐行携带 `display_name`，页面据它解析；只有该读无法解析的账户显示中性的“账户不可用”并标注身份未解析，不渲染账户标识。角色页的使用情况行也不在上表：显示名、用户名与活动状态由服务端身份接口给出。成员表的姓名列取记录的 `display_name`，第二列不解析：它直接显示成员记录里的用户名。组织管理面的成员与邀请页不渲染 SSO 豁免列、切换控件或复选框，因此不受 `authn.admin.sso` 门控。服务账户页整页由路由声明的 `requires` 门控；页内另受特性门控的只有角色一节，见上表。
 
