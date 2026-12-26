@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import axe from 'axe-core'
 import { page, userEvent } from 'vitest/browser'
+import { themePresets } from '@speed/theme-presets'
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import enUS from './locales/en-US.json' with { type: 'json' }
 import {
   jsonResponse,
@@ -82,6 +84,7 @@ function describeActiveElement(): string {
 interface Row {
   readonly id: string
   readonly title: string
+  readonly body?: string
   readonly link: string
   read: boolean
 }
@@ -103,7 +106,7 @@ function inboxResponder(rows: Row[]): RealResponder {
           type_key: 'demo.thing.happened',
           group: 'demo',
           title: row.title,
-          body: '',
+          body: row.body ?? '',
           params: null,
           link: row.link,
           read_at: row.read ? '2026-08-01T02:00:00.000Z' : null,
@@ -125,6 +128,181 @@ function inboxResponder(rows: Row[]): RealResponder {
     return jsonResponse(404, { code: 'notification.bad_request' })
   }
 }
+
+const LONG_BODY =
+  'The organization owner has asked to transfer ownership of the organization to another member. Review the request and accept or decline it before it expires. The request stays visible in your notifications until you decide. Open the organization page to inspect the current members before you answer.'
+
+function lineCountOf(element: Element): number {
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  return new Set(
+    Array.from(range.getClientRects()).map((rect) => Math.round(rect.top)),
+  ).size
+}
+
+function rowOf(element: Element): HTMLElement {
+  const row = element.closest('li')
+  expect(row).not.toBeNull()
+  return row as HTMLElement
+}
+
+function rowPart(row: HTMLElement, part: 'text' | 'action'): HTMLElement {
+  const found = row.querySelector<HTMLElement>(
+    `[data-notification-row-${part}]`,
+  )
+  expect(found).not.toBeNull()
+  return found as HTMLElement
+}
+
+describe('NotificationInbox row layout in Chromium', () => {
+  it('wraps a long body before the action column at 1512', async () => {
+    await page.viewport(1512, 982)
+    const rig = makeRealClientRigWithoutSession(
+      inboxResponder([
+        {
+          id: 'm1',
+          title: TITLE,
+          body: LONG_BODY,
+          link: '',
+          read: false,
+        },
+      ]),
+    )
+    rig.store.set('access-1')
+    renderWithProviders(<NotificationInbox />, { language: 'en-US' })
+
+    const markRead = await screen.findByRole('button', {
+      name: enUS.inbox.markReadAria.replace('{{title}}', TITLE),
+    })
+    const body = await screen.findByText(LONG_BODY)
+    await document.fonts.ready
+
+    const row = rowOf(body)
+    const bodyBox = body.getBoundingClientRect()
+    const buttonBox = markRead.getBoundingClientRect()
+    expect(
+      bodyBox.right,
+      `body right ${bodyBox.right} must not pass the button left ${buttonBox.left}`,
+    ).toBeLessThanOrEqual(buttonBox.left + 0.5)
+    const action = rowPart(row, 'action')
+    const actionBox = action.getBoundingClientRect()
+    expect(
+      bodyBox.right,
+      `body right ${bodyBox.right} must not pass the action left ${actionBox.left}`,
+    ).toBeLessThanOrEqual(actionBox.left + 0.5)
+    expect(lineCountOf(body)).toBeGreaterThan(1)
+    expect(buttonBox.left).toBeGreaterThanOrEqual(actionBox.left - 0.5)
+    expect(buttonBox.right).toBeLessThanOrEqual(actionBox.right + 0.5)
+    expect(buttonBox.top).toBeGreaterThanOrEqual(actionBox.top - 0.5)
+    expect(buttonBox.bottom).toBeLessThanOrEqual(actionBox.bottom + 0.5)
+  })
+
+  it('keeps the text column right edge and action column width equal across read and unread rows', async () => {
+    await page.viewport(1512, 982)
+    const rig = makeRealClientRigWithoutSession(
+      inboxResponder([
+        { id: 'm1', title: 'Unread row', body: 'Unread body', link: '', read: false },
+        { id: 'm2', title: 'Read row', body: 'Read body', link: '', read: true },
+      ]),
+    )
+    rig.store.set('access-1')
+    renderWithProviders(<NotificationInbox />, { language: 'en-US' })
+
+    const unreadRow = rowOf(await screen.findByText('Unread row'))
+    const readRow = rowOf(await screen.findByText('Read row'))
+    await document.fonts.ready
+
+    const unreadText = rowPart(unreadRow, 'text').getBoundingClientRect()
+    const readText = rowPart(readRow, 'text').getBoundingClientRect()
+    const unreadAction = rowPart(unreadRow, 'action').getBoundingClientRect()
+    const readAction = rowPart(readRow, 'action').getBoundingClientRect()
+    expect(Math.abs(unreadText.right - readText.right)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(unreadAction.width - readAction.width)).toBeLessThanOrEqual(
+      0.5,
+    )
+  })
+
+  it('moves the action below the body and right-aligned at 390 without horizontal scrolling', async () => {
+    await page.viewport(390, 844)
+    const rig = makeRealClientRigWithoutSession(
+      inboxResponder([
+        {
+          id: 'm1',
+          title: TITLE,
+          body: LONG_BODY,
+          link: '',
+          read: false,
+        },
+      ]),
+    )
+    rig.store.set('access-1')
+    renderWithProviders(<NotificationInbox />, { language: 'en-US' })
+
+    const markRead = await screen.findByRole('button', {
+      name: enUS.inbox.markReadAria.replace('{{title}}', TITLE),
+    })
+    const body = await screen.findByText(LONG_BODY)
+    await document.fonts.ready
+
+    const row = rowOf(body)
+    const text = rowPart(row, 'text').getBoundingClientRect()
+    const bodyBox = body.getBoundingClientRect()
+    const buttonBox = markRead.getBoundingClientRect()
+    expect(
+      buttonBox.top,
+      `button top ${buttonBox.top} must not rise above body bottom ${bodyBox.bottom}`,
+    ).toBeGreaterThanOrEqual(bodyBox.bottom - 0.5)
+    expect(Math.abs(buttonBox.right - text.right)).toBeLessThanOrEqual(0.5)
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    )
+  })
+
+  it('keeps the mark-read button inside the action column across presets and modes', async () => {
+    await page.viewport(1512, 982)
+    for (const preset of themePresets) {
+      for (const mode of ['light', 'dark'] as const) {
+        for (const [language, locale] of [
+          ['zh-CN', zhCN],
+          ['en-US', enUS],
+        ] as const) {
+          const rig = makeRealClientRigWithoutSession(
+            inboxResponder([
+              { id: 'm1', title: TITLE, body: '', link: '', read: false },
+            ]),
+          )
+          rig.store.set('access-1')
+          const view = renderWithProviders(<NotificationInbox />, {
+            language,
+            presets: themePresets,
+            defaultPreset: preset.id,
+            defaultMode: mode,
+          })
+          const markRead = await screen.findByRole('button', {
+            name: locale.inbox.markReadAria.replace('{{title}}', TITLE),
+          })
+          await document.fonts.ready
+          const actionBox = rowPart(
+            rowOf(markRead),
+            'action',
+          ).getBoundingClientRect()
+          const buttonBox = markRead.getBoundingClientRect()
+          const context = `${preset.id} ${mode} ${language}`
+          expect(
+            buttonBox.width,
+            `${context}: button width ${buttonBox.width} exceeds action column ${actionBox.width}`,
+          ).toBeLessThanOrEqual(actionBox.width + 0.5)
+          expect(
+            lineCountOf(markRead),
+            `${context}: button text must stay on one line`,
+          ).toBe(1)
+          view.unmount()
+          cleanup()
+        }
+      }
+    }
+  })
+})
 
 describe('NotificationInbox write focus in Chromium', () => {
   it('keeps focus on a message title while its open write runs and after it settles', async () => {
