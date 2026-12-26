@@ -529,6 +529,60 @@ describe('route-level accessibility (WCAG 2.1 AA)', () => {
     }
   })
 
+  it('scans the organization security page with no second factor enrolled', async () => {
+    const unscripted: string[] = []
+    const data = createBackend('data', (url) => unscripted.push(url))
+    bindRequestFn(<T,>(url: string, init?: RequestOptions): Promise<T> => {
+      if (url === '/api/v1/auth/factors') {
+        return Promise.resolve({ factors: [] } as T)
+      }
+      return data<T>(url, init)
+    })
+    window.history.replaceState({}, '', '/organization/admin/settings')
+    const session = staffSession()
+    const { container } = renderDemoApp({
+      session,
+      wrap: (app) => (
+        <PlatformPermissions session={session}>{app}</PlatformPermissions>
+      ),
+    })
+    expect(container.innerHTML).not.toBe('')
+    await settle()
+    expect(
+      unscripted,
+      'the organization security page issued read(s) the scripted backend does not answer',
+    ).toEqual([])
+    const adminEnUS = adminUiResources['en-US'] as unknown as {
+      readonly organization: {
+        readonly security: {
+          readonly mfa: { readonly noOwnFactor: string }
+        }
+      }
+    }
+    expect(
+      await screen.findByText(adminEnUS.organization.security.mfa.noOwnFactor),
+    ).toBeInTheDocument()
+    const result = await scanPage()
+    const findings = recordScan(
+      '/organization/admin/settings [data, no-factor]',
+      '/organization/admin/settings',
+      'data',
+      result,
+    )
+    const failing = findings.filter(isFailing)
+    warnNonFailing(
+      '/organization/admin/settings',
+      'data',
+      findings.filter((f) => !isFailing(f)),
+    )
+    if (failing.length > 0) {
+      expect.fail(
+        `route /organization/admin/settings [data, no-factor] has ${failing.length} serious/critical axe violation(s):\n` +
+          formatFindings(failing),
+      )
+    }
+  })
+
   afterAll(() => {
     const lines = [
       `[route-a11y] scanned ${records.length} route/state combination(s)`,
