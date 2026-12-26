@@ -90,7 +90,7 @@ func (p *product) mfaSetupDue(ctx context.Context, accepted Accepted) bool {
 			"cause", err.Error())
 		return false
 	}
-	for _, id := range tenants {
+	for _, id := range tenants.Tenants {
 		if id == accepted.Tenant {
 			return true
 		}

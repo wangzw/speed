@@ -29,9 +29,10 @@ func (s *mfaFactorsStub) Factors(_ context.Context, id authn.AccountID) ([]authn
 
 // tenantMFAStub answers which tenants require multi-factor for the acceptance answer.
 type tenantMFAStub struct {
-	tenants []string
-	err     error
-	asked   []authn.AccountID
+	platform bool
+	tenants  []string
+	err      error
+	asked    []authn.AccountID
 }
 
 func (s *tenantMFAStub) RequiresMFA(context.Context, authn.AccountID) (bool, error) {
@@ -41,12 +42,12 @@ func (s *tenantMFAStub) RequiresMFA(context.Context, authn.AccountID) (bool, err
 	return len(s.tenants) > 0, nil
 }
 
-func (s *tenantMFAStub) TenantsRequiringMFA(_ context.Context, id authn.AccountID) ([]string, error) {
+func (s *tenantMFAStub) TenantsRequiringMFA(_ context.Context, id authn.AccountID) (authn.MFARequiringTenants, error) {
 	s.asked = append(s.asked, id)
 	if s.err != nil {
-		return nil, s.err
+		return authn.MFARequiringTenants{}, s.err
 	}
-	return s.tenants, nil
+	return authn.MFARequiringTenants{Platform: s.platform, Tenants: s.tenants}, nil
 }
 
 // displayNames answers a tenant's display name different from its identifier.

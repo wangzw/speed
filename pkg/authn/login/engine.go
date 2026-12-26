@@ -434,19 +434,20 @@ func (r *routes) decidePolicy(ctx context.Context, rec *record, proof authn.Proo
 		if terr != nil {
 			return fmt.Errorf("%w: %w", authn.ErrUnavailable, terr)
 		}
-		rec.MFA.EnrollMulti = len(tenants) > 0
-		rec.MFA.EnrollOrganizations = r.enrollOrganizations(ctx, tenants)
+		rec.MFA.EnrollMulti = len(tenants.Tenants) > 0
+		rec.MFA.EnrollOrganizations = r.enrollOrganizations(ctx, tenants.Tenants)
 	default:
 		return fmt.Errorf("%w: the policy gave an outcome outside its set", authn.ErrUnavailable)
 	}
 	return nil
 }
 
-// tenantsRequiringMFA lists the tenants whose multi-factor requirement is in
-// force for the account; a failed read is an error, never "no requirement".
-func (r *routes) tenantsRequiringMFA(ctx context.Context, account authn.AccountID) ([]string, error) {
+// tenantsRequiringMFA returns the tenants whose multi-factor requirement is in
+// force for the account and reports through Platform whether the platform
+// layer is the source; a failed read is an error, never "no requirement".
+func (r *routes) tenantsRequiringMFA(ctx context.Context, account authn.AccountID) (authn.MFARequiringTenants, error) {
 	if r.tenantMFA == nil {
-		return nil, nil
+		return authn.MFARequiringTenants{}, nil
 	}
 	return r.tenantMFA.TenantsRequiringMFA(ctx, account)
 }

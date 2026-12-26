@@ -297,8 +297,8 @@ func (*hostAdmission) RequiresMFA(context.Context, authn.AccountID) (bool, error
 	return false, nil
 }
 
-func (*hostAdmission) TenantsRequiringMFA(context.Context, authn.AccountID) ([]string, error) {
-	return nil, nil
+func (*hostAdmission) TenantsRequiringMFA(context.Context, authn.AccountID) (authn.MFARequiringTenants, error) {
+	return authn.MFARequiringTenants{}, nil
 }
 
 type wrapped struct{ *layer }

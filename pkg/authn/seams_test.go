@@ -94,7 +94,7 @@ var seamSignatures = map[string][]string{
 	},
 	"TenantMFARequirement": {
 		"RequiresMFA(ctx context.Context, id AccountID) (bool, error)",
-		"TenantsRequiringMFA(ctx context.Context, id AccountID) ([]string, error)",
+		"TenantsRequiringMFA(ctx context.Context, id AccountID) (MFARequiringTenants, error)",
 	},
 	"Memberships": {
 		"IsMember(ctx context.Context, id AccountID, tenant string) (bool, error)",

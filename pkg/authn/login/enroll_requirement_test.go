@@ -14,8 +14,9 @@ import (
 )
 
 type tenantSeam struct {
-	tenants []string
-	err     error
+	platform bool
+	tenants  []string
+	err      error
 }
 
 func (s tenantSeam) RequiresMFA(context.Context, authn.AccountID) (bool, error) {
@@ -25,8 +26,11 @@ func (s tenantSeam) RequiresMFA(context.Context, authn.AccountID) (bool, error) 
 	return len(s.tenants) > 0, nil
 }
 
-func (s tenantSeam) TenantsRequiringMFA(context.Context, authn.AccountID) ([]string, error) {
-	return s.tenants, s.err
+func (s tenantSeam) TenantsRequiringMFA(context.Context, authn.AccountID) (authn.MFARequiringTenants, error) {
+	if s.err != nil {
+		return authn.MFARequiringTenants{}, s.err
+	}
+	return authn.MFARequiringTenants{Platform: s.platform, Tenants: s.tenants}, nil
 }
 
 type tenantDescriptions struct {

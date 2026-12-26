@@ -82,15 +82,18 @@ func TestRequiresMFAAnswersPerActiveMembership(t *testing.T) {
 }
 
 // TestTenantsRequiringMFAListsTheRequiringTenants checks the list a login reads
-// to name the organizations behind an enrollment, and that RequiresMFA agrees
-// with it in every case.
+// for an enrollment and whether it comes from the platform layer: when the
+// platform floor applies, Platform reports the platform requirement even though
+// the list holds every active membership, and RequiresMFA agrees with the list
+// in every case.
 func TestTenantsRequiringMFAListsTheRequiringTenants(t *testing.T) {
 	cases := []struct {
-		name        string
-		platform    bool
-		tenantRows  map[string]bool
-		memberships []authn.Membership
-		want        []string
+		name         string
+		platform     bool
+		tenantRows   map[string]bool
+		memberships  []authn.Membership
+		want         []string
+		wantPlatform bool
 	}{
 		{
 			name:        "no membership requires anything",
@@ -117,17 +120,25 @@ func TestTenantsRequiringMFAListsTheRequiringTenants(t *testing.T) {
 			want: []string{acme, globex},
 		},
 		{
-			name:        "the platform floor lists every active membership and skips suspended ones",
-			platform:    true,
-			memberships: []authn.Membership{{Account: alice, Tenant: acme, Active: true}, {Account: alice, Tenant: globex}},
-			want:        []string{acme},
+			name:         "the platform floor lists every active membership and skips suspended ones",
+			platform:     true,
+			memberships:  []authn.Membership{{Account: alice, Tenant: acme, Active: true}, {Account: alice, Tenant: globex}},
+			want:         []string{acme},
+			wantPlatform: true,
 		},
 		{
-			name:        "a tenant row of false does not lower the platform floor",
+			name:         "a tenant row of false does not lower the platform floor",
+			platform:     true,
+			tenantRows:   map[string]bool{acme: false},
+			memberships:  []authn.Membership{{Account: alice, Tenant: acme, Active: true}},
+			want:         []string{acme},
+			wantPlatform: true,
+		},
+		{
+			name:        "the platform floor with no active membership answers an empty origin",
 			platform:    true,
-			tenantRows:  map[string]bool{acme: false},
-			memberships: []authn.Membership{{Account: alice, Tenant: acme, Active: true}},
-			want:        []string{acme},
+			memberships: []authn.Membership{{Account: alice, Tenant: acme}},
+			want:        nil,
 		},
 	}
 	for _, c := range cases {
@@ -147,8 +158,11 @@ func TestTenantsRequiringMFAListsTheRequiringTenants(t *testing.T) {
 			if err != nil {
 				t.Fatalf("TenantsRequiringMFA: %v", err)
 			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("TenantsRequiringMFA = %v, want %v", got, c.want)
+			if !slices.Equal(got.Tenants, c.want) {
+				t.Errorf("TenantsRequiringMFA.Tenants = %v, want %v", got.Tenants, c.want)
+			}
+			if got.Platform != c.wantPlatform {
+				t.Errorf("TenantsRequiringMFA.Platform = %v, want %v", got.Platform, c.wantPlatform)
 			}
 			required, err := r.l.RequiresMFA(context.Background(), alice)
 			if err != nil {
@@ -192,10 +206,10 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 		}
 		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
 		if err == nil {
-			t.Fatalf("TenantsRequiringMFA = %v, nil, want an error", tenants)
+			t.Fatalf("TenantsRequiringMFA = %+v, nil, want an error", tenants)
 		}
-		if len(tenants) != 0 {
-			t.Errorf("the list beside the error is %v, want empty", tenants)
+		if len(tenants.Tenants) != 0 || tenants.Platform {
+			t.Errorf("the answer beside the error is %+v, want empty", tenants)
 		}
 	})
 
@@ -213,10 +227,10 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 		}
 		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
 		if err == nil {
-			t.Fatalf("TenantsRequiringMFA = %v, nil, want an error", tenants)
+			t.Fatalf("TenantsRequiringMFA = %+v, nil, want an error", tenants)
 		}
-		if len(tenants) != 0 {
-			t.Errorf("the list beside the error is %v, want empty", tenants)
+		if len(tenants.Tenants) != 0 || tenants.Platform {
+			t.Errorf("the answer beside the error is %+v, want empty", tenants)
 		}
 	})
 
@@ -233,10 +247,10 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 		}
 		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
 		if err == nil {
-			t.Fatalf("TenantsRequiringMFA = %v, nil, want an error", tenants)
+			t.Fatalf("TenantsRequiringMFA = %+v, nil, want an error", tenants)
 		}
-		if len(tenants) != 0 {
-			t.Errorf("the list beside the error is %v, want empty", tenants)
+		if len(tenants.Tenants) != 0 || tenants.Platform {
+			t.Errorf("the answer beside the error is %+v, want empty", tenants)
 		}
 	})
 
@@ -248,8 +262,8 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 			t.Errorf("RequiresMFA = %v, %v, want false and no error", got, err)
 		}
 		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
-		if err != nil || len(tenants) != 0 {
-			t.Errorf("TenantsRequiringMFA = %v, %v, want empty and no error", tenants, err)
+		if err != nil || len(tenants.Tenants) != 0 || tenants.Platform {
+			t.Errorf("TenantsRequiringMFA = %+v, %v, want empty and no error", tenants, err)
 		}
 	})
 }
