@@ -5,6 +5,7 @@ import { renderRouteTable } from '../test-utils/render.js'
 import { RouteLink } from './RouteLink.js'
 import { RouteView } from './RouteView.js'
 import {
+  useHasDeclaration,
   useHasRoute,
   useLocationPath,
   useMatch,
@@ -232,6 +233,58 @@ describe('useHasRoute', () => {
       failed: () => null,
     })
     expect(screen.getByTestId('has')).toHaveTextContent('true|false|false')
+  })
+})
+
+function HasDeclarationProbe(): ReactElement {
+  const parameterized = useHasDeclaration('/cases/42')
+  const unregistered = useHasDeclaration('/nope')
+  const gated = useHasDeclaration('/objects')
+  const brokenEscape = useHasDeclaration('/cases/%E0%A4%A')
+  const gatedEntry = useHasRoute('/objects')
+  return (
+    <span data-testid="has-declaration">
+      {`${String(parameterized)}|${String(unregistered)}|${String(gated)}|${String(brokenEscape)}|${String(gatedEntry)}`}
+    </span>
+  )
+}
+
+describe('useHasDeclaration', () => {
+  const table: RouteTable = [
+    { path: '/', view: () => null },
+    { path: '/cases/:caseId', view: () => null },
+    { path: '/objects', view: () => null, requires: ['objectstore.objects'] },
+  ]
+
+  const presences: readonly (readonly [string, RoutePresence])[] = [
+    ['pending', { state: 'pending' }],
+    ['failed', { state: 'failed' }],
+    ['ready with the feature absent', { state: 'ready', has: () => false }],
+  ]
+
+  it.each(presences)(
+    'counts a gated, a parameterized and an off-table path on the whole table while the predicate is %s',
+    (_name, presence) => {
+      renderRouteTable(table, <HasDeclarationProbe />, {
+        presence,
+        pending: () => null,
+        failed: () => null,
+      })
+      expect(screen.getByTestId('has-declaration')).toHaveTextContent(
+        'true|false|true|false|false',
+      )
+    },
+  )
+
+  it('throws outside a RouteProvider', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      expect(() => renderHook(() => useHasDeclaration('/'))).toThrow(
+        /RouteProvider/,
+      )
+    } finally {
+      error.mockRestore()
+    }
   })
 })
 

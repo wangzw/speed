@@ -187,6 +187,7 @@
   "sessionEnded": {
     "title": "会话已结束",
     "description": "你已退出登录，或登录状态已失效。请重新登录后继续。",
+    "signedOutDescription": "你已退出登录。",
     "signInAction": "重新登录"
   },
   "acceptInvitation": {

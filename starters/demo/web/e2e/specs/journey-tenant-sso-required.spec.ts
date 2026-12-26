@@ -21,6 +21,7 @@ import {
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
+import { sessionEndedHeading } from '../helpers/session-ended'
 import { approveEnterpriseSignIn } from '../helpers/social'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { expectClippedAnnouncement } from '../helpers/tenant-switch'
@@ -502,13 +503,20 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
     }
   })
 
-  await test.step('step 3: the re-login action ends the session and the sign-in surface appears', async () => {
+  await test.step('step 3: the re-login action ends the session, the session-ended screen appears and its sign-in action reaches the sign-in surface', async () => {
     await invitationSection(page)
       .getByRole('button', {
         name: copy('adminUi', 'stepUp.relogin'),
         exact: true,
       })
       .first()
+      .click()
+    await expect(sessionEndedHeading(page)).toBeVisible()
+    await page
+      .getByRole('button', {
+        name: copy('authUi', 'sessionEnded.signInAction'),
+        exact: true,
+      })
       .click()
     await expect(signInHeading(page)).toBeVisible()
   })

@@ -122,6 +122,9 @@ function useMatch(): { readonly declaration: RouteDeclaration; readonly context:
 // 一条路径是否精确命中有效注册表上的某条声明。
 function useHasRoute(path: string): boolean
 
+// 一条路径是否精确命中注册表上的某条声明，不看在场谓词。
+function useHasDeclaration(path: string): boolean
+
 // 链接构造：按目标路径渲染一个可点的链接；其余 props 透传给 react-router-dom 的 Link，
 // 因而可作为 MUI 的 component 目标。
 function RouteLink(props: Omit<LinkProps, 'to'> & { readonly to: string }): ReactElement
@@ -159,13 +162,15 @@ function useLocationPath(): RouteLocationPath
 
 **`useHasRoute` 让入口跟随目标页。** `useHasRoute(path)` 当且仅当 `path` 精确命中有效注册表上的某条声明时为真；带参数的 pattern 按路径匹配。指向某页的入口控件（首页卡片、跳转按钮）据它决定是否渲染，目标页特性缺席时入口一并消失，“这一页在不在”只写在页面声明里一处。
 
+**`useHasDeclaration` 在全表上作答。** `useHasDeclaration(path)` 当且仅当 `path` 精确命中注册表上的某条声明时为真，与 `RouteView` 同一套匹配，不经在场谓词收窄：门控声明在谓词读取中、读取失败或特性缺席时同样算命中。它供特性尚不可知时的判定使用，例如宿主对匿名访问者区分“有这条路径，先登录”与“没有这条路径”：特性文档对匿名调用者不可读，按有效注册表判定会把门控页面误判成不存在。它不进导航、不决定渲染，入口控件仍用 `useHasRoute`。
+
 **`RouteProvider` 缺省安装一个路由器。** 它挂载 react-router-dom 的 `BrowserRouter`：页面得到真实路径 URL，深链接由平台的 SPA 回退提供。`basename` 给出部署路径前缀（例如应用挂在 `/admin/` 时传 `/admin`），缺省为源站根；它不是换路由器的口子，第三方路由器是包级决定（[ADR-web-route-seam](../../../adr/adr-web-route-seam.md)）。`useNavItems` 交出的 `href` 同样带上这个前缀（新标签、复制链接或中键点击直接打开应用实际服务的 URL），而 `id` 保持声明路径，应用内导航按 `id` 交给路由器，前缀由路由器自己加，不会叠加两次。
 
 **链接只在普通主键单击时接管。** `useRouteLinkProps` 与 `useNavItems` 用同一条判定：主键、无修饰键、`target` 缺失或为 `_self`、无 `download` 属性，且未被先前的处理器 `preventDefault` 的点击，在应用内导航并阻止默认行为；其余点击一概不处理，交给浏览器完成新标签、下载或默认导航。判定在包内私有：本包不 import 同类包，layout-kit 的 `isPlainPrimaryClick` 因此是另一份独立实现。两者共享同一条策略（只接管本意留在应用内的点击），但代码并不等价：本包要求 `event.button === 0`，layout-kit 也接受没有 `button` 值的事件；本包除缺失、空串与 `_self` 外的 `target` 一律不接管，layout-kit 只拒绝 `_blank`（大小写不敏感）；本包从 `event.currentTarget` 取锚点（处理器挂在链接本身），layout-kit 从 `event.target` 找最近的 `a`（处理器可挂在容器上）。改动其中一份时要同时审视另一份，但不得假定两份逐条相同。
 
 **`NavItem` 的 `onClick` 由 `useNavItems` 填入。** 它与 `useRouteLinkProps` 的处理器同一判定，配合 `href` 让壳的条目在普通单击时留在应用内、在修饰键单击时开新标签。`NavItem` 的必填字段与附加的可选字段（`onClick`）同壳的框架条目结构兼容，两者因此仍不需要共享类型边。
 
-**对外接口。** `RouteDeclaration`、`RouteTable`、`RouteContext`、`RouteParams`、`RoutePresence`、`RouteNavigationFocus`、`NavItem`、`RouteLinkTarget`、`RouteLocationPath` 的字段与结构，`RouteProvider`（含 `navigationFocus`）、`RouteView`、`RouteLink`、`RouteLinkProps`、`useRouteLinkProps`、`useNavItems`、`useNavigate`、`useRedirect`、`useLocationPath`、`presentDeclarations`、`useMatch`、`useHasRoute` 的签名，是宿主可见的接口。变更按 TypeScript 的源码语义分类：新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名（参数或返回类型），是不兼容变更。把必选与可选互转按位置判：输入位（宿主提供的 prop 或参数）放宽兼容、收紧不兼容；输出位（宿主读取的返回类型或结果字段）相反：放宽为可选使读出的值成为 `T | undefined`，strictNullChecks 下只有在要求 `T` 处使用它的消费者无法编译（对可能为 undefined 的值做成员访问报 TS18048，赋给 `T` 或传入要求 `T` 的形参报 TS2322/TS2345），仅转发或在宽松处使用（模板串、比较、`??`、可选链）的消费者仍编译，故可能破坏消费者、是不兼容变更。变更分类与判据见 [ADR-web-route-seam](../../../adr/adr-web-route-seam.md)。
+**对外接口。** `RouteDeclaration`、`RouteTable`、`RouteContext`、`RouteParams`、`RoutePresence`、`RouteNavigationFocus`、`NavItem`、`RouteLinkTarget`、`RouteLocationPath` 的字段与结构，`RouteProvider`（含 `navigationFocus`）、`RouteView`、`RouteLink`、`RouteLinkProps`、`useRouteLinkProps`、`useNavItems`、`useNavigate`、`useRedirect`、`useLocationPath`、`presentDeclarations`、`useMatch`、`useHasRoute`、`useHasDeclaration` 的签名，是宿主可见的接口。变更按 TypeScript 的源码语义分类：新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名（参数或返回类型），是不兼容变更。把必选与可选互转按位置判：输入位（宿主提供的 prop 或参数）放宽兼容、收紧不兼容；输出位（宿主读取的返回类型或结果字段）相反：放宽为可选使读出的值成为 `T | undefined`，strictNullChecks 下只有在要求 `T` 处使用它的消费者无法编译（对可能为 undefined 的值做成员访问报 TS18048，赋给 `T` 或传入要求 `T` 的形参报 TS2322/TS2345），仅转发或在宽松处使用（模板串、比较、`??`、可选链）的消费者仍编译，故可能破坏消费者、是不兼容变更。变更分类与判据见 [ADR-web-route-seam](../../../adr/adr-web-route-seam.md)。
 
 ## 依赖
 
@@ -180,7 +185,7 @@ function useLocationPath(): RouteLocationPath
 
 ## UML 图
 
-本包的结构：一份声明集合、一个把它装成路由器的 provider、宿主给出的在场谓词，以及从它们派生的使用接口。图里画不出的约束：注册表是**唯一**的事实来源（导航与渲染同读它与同一个谓词，不会不一致）；`label` 的在场与否决定一条路由是否进导航；`permission` 只是数据，本包不对它做任何事；`requires` 只交给谓词判定，本包不认识其中的名字；匹配在全表上做，导航、`useMatch` 与 `useHasRoute` 只看有效注册表；链接只在普通主键单击时接管，其余点击交给浏览器；`basename` 是部署前缀，不是换路由器的口子；本包与壳之间**没有依赖边**（产品在两者之上把它们接到一起）。
+本包的结构：一份声明集合、一个把它装成路由器的 provider、宿主给出的在场谓词，以及从它们派生的使用接口。图里画不出的约束：注册表是**唯一**的事实来源（导航与渲染同读它与同一个谓词，不会不一致）；`label` 的在场与否决定一条路由是否进导航；`permission` 只是数据，本包不对它做任何事；`requires` 只交给谓词判定，本包不认识其中的名字；匹配在全表上做，导航、`useMatch` 与 `useHasRoute` 只看有效注册表，`useHasDeclaration` 是唯一在全表上作答的判定；链接只在普通主键单击时接管，其余点击交给浏览器；`basename` 是部署前缀，不是换路由器的口子；本包与壳之间**没有依赖边**（产品在两者之上把它们接到一起）。
 
 ```mermaid
 classDiagram
@@ -224,6 +229,9 @@ classDiagram
     class useHasRoute {
         +answer boolean
     }
+    class useHasDeclaration {
+        +answer boolean
+    }
     class NavItem {
         +id string
         +label ReactNode
@@ -256,6 +264,7 @@ classDiagram
     useNavItems ..> presentDeclarations : 由带标签者派生
     useMatch ..> presentDeclarations : 精确命中
     useHasRoute ..> presentDeclarations : 精确命中
+    useHasDeclaration ..> RouteTable : 在全表上精确命中
     useNavItems ..> NavItem : 交出
     useRouteLinkProps ..> RouteLinkTarget : 交出
     RouteLink ..> RouteTable : 构造链接
@@ -316,7 +325,7 @@ flowchart TD
 
 ### 精确命中与入口判定
 
-`useMatch` 在有效注册表上找与当前路径完整匹配的那条声明，交回它与匹配上下文；选中态用的前缀继承不参与这一步。`useHasRoute(path)` 对给定路径做同一判定，命中即为真。`useMatch`、`useHasRoute` 与导航读同一个有效注册表：一条声明不在导航里，它也既不被 `useMatch` 交出，也不使 `useHasRoute` 为真。
+`useMatch` 在有效注册表上找与当前路径完整匹配的那条声明，交回它与匹配上下文；选中态用的前缀继承不参与这一步。`useHasRoute(path)` 对给定路径做同一判定，命中即为真。`useMatch`、`useHasRoute` 与导航读同一个有效注册表：一条声明不在导航里，它也既不被 `useMatch` 交出，也不使 `useHasRoute` 为真。`useHasDeclaration(path)` 对给定路径在全表上做同一判定，不经收窄，因此不随导航与在场谓词变化。
 
 ### 链接构造与命令式导航
 
@@ -380,6 +389,7 @@ flowchart TD
 | 导航收集与选中态（`useNavItems`，只在有效注册表上） | 已实现 | `web/packages/route-kit/src/hooks.ts` `useNavItems`；`web/packages/route-kit/src/nav.ts` `deriveNavItems` |
 | 有效注册表（`presentDeclarations`） | 已实现 | `web/packages/route-kit/src/presence.ts` `presentDeclarations` |
 | 精确命中与入口判定（`useMatch`、`useHasRoute`） | 已实现 | `web/packages/route-kit/src/hooks.ts` `useMatch`、`useHasRoute`；`web/packages/route-kit/src/pathing.ts` `matchDeclaration` |
+| 全表上的声明判定（`useHasDeclaration`） | 已实现 | `web/packages/route-kit/src/hooks.ts` `useHasDeclaration`；`web/packages/route-kit/src/pathing.ts` `matchDeclaration` |
 | 链接构造与命令式导航（`RouteLink`、`useNavigate`） | 已实现 | `web/packages/route-kit/src/RouteLink.tsx` `RouteLink`；`web/packages/route-kit/src/hooks.ts` `useNavigate` |
 | 链接属性与点击判定（`useRouteLinkProps`、`NavItem.onClick`） | 已实现 | `web/packages/route-kit/src/hooks.ts` `useRouteLinkProps`、`useNavItems`；`web/packages/route-kit/src/link.ts` `isPlainPrimaryClick`、`createLinkClickHandler`；`web/packages/route-kit/src/types.ts` `NavItem` |
 | 历史动作与原始定位（`useRedirect`、`useLocationPath`） | 已实现 | `web/packages/route-kit/src/hooks.ts` `useRedirect`、`useLocationPath` |

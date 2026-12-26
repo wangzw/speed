@@ -187,6 +187,7 @@
   "sessionEnded": {
     "title": "Session ended",
     "description": "You signed out, or your sign-in is no longer valid. Sign in again to continue.",
+    "signedOutDescription": "You have signed out.",
     "signInAction": "Sign in again"
   },
   "acceptInvitation": {

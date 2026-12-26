@@ -12,6 +12,7 @@ export {
 export { RouteView } from './RouteView.js'
 export { RouteLink, type RouteLinkProps } from './RouteLink.js'
 export {
+  useHasDeclaration,
   useHasRoute,
   useLocationPath,
   useMatch,

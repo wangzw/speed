@@ -669,6 +669,7 @@ continues the page's order.
 |---|---|---|
 | `onSignIn` | `() => void` (required) | fired when the viewer asks to sign in again; the host navigates |
 | `headingLevel` | `EmptyStateProps['headingLevel']` | the real heading element the title renders as; defaults to `'h1'` |
+| `signedOut` | `boolean` | `true` only when the host itself started the sign-out and knows the viewer chose to leave: the description then says only that the viewer signed out; defaults to `false`, whose description holds for a sign-out and a dead session alike |
 
 ## AcceptInvitationScreen
 

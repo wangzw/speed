@@ -3,6 +3,7 @@ import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
+import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import {
   NOTIFICATION_UI_NAMESPACE,
@@ -14,11 +15,12 @@ import { setCurrentTenant, setTenantNames } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { renderDemoApp } from './test-utils/render.js'
 import {
+  ANONYMOUS_SNAPSHOT,
   authenticatedSnapshot,
   createTestSession,
 } from './test-utils/session.js'
 
-const tAdmin = createSpeedI18n({
+const i18n = createSpeedI18n({
   supportedLanguages: ['en-US'],
   defaultLanguage: 'en-US',
   storage: null,
@@ -27,7 +29,9 @@ const tAdmin = createSpeedI18n({
   namespaces: [
     { namespace: ADMIN_UI_NAMESPACE, resources: adminUiResources },
   ],
-}).getFixedT('en-US', ADMIN_UI_NAMESPACE)
+})
+const tAdmin = i18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
+const tAuth = i18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 
 describe('the admin entry surface', () => {
   it('is a menu item in the platform organization, and a real link', async () => {
@@ -175,5 +179,33 @@ describe('the admin session gate across a sign-in', () => {
     } finally {
       elsewhere.remove()
     }
+  })
+  it('lands focus on the session-ended heading after the operator signs out', async () => {
+    await page.viewport(1100, 900)
+    window.history.replaceState({}, '', '/admin/tenants')
+    bindRequestFn(createBackend('data'))
+    const session = Object.assign(
+      createTestSession(authenticatedSnapshot({ system: ['tenant.read'] })),
+      {
+        logout: (): Promise<void> => {
+          session.set(ANONYMOUS_SNAPSHOT)
+          return Promise.resolve()
+        },
+      },
+    )
+    renderDemoApp({ session })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByTestId('user-menu-trigger'))
+    await user.click(
+      await screen.findByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    )
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: tAuth('sessionEnded.title'),
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading.closest('main')).not.toBeNull()
   })
 })

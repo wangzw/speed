@@ -40,15 +40,18 @@ import {
 import { ProductShell } from '@speed/product-shell'
 import {
   ActionButton,
+  AnnouncementRegion,
   DisplayTimeZoneProvider,
   focusPageLanding,
   useAppThemeMode,
+  visuallyHiddenSx,
   WriteFeedbackPageProvider,
 } from '@speed/ui-kit'
 import {
   presentDeclarations,
   RouteProvider,
   RouteView,
+  useHasDeclaration,
   useLocationPath,
   useMatch,
   useNavigate,
@@ -124,7 +127,10 @@ import {
   TENANT_HOME_PATH,
 } from './pages/not-found-page.js'
 import { OAuthConsentPage } from './pages/oauth-consent-page.js'
+import { SignedOutNotFoundPage } from './pages/signed-out-not-found-page.js'
 import { SignInView } from './pages/sign-in-view.js'
+import { SessionEndedView } from './session-ended-view.js'
+import { useClearSignedOutOnSignIn } from './signed-out-mark.js'
 import {
   ACCOUNT_PATH,
   ACCOUNT_SECTION_PATHS,
@@ -183,6 +189,7 @@ export function DemoApp({
       ? (snapshot.principal?.account_id ?? '')
       : ''
   const impersonating = authenticated && snapshot.impersonating
+  useClearSignedOutOnSignIn()
   useEffect(() => {
     if (!authenticated) {
       // Clear in the always-mounted root: the admin gate unmounts TenantFrame, so a sign-in there would otherwise inherit the ended account's tenant.
@@ -461,6 +468,12 @@ function ColorModeSync(): null {
     }
   }, [storedMode, preference, setPreference])
   return null
+}
+
+/** The tenant area's signed-out surface: the sign-in card for a declared path, the not-found page for one the whole route table lacks. */
+function SignedOutEntry(): ReactElement {
+  const { path } = useLocationPath()
+  return useHasDeclaration(path) ? <SignInView /> : <SignedOutNotFoundPage />
 }
 
 function TenantFrame({
@@ -816,7 +829,10 @@ function TenantFrame({
                 )
               : undefined
           }
-          signIn={<SignInView />}
+          signIn={<SignedOutEntry />}
+          sessionEnded={({ returnToSignIn }) => (
+            <SessionEndedView onSignIn={returnToSignIn} />
+          )}
         >
           <NotificationPresenceProvider
             key={`${principalId}:${generation}`}
@@ -844,6 +860,27 @@ function SessionGate({
   const authenticated = snapshot.state === 'authenticated'
   const gate = useRef<HTMLDivElement | null>(null)
   const previousAuthenticated = useRef(authenticated)
+  const ended = useRef<HTMLElement | null>(null)
+  const { t } = useTranslation(DEMO_NAMESPACE)
+  const [reachedAdmin, setReachedAdmin] = useState(authenticated)
+
+  useEffect(() => {
+    if (authenticated) {
+      setReachedAdmin(true)
+    }
+  }, [authenticated])
+
+  useLayoutEffect(() => {
+    if (authenticated || !reachedAdmin) {
+      return
+    }
+    const container = ended.current
+    if (container !== null && focusFellWithPageSwap(null)) {
+      if (focusPageLanding(container) === null) {
+        container.focus()
+      }
+    }
+  }, [authenticated, reachedAdmin])
 
   useLayoutEffect(() => {
     const previous = previousAuthenticated.current
@@ -898,6 +935,17 @@ function SessionGate({
   }, [authenticated])
 
   if (!authenticated) {
+    if (reachedAdmin) {
+      return (
+        <Box ref={ended} component="main" tabIndex={-1}>
+          <AnnouncementRegion
+            message={t('sessionEnded.announcement')}
+            sx={visuallyHiddenSx}
+          />
+          <SessionEndedView onSignIn={() => setReachedAdmin(false)} />
+        </Box>
+      )
+    }
     return <SignInView keepLanding />
   }
   return (

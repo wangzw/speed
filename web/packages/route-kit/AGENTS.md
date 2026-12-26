@@ -10,10 +10,11 @@ react-router-dom; `RouteView` renders the matched page (or the provider's
 `fallback`, `pending` or `failed` view), `useNavItems` derives the navigation
 entries from the `label`-bearing declarations with the selected one marked
 and a click handler attached, `useMatch` and `useHasRoute` answer
-exact-match questions, `RouteLink` and `useRouteLinkProps` build links,
-`useNavigate` and `useRedirect` move the URL, and `useLocationPath` reads it.
-The table is the single source of truth, so the page rendered and the entry
-highlighted cannot disagree.
+exact-match questions, `useHasDeclaration` answers one on the whole table,
+`RouteLink` and `useRouteLinkProps` build links, `useNavigate` and
+`useRedirect` move the URL, and `useLocationPath` reads it. The table is the
+single source of truth, so the page rendered and the entry highlighted cannot
+disagree.
 
 A declaration's `requires` names the backend features the page depends on.
 `RouteProvider` takes the host's feature-presence answer (`presence`) plus the
@@ -21,7 +22,9 @@ views a gated path renders while that answer is pending or failed; the package
 narrows the registration surface with `presentDeclarations`, and a gated page
 whose features are absent renders the same `fallback` as a path that does not
 exist. Rendering, navigation, exact matching and the entry-control answer all
-read that one narrowed set.
+read that one narrowed set. The one exception is `useHasDeclaration`, which
+answers on the whole table for deciding whether a path exists while presence
+is not yet knowable.
 
 It is the frontend's counterpart to the backend's command tree: adding a page
 is a declaration, the one place a product names what it is made of. It is
@@ -59,7 +62,9 @@ not exported.
   gated path render `pending`/`failed` before the predicate is ready, while an
   unregistered path falls to `fallback` in every state. Absence and a miss
   must render the same `fallback` — never give an absent page its own view or
-  a different 404.
+  a different 404. `useHasDeclaration` also answers over the whole table, for
+  deciding whether a path exists while the predicate is not yet knowable; it
+  does not drive navigation or rendering.
 - **The narrowing rule lives in one function.** `useNavItems`, `useMatch` and
   `useHasRoute` derive from `presentDeclarations(table, presence)`; do not
   filter in a second place, or the page listed and the page matched can drift.

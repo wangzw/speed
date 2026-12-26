@@ -1,7 +1,9 @@
 /**
  * The hook surface: the read side of the registration surface, the imperative
- * navigation handles and the link props an anchor needs. Every reader narrows
- * the table through `presentDeclarations` first, so absence is one fact.
+ * navigation handles and the link props an anchor needs. Every reader but
+ * `useHasDeclaration` narrows the table through `presentDeclarations` first,
+ * so absence is one fact; `useHasDeclaration` answers on the whole table, for
+ * deciding whether a path exists while presence is not yet knowable.
  */
 
 import { useCallback, useMemo } from 'react'
@@ -59,6 +61,20 @@ export function useHasRoute(path: string): boolean {
     () =>
       matchDeclaration(presentDeclarations(table, presence), path) !== undefined,
     [table, presence, path],
+  )
+}
+
+/**
+ * Whether `path` matches a declaration exactly on the whole table, whatever the
+ * presence predicate says: a gated declaration counts while the predicate is
+ * pending, failed or reports the feature absent. For decisions made while
+ * features are not yet knowable; entry controls use `useHasRoute`.
+ */
+export function useHasDeclaration(path: string): boolean {
+  const { table } = useRouteKitContext()
+  return useMemo(
+    () => matchDeclaration(table, path) !== undefined,
+    [table, path],
   )
 }
 

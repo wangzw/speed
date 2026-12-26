@@ -7,7 +7,7 @@ import { useTheme } from '@mui/material/styles'
 import { listItemIconClasses } from '@mui/material/ListItemIcon'
 import { listItemTextClasses } from '@mui/material/ListItemText'
 import { ACCOUNT_UI_NAMESPACE, accountUiResources } from '@speed/account-ui'
-import type { AuthDomain, AuthSession } from '@speed/auth-core'
+import type { AuthDomain, AuthSession, AuthSnapshot } from '@speed/auth-core'
 import type { RequestOptions } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
@@ -41,6 +41,7 @@ import {
   authenticatedSnapshot,
   createTestSession,
   readyFeatures,
+  type TestSession,
 } from './test-utils/session.js'
 import { getAuthnProfileGetQueryKey } from './app-api/index.js'
 import {
@@ -284,8 +285,276 @@ describe('the tenant shell with a session', () => {
   })
 })
 
+function sessionWithSignOut(snapshot: AuthSnapshot): TestSession {
+  const session = createTestSession(snapshot)
+  return Object.assign(session, {
+    logout: (): Promise<void> => {
+      session.set(ANONYMOUS_SNAPSHOT)
+      return Promise.resolve()
+    },
+  })
+}
+
+async function signOutFromHeaderMenu(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await openHeaderAccountMenu(user)
+  await user.click(
+    screen.getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+  )
+}
+
+type PendingLogout = {
+  readonly resolve: () => void
+  readonly reject: (error: Error) => void
+}
+
+const LOGOUTS_SETTLING_SIGNED_IN = [
+  {
+    outcome: 'is refused without ending the session',
+    settle: (_session: TestSession, logout: PendingLogout): void => {
+      logout.reject(new Error('logout refused'))
+    },
+  },
+  {
+    outcome: 'succeeds after another sign-in replaced the session',
+    settle: (session: TestSession, logout: PendingLogout): void => {
+      session.set(authenticatedSnapshot({ system: ['tenant.read'] }))
+      logout.resolve()
+    },
+  },
+]
+
+describe('signing out ends in one screen in both areas', () => {
+  it('tells the viewer who signed out from the admin area that they signed out', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: sessionWithSignOut(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      ),
+    })
+    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
+
+    await signOutFromHeaderMenu(user)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(tAuth('sessionEnded.signedOutDescription')),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: demoEnUS.signIn.heading }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('tells the viewer who signed out from the tenant area that they signed out', async () => {
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: sessionWithSignOut(authenticatedSnapshot()),
+    })
+    await screen.findByTestId('user-menu-trigger')
+
+    await signOutFromHeaderMenu(user)
+
+    expect(
+      await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
+    ).toBeInTheDocument()
+  })
+
+  it('tells the viewer who signed out from the side column account entry that they signed out', async () => {
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: sessionWithSignOut(authenticatedSnapshot()),
+      shellLayout: 'sidebar',
+    })
+    await user.click(await screen.findByTestId('account-entry-trigger'))
+    expect(screen.queryByTestId('user-menu-trigger')).not.toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    )
+
+    expect(
+      await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(tAuth('sessionEnded.description')),
+    ).not.toBeInTheDocument()
+  })
+
+  it('announces the end from the admin ended branch once its region is in place', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const session = createTestSession(
+      authenticatedSnapshot({ system: ['tenant.read'] }),
+    )
+    renderDemoApp({ session })
+    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
+
+    act(() => {
+      session.set(ANONYMOUS_SNAPSHOT)
+    })
+
+    const status = within(screen.getByRole('main')).getByRole('status')
+    expect(status).toHaveTextContent('')
+    await waitFor(() =>
+      expect(status).toHaveTextContent(demoEnUS.sessionEnded.announcement),
+    )
+  })
+
+  it('keeps the default description when the session ends without the menu, in both areas', async () => {
+    for (const path of ['/', '/admin/tenants']) {
+      window.history.replaceState({}, '', path)
+      const session = createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      )
+      const view = renderDemoApp({ session })
+      await screen.findByTestId('user-menu-trigger')
+
+      act(() => {
+        session.set(ANONYMOUS_SNAPSHOT)
+      })
+
+      expect(
+        await screen.findByText(tAuth('sessionEnded.description')),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText(tAuth('sessionEnded.signedOutDescription')),
+      ).not.toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it('forgets the sign-out once the viewer is signed in again', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    const session = sessionWithSignOut(
+      authenticatedSnapshot({ system: ['tenant.read'] }),
+    )
+    renderDemoApp({ session })
+    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
+    await signOutFromHeaderMenu(user)
+    await screen.findByText(tAuth('sessionEnded.signedOutDescription'))
+
+    act(() => {
+      session.set(authenticatedSnapshot({ system: ['tenant.read'] }))
+    })
+    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
+    act(() => {
+      session.set(ANONYMOUS_SNAPSHOT)
+    })
+
+    expect(
+      await screen.findByText(tAuth('sessionEnded.description')),
+    ).toBeInTheDocument()
+  })
+
+  it.each(
+    ['/', '/admin/tenants'].flatMap((path) =>
+      LOGOUTS_SETTLING_SIGNED_IN.map((logout) => ({ path, ...logout })),
+    ),
+  )(
+    'does not read a later end at $path as a sign-out when the logout $outcome',
+    async ({ path, settle }) => {
+      window.history.replaceState({}, '', path)
+      const user = userEvent.setup()
+      const session = createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      )
+      let pending!: PendingLogout
+      Object.assign(session, {
+        logout: (): Promise<void> =>
+          new Promise<void>((resolve, reject) => {
+            pending = { resolve, reject }
+          }),
+      })
+      renderDemoApp({ session })
+      await screen.findByTestId('user-menu-trigger')
+      await signOutFromHeaderMenu(user)
+
+      await act(async () => {
+        settle(session, pending)
+      })
+      act(() => {
+        session.set(ANONYMOUS_SNAPSHOT)
+      })
+
+      expect(
+        await screen.findByText(tAuth('sessionEnded.description')),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText(tAuth('sessionEnded.signedOutDescription')),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it.each(['/', '/admin/tenants'])(
+    'keeps saying the viewer signed out at %s when a refused logout already ended the session',
+    async (path) => {
+      window.history.replaceState({}, '', path)
+      const user = userEvent.setup()
+      const session = createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      )
+      Object.assign(session, {
+        logout: (): Promise<void> => {
+          session.set(ANONYMOUS_SNAPSHOT)
+          return Promise.reject(new Error('logout refused'))
+        },
+      })
+      renderDemoApp({ session })
+      await screen.findByTestId('user-menu-trigger')
+      await signOutFromHeaderMenu(user)
+      expect(
+        await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
+      ).toBeInTheDocument()
+
+      act(() => {
+        session.set({ ...ANONYMOUS_SNAPSHOT })
+      })
+
+      expect(
+        screen.getByText(tAuth('sessionEnded.signedOutDescription')),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText(tAuth('sessionEnded.description')),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it('returns the admin viewer to the sign-in surface at the same address', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: sessionWithSignOut(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      ),
+    })
+    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
+    await signOutFromHeaderMenu(user)
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: tAuth('sessionEnded.signInAction'),
+      }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin/tenants')
+  })
+})
+
 describe('the admin area', () => {
-  it('gates a request-less viewer to the sign-in surface and follows a session that ends', async () => {
+  it('follows a session that ends to the session-ended screen', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
     const session = createTestSession(
       authenticatedSnapshot({ system: ['tenant.read'] }),
@@ -304,9 +573,12 @@ describe('the admin area', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: demoEnUS.signIn.heading,
+        name: tAuth('sessionEnded.title'),
       }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: demoEnUS.signIn.heading }),
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('navigation', { name: tAdmin('shell.navLabel') }),
     ).not.toBeInTheDocument()
@@ -1838,5 +2110,80 @@ describe('the display time zone', () => {
       true,
     )
     expect(requested).not.toContain('/api/v1/auth/me')
+  })
+})
+
+describe('the anonymous not-found page', () => {
+  it('shows a 404 with a sign-in link and the requested address for an undeclared path', async () => {
+    window.history.replaceState({}, '', '/no-such-page/abc?x=1')
+    renderDemoApp()
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.notFound.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: demoEnUS.notFound.signIn }),
+    ).toHaveAttribute('href', '/')
+    expect(
+      screen.getByText(
+        demoEnUS.notFound.path.replace('{{path}}', '/no-such-page/abc?x=1'),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: demoEnUS.signIn.heading }),
+    ).not.toBeInTheDocument()
+    expect(screen.getAllByRole('main')).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  })
+
+  it.each(['/notifications', '/account/profile'])(
+    'keeps the sign-in card for the declared path %s',
+    (path) => {
+      window.history.replaceState({}, '', path)
+      renderDemoApp()
+
+      expect(
+        screen.getByRole('heading', {
+          level: 1,
+          name: demoEnUS.signIn.heading,
+        }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: demoEnUS.notFound.heading }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it('keeps the sign-in card for an unknown path under /admin', () => {
+    window.history.replaceState({}, '', '/admin/definitely-not-a-page')
+    renderDemoApp()
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: demoEnUS.signIn.heading }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: demoEnUS.notFound.heading }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('leads from the sign-in link to the sign-in card at the home path', async () => {
+    window.history.replaceState({}, '', '/no-such-page/abc')
+    renderDemoApp()
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('link', { name: demoEnUS.notFound.signIn }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
   })
 })

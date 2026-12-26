@@ -297,14 +297,26 @@ program beside this directory embeds with `go:embed` and serves through
   the server's httpOnly cookie (the login flow requests `delivery: 'session'`,
   the client sends it with `credentials: 'same-origin'`), so a reload
   re-establishes the session from that cookie instead of dropping to anonymous.
-  The two areas still show different surfaces when a session genuinely ends
-  (a sign-out, or a cookie that no longer holds): the tenant area is gated by
-  product-shell, whose session-ended branch renders the end screen with its own
-  "sign in again" action for a session that turned anonymous after having been
-  authenticated (only a never-authenticated visitor meets the sign-in surface);
-  the admin area carries its own session gate, which sends any anonymous
-  viewer -- including one whose authenticated session just ended -- straight to
-  the sign-in surface. Either way a request that dies with its session never
+  Both areas show the same session-ended screen (`SessionEndedView`) when a
+  session genuinely ends (a sign-out, or a cookie that no longer holds): the
+  tenant area is gated by product-shell, whose session-ended branch renders it
+  through the `sessionEnded` slot for a session that turned anonymous after
+  having been authenticated; the admin area's session gate renders it for a
+  session that turned anonymous after the gate saw it authenticated. A
+  never-authenticated visitor meets the sign-in surface first at any path
+  under `/admin` and at a declared path that reaches the tenant frame; an
+  undeclared tenant-area path shows the anonymous not-found page with its
+  sign-in link instead. The invitation landing, the OAuth consent page and
+  `/password-reset` are dispatched before either area and render their own
+  pages. The account menu records the viewer's own sign-out
+  (`signed-out-mark.ts`, in memory) so the screen then says only that the
+  viewer signed out; any other end keeps the default description. The screen
+  reads the record once, when it mounts. The record is cleared on the next
+  authenticated snapshot, and when a logout settles with the session still
+  authenticated (refused without ending it, or replaced by another sign-in),
+  so a later revocation still reads as an ended session; a refused logout that
+  already turned the session anonymous keeps it, and the screen says the
+  viewer signed out. Either way a request that dies with its session never
   leaves a view stuck loading. Nothing persists a credential to storage; the
   cookie is the browser's, not a script's.
 

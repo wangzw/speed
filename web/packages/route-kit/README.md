@@ -260,6 +260,7 @@ A host that places focus itself turns the hand-off off:
 | `useNavItems` | The narrowed surface's `label`-bearing entries, with the selected one marked and a click handler attached; each entry's `href` includes the router's `basename`. |
 | `useMatch` | The declaration the current URL matches exactly on the narrowed surface, plus its context, or `undefined`. |
 | `useHasRoute` | Whether a given path matches such a declaration exactly. |
+| `useHasDeclaration` | Whether a given path matches a declaration exactly on the whole table, ignoring the presence predicate; for decisions made while features are not yet knowable. |
 | `presentDeclarations` | The narrowed surface: the declarations a presence predicate leaves in force. |
 | `RouteLink` | A clickable link to a target path; navigates without a full reload and forwards every other prop to the router's `Link`. |
 | `useRouteLinkProps` | `{ href, onClick }` for a link to one path, for hosts that render their own anchor or hand the pair to a MUI `component`. `href` includes the router's `basename`. |
@@ -379,12 +380,13 @@ The package imports **no** `@speed` sibling package, and no shell imports it.
 `basename` and `navigationFocus`), `RouteNavigationFocus`, the
 `RouteView`/`RouteLink`/`RouteLinkProps`/`useRouteLinkProps`/`RouteLinkTarget`/
 `useNavItems`/`useNavigate`/`useRedirect`/`useLocationPath`/
-`RouteLocationPath`/`presentDeclarations`/`useMatch`/`useHasRoute`
-signatures, `RouteMatch` and `NavItem` are the host-visible surface. The
-packages release as one locked version group (`.changeset/config.json`).
-Adding an optional prop or field is source-compatible; removing or narrowing
-an existing export, field or signature, or changing its meaning, is a
-breaking change, labelled with a `!` scope and a `BREAKING CHANGE` footer.
+`RouteLocationPath`/`presentDeclarations`/`useMatch`/`useHasRoute`/
+`useHasDeclaration` signatures, `RouteMatch` and `NavItem` are the
+host-visible surface. The packages release as one locked version group
+(`.changeset/config.json`). Adding an optional prop or field is
+source-compatible; removing or narrowing an existing export, field or
+signature, or changing its meaning, is a breaking change, labelled with a `!`
+scope and a `BREAKING CHANGE` footer.
 
 ## Failure semantics
 

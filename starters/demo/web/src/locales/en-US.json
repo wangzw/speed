@@ -23,6 +23,9 @@
     "failed": "Could not load available features",
     "retry": "Try again"
   },
+  "sessionEnded": {
+    "announcement": "Session ended. Sign in again to continue."
+  },
   "signIn": {
     "heading": "Sign in",
     "subtitle": "Use your account to continue.",
@@ -193,6 +196,7 @@
     "heading": "Page not found",
     "body": "The page you are looking for may have been moved or removed. Check the address and try again.",
     "home": "Back to home",
-    "path": "Requested address: {{path}}"
+    "path": "Requested address: {{path}}",
+    "signIn": "Sign in"
   }
 }

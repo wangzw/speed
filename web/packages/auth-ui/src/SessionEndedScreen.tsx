@@ -17,6 +17,13 @@ export interface SessionEndedScreenProps {
    * of its own passes the level that continues the page's order.
    */
   readonly headingLevel?: EmptyStateProps['headingLevel']
+  /**
+   * Pass `true` only when the host itself started the sign-out and so knows
+   * the viewer chose to leave: the description then says only that the
+   * viewer signed out. Defaults to `false`, whose description holds for a
+   * sign-out and a session that died alike.
+   */
+  readonly signedOut?: boolean
 }
 
 /**
@@ -26,6 +33,7 @@ export interface SessionEndedScreenProps {
 export function SessionEndedScreen({
   onSignIn,
   headingLevel = 'h1',
+  signedOut = false,
 }: SessionEndedScreenProps) {
   const { t } = useAuthUiTranslation()
   return (
@@ -33,7 +41,11 @@ export function SessionEndedScreen({
       variant="noPermission"
       headingLevel={headingLevel}
       title={t('sessionEnded.title')}
-      description={t('sessionEnded.description')}
+      description={t(
+        signedOut
+          ? 'sessionEnded.signedOutDescription'
+          : 'sessionEnded.description',
+      )}
       action={
         <Button variant="contained" onClick={onSignIn}>
           {t('sessionEnded.signInAction')}

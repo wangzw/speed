@@ -68,6 +68,39 @@ describe('SessionEndedScreen', () => {
     ).toBeInTheDocument()
   })
 
+  it('say only that the viewer signed out when the host passes signedOut, in both languages', async () => {
+    const { i18n } = renderWithProviders(
+      <SessionEndedScreen onSignIn={() => {}} signedOut />,
+    )
+    expect(
+      screen.getByText(zhCN.sessionEnded.signedOutDescription),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.sessionEnded.description),
+    ).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(zhCN.sessionEnded.description)
+    expect(screen.getByText(zhCN.sessionEnded.title)).toBeInTheDocument()
+    await act(async () => {
+      await switchLanguage(i18n, 'en-US')
+    })
+    expect(
+      screen.getByText(enUS.sessionEnded.signedOutDescription),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(enUS.sessionEnded.description),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(enUS.sessionEnded.title)).toBeInTheDocument()
+  })
+
+  it('keep the default description when signedOut is false', () => {
+    renderWithProviders(
+      <SessionEndedScreen onSignIn={() => {}} signedOut={false} />,
+    )
+    expect(
+      screen.getByText(zhCN.sessionEnded.description),
+    ).toBeInTheDocument()
+  })
+
   it('fire onSignIn once per action click', async () => {
     const onSignIn = vi.fn()
     renderWithProviders(<SessionEndedScreen onSignIn={onSignIn} />)
