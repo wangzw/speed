@@ -86,8 +86,17 @@ function manageButton(row: Locator): Locator {
   })
 }
 
-function statusSavedNotice(): string {
-  return copy('adminUi', 'accounts.statusSaved', {
+function statusDisabledNotice(): string {
+  return copy('adminUi', 'accounts.statusDisabled', {
+    account: copy('adminUi', 'common.accountReference.nameWithIdentifier', {
+      name: MEMBER.displayName,
+      identifier: MEMBER.identifier,
+    }),
+  })
+}
+
+function statusEnabledNotice(): string {
+  return copy('adminUi', 'accounts.statusEnabled', {
     account: copy('adminUi', 'common.accountReference.nameWithIdentifier', {
       name: MEMBER.displayName,
       identifier: MEMBER.identifier,
@@ -161,9 +170,9 @@ async function tabUntilFocused(page: Page, label: string): Promise<void> {
   }
 }
 
-function emptyState(page: Page): Locator {
+function filteredEmptyState(page: Page): Locator {
   return page.getByRole('heading', {
-    name: copy('adminUi', 'accounts.empty.title'),
+    name: copy('adminUi', 'accounts.emptyFiltered.title'),
     exact: true,
   })
 }
@@ -432,7 +441,7 @@ test('account-offboarding: an operator disables a member and the member returns 
         .click()
 
       await expect(
-        dialog.getByText(statusSavedNotice(), { exact: true }),
+        dialog.getByText(statusDisabledNotice(), { exact: true }),
       ).toBeVisible()
       await expect(
         statusLine(dialog, copy('adminUi', 'accounts.status.disabled')),
@@ -446,7 +455,16 @@ test('account-offboarding: an operator disables a member and the member returns 
         .click()
       await expect(dialog).toHaveCount(0)
 
-      await expect(emptyState(page)).toBeVisible()
+      const kept = memberRow(page)
+      await expect(kept).toHaveCount(1)
+      await expect(
+        kept.getByText(copy('adminUi', 'accounts.status.disabled'), {
+          exact: true,
+        }),
+      ).toBeVisible()
+
+      await searchButton(page).click()
+      await expect(filteredEmptyState(page)).toBeVisible()
       await chooseSelectOption(
         statusFilter(page),
         page.getByRole('option', {
@@ -560,7 +578,7 @@ test('account-offboarding: an operator disables a member and the member returns 
         })
         .click()
       await expect(
-        dialog.getByText(statusSavedNotice(), { exact: true }),
+        dialog.getByText(statusEnabledNotice(), { exact: true }),
       ).toBeVisible()
       await expect(
         statusLine(dialog, copy('adminUi', 'accounts.status.active')),
@@ -573,7 +591,13 @@ test('account-offboarding: an operator disables a member and the member returns 
         .click()
       await expect(dialog).toHaveCount(0)
 
-      await expect(emptyState(page)).toBeVisible()
+      const restored = memberRow(page)
+      await expect(restored).toHaveCount(1)
+      await expect(
+        restored.getByText(copy('adminUi', 'accounts.status.active'), {
+          exact: true,
+        }),
+      ).toBeVisible()
       await chooseSelectOption(
         statusFilter(page),
         page.getByRole('option', {
@@ -762,7 +786,7 @@ test('account-offboarding: the save control keeps keyboard focus through its wri
     const response = await landing
     expect(response.ok()).toBe(true)
     await expect(
-      dialog.getByText(statusSavedNotice(), { exact: true }),
+      dialog.getByText(statusDisabledNotice(), { exact: true }),
     ).toBeVisible()
 
     await expect(saveStatus).toHaveAttribute('aria-disabled', 'true')
@@ -1036,7 +1060,7 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
         })
         .click()
       await expect(
-        detail.getByText(statusSavedNotice(), { exact: true }),
+        detail.getByText(statusDisabledNotice(), { exact: true }),
       ).toBeVisible()
       await detail
         .getByRole('button', {
@@ -1146,7 +1170,7 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
 
       await expect(dialog).toHaveCount(0)
       await expect(
-        detail.getByText(statusSavedNotice(), { exact: true }),
+        detail.getByText(statusEnabledNotice(), { exact: true }),
       ).toBeVisible()
       await expect(
         statusLine(detail, copy('adminUi', 'accounts.status.active')),
