@@ -3,6 +3,8 @@ package impersonation
 import (
 	"context"
 	"errors"
+	"maps"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -57,15 +59,17 @@ func TestStartBeginsAnImpersonation(t *testing.T) {
 // TestStartRefusesEachStructuralRestriction checks that each restriction is refused with its own sentinel, no record and one denied attempt.
 func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		build func(t *testing.T, r *rig) authn.Identity
-		req   func() authn.ImpersonationRequest
-		want  error
+		name      string
+		build     func(t *testing.T, r *rig) authn.Identity
+		req       func() authn.ImpersonationRequest
+		want      error
+		wantClass string
 	}{
 		{
-			name:  "a: the actor is already impersonating",
-			build: func(t *testing.T, _ *rig) authn.Identity { return impersonatingIdentity(t, sessionBackend) },
-			want:  authn.ErrImpersonationRestricted,
+			name:      "a: the actor is already impersonating",
+			build:     func(t *testing.T, _ *rig) authn.Identity { return impersonatingIdentity(t, sessionBackend) },
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "a: the actor is a static subject",
@@ -73,7 +77,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.accounts.put(authn.AccountID("static.ops"), authn.Account{Kind: authn.KindUser, Status: authn.StatusActive})
 				return adminIdentity(t, authntest.WithAccount(authn.AccountID("static.ops")), authntest.WithBackend("static"))
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "a: the actor's account is disabled",
@@ -81,7 +86,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.accounts.put(actorID, authn.Account{Kind: authn.KindUser, Status: authn.StatusDisabled})
 				return adminIdentity(t)
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "a: the actor's account is a service account",
@@ -89,33 +95,38 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.accounts.put(actorID, authn.Account{Kind: authn.KindService, Status: authn.StatusActive})
 				return adminIdentity(t)
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
-			name:  "a: the actor has no session to bind",
-			build: func(t *testing.T, _ *rig) authn.Identity { return adminIdentity(t, authntest.WithSession("")) },
-			want:  authn.ErrImpersonationNeedsSession,
+			name:      "a: the actor has no session to bind",
+			build:     func(t *testing.T, _ *rig) authn.Identity { return adminIdentity(t, authntest.WithSession("")) },
+			want:      authn.ErrImpersonationNeedsSession,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "a: the assurance is single",
 			build: func(t *testing.T, _ *rig) authn.Identity {
 				return adminIdentity(t, authntest.WithAssurance(authn.AssuranceSingle))
 			},
-			want: authn.ErrStepUpRequired,
+			want:      authn.ErrStepUpRequired,
+			wantClass: "step-up-required",
 		},
 		{
 			name: "a: the authentication is too old",
 			build: func(t *testing.T, _ *rig) authn.Identity {
 				return adminIdentity(t, authntest.WithAuthTime(base.Add(-10*time.Minute)))
 			},
-			want: authn.ErrStepUpRequired,
+			want:      authn.ErrStepUpRequired,
+			wantClass: "step-up-required",
 		},
 		{
 			name: "a: the multi-factor was SMS alone",
 			build: func(t *testing.T, _ *rig) authn.Identity {
 				return adminIdentity(t, authntest.WithMethods(authn.MethodPassword, authn.MethodSMS))
 			},
-			want: authn.ErrStepUpRequired,
+			want:      authn.ErrStepUpRequired,
+			wantClass: "step-up-required",
 		},
 		{
 			name: "a: the actor has no seasoned non-SMS factor",
@@ -123,7 +134,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.mfa.seasoned = false
 				return adminIdentity(t)
 			},
-			want: authn.ErrFactorNotSeasoned,
+			want:      authn.ErrFactorNotSeasoned,
+			wantClass: "factor-not-seasoned",
 		},
 		{
 			name:  "b: the target does not exist",
@@ -131,7 +143,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: "acct-missing", Tenant: tenantA, Reason: "x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "b: the target is the actor",
@@ -142,7 +155,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: actorID, Tenant: tenantA, Reason: "x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "b: the target is a service account",
@@ -150,7 +164,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.accounts.put(targetID, authn.Account{Kind: authn.KindService, Status: authn.StatusActive})
 				return adminIdentity(t)
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "b: the target is a static subject",
@@ -162,7 +177,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: "static.ops", Tenant: tenantA, Reason: "x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "b: the target is protected",
@@ -170,7 +186,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.accounts.put(targetID, authn.Account{Kind: authn.KindUser, Status: authn.StatusActive, Protected: true})
 				return adminIdentity(t)
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "b: the target is disabled",
@@ -178,7 +195,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.accounts.put(targetID, authn.Account{Kind: authn.KindUser, Status: authn.StatusDisabled})
 				return adminIdentity(t)
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "b: the target is not a member of the tenant",
@@ -186,7 +204,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				r.memberships.set(targetID, tenantA, false)
 				return adminIdentity(t)
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name:  "c: the tenant is empty",
@@ -194,7 +213,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: targetID, Tenant: "", Reason: "x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name:  "c: the tenant carries a blank",
@@ -202,7 +222,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: targetID, Tenant: "tenant a", Reason: "x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name: "c: the tenant starts with a blank",
@@ -213,7 +234,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: targetID, Tenant: " tenant-a", Reason: "x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name:  "c: the reason is blank after trimming",
@@ -221,7 +243,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: targetID, Tenant: tenantA, Reason: "   "}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name:  "c: the reason starts with a control character",
@@ -229,7 +252,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: targetID, Tenant: tenantA, Reason: "\x01x"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name:  "c: the reason carries a control character",
@@ -237,7 +261,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			req: func() authn.ImpersonationRequest {
 				return authn.ImpersonationRequest{Target: targetID, Tenant: tenantA, Reason: "line\nbreak"}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 		{
 			name:  "c: the reason is over 500 characters",
@@ -249,7 +274,8 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				}
 				return authn.ImpersonationRequest{Target: targetID, Tenant: tenantA, Reason: string(reason)}
 			},
-			want: authn.ErrImpersonationRestricted,
+			want:      authn.ErrImpersonationRestricted,
+			wantClass: "impersonation-restricted",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -268,7 +294,15 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 				}
 				rows := r.audit.entries()
 				if len(rows) != 1 || rows[0].Outcome != outcomeDenied {
-					t.Errorf("the audit rows are %+v, want one denied attempt", rows)
+					t.Fatalf("the audit rows are %+v, want one denied attempt", rows)
+				}
+				wantDetail := map[string]string{
+					detailTenant:      req.Tenant,
+					detailSID:         string(id.Session()),
+					detailReasonClass: c.wantClass,
+				}
+				if !maps.Equal(rows[0].Detail, wantDetail) {
+					t.Errorf("the denied row's detail is %v, want the shared fields %v; cases of one class carry the same detail", rows[0].Detail, wantDetail)
 				}
 				if got := r.counter(outcomeDenied); got != 1 {
 					t.Errorf("the denied counter reads %d, want 1", got)
@@ -276,6 +310,51 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestEveryRefusalRuleCarriesAClass checks that each refusal sentinel in the
+// shared table maps to a class and an answer, that every answered class is
+// represented, and that ErrUnavailable stays outside the table and silent.
+func TestEveryRefusalRuleCarriesAClass(t *testing.T) {
+	t.Run("each rule names its class and answer", func(t *testing.T) {
+		classes := map[string]bool{}
+		for _, rule := range refusalRules {
+			class, ok := deniedClass(rule.err)
+			if !ok || class == "" || class != rule.class {
+				t.Errorf("refusal sentinel %v maps to class %q (found %v), want its non-empty class %q",
+					rule.err, class, ok, rule.class)
+			}
+			classes[class] = true
+			if rule.stepUp {
+				if rule.status != http.StatusUnauthorized || rule.code != "" {
+					t.Errorf("the step-up rule is (%d, %q), want a 401 carrying the step-up challenge", rule.status, rule.code)
+				}
+			} else if rule.status == 0 || rule.code == "" {
+				t.Errorf("the rule for %v carries no answer: status %d code %q", rule.err, rule.status, rule.code)
+			}
+		}
+		for _, want := range []string{
+			classStepUpRequired, classFactorNotSeasoned, classForbidden,
+			classImpersonationRestricted, classImpersonationActive,
+		} {
+			if !classes[want] {
+				t.Errorf("no refusal rule maps to the answered class %q", want)
+			}
+		}
+	})
+	t.Run("ErrUnavailable is not a refusal", func(t *testing.T) {
+		if class, ok := deniedClass(authn.ErrUnavailable); ok || class != "" {
+			t.Errorf("deniedClass(ErrUnavailable) = (%q, %v), want no class", class, ok)
+		}
+		if _, ok := refusalFor(authn.ErrUnavailable); ok {
+			t.Error("refusalFor(ErrUnavailable) found a rule, want none")
+		}
+		for _, rule := range refusalRules {
+			if errors.Is(rule.err, authn.ErrUnavailable) {
+				t.Errorf("ErrUnavailable is matched by the refusal rule for %v", rule.err)
+			}
+		}
+	})
 }
 
 // TestStartRefusesABoundInitiator checks that a bound initiator is refused with the group's sentinel and no record, while the same initiator unbound starts.
@@ -319,20 +398,28 @@ func TestStartRefusesASecondRecordOnOneSession(t *testing.T) {
 		if r.recordCount() != 1 {
 			t.Errorf("the table holds %d records, want the first one alone", r.recordCount())
 		}
+		rows := r.audit.entries()
+		if len(rows) != 2 {
+			t.Fatalf("the audit rows are %+v, want the granted row and the denied one", rows)
+		}
+		if got := rows[1]; got.Outcome != outcomeDenied || got.Detail[detailReasonClass] != "impersonation-active" {
+			t.Errorf("the second start's row is %+v, want a denied row with reason_class impersonation-active", got)
+		}
 	})
 }
 
-// TestStartAsksTheDeciderAndRefusesWhenItDeclines checks that a decline, an absent seam, an error and a panic are refused as forbidden or unavailable.
+// TestStartAsksTheDeciderAndRefusesWhenItDeclines checks that a decline, an absent seam, an error and a panic are refused as forbidden or unavailable, and a declined start names the forbidden class.
 func TestStartAsksTheDeciderAndRefusesWhenItDeclines(t *testing.T) {
 	decisions := []struct {
-		name  string
-		setup func(r *rig)
-		want  error
+		name      string
+		setup     func(r *rig)
+		want      error
+		wantClass string
 	}{
-		{"a decline", func(r *rig) { r.decider.allow = false }, authn.ErrForbidden},
-		{"an absent decider", func(r *rig) { r.p.decider = nil }, authn.ErrForbidden},
-		{"an error", func(r *rig) { r.decider.err = errFromStore }, authn.ErrUnavailable},
-		{"a panic", func(r *rig) { r.decider.panic = true }, authn.ErrUnavailable},
+		{"a decline", func(r *rig) { r.decider.allow = false }, authn.ErrForbidden, "forbidden"},
+		{"an absent decider", func(r *rig) { r.p.decider = nil }, authn.ErrForbidden, "forbidden"},
+		{"an error", func(r *rig) { r.decider.err = errFromStore }, authn.ErrUnavailable, ""},
+		{"a panic", func(r *rig) { r.decider.panic = true }, authn.ErrUnavailable, ""},
 	}
 	for _, c := range decisions {
 		t.Run(c.name, func(t *testing.T) {
@@ -344,6 +431,16 @@ func TestStartAsksTheDeciderAndRefusesWhenItDeclines(t *testing.T) {
 				}
 				if r.recordCount() != 0 {
 					t.Errorf("a refused start wrote %d records, want none", r.recordCount())
+				}
+				if c.wantClass == "" {
+					return
+				}
+				rows := r.audit.entries()
+				if len(rows) != 1 || rows[0].Outcome != outcomeDenied {
+					t.Fatalf("the audit rows are %+v, want one denied attempt", rows)
+				}
+				if got := rows[0].Detail[detailReasonClass]; got != c.wantClass {
+					t.Errorf("the denied row's reason_class is %q, want %q", got, c.wantClass)
 				}
 			})
 		})
@@ -684,4 +781,39 @@ func TestAnUnreadableSignupStateCannotStart(t *testing.T) {
 			t.Errorf("the failed start counted %d denied attempts, want none", got)
 		}
 	})
+}
+
+// TestStartDoesNotAuditADependencyReadFailure checks that each failed dependency read answers ErrUnavailable with no audit row and no denied count.
+func TestStartDoesNotAuditADependencyReadFailure(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		fail func(t *testing.T, r *rig)
+	}{
+		{"the actor's account", func(_ *testing.T, r *rig) { r.accounts.failFor(actorID, errFromStore) }},
+		{"the seasoned factor", func(_ *testing.T, r *rig) { r.mfa.err = errFromStore }},
+		{"the target's account", func(_ *testing.T, r *rig) { r.accounts.failFor(targetID, errFromStore) }},
+		{"the membership", func(_ *testing.T, r *rig) { r.memberships.err = errFromStore }},
+		{"the session status", func(_ *testing.T, r *rig) { r.sessions.statusErr = errFromStore }},
+		{"the concurrency pre-check", func(t *testing.T, r *rig) {
+			if err := r.h.Exec("DROP TABLE " + grantTable).Error; err != nil {
+				t.Fatalf("dropping the record table: %v", err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			onEachDialect(t, func(t *testing.T, r *rig) {
+				c.fail(t, r)
+				_, err := r.p.Start(context.Background(), adminIdentity(t), request())
+				if !errors.Is(err, authn.ErrUnavailable) {
+					t.Fatalf("Start = %v, want ErrUnavailable", err)
+				}
+				if rows := r.audit.entries(); len(rows) != 0 {
+					t.Errorf("the failed start wrote %d audit rows, want none: %+v", len(rows), rows)
+				}
+				if got := r.counter(outcomeDenied); got != 0 {
+					t.Errorf("the failed start counted %d denied attempts, want none", got)
+				}
+			})
+		})
+	}
 }

@@ -314,7 +314,27 @@ func (m *product) failedAudit(ctx context.Context, actor authn.Identity, r authn
 	})
 }
 
-func (m *product) refuse(ctx context.Context, actor authn.Identity, r authn.ImpersonationRequest, _ error) {
+const (
+	classStepUpRequired          = "step-up-required"
+	classFactorNotSeasoned       = "factor-not-seasoned"
+	classForbidden               = "forbidden"
+	classImpersonationRestricted = "impersonation-restricted"
+	classImpersonationActive     = "impersonation-active"
+)
+
+func deniedClass(err error) (string, bool) {
+	rule, ok := refusalFor(err)
+	if !ok {
+		return "", false
+	}
+	return rule.class, true
+}
+
+func (m *product) refuse(ctx context.Context, actor authn.Identity, r authn.ImpersonationRequest, cause error) {
+	class, ok := deniedClass(cause)
+	if !ok {
+		return
+	}
 	m.recordSession(ctx, outcomeDenied)
 	tenantName, _ := m.nameOf(ctx, r.Tenant)
 	m.writeAudit(ctx, audit.Entry{
@@ -322,7 +342,11 @@ func (m *product) refuse(ctx context.Context, actor authn.Identity, r authn.Impe
 		Object:  audit.AccountObject(string(r.Target)),
 		Outcome: outcomeDenied,
 		Purpose: strings.TrimSpace(r.Reason),
-		Detail:  map[string]string{detailTenant: tenantName, detailSID: string(actor.Session())},
+		Detail: map[string]string{
+			detailTenant:      tenantName,
+			detailSID:         string(actor.Session()),
+			detailReasonClass: class,
+		},
 	})
 }
 

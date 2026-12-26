@@ -228,11 +228,47 @@ func (m *product) publishStarted(ctx context.Context, g authn.ImpersonationGrant
 	})
 }
 
+// ErrUnavailable and ErrContactRequired are not in the table, so neither writes
+// a denied row and neither counts a denied attempt: the first is a
+// dependency-read failure, and the second is handled ahead of the table, the
+// same silence as an unreadable signup state.
+type refusalRule struct {
+	err    error
+	class  string
+	status int
+	code   string
+	stepUp bool
+}
+
+var refusalRules = []refusalRule{
+	{err: authn.ErrStepUpRequired, class: classStepUpRequired, status: http.StatusUnauthorized, stepUp: true},
+	{err: authn.ErrFactorNotSeasoned, class: classFactorNotSeasoned, status: http.StatusForbidden, code: mount.CodeFactorNotSeasoned},
+	{err: authn.ErrForbidden, class: classForbidden, status: http.StatusForbidden, code: mount.CodeForbidden},
+	{err: authn.ErrImpersonationRestricted, class: classImpersonationRestricted, status: http.StatusForbidden, code: mount.CodeImpersonationRestricted},
+	{err: authn.ErrImpersonationNeedsSession, class: classImpersonationRestricted, status: http.StatusForbidden, code: mount.CodeImpersonationRestricted},
+	{err: authn.ErrImpersonationActive, class: classImpersonationActive, status: http.StatusConflict, code: mount.CodeConflict},
+}
+
+func refusalFor(err error) (refusalRule, bool) {
+	for _, rule := range refusalRules {
+		if errors.Is(err, rule.err) {
+			return rule, true
+		}
+	}
+	return refusalRule{}, false
+}
+
 func (m *product) startFailure(id authn.Identity, err error) error {
-	switch {
-	case errors.Is(err, authn.ErrStepUpRequired):
+	if errors.Is(err, authn.ErrContactRequired) {
+		return authnFailure(http.StatusForbidden, mount.CodeContactRequired)
+	}
+	rule, ok := refusalFor(err)
+	if !ok {
+		return m.routeFailure("starting an impersonation", err)
+	}
+	if rule.stepUp {
 		return speedhttp.Fault{
-			Status: http.StatusUnauthorized,
+			Status: rule.status,
 			Type:   typePrefix + mount.CodeInsufficientUserAuthentication,
 			Headers: []speedhttp.HeaderValue{{
 				Name: "WWW-Authenticate",
@@ -243,19 +279,8 @@ func (m *product) startFailure(id authn.Identity, err error) error {
 				}),
 			}},
 		}
-	case errors.Is(err, authn.ErrFactorNotSeasoned):
-		return authnFailure(http.StatusForbidden, mount.CodeFactorNotSeasoned)
-	case errors.Is(err, authn.ErrContactRequired):
-		return authnFailure(http.StatusForbidden, mount.CodeContactRequired)
-	case errors.Is(err, authn.ErrForbidden):
-		return authnFailure(http.StatusForbidden, mount.CodeForbidden)
-	case errors.Is(err, authn.ErrImpersonationRestricted), errors.Is(err, authn.ErrImpersonationNeedsSession):
-		return authnFailure(http.StatusForbidden, mount.CodeImpersonationRestricted)
-	case errors.Is(err, authn.ErrImpersonationActive):
-		return authnFailure(http.StatusConflict, mount.CodeConflict)
-	default:
-		return m.routeFailure("starting an impersonation", err)
 	}
+	return authnFailure(rule.status, rule.code)
 }
 
 func (m *product) unauthorized() error {

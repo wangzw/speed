@@ -54,11 +54,12 @@ func vocabulary() audit.Vocabulary {
 // The audit detail keys. The session is written as sid, never session, which the
 // journal owns on an impersonating row.
 const (
-	detailTenant     = "tenant"
-	detailTTLSeconds = "ttl_seconds"
-	detailSID        = "sid"
-	detailGrantID    = "grant_id"
-	detailBy         = "by"
+	detailTenant      = "tenant"
+	detailTTLSeconds  = "ttl_seconds"
+	detailSID         = "sid"
+	detailGrantID     = "grant_id"
+	detailBy          = "by"
+	detailReasonClass = "reason_class"
 )
 
 type meters struct {

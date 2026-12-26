@@ -31,6 +31,14 @@ The API is the package's godoc.
   transaction; a start whose audit cannot be written is refused with
   `ErrAuditRequired` and writes no record. The record transaction writes only
   `authn_impersonations` and calls neither `audit.Record` nor `Bus.Publish`.
+- **A denied row names the class of the answer, never the condition.** A
+  refused start writes `reason_class` with the class the caller is answered
+  with: `step-up-required`, `factor-not-seasoned`, `impersonation-restricted`
+  (a missing session included), `forbidden` or `impersonation-active`. Which
+  condition of the actor's, the target's or the parameters' group failed is not
+  written, for the same reason the answer does not say it. A start that fails
+  on a dependency read is answered 503 and writes no row and counts no denied
+  attempt, the same silence as an unreadable signup state.
 - **The record is written before the carrier is attached.** `Start` cannot
   reach a response writer, so the handler attaches the session marker or
   issues the token after `Start` returns, and compensates on a failure by
