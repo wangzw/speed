@@ -1276,9 +1276,13 @@ test.describe('the tenant administrator manages the organization', () => {
           ),
         ).toBeVisible()
         await expect(
-          panel.getByText(copy('adminUi', 'members.status.suspended'), {
-            exact: true,
-          }),
+          panel.getByText(
+            copy('adminUi', 'members.panel.field', {
+              label: copy('adminUi', 'members.panel.status'),
+              value: copy('adminUi', 'members.status.suspended'),
+            }),
+            { exact: true },
+          ),
         ).toBeVisible()
         await expect(
           panel.getByText(copy('adminUi', 'members.panel.suspendedBindNote'), {
@@ -3836,9 +3840,13 @@ test.describe('the organization profile page belongs to its owner', () => {
         })
         .click()
       await expect(
-        panel.getByText(copy('adminUi', 'members.status.suspended'), {
-          exact: true,
-        }),
+        panel.getByText(
+          copy('adminUi', 'members.panel.field', {
+            label: copy('adminUi', 'members.panel.status'),
+            value: copy('adminUi', 'members.status.suspended'),
+          }),
+          { exact: true },
+        ),
       ).toBeVisible()
 
       await dialog

@@ -205,9 +205,11 @@ export function manageMemberButton(page: Page, displayName: string): Locator {
 }
 
 export function memberPanel(page: Page): Locator {
-  return page.getByRole('dialog', {
-    name: copy('adminUi', 'members.panel.title'),
-    exact: true,
+  return page.getByRole('dialog').filter({
+    has: page.getByRole('heading', {
+      name: copy('adminUi', 'members.panel.summary'),
+      exact: true,
+    }),
   })
 }
 
