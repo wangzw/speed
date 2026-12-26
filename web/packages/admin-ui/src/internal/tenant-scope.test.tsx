@@ -134,8 +134,8 @@ describe('TenantScope', () => {
       zhCN.common.tenantNone,
       'acme',
       'system',
-      '个人甲',
-      '个人乙',
+      `个人甲 ${zhCN.common.tenantKind.personal}`,
+      `个人乙 ${zhCN.common.tenantKind.personal}`,
     ])
   })
 

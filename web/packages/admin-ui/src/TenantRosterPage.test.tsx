@@ -23,7 +23,6 @@ import {
 } from '../test-utils/session.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { fill } from '../test-utils/accounts-page.js'
-import { confirmTwice } from '../test-utils/confirm-dialog.js'
 import { chooseAccount } from '../test-utils/account-selector.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
@@ -86,15 +85,13 @@ async function deleteTenant(
   )
   const dialog = await screen.findByRole('dialog')
   await user.type(
-    within(dialog).getByLabelText(
-      zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-    ),
+    within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
     name,
   )
-  await confirmTwice(
-    user,
-    zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
-    dialog,
+  await user.click(
+    within(dialog).getByRole('button', {
+      name: zhCN.organizationDelete.confirmLabel,
+    }),
   )
 }
 
@@ -443,7 +440,6 @@ describe('TenantRosterPage', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     await waitFor(() => {
       expect(writes).toEqual([{ name: 'acme', account: 'acc-9' }])
@@ -986,15 +982,13 @@ describe('TenantRosterPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.type(
-      within(dialog).getByLabelText(
-        zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-      ),
+      within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
       'acme',
     )
-    await confirmTwice(
-      user,
-      zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
-      dialog,
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.organizationDelete.confirmLabel,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
@@ -1093,15 +1087,13 @@ describe('TenantRosterPage', () => {
     const dialog = await screen.findByRole('dialog')
     await expectNoAxeViolations()
     await user.type(
-      within(dialog).getByLabelText(
-        zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-      ),
+      within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
       'acme',
     )
-    await confirmTwice(
-      user,
-      zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
-      dialog,
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.organizationDelete.confirmLabel,
+      }),
     )
     await waitFor(() => expect(screen.queryByText('Acme')).toBeNull())
     await waitFor(() =>
@@ -1144,16 +1136,14 @@ describe('TenantRosterPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.type(
-      within(dialog).getByLabelText(
-        zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-      ),
+      within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
       'acme',
     )
     fail = true
-    await confirmTwice(
-      user,
-      zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
-      dialog,
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.organizationDelete.confirmLabel,
+      }),
     )
     await waitFor(() =>
       expect(listTenants.mock.calls.length).toBeGreaterThan(1),

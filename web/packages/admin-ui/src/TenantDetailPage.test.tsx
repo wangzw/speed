@@ -25,7 +25,6 @@ import {
 } from '../test-utils/operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { fill } from '../test-utils/accounts-page.js'
-import { confirmTwice } from '../test-utils/confirm-dialog.js'
 import { chooseAccount } from '../test-utils/account-selector.js'
 import {
   AUTHENTICATED_SNAPSHOT,
@@ -83,15 +82,13 @@ async function confirmDelete(
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.type(
-    within(dialog).getByLabelText(
-      zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-    ),
+    within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
     name,
   )
-  await confirmTwice(
-    user,
-    zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
-    dialog,
+  await user.click(
+    within(dialog).getByRole('button', {
+      name: zhCN.organizationDelete.confirmLabel,
+    }),
   )
 }
 
@@ -1159,7 +1156,6 @@ describe('TenantDetailPage', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     expect(
       await screen.findByText(zhCN.tenantLifecycle.transfer.pendingTitle),
