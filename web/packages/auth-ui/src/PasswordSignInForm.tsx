@@ -20,8 +20,10 @@ import {
 } from './internal/write-feedback.js'
 import { HumanGatedFlowStep } from './internal/flow-step.js'
 import { retryWaitMs } from './internal/retry-wait.js'
+import { isPastFirstStep } from './internal/flow.js'
 import { stepKey, useStepFocus } from './internal/step-focus.js'
 import { useFlowDriver } from './internal/use-flow-driver.js'
+import { useChannelInFlow } from './internal/sign-in-flow-scope.js'
 import type { SignInBeforeStart } from './internal/start-gate.js'
 
 /** The host supplies the session the login drives and the callbacks around
@@ -105,6 +107,10 @@ export function PasswordSignInForm({
   })
 
   credentialsMounted.current = driver.step === null
+  useChannelInFlow(
+    'password',
+    driver.step !== null && isPastFirstStep(driver.step),
+  )
 
   const clearAttempt = (): void => {
     if (form.formState.errors.password !== undefined) {
@@ -116,6 +122,13 @@ export function PasswordSignInForm({
   const surfaceRef = useStepFocus(
     driver.step === null ? 'password-credentials' : stepKey(driver.step),
   )
+
+  const cancelSignIn = (): void => {
+    feedback.reset()
+    form.clearErrors('password')
+    form.resetField('password', { defaultValue: '' })
+    void driver.abandon()
+  }
 
   const onSubmit: SubmitHandler<PasswordFields> = async ({
     identifier,
@@ -154,6 +167,7 @@ export function PasswordSignInForm({
             feedback.reset()
             driver.reset()
           }}
+          onCancel={cancelSignIn}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)

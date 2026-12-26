@@ -1,7 +1,16 @@
 /** The assembled sign-in surface: renders the deployment's discovery
  * document, grouped by kind, and switches between sign-in and register. */
 
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -36,6 +45,8 @@ import { InlineError } from './internal/inline-error.js'
 import { RetryAction } from './internal/retry-action.js'
 import { useAuthUiTranslation } from './internal/translation.js'
 import { GroupHeadingProvider } from './internal/group-heading.js'
+import { SignInFlowScopeContext } from './internal/sign-in-flow-scope.js'
+import type { SignInFlowScope } from './internal/sign-in-flow-scope.js'
 import type { HeadingLevel } from './internal/heading.js'
 import type {
   SignInBeforeStart,
@@ -323,6 +334,25 @@ export function SignInScreen({
   const [prefillUsername, setPrefillUsername] = useState<string | undefined>(
     undefined,
   )
+  const [inFlowChannels, setInFlowChannels] = useState<readonly string[]>([])
+  const reportChannelInFlow = useCallback(
+    (channel: string, inFlow: boolean): void => {
+      setInFlowChannels((current) => {
+        const present = current.includes(channel)
+        if (inFlow) {
+          return present ? current : [...current, channel]
+        }
+        return present
+          ? current.filter((name) => name !== channel)
+          : current
+      })
+    },
+    [],
+  )
+  const inFlowScope = useMemo<SignInFlowScope>(
+    () => ({ report: reportChannelInFlow }),
+    [reportChannelInFlow],
+  )
   const formSurfaceRef = useRef<HTMLDivElement | null>(null)
   // Set by the refused auto-login that also switches the mode; consumed by
   // the commit that unmounts the registration form.
@@ -427,6 +457,19 @@ export function SignInScreen({
   const visibleRedirects = inMode(redirectMethods)
   const visibleEnterprise = inMode(enterpriseMethods)
   const visibleWebauthn = inMode(webauthnMethods)
+  const inFlowChannel = inFlowChannels[0] ?? null
+  const inFlowForm =
+    inFlowChannel === null
+      ? null
+      : (visibleForms.find((method) => method.name === inFlowChannel) ?? null)
+  const inFlowWebauthn =
+    inFlowChannel === null
+      ? null
+      : (visibleWebauthn.find((method) => method.name === inFlowChannel) ??
+        null)
+  const inFlowSurface =
+    inFlowChannel !== null && (inFlowForm !== null || inFlowWebauthn !== null)
+  const formInFlow = inFlowSurface && inFlowForm !== null
   const formNames = visibleForms.map((method) => method.name)
   const selected =
     channel !== null && channelMode === activeMode && formNames.includes(channel)
@@ -548,7 +591,7 @@ export function SignInScreen({
 
   const formBlock = (
     <>
-      {visibleForms.length > 1 ? (
+      {visibleForms.length > 1 && !formInFlow ? (
         <Tabs
           value={selected}
           onChange={(_event, value: string) => pickChannel(value)}
@@ -568,9 +611,13 @@ export function SignInScreen({
       {visibleForms.length > 1 ? (
         <Box
           key={selected}
-          role="tabpanel"
-          id={panelIdOf(selected)}
-          aria-labelledby={tabIdOf(selected)}
+          {...(formInFlow
+            ? {}
+            : {
+                role: 'tabpanel',
+                id: panelIdOf(selected),
+                'aria-labelledby': tabIdOf(selected),
+              })}
         >
           {activeDescriptor ? (
             <Box ref={formSurfaceRef} sx={{ display: 'contents' }}>
@@ -597,13 +644,21 @@ export function SignInScreen({
     ...Array.from(new Set(requestedOrder)),
     ...DEFAULT_GROUP_ORDER.filter((group) => !requestedOrder.includes(group)),
   ]
-  const hasGroup: Record<SignInGroup, boolean> = {
-    form: visibleForms.length > 0,
-    redirect: redirectConfigs.length > 0,
-    enterprise: visibleEnterprise.length > 0,
-    webauthn: visibleWebauthn.length > 0,
-  }
+  const hasGroup: Record<SignInGroup, boolean> = inFlowSurface
+    ? {
+        form: formInFlow,
+        redirect: false,
+        enterprise: false,
+        webauthn: inFlowWebauthn !== null,
+      }
+    : {
+        form: visibleForms.length > 0,
+        redirect: redirectConfigs.length > 0,
+        enterprise: visibleEnterprise.length > 0,
+        webauthn: visibleWebauthn.length > 0,
+      }
   const firstGroup = groupOrder.find((group) => hasGroup[group]) ?? null
+  const renderedOrder = groupOrder.filter((group) => hasGroup[group])
 
   const shownInitialError =
     initialError !== undefined && dismissedHostErrorKey !== hostErrorKey
@@ -663,7 +718,10 @@ export function SignInScreen({
       case 'webauthn':
         return (
           <GroupHeadingProvider key="webauthn" value={headingVariant}>
-            {visibleWebauthn.map((method) => (
+            {(inFlowSurface && inFlowWebauthn !== null
+              ? [inFlowWebauthn]
+              : visibleWebauthn
+            ).map((method) => (
               <PasskeySignIn
                 // Remount on a mode/channel switch or a new attempt, so no
                 // earlier ceremony's refusal stands beside the current channel.
@@ -681,44 +739,49 @@ export function SignInScreen({
   }
 
   return (
-    <Box
-      ref={readySurface}
-      sx={{ display: 'flex', flexDirection: 'column', gap: 2, width: '100%' }}
-    >
-      {activeMode === 'register' ? (
-        <>
-          <Typography
-            variant="h5"
-            component={headingLevel}
-            tabIndex={-1}
-          >
-            {t('mode.registerTitle')}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {t('mode.registerHint')}
-          </Typography>
-          <Button variant="text" onClick={() => requestMode('sign-in')}>
-            {t('mode.signInEntry')}
+    <SignInFlowScopeContext.Provider value={inFlowScope}>
+      <Box
+        ref={readySurface}
+        sx={{ display: 'flex', flexDirection: 'column', gap: 2, width: '100%' }}
+      >
+        {inFlowSurface ? null : activeMode === 'register' ? (
+          <>
+            <Typography
+              variant="h5"
+              component={headingLevel}
+              tabIndex={-1}
+            >
+              {t('mode.registerTitle')}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {t('mode.registerHint')}
+            </Typography>
+            <Button variant="text" onClick={() => requestMode('sign-in')}>
+              {t('mode.signInEntry')}
+            </Button>
+          </>
+        ) : registerVisible ? (
+          <Button variant="text" onClick={() => requestMode('register')}>
+            {t('mode.registerEntry')}
           </Button>
-        </>
-      ) : registerVisible ? (
-        <Button variant="text" onClick={() => requestMode('register')}>
-          {t('mode.registerEntry')}
-        </Button>
-      ) : null}
-      {shownInitialError === undefined ? null : (
-        <InlineError
-          code={shownInitialError}
-          detail={
-            shownInitialError === 'authn.link_required' &&
-            initialErrorEmail !== undefined
-              ? t('social.linkRequiredEmail', { email: initialErrorEmail })
-              : undefined
-          }
-        />
-      )}
-      {slots?.aboveChannels}
-      {groupOrder.filter((group) => hasGroup[group]).map(renderGroup)}
-    </Box>
+        ) : null}
+        {inFlowSurface || shownInitialError === undefined ? null : (
+          <InlineError
+            code={shownInitialError}
+            detail={
+              shownInitialError === 'authn.link_required' &&
+              initialErrorEmail !== undefined
+                ? t('social.linkRequiredEmail', { email: initialErrorEmail })
+                : undefined
+            }
+          />
+        )}
+        {slots?.aboveChannels}
+        {renderedOrder.map(renderGroup)}
+        {inFlowSurface && !formInFlow && visibleForms.length > 0
+          ? slots?.belowForms
+          : null}
+      </Box>
+    </SignInFlowScopeContext.Provider>
   )
 }

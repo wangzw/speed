@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { PasswordSignInForm } from './PasswordSignInForm.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
+  LOGIN_ABANDON,
   LOGIN_ANSWER,
   LOGIN_START,
   PROFILE_GET,
@@ -468,6 +469,118 @@ describe('PasswordSignInForm', () => {
       step: 'factor',
       input: { factor: 'f1', code: '654321' },
     })
+  })
+
+  it('cancel the parked step and clear only the password while keeping the identifier', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'enroll',
+          next: { kind: 'enroll', kinds: ['totp'] },
+        }),
+      [LOGIN_ABANDON]: () => ({}),
+    })
+    const abandon = vi.spyOn(harness.session, 'abandonFlow')
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    )
+
+    expect(
+      await screen.findByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveValue('alice@example.com')
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+    ).toHaveValue('')
+    expect(abandon).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('return to the first step without a banner when abandoning the flow fails', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'enroll',
+          next: { kind: 'enroll', kinds: ['totp'] },
+        }),
+      [LOGIN_ABANDON]: () => {
+        throw apiError(503, 'authn.unavailable')
+      },
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    )
+
+    expect(
+      await screen.findByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveValue('alice@example.com')
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+    ).toHaveValue('')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('refuses cancel sign-in while an answer is in flight and lets the answer settle', async () => {
+    let release: (value: unknown) => void = () => {}
+    const held = new Promise((resolve) => {
+      release = resolve
+    })
+    let answers = 0
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', required: true }],
+          },
+        }),
+      [LOGIN_ANSWER]: () => {
+        answers += 1
+        return answers === 1 ? held : authenticatedCompletion()
+      },
+      [PROFILE_GET]: () => principal(),
+    })
+    const abandon = vi.spyOn(harness.session, 'abandonFlow')
+    const onSignedIn = vi.fn()
+    renderWithProviders(
+      <PasswordSignInForm
+        session={harness.session}
+        onSignedIn={onSignedIn}
+      />,
+    )
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.type(code, '123456')
+    const verify = screen.getByRole('button', {
+      name: zhCN.signInFlow.verifySubmit,
+    })
+    await user.click(verify)
+    await waitFor(() => expect(verify).toHaveAttribute('aria-busy', 'true'))
+
+    const cancel = screen.getByRole('button', {
+      name: zhCN.signInFlow.cancelSignIn,
+    })
+    expect(cancel).toHaveAttribute('aria-disabled', 'true')
+    await user.click(cancel)
+    cancel.focus()
+    await user.keyboard('{Enter}')
+    expect(abandon).not.toHaveBeenCalled()
+    expect(screen.getByLabelText(zhCN.smsSignIn.codeLabel)).toBeInTheDocument()
+
+    await act(async () => {
+      release(completeFlow(2))
+    })
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
   })
 
   it('return to the credentials fields from a step this channel cannot render', async () => {

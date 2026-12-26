@@ -36,7 +36,8 @@ import { HumanGatedFlowStep } from './flow-step.js'
 import { retryWaitMs } from './retry-wait.js'
 import { firstControl, stepKey, useStepFocus } from './step-focus.js'
 import { useFlowDriver } from './use-flow-driver.js'
-import { isOpenFlow } from './flow.js'
+import { isOpenFlow, isPastFirstStep } from './flow.js'
+import { useChannelInFlow } from './sign-in-flow-scope.js'
 import { useGroupHeadingVariant } from './group-heading.js'
 import { allowedToStart } from './start-gate.js'
 import type { SignInBeforeStart } from './start-gate.js'
@@ -104,6 +105,15 @@ export function DescriptorSignInForm({
       }
     },
   })
+  useChannelInFlow(
+    method,
+    driver.step !== null && isPastFirstStep(driver.step),
+  )
+
+  const cancelSignIn = (): void => {
+    feedback.reset()
+    void driver.abandon()
+  }
 
   // The first step's surface follows the descriptor; a host may name it.
   const sendScope: HumanScope =
@@ -217,6 +227,7 @@ export function DescriptorSignInForm({
             feedback.reset()
             driver.reset()
           }}
+          onCancel={cancelSignIn}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)
@@ -569,6 +580,15 @@ export function PasskeySignIn({
       }
     },
   })
+  useChannelInFlow(
+    method.name,
+    driver.step !== null && isPastFirstStep(driver.step),
+  )
+
+  const cancelSignIn = (): void => {
+    feedback.reset()
+    void driver.abandon()
+  }
 
   const begin = async (): Promise<void> => {
     feedback.reset()
@@ -614,6 +634,7 @@ export function PasskeySignIn({
             feedback.reset()
             driver.reset()
           }}
+          onCancel={cancelSignIn}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)

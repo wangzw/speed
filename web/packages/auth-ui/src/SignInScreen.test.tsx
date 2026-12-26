@@ -8,6 +8,7 @@ import { SignInScreen } from './SignInScreen.js'
 import type { SignInMode } from './SignInScreen.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
+  LOGIN_ABANDON,
   LOGIN_ANSWER,
   LOGIN_METHODS,
   LOGIN_START,
@@ -444,6 +445,67 @@ describe('SignInScreen', () => {
       mode: 'register',
       channel: 'sms',
     })
+  })
+
+  it('keeps only the in-progress channel past its first step and restores the surface after cancel', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'enroll',
+          next: { kind: 'enroll', kinds: ['totp', 'webauthn'] },
+        }),
+      [LOGIN_ABANDON]: () => ({}),
+    })
+    const discovery = methodList(
+      [
+        { name: 'password', kind: 'form' },
+        { name: 'sms', kind: 'form' },
+        { name: 'passkey', kind: 'webauthn', label: 'Passkey' },
+      ],
+      { signup: true, signupPassword: true },
+    )
+    renderWithProviders(
+      <SignInScreen session={harness.session} discovery={discovery} />,
+    )
+    const user = userEvent.setup()
+    await user.type(
+      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
+      MAIL,
+    )
+    await user.type(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+      PASS,
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.passwordSignIn.submit }),
+    )
+    await screen.findByRole('button', {
+      name: zhCN.signInFlow.factorKind.totp,
+    })
+    expect(screen.queryByRole('button', { name: 'Passkey' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.mode.registerEntry }),
+    ).toBeNull()
+    expect(screen.queryByRole('tablist')).toBeNull()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Passkey' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.mode.registerEntry }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+    expect(
+      harness.calls.filter(
+        (call) =>
+          call.path === '/api/v1/auth/flows/current' && call.method === 'DELETE',
+      ),
+    ).toHaveLength(1)
   })
 
   it('render a single form channel without a tab strip', () => {

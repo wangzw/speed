@@ -63,6 +63,9 @@ export interface FlowDriver {
   answer(input: Record<string, string>, humanProof?: string): Promise<boolean>
   /** Drop the current step and its carried identity keys. */
   reset(): void
+  /** Abandon the bound flow and drop the parked step with its carried identity
+   * keys. Never rejects, and a request already in flight is not repeated. */
+  abandon(): Promise<void>
 }
 
 /** The driver state and operations that advance one flow from start to
@@ -77,6 +80,7 @@ export function useFlowDriver(
   // it and a handler that consumes it do not race through state.
   const stepRef = useRef<OpenFlowState | null>(null)
   const carryRef = useRef<Record<string, string>>({})
+  const abandoningRef = useRef<Promise<void> | null>(null)
   // Behind a ref so the driver's handlers stay identity-stable across renders.
   const callbacksRef = useRef(callbacks)
   callbacksRef.current = callbacks
@@ -188,6 +192,11 @@ export function useFlowDriver(
         setBusy(false)
         return false
       }
+      // The server clears the new flow's cookie if an earlier abandon lands
+      // after the start, so the new flow waits for that abandon to settle.
+      while (abandoningRef.current !== null) {
+        await abandoningRef.current
+      }
       return run(() => session.startFlow(request))
     },
     [run, session],
@@ -223,7 +232,26 @@ export function useFlowDriver(
     park(null)
   }, [park])
 
+  const abandon = useCallback((): Promise<void> => {
+    if (abandoningRef.current !== null) {
+      return abandoningRef.current
+    }
+    carryRef.current = {}
+    park(null)
+    const pending = (async () => {
+      try {
+        await session.abandonFlow()
+      } catch {
+        // The first step is already back; the server's flow record expires.
+      } finally {
+        abandoningRef.current = null
+      }
+    })()
+    abandoningRef.current = pending
+    return pending
+  }, [park, session])
+
   const currentStep = useCallback((): OpenFlowState | null => stepRef.current, [])
 
-  return { step, currentStep, busy, start, absorb, answer, reset }
+  return { step, currentStep, busy, start, absorb, answer, reset, abandon }
 }

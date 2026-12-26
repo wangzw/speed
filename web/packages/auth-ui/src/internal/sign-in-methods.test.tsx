@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
@@ -9,6 +9,7 @@ import {
 import { renderWithProviders } from '../../test-utils/render.js'
 import {
   CAPTCHA_CHALLENGE,
+  LOGIN_ABANDON,
   LOGIN_START,
   SSO_DISCOVER,
   apiError,
@@ -19,8 +20,19 @@ import {
 } from '@speed/test-utils/session-harness'
 import { installFakeTurnstile } from '@speed/test-utils/turnstile'
 import type { AuthnFlowState, AuthnHumanGate } from '@speed/auth-core'
+import { SignInFlowScopeContext } from './sign-in-flow-scope.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import uiKitZhCN from '../../../ui-kit/src/locales/zh-CN.json' with { type: 'json' }
+
+const SECOND_FACTOR_CHALLENGE = () =>
+  openFlow({
+    seq: 1,
+    state: 'second',
+    next: {
+      kind: 'challenge',
+      fields: [{ name: 'code', kind: 'code', required: true }],
+    },
+  })
 
 const MAIL = 'nobody@example.com'
 
@@ -505,6 +517,69 @@ describe('sign-in entries keep the initiating control through a write', () => {
     expect(clicked).not.toHaveAttribute('aria-disabled')
     expect(clicked).not.toHaveAttribute('aria-busy')
     expect(sibling).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('cancels a descriptor channel second-factor step back to its fields and reports the in-progress channel', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: SECOND_FACTOR_CHALLENGE,
+      [LOGIN_ABANDON]: () => ({}),
+    })
+    const report = vi.fn()
+    renderWithProviders(
+      <SignInFlowScopeContext.Provider value={{ report }}>
+        <DescriptorSignInForm
+          session={harness.session}
+          method="email-code"
+          fields={[{ name: 'email', kind: 'text', required: true }]}
+          humanGate={NO_GATE}
+        />
+      </SignInFlowScopeContext.Provider>,
+    )
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText(zhCN.register.emailLabel), MAIL)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    )
+
+    expect(
+      await screen.findByLabelText(zhCN.register.emailLabel),
+    ).toBeInTheDocument()
+    expect(report.mock.calls).toEqual([
+      ['email-code', true],
+      ['email-code', false],
+    ])
+  })
+
+  it('cancels a passkey channel second-factor step back to its entry and reports the in-progress channel', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: SECOND_FACTOR_CHALLENGE,
+      [LOGIN_ABANDON]: () => ({}),
+    })
+    const report = vi.fn()
+    renderWithProviders(
+      <SignInFlowScopeContext.Provider value={{ report }}>
+        <PasskeySignIn
+          session={harness.session}
+          method={{ name: 'passkey', kind: 'webauthn', label: 'Passkey' }}
+        />
+      </SignInFlowScopeContext.Provider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Passkey' }))
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Passkey' }),
+    ).toBeInTheDocument()
+    expect(report.mock.calls).toEqual([
+      ['passkey', true],
+      ['passkey', false],
+    ])
   })
 
   it('keeps focus on the passkey entry through a refused start', async () => {

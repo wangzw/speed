@@ -151,6 +151,9 @@ export interface FlowStepFieldsProps {
   /** The code of an answer refused while this step stayed parked; a signup
    * step renders it under the field it names. */
   readonly failure?: string | null
+  /** Cancel the sign-in and return the channel to its first step; omitted
+   * renders no cancel control. */
+  readonly onCancel?: () => void
 }
 
 export interface HumanGatedFlowStepProps {
@@ -177,6 +180,9 @@ export interface HumanGatedFlowStepProps {
   /** An attempt is beginning: the caller clears whatever result the previous
    * attempt left beside this step. */
   readonly onAttemptStart?: () => void
+  /** Cancel the sign-in and return the channel to its first step; omitted
+   * renders no cancel control. */
+  readonly onCancel?: () => void
 }
 
 /**
@@ -196,6 +202,7 @@ export function HumanGatedFlowStep({
   onClientFailure,
   failure,
   onAttemptStart,
+  onCancel,
 }: HumanGatedFlowStepProps) {
   const { t } = useAuthUiTranslation()
   const humanScope = stepMaySend(step) ? 'phone' : 'other'
@@ -333,6 +340,7 @@ export function HumanGatedFlowStep({
         clientFailure={clientFailure}
         onClientFailure={onClientFailure}
         failure={failure}
+        onCancel={onCancel}
       />
     </Box>
   )
@@ -352,6 +360,7 @@ export function FlowStepFields({
   clientFailure,
   onClientFailure,
   failure,
+  onCancel,
 }: FlowStepFieldsProps) {
   const { t } = useAuthUiTranslation()
   const labelId = useId()
@@ -383,6 +392,7 @@ export function FlowStepFields({
             submit={t('signInFlow.signupAccountSubmit')}
             busy={busy}
             onAnswer={onAnswer}
+            onCancel={onCancel}
           />
         )
       }
@@ -394,6 +404,7 @@ export function FlowStepFields({
           submit={t('signInFlow.submit')}
           busy={busy}
           onAnswer={onAnswer}
+          onCancel={onCancel}
           fieldError={
             fieldRefusal !== null &&
             step.next.fields.some((field) => field.name === fieldRefusal.name)
@@ -445,6 +456,7 @@ export function FlowStepFields({
               label: factorLabels[index] ?? kindLabel(factor.kind),
             }))}
             onChoose={(id) => onAnswer({ factor: id })}
+            onCancel={onCancel}
           />
           {/* No self-service recovery: an operator reset. Not shown when the
               step offers nothing to choose. */}
@@ -471,6 +483,7 @@ export function FlowStepFields({
             label: kindLabel(kind),
           }))}
           onChoose={(kind) => onAnswer({ kind })}
+          onCancel={onCancel}
         />
       )
     case 'webauthn':
@@ -480,6 +493,7 @@ export function FlowStepFields({
           busy={busy}
           submit={t('signInFlow.submit')}
           onAnswer={onAnswer}
+          onCancel={onCancel}
         />
       ) : (
         <PasskeyFields
@@ -490,13 +504,14 @@ export function FlowStepFields({
           onAnswer={onAnswer}
           clientFailure={clientFailure ?? null}
           onClientFailure={onClientFailure}
+          onCancel={onCancel}
         />
       )
     case 'complete':
       return null
     default:
-      // A redirect step belongs to the host; the exit is the only control here,
-      // so it is not disabled by `busy`.
+      // A redirect step belongs to the host; its forward exit stays usable,
+      // while cancel sign-in refuses activation while an answer is in flight.
       return (
         <Box
           sx={{
@@ -510,6 +525,15 @@ export function FlowStepFields({
             {t('signInFlow.unsupportedStep')}
           </Alert>
           <ActionRow>
+            {onCancel === undefined ? null : (
+              <ActionButton
+                type="button"
+                unavailable={busy}
+                onClick={onCancel}
+              >
+                {t('signInFlow.cancelSignIn')}
+              </ActionButton>
+            )}
             <ActionButton type="button" onClick={onUnsupported}>
               {unsupportedLabel ?? t('signInFlow.unsupportedStepAction')}
             </ActionButton>
@@ -527,11 +551,13 @@ function TotpFields({
   busy,
   submit,
   onAnswer,
+  onCancel,
 }: {
   readonly options: unknown
   readonly busy: boolean
   readonly submit: string
   readonly onAnswer: (input: Record<string, string>) => void
+  readonly onCancel?: () => void
 }) {
   const { t } = useAuthUiTranslation()
   const [value, setValue] = useState('')
@@ -576,6 +602,13 @@ function TotpFields({
       code={value}
       onCodeChange={setValue}
       busy={busy}
+      secondaryAction={
+        onCancel === undefined ? undefined : (
+          <ActionButton type="button" onClick={onCancel}>
+            {t('signInFlow.cancelSignIn')}
+          </ActionButton>
+        )
+      }
       primaryAction={
         <ActionButton
           type="button"
@@ -603,6 +636,7 @@ function PasskeyFields({
   onAnswer,
   clientFailure,
   onClientFailure,
+  onCancel,
 }: {
   readonly options: unknown
   /** The flow's step number; the arrival effect keys on it with the challenge,
@@ -613,6 +647,7 @@ function PasskeyFields({
   readonly onAnswer: (input: Record<string, string>) => void
   readonly clientFailure: string | null
   readonly onClientFailure?: (key: string | null) => void
+  readonly onCancel?: () => void
 }) {
   const { t } = useAuthUiTranslation()
   // The ceremony: a passkey login's assertion, or one to register. The prompt
@@ -733,10 +768,28 @@ function PasskeyFields({
             >
               {t('signInFlow.passkeyCancel')}
             </ActionButton>
+            {onCancel === undefined ? null : (
+              <ActionButton
+                type="button"
+                unavailable={busy}
+                onClick={onCancel}
+              >
+                {t('signInFlow.cancelSignIn')}
+              </ActionButton>
+            )}
           </ActionRow>
         </>
       ) : (
         <ActionRow>
+          {onCancel === undefined ? null : (
+            <ActionButton
+              type="button"
+              unavailable={busy}
+              onClick={onCancel}
+            >
+              {t('signInFlow.cancelSignIn')}
+            </ActionButton>
+          )}
           <ActionButton
             type="button"
             emphasis="primary"
@@ -803,6 +856,7 @@ interface ChallengeFieldsProps {
   readonly submit: string
   readonly busy: boolean
   readonly onAnswer: (input: Record<string, string>) => void
+  readonly onCancel?: () => void
   /** The refusal to render under one of the fields; that field carries
    * `aria-invalid`, the message as its description, and takes focus. */
   readonly fieldError?: { readonly name: string; readonly text: string } | null
@@ -815,8 +869,10 @@ function ChallengeFields({
   submit,
   busy,
   onAnswer,
+  onCancel,
   fieldError = null,
 }: ChallengeFieldsProps) {
+  const { t } = useAuthUiTranslation()
   const defaults: Record<string, string> = {}
   for (const field of fields) {
     defaults[field.name] = ''
@@ -848,9 +904,20 @@ function ChallengeFields({
       form={form}
       onSubmit={guardedSubmit}
       actions={
-        <ActionButton type="submit" emphasis="primary" busy={busy}>
-          {submit}
-        </ActionButton>
+        <>
+          {onCancel === undefined ? null : (
+            <ActionButton
+              type="button"
+              unavailable={busy}
+              onClick={onCancel}
+            >
+              {t('signInFlow.cancelSignIn')}
+            </ActionButton>
+          )}
+          <ActionButton type="submit" emphasis="primary" busy={busy}>
+            {submit}
+          </ActionButton>
+        </>
       }
     >
       {fields.map((field) => {
@@ -897,6 +964,7 @@ interface SignupAccountFieldsProps {
   readonly submit: string
   readonly busy: boolean
   readonly onAnswer: (input: Record<string, string>) => void
+  readonly onCancel?: () => void
 }
 
 /** The confirmation input, compared here and never sent. */
@@ -918,6 +986,7 @@ function SignupAccountFields({
   submit,
   busy,
   onAnswer,
+  onCancel,
 }: SignupAccountFieldsProps) {
   const { t } = useAuthUiTranslation()
   const form = useForm<SignupAccountValues>({
@@ -1028,9 +1097,20 @@ function SignupAccountFields({
         form={form}
         onSubmit={guardedSubmit}
         actions={
-          <ActionButton type="submit" emphasis="primary" busy={busy}>
-            {submit}
-          </ActionButton>
+          <>
+            {onCancel === undefined ? null : (
+              <ActionButton
+                type="button"
+                unavailable={busy}
+                onClick={onCancel}
+              >
+                {t('signInFlow.cancelSignIn')}
+              </ActionButton>
+            )}
+            <ActionButton type="submit" emphasis="primary" busy={busy}>
+              {submit}
+            </ActionButton>
+          </>
         }
       >
         {fields.map((field) => {
@@ -1202,11 +1282,20 @@ interface ChoicesProps {
   readonly busy: boolean
   readonly choices: readonly Choice[]
   readonly onChoose: (key: string) => void
+  readonly onCancel?: () => void
 }
 
 /** A titled stack of buttons, one per choice: the chosen one reports busy, its
  * siblings unavailable. */
-function Choices({ labelId, title, busy, choices, onChoose }: ChoicesProps) {
+function Choices({
+  labelId,
+  title,
+  busy,
+  choices,
+  onChoose,
+  onCancel,
+}: ChoicesProps) {
+  const { t } = useAuthUiTranslation()
   const [chosen, setChosen] = useState<string | null>(null)
   return (
     <Box
@@ -1229,6 +1318,13 @@ function Choices({ labelId, title, busy, choices, onChoose }: ChoicesProps) {
           {choice.label}
         </ActionButton>
       ))}
+      {onCancel === undefined ? null : (
+        <ActionRow>
+          <ActionButton type="button" onClick={onCancel}>
+            {t('signInFlow.cancelSignIn')}
+          </ActionButton>
+        </ActionRow>
+      )}
     </Box>
   )
 }

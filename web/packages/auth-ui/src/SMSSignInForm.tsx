@@ -32,8 +32,10 @@ import {
 import { HumanGatedFlowStep, signupFieldRefusal } from './internal/flow-step.js'
 import { FlowExpired } from './internal/flow-expired.js'
 import { retryWaitMs } from './internal/retry-wait.js'
+import { isPastFirstStep } from './internal/flow.js'
 import { stepKey, useStepFocus } from './internal/step-focus.js'
 import { useFlowDriver } from './internal/use-flow-driver.js'
+import { useChannelInFlow } from './internal/sign-in-flow-scope.js'
 import type { SignInBeforeStart } from './internal/start-gate.js'
 
 /** The host supplies the session the SMS login drives and the callbacks
@@ -199,6 +201,10 @@ export function SMSSignInForm({
     },
   })
 
+  useChannelInFlow(
+    'sms',
+    driver.step !== null && isPastFirstStep(driver.step),
+  )
   const onCodeStep =
     driver.step !== null && isCodePrompt(driver.step)
   // Rendered from the number on every render, so a language switch
@@ -433,6 +439,18 @@ export function SMSSignInForm({
     driver.reset()
   }
 
+  const cancelSignIn = (): void => {
+    resetScope()
+    setSentPhone('')
+    setPendingSend(null)
+    setSignupExpired(false)
+    setSpentCode(null)
+    holdResend(0, false)
+    sentToRef.current = ''
+    form.resetField('code', { defaultValue: '' })
+    void driver.abandon()
+  }
+
   const restartSignIn = (): void => {
     const phone = sentToRef.current
     editPhone()
@@ -533,6 +551,7 @@ export function SMSSignInForm({
           onAttemptStart={resetScope}
           onAnswer={(input, proof) => void answerFurther(input, proof)}
           onUnsupported={editPhone}
+          onCancel={cancelSignIn}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)
@@ -553,17 +572,26 @@ export function SMSSignInForm({
       onSubmit={guardedSubmit}
       actions={
         onCodeStep ? (
-          <ActionButton
-            type="submit"
-            emphasis="primary"
-            busy={answerInFlight}
-            // A held resend is not a write in flight, and the viewer may
-            // already hold a code: this submit stays usable. Only the
-            // resend's own request, once it leaves, holds it.
-            unavailable={sendInFlight}
-          >
-            {t('smsSignIn.submit')}
-          </ActionButton>
+          <>
+            <ActionButton
+              type="button"
+              unavailable={answerInFlight || sendInFlight}
+              onClick={cancelSignIn}
+            >
+              {t('signInFlow.cancelSignIn')}
+            </ActionButton>
+            <ActionButton
+              type="submit"
+              emphasis="primary"
+              busy={answerInFlight}
+              // A held resend is not a write in flight, and the viewer may
+              // already hold a code: this submit stays usable. Only the
+              // resend's own request, once it leaves, holds it.
+              unavailable={sendInFlight}
+            >
+              {t('smsSignIn.submit')}
+            </ActionButton>
+          </>
         ) : (
           <ActionButton
             type="submit"

@@ -5,10 +5,12 @@ import userEvent from '@testing-library/user-event'
 import { ApiError } from '@speed/api-client'
 import { switchLanguage } from '@speed/i18n'
 import { SMSSignInForm, SMS_NOTICE_ID } from './SMSSignInForm.js'
+import { SignInFlowScopeContext } from './internal/sign-in-flow-scope.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { hasCoarsePointerTouchTarget } from '@speed/test-utils/emitted-css'
 import {
   HUMAN_CHALLENGE,
+  LOGIN_ABANDON,
   LOGIN_ANSWER,
   LOGIN_METHODS,
   LOGIN_START,
@@ -666,6 +668,90 @@ describe('SMSSignInForm', () => {
     } finally {
       observer.disconnect()
     }
+  })
+
+  it('cancel a second-factor step back to the phone step and report the in-progress channel', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', required: true }],
+          },
+        }),
+      [LOGIN_ABANDON]: () => ({}),
+    })
+    const report = vi.fn()
+    renderWithProviders(
+      <SignInFlowScopeContext.Provider value={{ report }}>
+        <SMSSignInForm session={harness.session} />
+      </SignInFlowScopeContext.Provider>,
+    )
+    await sendCode()
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    )
+
+    expect(
+      await screen.findByLabelText(zhCN.smsSignIn.phoneLabel),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByLabelText(zhCN.smsSignIn.codeLabel),
+    ).not.toBeInTheDocument()
+    expect(report.mock.calls).toEqual([
+      ['sms', true],
+      ['sms', false],
+    ])
+  })
+
+  it('refuses cancel sign-in while the code answer is in flight and lets the answer settle', async () => {
+    let release: (value: unknown) => void = () => {}
+    const held = new Promise((resolve) => {
+      release = resolve
+    })
+    let answers = 0
+    const harness = makeHarness({
+      [LOGIN_START]: () => codeChallenge(),
+      [LOGIN_ANSWER]: () => {
+        answers += 1
+        return answers === 1 ? held : authenticatedCompletion()
+      },
+      [PROFILE_GET]: () => principal(),
+    })
+    const abandon = vi.spyOn(harness.session, 'abandonFlow')
+    const onSignedIn = vi.fn()
+    renderWithProviders(
+      <SMSSignInForm session={harness.session} onSignedIn={onSignedIn} />,
+    )
+    await sendCode()
+    const user = userEvent.setup()
+    await user.type(
+      await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+      '123456',
+    )
+    const submit = screen.getByRole('button', { name: zhCN.smsSignIn.submit })
+    await user.click(submit)
+    await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
+
+    const cancel = screen.getByRole('button', {
+      name: zhCN.signInFlow.cancelSignIn,
+    })
+    expect(cancel).toHaveAttribute('aria-disabled', 'true')
+    await user.click(cancel)
+    cancel.focus()
+    await user.keyboard('{Enter}')
+    expect(abandon).not.toHaveBeenCalled()
+    expect(
+      screen.getByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+
+    await act(async () => {
+      release(completeFlow(2))
+    })
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
   })
 
   it('return to the phone step when the flow is gone (flow-invalid)', async () => {

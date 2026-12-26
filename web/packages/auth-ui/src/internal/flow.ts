@@ -56,6 +56,13 @@ export function answerSends(
   }
 }
 
+/** Whether a parked step is past its channel's first step: a second factor,
+ * factor enrollment, password re-proof or account opening. `processing` marks
+ * a bounce rather than a parked step and counts as a first step. */
+export function isPastFirstStep(step: OpenFlowState): boolean {
+  return step.state !== 'first' && step.state !== 'processing'
+}
+
 export function stepMaySend(step: OpenFlowState): boolean {
   switch (step.next.kind) {
     case 'factor':
