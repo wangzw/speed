@@ -26,7 +26,9 @@ import {
   withAccounts,
   search,
   openDetail,
-  deleteThroughConfirm,
+  openCreate,
+  CREATE_PANEL_NAME,
+  CREATED_GRACE,
   confirmDeleteDialog,
   UNKNOWN_TOTAL_LABEL,
 } from '../test-utils/accounts-page.js'
@@ -441,7 +443,7 @@ describe('AccountsPage', () => {
     )
     await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
     await within(panel).findByText(
-      fill(zhCN.accounts.statusSaved, {
+      fill(zhCN.accounts.statusDisabled, {
         account: byName('Grace Hopper'),
       }),
     )
@@ -1493,19 +1495,33 @@ describe('AccountsPage', () => {
                   next_cursor: '',
                 },
           ),
-        deleteAccount: () =>
-          Promise.reject({ code: 'authn.account_not_found' }),
+        createAccount: () => Promise.resolve(accountFixture({ display_name: 'Grace' })),
       }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
     await screen.findByText('Ada Lovelace')
-    await deleteThroughConfirm(user)
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    const panel = await openCreate(user)
+    await user.type(
+      within(panel).getByLabelText(zhCN.accounts.create.displayNameLabel),
+      'Grace',
+    )
+    await user.type(
+      within(panel).getByLabelText(zhCN.accounts.create.usernameLabel),
+      'grace',
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.create.submit }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: CREATE_PANEL_NAME }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText(CREATED_GRACE)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
     expect(await screen.findByText('Grace Hopper')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(CREATED_GRACE)).toBeNull()
   })
 
   it('drops the list result when a filter is submitted', async () => {
@@ -1519,24 +1535,38 @@ describe('AccountsPage', () => {
             ],
             next_cursor: '',
           }),
-        deleteAccount: () =>
-          Promise.reject({ code: 'authn.account_not_found' }),
+        createAccount: () => Promise.resolve(accountFixture({ display_name: 'Grace' })),
       }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
     await screen.findByText('Ada Lovelace')
-    await deleteThroughConfirm(user)
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    const panel = await openCreate(user)
+    await user.type(
+      within(panel).getByLabelText(zhCN.accounts.create.displayNameLabel),
+      'Grace',
+    )
+    await user.type(
+      within(panel).getByLabelText(zhCN.accounts.create.usernameLabel),
+      'grace',
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.create.submit }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: CREATE_PANEL_NAME }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText(CREATED_GRACE)).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText(zhCN.accounts.identifierLabel), {
       target: { value: 'grace' },
     })
     await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() => expect(screen.queryByText(CREATED_GRACE)).toBeNull())
   })
 
-  it('names the self-deletion refusal in the list feedback instead of the fallback', async () => {
+  it('names the self-deletion refusal in the panel delete feedback instead of the fallback', async () => {
     const user = userEvent.setup()
     const operations = withAccounts({
       deleteAccount: () =>
@@ -1547,12 +1577,18 @@ describe('AccountsPage', () => {
         }),
     })
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await screen.findByText('Ada Lovelace')
-    await deleteThroughConfirm(user)
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Operator' })
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.deleteTitle }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
 
     expect(zhCN.errors.authn.cannot_delete_self).toBeTypeOf('string')
-    const alert = await screen.findByRole('alert')
+    const alert = await within(panel).findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.cannot_delete_self)
     expect(alert).not.toHaveTextContent(zhCN.errors.unknown)
     expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
@@ -1719,29 +1755,25 @@ describe('AccountsPage', () => {
     expect(await screen.findByText('Grace Hopper')).toBeInTheDocument()
   })
 
-  it('marks paging in both directions unavailable while a row write is in flight', async () => {
+  it('marks paging in both directions unavailable while a panel delete is in flight', async () => {
     const user = userEvent.setup()
     let finishDelete: (() => void) | undefined
     let reads = 0
+    const ada = accountFixture({ id: 'acc-1', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({ id: 'acc-2', display_name: 'Grace Hopper' })
     const operations = createAdminOperations(
       makeAdminBackend({
         listAccounts: (params) => {
           reads += 1
           return Promise.resolve(
             params?.after === undefined
-              ? {
-                  accounts: [
-                    accountFixture({ id: 'acc-1', display_name: 'Ada Lovelace' }),
-                  ],
-                  next_cursor: 'cursor-1',
-                }
-              : {
-                  accounts: [
-                    accountFixture({ id: 'acc-2', display_name: 'Grace Hopper' }),
-                  ],
-                  next_cursor: 'cursor-2',
-                },
+              ? { accounts: [ada], next_cursor: 'cursor-1' }
+              : { accounts: [grace], next_cursor: 'cursor-2' },
           )
+        },
+        getAccount: ({ id }) => {
+          const found = id === 'acc-2' ? grace : ada
+          return Promise.resolve(found)
         },
         deleteAccount: () =>
           new Promise<void>((resolve) => {
@@ -1756,31 +1788,50 @@ describe('AccountsPage', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: 'Grace Hopper' }),
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
       }),
     )
-    const dialog = await screen.findByRole('dialog')
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(
+      await within(panel).findByRole('button', {
+        name: zhCN.accounts.deleteTitle,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
     await confirmDeleteDialog(user, dialog)
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(
+        screen.queryByRole('dialog', { name: zhCN.accounts.deleteTitle }),
+      ).toBeNull()
     })
 
-    const previous = screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL })
-    const next = screen.getByRole('button', { name: NEXT_PAGE_LABEL })
+    const previous = screen.getByRole('button', {
+      name: PREVIOUS_PAGE_LABEL,
+      hidden: true,
+    })
+    const next = screen.getByRole('button', {
+      name: NEXT_PAGE_LABEL,
+      hidden: true,
+    })
     expect(previous).toHaveAttribute('aria-disabled', 'true')
     expect(next).toHaveAttribute('aria-disabled', 'true')
     expect(previous).not.toBeDisabled()
     expect(next).not.toBeDisabled()
 
-    next.focus()
     const before = reads
     fireEvent.click(next)
     expect(reads).toBe(before)
-    expect(document.activeElement).toBe(next)
 
     await act(async () => {
       finishDelete?.()
     })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Grace Hopper' }),
+      ).toBeNull(),
+    )
     await waitFor(() => {
       expect(next).not.toHaveAttribute('aria-disabled')
     })

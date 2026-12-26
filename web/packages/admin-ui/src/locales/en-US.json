@@ -968,6 +968,12 @@
       "kind": "Kind",
       "all": "All"
     },
+    "section": {
+      "security": "Status and security",
+      "profile": "Profile",
+      "identifiers": "Sign-in identifiers",
+      "delete": "Delete the account"
+    },
     "loading": "Loading accounts",
     "empty": {
       "title": "No accounts",
@@ -994,9 +1000,7 @@
     "mfaYes": "Yes",
     "mfaNo": "No",
     "manage": "Manage",
-    "delete": "Delete",
     "manageAria": "Manage account {{name}}",
-    "deleteAria": "Delete account {{name}}",
     "deleteTitle": "Delete account",
     "deleteConfirm": "Delete account",
     "deleteMessage": "Deleting the account \"{{name}}\" also removes its login identifiers, secrets and sessions.",
@@ -1015,8 +1019,10 @@
     "identifierRemovedUnnamed": "Login identifier \"{{loginIdentifier}}\" removed from this account",
     "sessionRevoked": "Session \"{{session}}\" revoked for account {{account}}",
     "sessionRevokedUnnamed": "Session \"{{session}}\" revoked for this account",
-    "statusSaved": "Status of account {{account}} saved",
-    "statusSavedUnnamed": "The account's status was saved",
+    "statusDisabled": "Account {{account}} disabled; all its sign-ins have ended",
+    "statusDisabledUnnamed": "The account was disabled; all its sign-ins have ended",
+    "statusEnabled": "Account {{account}} restored",
+    "statusEnabledUnnamed": "The account was restored",
     "mfaSaved": "MFA requirement of account {{account}} saved",
     "mfaSavedUnnamed": "The account's MFA requirement was saved",
     "patchSaved": "Changes to account {{account}} saved",
@@ -1088,12 +1094,9 @@
       "discardConfirm": "Discard",
       "discardCancel": "Keep editing"
     },
-    "writes": {
-      "title": "Account actions"
-    },
     "patch": {
-      "displayNameLabel": "New display name",
-      "attributesLabel": "New attributes (JSON)",
+      "displayNameLabel": "Display name",
+      "attributesLabel": "Attributes (JSON)",
       "attributesHelper": "A JSON object of string values, or empty",
       "protectedLabel": "Protected",
       "protected": {
@@ -1110,11 +1113,32 @@
       "unavailable": "Enter a temporary password."
     },
     "addIdentifier": {
-      "kindLabel": "New identifier kind",
-      "valueLabel": "Value",
+      "kindLabel": "Identifier kind",
+      "valueLabel": "Identifier",
       "submit": "Add identifier",
       "unavailable": "Enter the identifier to add."
     },
+    "identifiers": {
+      "proven": "Proved",
+      "unproven": "Not proved",
+      "signIn": "Used to sign in",
+      "removeAria": "Remove sign-in identifier {{identifier}}",
+      "empty": "This account has no sign-in identifier."
+    },
+    "attributes": {
+      "keyLabel": "Name",
+      "valueLabel": "Value",
+      "add": "Add an attribute",
+      "remove": "Remove",
+      "removeAria": "Remove attribute {{key}}",
+      "rowValueAria": "Value in row {{row}}",
+      "rowRemoveAria": "Remove attribute in row {{row}}",
+      "advanced": "Edit as JSON",
+      "empty": "No attributes.",
+      "keyInvalid": "An attribute name must be filled in and unique.",
+      "jsonInvalid": "The JSON is not valid; correct it to collapse."
+    },
+    "selfNote": "This is your own account, so it cannot be disabled or deleted here. Ask another operator if that is needed.",
     "detail": {
       "displayNameLine": "Display name: {{value}}",
       "usernameLine": "Username: {{value}}",
@@ -1146,12 +1170,12 @@
         "description": "This content didn't load. Try again shortly."
       },
       "empty": {
-        "title": "No factors",
+        "title": "No factors registered",
         "description": "This account has registered no factor yet."
       },
       "column": {
         "kind": "Kind",
-        "label": "Label",
+        "label": "Name",
         "status": "Status"
       },
       "kind": {
@@ -1180,6 +1204,8 @@
       "column": {
         "id": "Identifier",
         "created": "Created",
+        "kind": "Kind",
+        "lastSeen": "Last used",
         "state": "State",
         "actions": "Actions"
       },
@@ -1194,9 +1220,7 @@
       "current": "Current session"
     },
     "removeIdentifier": {
-      "label": "Remove login identifier",
       "submit": "Remove",
-      "unavailable": "Enter the login identifier to remove.",
       "confirmTitle": "Remove login identifier",
       "confirmMessage": "Remove the login identifier \"{{identifier}}\" from this account. A username cannot be removed.",
       "confirmLabel": "Remove sign-in identifier"

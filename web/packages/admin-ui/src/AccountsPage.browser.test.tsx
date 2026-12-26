@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { AuthSession } from '@speed/auth-core'
 import Box from '@mui/material/Box'
 import { page, userEvent } from 'vitest/browser'
@@ -27,11 +27,11 @@ import { expectNoAxeViolations } from '../test-utils/axe.js'
 import {
   ACKNOWLEDGE_LABEL,
   DELETE_CONFIRM_LABEL,
-  DELETE_ACCOUNT_NAME,
   NEXT_PAGE_LABEL,
   PREVIOUS_PAGE_LABEL,
 } from '../test-utils/accounts-page.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 
@@ -193,6 +193,41 @@ async function walkFocusTrap(root: HTMLElement, keys: string): Promise<void> {
   }
 }
 
+describe('AccountsPage detail tables in Chromium', () => {
+  it('shows the factor kind and the kind name for an unlabeled factor at panel width', async () => {
+    await page.viewport(1512, 982)
+    const accountRow = accountFixture({
+      id: 'acc-1',
+      display_name: 'Ada Lovelace',
+    })
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: [accountRow], next_cursor: '' }),
+        getAccount: () => Promise.resolve(accountRow),
+        listAccountFactors: () =>
+          Promise.resolve([{ kind: 'totp', label: '', status: 'active' }]),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+    await screen.findByText('Ada Lovelace')
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: enUS.accounts.manageAria.replace('{{name}}', 'Ada Lovelace'),
+      }),
+    )
+    const panel = await screen.findByRole('dialog')
+    const kindHeader = await within(panel).findByRole('columnheader', {
+      name: enUS.accounts.factors.column.kind,
+    })
+    expect(kindHeader).toBeVisible()
+    const table = kindHeader.closest('table') as HTMLElement
+    const cells = within(table).getAllByRole('row')[1]!.querySelectorAll('td')
+    expect(cells[0]).toHaveTextContent(enUS.accounts.factors.kind.totp)
+    expect(cells[1]).toHaveTextContent(enUS.accounts.factors.kind.totp)
+  })
+})
+
 describe('AccountsPage horizontal overflow in Chromium', () => {
   for (const width of FLOOR_WIDTHS) {
     it(`keeps the account table inside a ${width}px viewport`, async () => {
@@ -325,9 +360,9 @@ describe('AccountsPage service-account organization column in Chromium', () => {
   }
 })
 
-describe('AccountsPage row actions at 375 in Chromium', () => {
+describe('AccountsPage row actions at 320 in Chromium', () => {
   it('pins the account row actions to the table edge while the main columns scroll', async () => {
-    await page.viewport(375, 900)
+    await page.viewport(320, 900)
     const operations = createAdminOperations(
       makeAdminBackend({
         listAccounts: () =>
@@ -351,19 +386,20 @@ describe('AccountsPage row actions at 375 in Chromium', () => {
     const manage = screen.getByRole('button', {
       name: enUS.accounts.manageAria.replace('{{name}}', NARROW_LABEL),
     })
-    const remove = screen.getByRole('button', {
-      name: enUS.accounts.deleteAria.replace('{{name}}', NARROW_LABEL),
-    })
+    const escapedRowName = NARROW_LABEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    expect(
+      screen.queryAllByRole('button', {
+        name: new RegExp(`^${enUS.accounts.deleteTitle} ${escapedRowName}$`),
+      }),
+    ).toHaveLength(0)
     const container = manage.closest<HTMLElement>('.MuiTableContainer-root')
     expect(container).not.toBeNull()
     expect(container?.scrollWidth).toBeGreaterThan(container?.clientWidth ?? 0)
 
     const box = container?.getBoundingClientRect() as DOMRect
-    for (const control of [manage, remove]) {
-      const rect = control.getBoundingClientRect()
-      expect(rect.left).toBeGreaterThanOrEqual(box.left - PIN_TOLERANCE)
-      expect(rect.right).toBeLessThanOrEqual(box.right + PIN_TOLERANCE)
-    }
+    const rect = manage.getBoundingClientRect()
+    expect(rect.left).toBeGreaterThanOrEqual(box.left - PIN_TOLERANCE)
+    expect(rect.right).toBeLessThanOrEqual(box.right + PIN_TOLERANCE)
 
     const before = manage.getBoundingClientRect().left
     if (container !== null) {
@@ -505,10 +541,12 @@ describe('AccountsPage pager focus in Chromium', () => {
     expect(document.activeElement).toBe(next)
   })
 
-  it('keeps a focused pager direction and starts no read while a row write runs', async () => {
+  it('marks both pager directions unavailable and starts no read while a panel delete runs', async () => {
     await page.viewport(900, 700)
     const pendingDelete = deferred<void>()
     let reads = 0
+    const ada = FIRST_PAGE[0]!
+    const grace = SECOND_PAGE[0]!
     const operations = createAdminOperations(
       makeAdminBackend({
         listAccounts: (params) => {
@@ -519,48 +557,68 @@ describe('AccountsPage pager focus in Chromium', () => {
               : { accounts: SECOND_PAGE, next_cursor: 'cursor-2' },
           )
         },
+        getAccount: ({ id }) => Promise.resolve(id === 'acc-2' ? grace : ada),
         deleteAccount: () => pendingDelete.promise,
       }),
     )
     renderWithProviders(<AccountsPage />, { operations })
     await screen.findByText('Ada Lovelace')
+    await userEvent.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    await screen.findByText('Grace Hopper')
 
     await userEvent.click(
-      screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }),
+      screen.getByRole('button', {
+        name: zhCN.accounts.manageAria.replace('{{name}}', 'Grace Hopper'),
+      }),
     )
-    const dialog = await screen.findByRole('dialog')
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await userEvent.click(
+      await within(panel).findByRole('button', {
+        name: zhCN.accounts.deleteTitle,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
     await userEvent.click(
       within(dialog).getByRole('checkbox', { name: ACKNOWLEDGE_LABEL }),
     )
     await userEvent.click(
       within(dialog).getByRole('button', { name: DELETE_CONFIRM_LABEL }),
     )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // The dialog's exit hands focus back to the row control; let that land
-    // before this case moves focus to the pager.
-    await nextFrame()
-
-    const previous = screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL })
-    const next = screen.getByRole('button', { name: NEXT_PAGE_LABEL })
-    next.focus()
     await waitFor(() =>
       expect(
-        next,
-        `the focused direction while the write runs; document.activeElement is ${describeActiveElement()}`,
-      ).toHaveAttribute('aria-disabled', 'true'),
+        screen.queryByRole('dialog', { name: zhCN.accounts.deleteTitle }),
+      ).toBeNull(),
     )
+    await nextFrame()
+
+    const previous = screen.getByRole('button', {
+      name: PREVIOUS_PAGE_LABEL,
+      hidden: true,
+    })
+    const next = screen.getByRole('button', {
+      name: NEXT_PAGE_LABEL,
+      hidden: true,
+    })
+    await waitFor(() => expect(next).toHaveAttribute('aria-disabled', 'true'))
     expect(previous).toHaveAttribute('aria-disabled', 'true')
     expect(next).not.toBeDisabled()
     expect(previous).not.toBeDisabled()
-    expect(document.activeElement).toBe(next)
 
     const before = reads
-    await userEvent.keyboard('{Enter}')
+    fireEvent.click(next)
     await nextFrame()
     expect(reads).toBe(before)
-    expect(document.activeElement).toBe(next)
 
     pendingDelete.resolve()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Grace Hopper' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(next).not.toHaveAttribute('aria-disabled'))
+    expect(previous).not.toHaveAttribute('aria-disabled')
   })
 })
 

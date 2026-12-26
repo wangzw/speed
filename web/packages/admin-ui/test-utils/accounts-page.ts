@@ -57,9 +57,7 @@ export const MANAGE_ACCOUNT_NAME = fill(zhCN.accounts.manageAria, {
   name: 'Ada Lovelace',
 })
 
-export const DELETE_ACCOUNT_NAME = fill(zhCN.accounts.deleteAria, {
-  name: 'Ada Lovelace',
-})
+export const DELETE_ACCOUNT_BUTTON_NAME = zhCN.accounts.deleteTitle
 
 export const REVOKE_SESSION_SESS_1_NAME = fill(zhCN.accounts.sessions.revokeAria, {
   id: 'sess-1',
@@ -79,7 +77,7 @@ export const MFA_SAVED = fill(zhCN.accounts.mfaSaved, {
   account: byName('Operator'),
 })
 
-export const STATUS_SAVED = fill(zhCN.accounts.statusSaved, {
+export const STATUS_DISABLED = fill(zhCN.accounts.statusDisabled, {
   account: byName('Operator'),
 })
 
@@ -161,31 +159,6 @@ export async function confirmDeleteDialog(
   await user.click(
     within(dialog).getByRole('button', { name: DELETE_CONFIRM_LABEL }),
   )
-}
-
-/** Opens and confirms the fixture account's delete and waits for the dialog to close. */
-export async function deleteThroughConfirm(
-  user: ReturnType<typeof userEvent.setup>,
-): Promise<void> {
-  await user.click(screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }))
-  const dialog = await screen.findByRole('dialog')
-  await confirmDeleteDialog(user, dialog)
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-}
-
-/** Confirms one named row's delete and waits for the dialog to leave. */
-export async function deleteRowThroughConfirm(
-  user: ReturnType<typeof userEvent.setup>,
-  name: string,
-): Promise<void> {
-  await user.click(
-    screen.getByRole('button', {
-      name: fill(zhCN.accounts.deleteAria, { name }),
-    }),
-  )
-  const dialog = await screen.findByRole('dialog')
-  await confirmDeleteDialog(user, dialog)
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 }
 
 export const DELETE_CONFIRM_LABEL = zhCN.accounts.deleteConfirm
@@ -450,23 +423,39 @@ export const DETAIL_WRITES: readonly {
     },
   },
   {
-    label: 'remove one login identifier by name',
+    label: 'remove one sign-in identifier',
     success: fill(zhCN.accounts.identifierRemoved, {
       account: byName('Operator'),
       loginIdentifier: 'ada@example.com',
     }),
     operations: (fail) => ({
+      getAccount: () =>
+        Promise.resolve(
+          accountFixture({
+            display_name: 'Operator',
+            identifiers: [
+              {
+                id: 'ident-ada-email',
+                kind: 'email',
+                value: 'ada@example.com',
+                proven: true,
+                sign_in: false,
+                contact: false,
+                default_contact: false,
+              },
+            ],
+          }),
+        ),
       removeIdentifier: () =>
         fail ? Promise.reject(FORBIDDEN) : Promise.resolve(),
     }),
     drive: async (user, panel) => {
-      await user.type(
-        within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
-        'ada@example.com',
-      )
+      await within(panel).findByText('ada@example.com')
       await user.click(
         within(panel).getByRole('button', {
-          name: zhCN.accounts.removeIdentifier.submit,
+          name: fill(zhCN.accounts.identifiers.removeAria, {
+            identifier: 'ada@example.com',
+          }),
         }),
       )
       await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
@@ -483,7 +472,7 @@ export const FIELD_WRITES: readonly {
 }[] = [
   {
     label: 'change the account status',
-    success: STATUS_SAVED,
+    success: STATUS_DISABLED,
     operations: (fail) => ({
       setAccountStatus: () =>
         fail ? Promise.reject(FORBIDDEN) : Promise.resolve(accountFixture()),

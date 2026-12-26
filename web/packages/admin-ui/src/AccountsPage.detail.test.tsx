@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { attachSession } from '@speed/auth-core'
+import { formatInstant } from '@speed/i18n'
 import { chipClasses } from '@mui/material/Chip'
 import { buttonClasses } from '@mui/material/Button'
 import { AccountsPage } from './AccountsPage.js'
@@ -12,10 +14,19 @@ import {
   createAdminOperations,
   makeAdminBackend,
 } from '../test-utils/operations.js'
+import { TEST_TIME_ZONE } from '@speed/test-utils/render'
+import {
+  AUTHENTICATED_SNAPSHOT,
+  ANONYMOUS_SNAPSHOT,
+  createStepUpSession,
+} from '../test-utils/session.js'
 import {
   fill,
+  byName,
+  byNameAndIdentifier,
   DETAIL_PANEL_NAME,
-  DELETE_ACCOUNT_NAME,
+  DISPLAY_NAME_OPERATOR,
+  DELETE_ACCOUNT_BUTTON_NAME,
   REVOKE_SESSION_SESS_1_NAME,
   withAccounts,
   sessionFixture,
@@ -23,7 +34,7 @@ import {
   sessionsWithoutRevoked,
   search,
   openDetail,
-  deleteRowThroughConfirm,
+  PANEL_CLOSE_LABEL,
   confirmDeleteDialog,
   DELETE_CONFIRM_LABEL,
   confirmDialog,
@@ -31,6 +42,7 @@ import {
   SESSION_ROW,
   outsideOf,
   ALL_DETAIL_WRITES,
+  stepUpRefusal,
 } from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -80,21 +92,42 @@ describe('AccountsPage', () => {
     ).toBeInTheDocument()
   })
 
+  async function openPanelWithDelete(
+    user: ReturnType<typeof userEvent.setup>,
+    label: string,
+  ): Promise<HTMLElement> {
+    await search(user)
+    await user.click(
+      await screen.findByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: label }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: label })
+    return within(panel).findByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
+    })
+  }
+
   it('confirms before deleting an account, then deletes it through the bundle', async () => {
     const user = userEvent.setup()
     const deleted: string[] = []
+    const ada = accountFixture({ display_name: 'Ada Lovelace' })
     const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => Promise.resolve(ada),
       deleteAccount: (input) => {
         deleted.push(input.id)
         return Promise.resolve()
       },
     })
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await screen.findByText('Ada Lovelace')
-    await user.click(screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }))
+    const deleteButton = await openPanelWithDelete(user, 'Ada Lovelace')
+    await user.click(deleteButton)
     expect(deleted).toEqual([])
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
     const confirm = within(dialog).getByRole('button', {
       name: DELETE_CONFIRM_LABEL,
     })
@@ -115,6 +148,7 @@ describe('AccountsPage', () => {
     return withAccounts({
       listAccounts: () =>
         Promise.resolve({ accounts: [account], next_cursor: '' }),
+      getAccount: () => Promise.resolve(account),
     })
   }
 
@@ -124,12 +158,7 @@ describe('AccountsPage', () => {
       accountFixture({ id: DELETE_UUID, display_name: 'Ada Lovelace' }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await user.click(
-      await screen.findByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: 'Ada Lovelace' }),
-      }),
-    )
+    await user.click(await openPanelWithDelete(user, 'Ada Lovelace'))
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.accounts.deleteTitle,
     })
@@ -153,12 +182,7 @@ describe('AccountsPage', () => {
       }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await user.click(
-      await screen.findByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: 'Ada Lovelace (ada)' }),
-      }),
-    )
+    await user.click(await openPanelWithDelete(user, 'Ada Lovelace (ada)'))
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.accounts.deleteTitle,
     })
@@ -186,12 +210,7 @@ describe('AccountsPage', () => {
       }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await user.click(
-      await screen.findByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: 'ada' }),
-      }),
-    )
+    await user.click(await openPanelWithDelete(user, 'ada'))
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.accounts.deleteTitle,
     })
@@ -209,12 +228,7 @@ describe('AccountsPage', () => {
       accountFixture({ id: DELETE_UUID, display_name: 'Ada Lovelace' }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await user.click(
-      await screen.findByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: 'Ada Lovelace' }),
-      }),
-    )
+    await user.click(await openPanelWithDelete(user, 'Ada Lovelace'))
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.accounts.deleteTitle,
     })
@@ -227,11 +241,8 @@ describe('AccountsPage', () => {
       accountFixture({ id: DELETE_UUID, display_name: '' }),
     )
     renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
     await user.click(
-      await screen.findByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: '账户不可用' }),
-      }),
+      await openPanelWithDelete(user, zhCN.common.accountUnavailable),
     )
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.accounts.deleteTitle,
@@ -414,10 +425,14 @@ describe('AccountsPage', () => {
     })
   })
 
-  it('keeps focus on the row delete control while the delete is in flight', async () => {
+  it('keeps focus on the panel delete control while the delete is in flight', async () => {
     const user = userEvent.setup()
     let finish: (() => void) | undefined
+    const ada = accountFixture({ display_name: 'Ada Lovelace' })
     const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => Promise.resolve(ada),
       deleteAccount: () =>
         new Promise<void>((resolve) => {
           finish = resolve
@@ -426,15 +441,32 @@ describe('AccountsPage', () => {
     renderWithProviders(<AccountsPage />, { operations })
     await search(user)
     await screen.findByText('Ada Lovelace')
-    const remove = screen.getByRole('button', { name: DELETE_ACCOUNT_NAME })
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Ada Lovelace' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const remove = await within(panel).findByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
+    })
 
-    await deleteRowThroughConfirm(user, 'Ada Lovelace')
+    await user.click(remove)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
     await waitFor(() => expect(remove).toHaveFocus())
     await waitFor(() => expect(remove).toHaveAttribute('aria-busy', 'true'))
 
     await act(async () => {
       finish?.()
     })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Ada Lovelace' }),
+      ).toBeNull(),
+    )
   })
 
   function listWithoutDeleted(
@@ -448,7 +480,55 @@ describe('AccountsPage', () => {
       })
   }
 
-  it("moves focus to the next row's delete control when a middle row leaves", async () => {
+  function rowsBackend(
+    rows: readonly AdminAccount[],
+    deleted: string[],
+    deleteAccount?: (input: { readonly id: string }) => Promise<void>,
+  ): ReturnType<typeof createAdminOperations> {
+    return createAdminOperations(
+      makeAdminBackend({
+        listAccounts: listWithoutDeleted(rows, deleted),
+        getAccount: ({ id }) => {
+          const found = rows.find((row) => row.id === id)
+          if (found === undefined) {
+            throw new Error(`unknown account ${id}`)
+          }
+          return Promise.resolve(found)
+        },
+        deleteAccount:
+          deleteAccount ??
+          ((input) => {
+            deleted.push(input.id)
+            return Promise.resolve()
+          }),
+      }),
+    )
+  }
+
+  async function deleteRowFromPanel(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+  ): Promise<void> {
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name })
+    const remove = await within(panel).findByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
+    })
+    await user.click(remove)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name })).toBeNull(),
+    )
+  }
+
+  it("moves focus to the next row's manage control when a middle row leaves", async () => {
     const user = userEvent.setup()
     const deleted: string[] = []
     const rows = [
@@ -456,49 +536,41 @@ describe('AccountsPage', () => {
       accountFixture({ id: 'acc-b', display_name: 'Grace Hopper' }),
       accountFixture({ id: 'acc-c', display_name: 'Cara Diaz' }),
     ]
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listAccounts: listWithoutDeleted(rows, deleted),
-        deleteAccount: (input) => {
-          deleted.push(input.id)
-          return Promise.resolve()
-        },
-      }),
-    )
-    renderWithProviders(<AccountsPage />, { operations })
-    await screen.findByText('Grace Hopper')
-    const nextRemove = screen.getByRole('button', {
-      name: fill(zhCN.accounts.deleteAria, { name: 'Cara Diaz' }),
+    renderWithProviders(<AccountsPage />, {
+      operations: rowsBackend(rows, deleted),
     })
+    await screen.findByText('Grace Hopper')
 
-    await deleteRowThroughConfirm(user, 'Grace Hopper')
-    await waitFor(() => expect(nextRemove).toHaveFocus())
+    await deleteRowFromPanel(user, 'Grace Hopper')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: fill(zhCN.accounts.manageAria, { name: 'Cara Diaz' }),
+        }),
+      ).toHaveFocus(),
+    )
   })
 
-  it("moves focus to the previous row's delete control when the last row leaves", async () => {
+  it("moves focus to the previous row's manage control when the last row leaves", async () => {
     const user = userEvent.setup()
     const deleted: string[] = []
     const rows = [
       accountFixture({ id: 'acc-a', display_name: 'Ada Lovelace' }),
       accountFixture({ id: 'acc-b', display_name: 'Grace Hopper' }),
     ]
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listAccounts: listWithoutDeleted(rows, deleted),
-        deleteAccount: (input) => {
-          deleted.push(input.id)
-          return Promise.resolve()
-        },
-      }),
-    )
-    renderWithProviders(<AccountsPage />, { operations })
-    await screen.findByText('Grace Hopper')
-    const previousRemove = screen.getByRole('button', {
-      name: fill(zhCN.accounts.deleteAria, { name: 'Ada Lovelace' }),
+    renderWithProviders(<AccountsPage />, {
+      operations: rowsBackend(rows, deleted),
     })
+    await screen.findByText('Grace Hopper')
 
-    await deleteRowThroughConfirm(user, 'Grace Hopper')
-    await waitFor(() => expect(previousRemove).toHaveFocus())
+    await deleteRowFromPanel(user, 'Grace Hopper')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: fill(zhCN.accounts.manageAria, { name: 'Ada Lovelace' }),
+        }),
+      ).toHaveFocus(),
+    )
   })
 
   it('moves focus to the list container when the only row leaves', async () => {
@@ -507,26 +579,19 @@ describe('AccountsPage', () => {
     const rows = [
       accountFixture({ id: 'acc-a', display_name: 'Ada Lovelace' }),
     ]
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listAccounts: listWithoutDeleted(rows, deleted),
-        deleteAccount: (input) => {
-          deleted.push(input.id)
-          return Promise.resolve()
-        },
-      }),
-    )
-    renderWithProviders(<AccountsPage />, { operations })
+    renderWithProviders(<AccountsPage />, {
+      operations: rowsBackend(rows, deleted),
+    })
     await screen.findByText('Ada Lovelace')
 
-    await deleteRowThroughConfirm(user, 'Ada Lovelace')
+    await deleteRowFromPanel(user, 'Ada Lovelace')
     const container = screen.getByRole('group', {
       name: zhCN.accounts.listRegion,
     })
     await waitFor(() => expect(container).toHaveFocus())
   })
 
-  it('marks only the activated account busy and holds its siblings without a reason', async () => {
+  it('marks the panel busy and ignores close while the delete is in flight', async () => {
     const user = userEvent.setup()
     let finish: (() => void) | undefined
     const calls: string[] = []
@@ -534,75 +599,83 @@ describe('AccountsPage', () => {
       accountFixture({ id: 'acc-a', display_name: 'Ada Lovelace' }),
       accountFixture({ id: 'acc-b', display_name: 'Grace Hopper' }),
     ]
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listAccounts: () =>
-          Promise.resolve({ accounts: rows, next_cursor: '' }),
-        deleteAccount: (input) => {
-          calls.push(input.id)
-          return new Promise<void>((resolve) => {
-            finish = resolve
-          })
-        },
+    const operations = rowsBackend(rows, [], (input) => {
+      calls.push(input.id)
+      return new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Ada Lovelace' }),
       }),
     )
-    renderWithProviders(<AccountsPage />, { operations })
-    await screen.findByText('Grace Hopper')
-    const active = screen.getByRole('button', { name: DELETE_ACCOUNT_NAME })
-    const sibling = screen.getByRole('button', {
-      name: fill(zhCN.accounts.deleteAria, { name: 'Grace Hopper' }),
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const remove = await within(panel).findByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
     })
+    await user.click(remove)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
 
-    await deleteRowThroughConfirm(user, 'Ada Lovelace')
-
-    await waitFor(() => expect(active).toHaveAttribute('aria-busy', 'true'))
-    expect(sibling).toHaveAttribute('aria-disabled', 'true')
-    expect(sibling).not.toHaveAttribute('aria-busy')
-    expect(sibling).not.toHaveAccessibleDescription()
-    await user.click(sibling)
-    sibling.focus()
-    await user.keyboard('{Enter}')
-    await user.keyboard(' ')
+    await waitFor(() => expect(remove).toHaveAttribute('aria-busy', 'true'))
+    const close = within(panel).getByRole('button', {
+      name: PANEL_CLOSE_LABEL,
+    })
+    expect(close).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.keyDown(panel, { key: 'Escape' })
+    expect(
+      screen.getByRole('dialog', { name: 'Ada Lovelace' }),
+    ).toBeInTheDocument()
     expect(calls).toEqual(['acc-a'])
 
     await act(async () => {
       finish?.()
     })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Ada Lovelace' }),
+      ).toBeNull(),
+    )
   })
 
-  it('does not take focus back when the operator moved it while the delete was in flight', async () => {
+  it('sends no delete when the confirmation is canceled and returns focus to the panel delete control', async () => {
     const user = userEvent.setup()
-    let finish: (() => void) | undefined
-    const deleted: string[] = []
+    const calls: string[] = []
     const rows = [
       accountFixture({ id: 'acc-a', display_name: 'Ada Lovelace' }),
-      accountFixture({ id: 'acc-b', display_name: 'Grace Hopper' }),
     ]
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listAccounts: listWithoutDeleted(rows, deleted),
-        deleteAccount: (input) => {
-          deleted.push(input.id)
-          return new Promise<void>((resolve) => {
-            finish = resolve
-          })
-        },
+    const operations = rowsBackend(rows, [], (input) => {
+      calls.push(input.id)
+      return Promise.resolve()
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Ada Lovelace' }),
       }),
     )
-    renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await screen.findByText('Ada Lovelace')
-
-    await deleteRowThroughConfirm(user, 'Ada Lovelace')
-    const elsewhere = screen.getByLabelText(zhCN.accounts.identifierLabel)
-    elsewhere.focus()
-    expect(elsewhere).toHaveFocus()
-
-    await act(async () => {
-      finish?.()
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const remove = await within(panel).findByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
     })
-    await waitFor(() => expect(screen.queryByText('Ada Lovelace')).toBeNull())
-    expect(elsewhere).toHaveFocus()
+    await user.click(remove)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await user.click(within(dialog).getByRole('button', { name: zhCN.common.cancel }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: zhCN.accounts.deleteTitle }),
+      ).toBeNull(),
+    )
+    expect(calls).toEqual([])
+    await waitFor(() => expect(remove).toHaveFocus())
   })
 
   it("moves focus to the next session's revoke control when a middle session leaves", async () => {
@@ -759,6 +832,465 @@ describe('AccountsPage', () => {
       }
     },
   )
+})
+
+describe('AccountsPage panel sections', () => {
+  it('groups the account panel into five titled sections followed by the delete section', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccountFactors: () =>
+        Promise.resolve([{ kind: 'totp', label: 'Authenticator', status: 'active' }]),
+      listAccountSessions: () => Promise.resolve([sessionFixture('sess-1')]),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText(DISPLAY_NAME_OPERATOR)
+
+    expect(
+      within(panel)
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual([
+      zhCN.accounts.section.security,
+      zhCN.accounts.section.profile,
+      zhCN.accounts.section.identifiers,
+      zhCN.accounts.factors.title,
+      zhCN.accounts.sessions.title,
+      zhCN.accounts.section.delete,
+    ])
+    const sectionNames = [
+      zhCN.accounts.section.security,
+      zhCN.accounts.section.profile,
+      zhCN.accounts.section.identifiers,
+      zhCN.accounts.factors.title,
+      zhCN.accounts.sessions.title,
+      zhCN.accounts.section.delete,
+    ]
+    const dividers = Array.from(panel.querySelectorAll('.MuiDivider-root'))
+    expect(dividers).toHaveLength(sectionNames.length)
+    sectionNames.forEach((name, index) => {
+      const section = within(panel).getByRole('region', { name })
+      expect(section.previousElementSibling).toBe(dividers[index])
+    })
+
+    const security = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.security,
+    })
+    const resetButtons = within(panel).getAllByRole('button', {
+      name: zhCN.accounts.resetMFA,
+    })
+    expect(resetButtons).toHaveLength(1)
+    expect(resetButtons[0]).toBeDefined()
+    expect(security).toContainElement(resetButtons[0] ?? null)
+    const sessions = within(panel).getByRole('region', {
+      name: zhCN.accounts.sessions.title,
+    })
+    const revokeButtons = within(panel).getAllByRole('button', {
+      name: zhCN.accounts.revokeSessions,
+    })
+    expect(revokeButtons).toHaveLength(1)
+    expect(revokeButtons[0]).toBeDefined()
+    expect(sessions).toContainElement(revokeButtons[0] ?? null)
+  })
+
+  it('lists the login identifiers with their markers and removes a non-username item', async () => {
+    const user = userEvent.setup()
+    const removed: string[] = []
+    const view = accountFixture({
+      id: 'acc-1',
+      display_name: 'Operator',
+      identifiers: [
+        { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+        { id: 'ident-ada-email', kind: 'email', value: 'ada@example.com', proven: true, sign_in: true, contact: false, default_contact: false },
+        { id: 'id-second-email', kind: 'email', value: 'second@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
+      ],
+    })
+    const operations = withAccounts({
+      getAccount: () => Promise.resolve(view),
+      removeIdentifier: (input) => {
+        removed.push(input.identifier)
+        return Promise.resolve()
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Operator (ada)' })
+    await within(panel).findByText(zhCN.accounts.section.identifiers)
+    const section = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.identifiers,
+    })
+    const rows = within(section).getAllByRole('listitem')
+    expect(rows).toHaveLength(3)
+    const [usernameRow, provedRow, unprovedRow] = rows as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ]
+
+    expect(within(usernameRow).getByText(zhCN.accounts.identifierKind.username)).toBeInTheDocument()
+    expect(within(usernameRow).getByText('ada')).toBeInTheDocument()
+    expect(within(usernameRow).getByText(zhCN.accounts.identifiers.signIn)).toBeInTheDocument()
+    expect(
+      within(usernameRow).queryByRole('button', {
+        name: fill(zhCN.accounts.identifiers.removeAria, { identifier: 'ada' }),
+      }),
+    ).toBeNull()
+
+    expect(within(provedRow).getByText('ada@example.com')).toBeInTheDocument()
+    expect(within(provedRow).getByText(zhCN.accounts.identifiers.proven)).toBeInTheDocument()
+    expect(within(provedRow).getByText(zhCN.accounts.identifiers.signIn)).toBeInTheDocument()
+    expect(within(unprovedRow).getByText(zhCN.accounts.identifiers.unproven)).toBeInTheDocument()
+    expect(within(unprovedRow).queryByText(zhCN.accounts.identifiers.signIn)).toBeNull()
+
+    await user.click(
+      within(provedRow).getByRole('button', {
+        name: fill(zhCN.accounts.identifiers.removeAria, { identifier: 'ada@example.com' }),
+      }),
+    )
+    await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
+    await waitForCondition(() => {
+      expect(removed).toEqual(['ada@example.com'])
+    })
+    expect(
+      await within(panel).findByText(
+        fill(zhCN.accounts.identifierRemoved, {
+          account: byNameAndIdentifier('Operator', 'ada'),
+          loginIdentifier: 'ada@example.com',
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('moves focus to the next remaining identifier remove control after one is removed', async () => {
+    const user = userEvent.setup()
+    let identifiers: AdminAccount['identifiers'] = [
+      { id: 'ident-a', kind: 'email', value: 'a@example.com', proven: true, sign_in: false, contact: false, default_contact: false },
+      { id: 'ident-b', kind: 'email', value: 'b@example.com', proven: true, sign_in: false, contact: false, default_contact: false },
+      { id: 'ident-c', kind: 'email', value: 'c@example.com', proven: true, sign_in: false, contact: false, default_contact: false },
+    ]
+    const operations = withAccounts({
+      getAccount: () =>
+        Promise.resolve(accountFixture({ display_name: 'Operator', identifiers })),
+      removeIdentifier: (input) => {
+        identifiers = identifiers.filter(
+          (identifier) => identifier.value !== input.identifier,
+        )
+        return Promise.resolve()
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText('b@example.com')
+    await user.click(
+      within(panel).getByRole('button', {
+        name: fill(zhCN.accounts.identifiers.removeAria, {
+          identifier: 'b@example.com',
+        }),
+      }),
+    )
+    await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
+    await waitFor(() => {
+      expect(
+        within(panel).getByRole('button', {
+          name: fill(zhCN.accounts.identifiers.removeAria, {
+            identifier: 'c@example.com',
+          }),
+        }),
+      ).toHaveFocus()
+    })
+  })
+
+  it('keeps focus in the identifiers section after the last identifier is removed', async () => {
+    const user = userEvent.setup()
+    let identifiers: AdminAccount['identifiers'] = [
+      { id: 'ident-only', kind: 'email', value: 'only@example.com', proven: true, sign_in: false, contact: false, default_contact: false },
+    ]
+    const operations = withAccounts({
+      getAccount: () =>
+        Promise.resolve(accountFixture({ display_name: 'Operator', identifiers })),
+      removeIdentifier: (input) => {
+        identifiers = identifiers.filter(
+          (identifier) => identifier.value !== input.identifier,
+        )
+        return Promise.resolve()
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText('only@example.com')
+    await user.click(
+      within(panel).getByRole('button', {
+        name: fill(zhCN.accounts.identifiers.removeAria, {
+          identifier: 'only@example.com',
+        }),
+      }),
+    )
+    await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
+    await waitFor(() => {
+      const section = within(panel).getByRole('region', {
+        name: zhCN.accounts.section.identifiers,
+      })
+      expect(
+        within(section).getByText(zhCN.accounts.identifiers.empty),
+      ).toBeInTheDocument()
+      expect(document.activeElement).not.toBeNull()
+      expect(document.activeElement).not.toBe(document.body)
+      expect(section).toContainElement(
+        document.activeElement as HTMLElement,
+      )
+      expect(document.activeElement).toHaveAttribute('tabindex', '-1')
+    })
+  })
+
+  it('lists session kinds and last use from the view under the created column', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccountSessions: () =>
+        Promise.resolve([
+          {
+            ...SESSION_ROW,
+            id: 'sess-browser',
+            kind: 'browser',
+            last_seen_at: '2026-10-15T12:30:00Z',
+          },
+          {
+            ...SESSION_ROW,
+            id: 'sess-token',
+            kind: 'token',
+            last_seen_at: '2026-10-15T13:00:00Z',
+            current: true,
+          },
+        ]),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText('sess-bro')
+    const sessions = within(panel).getByRole('region', {
+      name: zhCN.accounts.sessions.title,
+    })
+    expect(
+      within(sessions).getByRole('columnheader', {
+        name: zhCN.accounts.sessions.column.kind,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(sessions).getByRole('columnheader', {
+        name: zhCN.accounts.sessions.column.lastSeen,
+      }),
+    ).toBeInTheDocument()
+    const browserRow = within(sessions).getByText('sess-bro').closest('tr') as HTMLElement
+    const tokenRow = within(sessions).getByText('sess-tok').closest('tr') as HTMLElement
+    expect(within(browserRow).getByText(zhCN.sessions.kind.browser)).toBeInTheDocument()
+    expect(within(tokenRow).getByText(zhCN.sessions.kind.token)).toBeInTheDocument()
+    expect(within(tokenRow).getByText(zhCN.accounts.sessions.current)).toBeInTheDocument()
+    expect(
+      within(browserRow).getByText(
+        formatInstant('2026-10-15T12:30:00Z', 'zh-CN', {
+          timeZone: TEST_TIME_ZONE,
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('removes the row delete and deletes from the panel, then focuses the next row manage', async () => {
+    const user = userEvent.setup()
+    const deleted: string[] = []
+    const rows = [
+      accountFixture({ id: 'acc-a', display_name: 'Ada Lovelace' }),
+      accountFixture({ id: 'acc-b', display_name: 'Grace Hopper' }),
+      accountFixture({ id: 'acc-c', display_name: 'Cara Diaz' }),
+    ]
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({
+            accounts: rows.filter((row) => !deleted.includes(row.id)),
+            next_cursor: '',
+          }),
+        getAccount: ({ id }) => {
+          const found = rows.find((row) => row.id === id)
+          if (found === undefined) {
+            throw new Error(`unknown account ${id}`)
+          }
+          return Promise.resolve(found)
+        },
+        deleteAccount: (input) => {
+          deleted.push(input.id)
+          return Promise.resolve()
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Grace Hopper')
+    const graceRow = screen.getByText('Grace Hopper').closest('tr') as HTMLElement
+    expect(
+      within(graceRow)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim()),
+    ).toEqual([fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' })])
+
+    await user.click(
+      within(graceRow).getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await within(panel).findByText(
+      fill(zhCN.accounts.detail.displayNameLine, { value: 'Grace Hopper' }),
+    )
+    const section = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.delete,
+    })
+    await user.click(
+      within(section).getByRole('button', { name: zhCN.accounts.deleteTitle }),
+    )
+    const confirm = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, confirm)
+    await waitForCondition(() => {
+      expect(deleted).toEqual(['acc-b'])
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Grace Hopper' })).toBeNull()
+    })
+    expect(
+      await screen.findByText(fill(zhCN.accounts.deleted, { account: byName('Grace Hopper') })),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', {
+          name: fill(zhCN.accounts.manageAria, { name: 'Cara Diaz' }),
+        }),
+      ).toHaveFocus()
+    })
+  })
+
+  it('writes the delete success below the list only after the panel exits', async () => {
+    const user = userEvent.setup()
+    let finishDelete: (() => void) | undefined
+    const ada = accountFixture({ id: 'acc-1', display_name: 'Ada Lovelace' })
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => Promise.resolve(ada),
+      deleteAccount: () =>
+        new Promise<void>((resolve) => {
+          finishDelete = resolve
+        }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await search(user)
+    await screen.findByText('Ada Lovelace')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Ada Lovelace' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    await user.click(
+      await within(panel).findByRole('button', {
+        name: DELETE_ACCOUNT_BUTTON_NAME,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
+
+    const expected = fill(zhCN.accounts.deleted, {
+      account: byName('Ada Lovelace'),
+    })
+    const successAgainstOpenPanel: number[] = []
+    let batches = 0
+    const observer = new MutationObserver(() => {
+      batches += 1
+      const dialogMounted = document.querySelector('[role="dialog"]') !== null
+      const successWritten = document.body.textContent?.includes(expected) ?? false
+      if (dialogMounted && successWritten) {
+        successAgainstOpenPanel.push(batches)
+      }
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    })
+
+    await act(async () => {
+      finishDelete?.()
+    })
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Ada Lovelace' }),
+      ).not.toBeInTheDocument(),
+    )
+    const notice = await screen.findByText(expected)
+    observer.disconnect()
+
+    expect(successAgainstOpenPanel).toEqual([])
+    expect(notice.closest('[role="dialog"]')).toBeNull()
+    expect(notice.closest('[role="status"]')).not.toBeNull()
+    const list = screen.getByRole('group', { name: zhCN.accounts.listRegion })
+    const region = notice.closest('[role="status"]') as HTMLElement
+    const relation = list.compareDocumentPosition(region)
+    expect(region).not.toBe(list)
+    expect(list.contains(region)).toBe(false)
+    expect(relation & Node.DOCUMENT_POSITION_CONTAINED_BY).toBeFalsy()
+    expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('leaves the status controls and delete off the caller\'s own account', async () => {
+    const user = userEvent.setup()
+    const principal = AUTHENTICATED_SNAPSHOT.principal
+    if (principal === null) {
+      throw new Error('the authenticated snapshot carries a principal')
+    }
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        principal: { ...principal, account_id: 'acc-1' },
+      }),
+    )
+    try {
+      renderWithProviders(<AccountsPage />, { operations: withAccounts() })
+      await openDetail(user)
+      const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+      await within(panel).findByText(DISPLAY_NAME_OPERATOR)
+      expect(within(panel).queryByLabelText(zhCN.accounts.status.label)).toBeNull()
+      expect(
+        within(panel).queryByRole('button', { name: zhCN.accounts.status.submit }),
+      ).toBeNull()
+      expect(
+        within(panel).queryByRole('button', { name: zhCN.accounts.deleteTitle }),
+      ).toBeNull()
+      expect(within(panel).getByText(zhCN.accounts.selfNote)).toBeInTheDocument()
+      expect(within(panel).getByLabelText(zhCN.accounts.mfa.label)).toBeInTheDocument()
+      expect(
+        within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
+      ).toBeInTheDocument()
+    } finally {
+      attachSession(createStepUpSession(ANONYMOUS_SNAPSHOT))
+    }
+  })
+
+  it('keeps the status controls and delete on another account\'s panel', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AccountsPage />, { operations: withAccounts() })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText(DISPLAY_NAME_OPERATOR)
+    expect(within(panel).getByLabelText(zhCN.accounts.status.label)).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', { name: zhCN.accounts.deleteTitle }),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByText(zhCN.accounts.selfNote)).toBeNull()
+  })
 })
 
 describe('AccountsPage service-account detail', () => {
@@ -932,7 +1464,13 @@ describe('AccountsPage service-account detail', () => {
 
   it('hides the identifier, password and multi-factor writes for a service account', async () => {
     const user = userEvent.setup()
-    renderService(serviceAccount())
+    const factorsReads: string[] = []
+    renderService(serviceAccount(), {
+      listAccountFactors: (query: { readonly id?: string }) => {
+        factorsReads.push(query.id ?? '')
+        return Promise.resolve([])
+      },
+    })
     await openDetail(user)
     const panel = await screen.findByRole('dialog', {
       name: 'Ada Lovelace',
@@ -940,6 +1478,12 @@ describe('AccountsPage service-account detail', () => {
     await within(panel).findByText(
       fill(zhCN.accounts.detail.organizationLine, { value: 'system' }),
     )
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.accounts.factors.title,
+      }),
+    ).toBeNull()
+    expect(factorsReads).toEqual([])
     expect(
       within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
     ).toBeNull()
@@ -955,7 +1499,9 @@ describe('AccountsPage service-account detail', () => {
       }),
     ).toBeNull()
     expect(
-      within(panel).queryByLabelText(zhCN.accounts.removeIdentifier.label),
+      within(panel).queryByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+      }),
     ).toBeNull()
     // Display name, sessions and delete stay.
     expect(
@@ -967,9 +1513,8 @@ describe('AccountsPage service-account detail', () => {
       }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('button', {
-        name: DELETE_ACCOUNT_NAME,
-        hidden: true,
+      within(panel).getByRole('button', {
+        name: DELETE_ACCOUNT_BUTTON_NAME,
       }),
     ).toBeInTheDocument()
   })
@@ -1006,7 +1551,12 @@ describe('AccountsPage service-account detail', () => {
       }),
     ).toBeInTheDocument()
     expect(
-      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
+      within(panel).getByRole('region', {
+        name: zhCN.accounts.section.identifiers,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(zhCN.accounts.identifiers.empty),
     ).toBeInTheDocument()
     await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     expect(
@@ -1084,7 +1634,7 @@ describe('AccountsPage fix-round blocking cases', () => {
     )
   })
 
-  it('keeps the reset-MFA and remove-identifier controls for a user row while the detail read is loading', async () => {
+  it('keeps the reset-MFA control and the detail loading placeholder for a user row while the detail read is loading', async () => {
     const user = userEvent.setup()
     const pending = deferred<AdminAccount>()
     const operations = withAccounts({
@@ -1106,15 +1656,52 @@ describe('AccountsPage fix-round blocking cases', () => {
     await openDetail(user)
     const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
     expect(
+      within(panel).getByRole('heading', { name: zhCN.accounts.factors.title }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('heading', { name: zhCN.accounts.sessions.title }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', { name: DELETE_ACCOUNT_BUTTON_NAME }),
+    ).toBeInTheDocument()
+    expect(
       within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
     ).toBeInTheDocument()
     expect(
-      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
+      within(panel).getByRole('status', { name: zhCN.accounts.detail.loading }),
     ).toBeInTheDocument()
-    pending.resolve(accountFixture({ display_name: 'Ada Lovelace' }))
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+      }),
+    ).toBeNull()
+    pending.resolve(
+      accountFixture({
+        id: 'acc-1',
+        kind: 'user',
+        display_name: 'Ada Lovelace',
+        identifiers: [],
+      }),
+    )
+    expect(
+      await within(panel).findByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeInTheDocument()
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.accounts.addIdentifier.submit,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('heading', { name: zhCN.accounts.section.security }),
+    ).toBeInTheDocument()
   })
 
-  it('keeps the reset-MFA and remove-identifier controls for a user row when the detail read fails', async () => {
+  it('keeps the reset-MFA control and the detail error placeholder for a user row when the detail read fails', async () => {
     const user = userEvent.setup()
     const operations = withAccounts({
       listAccounts: () =>
@@ -1142,11 +1729,208 @@ describe('AccountsPage fix-round blocking cases', () => {
       within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
     ).toBeInTheDocument()
     expect(
-      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
+      within(panel).getByRole('heading', { name: zhCN.accounts.factors.title }),
     ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('heading', { name: zhCN.accounts.sessions.title }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', { name: DELETE_ACCOUNT_BUTTON_NAME }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByRole('heading', { name: zhCN.accounts.section.profile }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+      }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', {
+        name: zhCN.accounts.addIdentifier.submit,
+      }),
+    ).toBeNull()
   })
 
-  it('hides the reset-MFA and remove-identifier controls for a service row while the detail read is loading', async () => {
+  it('keeps focus on the reset-MFA control when the detail read resolves during the write', async () => {
+    const user = userEvent.setup()
+    const detail = deferred<AdminAccount>()
+    const reset = deferred<void>()
+    const ada = accountFixture({
+      id: 'acc-1',
+      kind: 'user',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+    })
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => detail.promise,
+      resetMFA: () => reset.promise,
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const resetButton = within(panel).getByRole('button', {
+      name: zhCN.accounts.resetMFA,
+    })
+    await user.click(resetButton)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.resetMFATitle,
+    })
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.accounts.resetMFAConfirm,
+      }),
+    )
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    await waitFor(() => expect(resetButton).toHaveFocus())
+
+    await act(async () => {
+      detail.resolve(ada)
+    })
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBe(resetButton)
+    expect(document.activeElement).toBe(resetButton)
+
+    await act(async () => {
+      reset.resolve()
+    })
+    expect(
+      await within(panel).findByText(
+        fill(zhCN.accounts.mfaReset, { account: byName('Ada Lovelace') }),
+      ),
+    ).toBeInTheDocument()
+    expect(resetButton).toBeInTheDocument()
+    expect(document.activeElement).toBe(resetButton)
+  })
+
+  it('keeps the reset-MFA control mounted when the detail read resolves while its confirmation is open', async () => {
+    const user = userEvent.setup()
+    const detail = deferred<AdminAccount>()
+    const ada = accountFixture({
+      id: 'acc-1',
+      kind: 'user',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+    })
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => detail.promise,
+      resetMFA: () => Promise.resolve(),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const resetButton = within(panel).getByRole('button', {
+      name: zhCN.accounts.resetMFA,
+    })
+    await user.click(resetButton)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.resetMFATitle,
+    })
+
+    await act(async () => {
+      detail.resolve(ada)
+    })
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+        hidden: true,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.accounts.resetMFA,
+        hidden: true,
+      }),
+    ).toBe(resetButton)
+    expect(resetButton).toBeInTheDocument()
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.accounts.resetMFAConfirm,
+      }),
+    )
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    await waitFor(() => expect(resetButton).toHaveFocus())
+    expect(panel).toContainElement(resetButton)
+    expect(
+      await within(panel).findByText(
+        fill(zhCN.accounts.mfaReset, { account: byName('Ada Lovelace') }),
+      ),
+    ).toBeInTheDocument()
+    expect(document.activeElement).toBe(resetButton)
+  })
+
+  it('keeps the reset-MFA control mounted when the detail read resolves while the step-up dialog is open', async () => {
+    const user = userEvent.setup()
+    const session = createStepUpSession()
+    const detail = deferred<AdminAccount>()
+    const ada = accountFixture({
+      id: 'acc-1',
+      kind: 'user',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+    })
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => detail.promise,
+      resetMFA: () => Promise.reject(stepUpRefusal()),
+    })
+    renderWithProviders(<AccountsPage />, { operations, session })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const resetButton = within(panel).getByRole('button', {
+      name: zhCN.accounts.resetMFA,
+    })
+    await user.click(resetButton)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.resetMFATitle,
+    })
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.accounts.resetMFAConfirm,
+      }),
+    )
+    const challenge = await screen.findByRole('dialog', {
+      name: zhCN.stepUp.title,
+    })
+
+    await act(async () => {
+      detail.resolve(ada)
+    })
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.accounts.section.identifiers,
+        hidden: true,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.accounts.resetMFA,
+        hidden: true,
+      }),
+    ).toBe(resetButton)
+    expect(resetButton).toBeInTheDocument()
+
+    await user.click(
+      within(challenge).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitFor(() => expect(challenge).not.toBeInTheDocument())
+    await waitFor(() => expect(resetButton).toHaveFocus())
+    expect(panel).toContainElement(resetButton)
+  })
+
+  it('hides the user-only write sections for a service row while the detail read is loading', async () => {
     const user = userEvent.setup()
     const pending = deferred<AdminAccount>()
     const operations = withAccounts({
@@ -1164,12 +1948,82 @@ describe('AccountsPage fix-round blocking cases', () => {
       within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
     ).toBeNull()
     expect(
-      within(panel).queryByLabelText(zhCN.accounts.removeIdentifier.label),
-    ).toBeNull()
+      within(panel).queryByRole('button', { name: DELETE_ACCOUNT_BUTTON_NAME }),
+    ).not.toBeNull()
     pending.resolve(serviceAccount())
+    expect(
+      await within(panel).findByRole('button', {
+        name: zhCN.accounts.status.disableAction,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', {
+        name: DELETE_ACCOUNT_BUTTON_NAME,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByRole('heading', { name: zhCN.accounts.section.identifiers }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeNull()
   })
 
-  it('hides the user-only writes when neither the detail nor the list row gives the kind', async () => {
+  it('does not mount the factors section or read factors while the account kind is unknown', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<AdminAccount>()
+    const factorsReads: string[] = []
+    const rowWithoutKind: Record<string, unknown> = {
+      ...accountFixture({
+        id: 'acc-1',
+        display_name: 'Ada Lovelace',
+        identifiers: [],
+      }),
+    }
+    delete rowWithoutKind.kind
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [rowWithoutKind as unknown as AdminAccount],
+          next_cursor: '',
+        }),
+      getAccount: () => pending.promise,
+      listAccountFactors: (query: { readonly id?: string }) => {
+        factorsReads.push(query.id ?? '')
+        return Promise.resolve([])
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.accounts.factors.title,
+      }),
+    ).toBeNull()
+    expect(factorsReads).toEqual([])
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeNull()
+    pending.resolve(
+      accountFixture({
+        id: 'acc-1',
+        kind: 'user',
+        display_name: 'Ada Lovelace',
+        identifiers: [],
+      }),
+    )
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.accounts.factors.title,
+      }),
+    ).toBeInTheDocument()
+    await waitForCondition(() => {
+      expect(factorsReads).toEqual(['acc-1'])
+    })
+  })
+
+  it('defers the write sections until the detail read gives the account kind', async () => {
     const user = userEvent.setup()
     const pending = deferred<AdminAccount>()
     const rowWithoutKind: Record<string, unknown> = {
@@ -1195,7 +2049,7 @@ describe('AccountsPage fix-round blocking cases', () => {
       within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
     ).toBeNull()
     expect(
-      within(panel).queryByLabelText(zhCN.accounts.removeIdentifier.label),
+      within(panel).queryByRole('heading', { name: zhCN.accounts.section.security }),
     ).toBeNull()
     pending.resolve(
       accountFixture({
@@ -1204,5 +2058,233 @@ describe('AccountsPage fix-round blocking cases', () => {
         identifiers: [],
       }),
     )
+    expect(
+      await within(panel).findByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('heading', { name: zhCN.accounts.section.identifiers }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps deletion unavailable while another detail write is in flight', async () => {
+    const user = userEvent.setup()
+    const statusWrite = deferred<AdminAccount>()
+    const deleted: string[] = []
+    const ada = accountFixture({
+      id: 'acc-1',
+      kind: 'user',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+      status: 'active',
+    })
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: deleted.includes(ada.id) ? [] : [ada],
+          next_cursor: '',
+        }),
+      getAccount: () => Promise.resolve(ada),
+      setAccountStatus: () => statusWrite.promise,
+      deleteAccount: (input) => {
+        deleted.push(input.id)
+        return Promise.resolve()
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    await user.click(
+      await within(panel).findByLabelText(zhCN.accounts.status.label),
+    )
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    const submit = within(panel).getByRole('button', {
+      name: zhCN.accounts.status.submit,
+    })
+    await user.click(submit)
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
+
+    const remove = within(panel).getByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
+    })
+    expect(remove).toHaveAttribute('aria-disabled', 'true')
+    expect(remove).not.toBeDisabled()
+    remove.focus()
+    expect(remove).toHaveFocus()
+    await user.click(remove)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(
+      screen.queryByRole('dialog', { name: zhCN.accounts.deleteTitle }),
+    ).toBeNull()
+    expect(deleted).toEqual([])
+
+    await act(async () => {
+      statusWrite.resolve({ ...ada, status: 'disabled' })
+    })
+    await waitFor(() =>
+      expect(remove).not.toHaveAttribute('aria-disabled'),
+    )
+    await user.click(remove)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Ada Lovelace' }),
+      ).toBeNull(),
+    )
+    expect(deleted).toEqual(['acc-1'])
+  })
+
+  it('does not restore a deleted account when a status write settles after the deletion', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({
+      id: 'acc-ada',
+      kind: 'user',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+      status: 'active',
+    })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      kind: 'user',
+      display_name: 'Grace Hopper',
+      identifiers: [],
+      status: 'active',
+    })
+    let accounts: AdminAccount[] = [ada, grace]
+    let activeResult: readonly AdminAccount[] = []
+    const statusWrite = deferred<AdminAccount>()
+    let statusCall = 0
+    let finishDelete: (() => void) | undefined
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          const result =
+            params?.status === 'active'
+              ? accounts.filter((row) => row.status === 'active')
+              : accounts
+          if (params?.status === 'active') {
+            activeResult = result
+          }
+          return Promise.resolve({ accounts: result, next_cursor: '' })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: (input) => {
+          statusCall += 1
+          if (statusCall === 1) {
+            accounts = accounts.map((row) =>
+              row.id === input.id ? { ...row, status: input.status } : row,
+            )
+            return Promise.resolve(findAccount(input.id))
+          }
+          return statusWrite.promise
+        },
+        deleteAccount: ({ id }) =>
+          new Promise<void>((resolve) => {
+            finishDelete = () => {
+              accounts = accounts.filter((row) => row.id !== id)
+              resolve()
+            }
+          }),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Grace Hopper')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    let panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(
+      await within(panel).findByLabelText(zhCN.accounts.status.label),
+    )
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual(['acc-ada'])
+    })
+    expect(screen.getByText('Grace Hopper')).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    const remove = await within(panel).findByRole('button', {
+      name: DELETE_ACCOUNT_BUTTON_NAME,
+    })
+    await user.click(remove)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
+    await waitFor(() => expect(remove).toHaveAttribute('aria-busy', 'true'))
+
+    await user.click(
+      await within(panel).findByLabelText(zhCN.accounts.status.label),
+    )
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await waitFor(() =>
+      expect(
+        within(panel).getByRole('button', {
+          name: zhCN.accounts.status.submit,
+        }),
+      ).toHaveAttribute('aria-busy', 'true'),
+    )
+
+    await act(async () => {
+      finishDelete?.()
+    })
+    await waitFor(() => expect(remove).not.toHaveAttribute('aria-busy'))
+    await act(async () => {
+      statusWrite.resolve({ ...grace, status: 'active' })
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Grace Hopper' }),
+      ).toBeNull(),
+    )
+    const listRegion = screen.getByRole('group', {
+      name: zhCN.accounts.listRegion,
+    })
+    expect(within(listRegion).queryByText('Grace Hopper')).toBeNull()
+    expect(within(listRegion).getByText('Ada Lovelace')).toBeInTheDocument()
   })
 })
