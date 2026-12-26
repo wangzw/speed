@@ -77,7 +77,7 @@
 
 | 字段 | 出现于 | 取值域 |
 |---|---|---|
-| `reason_class` | `authn.account.status-changed`、`authn.session.revoked`、接受结算的邀请撤销审计行，以及失败退避开始的那一行日志 | 封闭集合，见下文 |
+| `reason_class` | `authn.account.status-changed`、`authn.session.revoked`、接受结算的邀请撤销审计行、被拒的开始行，以及失败退避开始的那一行日志 | 封闭集合，见下文；被拒的开始行用下文单列的一组 |
 | `from`、`to` | `authn.account.status-changed` | 账户状态的名字，状态的定义见 [design-authn-account](design-authn-account.md) |
 | `kind` | `authn.account.created` | 账户种类 `user`、`service` |
 | `kind` | `authn.identifier.changed` | 标识种类，见 [design-authn-account](design-authn-account.md) |
@@ -114,6 +114,18 @@
 | `invitation-role-withdrawn` | 接受时邀请携带的角色已不可授予，待接受邀请被撤销 |
 
 `throttled` 是退避那一行日志专有的类别。根包给出两个判定把它与其余取值分开：`ValidReasonClass` 对闭集全部取值为真（含 `throttled`），供日志与核对“是不是一个类别名”使用；`ValidPayloadReasonClass` 排除 `throttled`，写事件载荷与审计明细的模块用后者，把 `throttled` 挡在载荷与明细之外。
+
+**被拒的开始行另用一组 `reason_class`。** 这组取值只出现在 `authn.impersonation` 写的被拒开始行（动作 `authn.impersonation.start`，结果 `denied`）的审计明细里，不进事件载荷，也不是 `SetStatus`、`Sessions.Revoke` 一类接口可传的原因，所以不并入上表，也不经根包的 `ValidReasonClass`。这一行取调用方收到的应答的类别，结构性限制三组里具体违反哪一条不写。下表是这一组的全部取值：
+
+| 取值 | 出现于 | 含义 |
+|---|---|---|
+| `step-up-required` | `authn.impersonation.start` 的 `denied` 行 | 应答 401 `insufficient_user_authentication` |
+| `factor-not-seasoned` | 同上 | 应答 403 `factor-not-seasoned` |
+| `impersonation-restricted` | 同上 | 应答 403 `impersonation-restricted`，含没有会话可绑 |
+| `forbidden` | 同上 | `Decider` 判否，应答 403 `forbidden` |
+| `impersonation-active` | 同上 | 并发组的先检，应答 409 |
+
+注册验证状态门控的 403 `contact-required` 与依赖读失败的 503 不写审计行，所以没有对应的取值。
 
 **authn 自己订阅的事件**是下表（封闭集合）。订阅全在 `Init` 里登记，类型静态，处理函数幂等，只做丢本地缓存与账户清理的补偿。
 
@@ -171,7 +183,7 @@
 | `authn.idp.put`、`authn.idp.delete`、`authn.idp.domain` | IdP 标识 | `success`、`denied`、`failed` | 强制 |
 | `authn.secret.create`、`authn.secret.revoke` | 服务账户标识 | `success`、`failed` | 强制；由 `authn.serviceaccount` 写，明细带 `secret_id` |
 | `authn.secret.exchange` | 服务账户标识（客户端标识不对应服务账户时为空） | `success`、`invalid`、`throttled`、`revoked` | 尽力；由 `authn.serviceaccount` 写 |
-| `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由 |
+| `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由；`denied` 行的明细带 `reason_class`（被拒开始行的一组，见上文） |
 | `authn.impersonation.end`、`authn.impersonation.revoke` | 目标账户标识 | `success` | 尽力；结束总是允许 |
 | `authn.token.refresh-reuse` | 会话标识 | `detected` | 尽力 |
 | `authn.authorize.decide` | 客户端标识 | `approved`、`denied` | 尽力 |

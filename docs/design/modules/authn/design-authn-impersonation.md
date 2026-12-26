@@ -342,7 +342,7 @@ Bearer 凭据下，载体挂接改为签发一枚代为操作访问令牌，不�
 - **发起者、目标、参数三组的违反一律答 403 `impersonation-restricted`，且不区分是哪一条**，避免向发起者泄露目标账户的状态。例外只涉及发起者自己的状态与并发：强认证类条件（保障等级、新鲜度、`Local`、认证方式集）不满足答 401；发起者名下没有启用已满规定时长的非短信因素答 403 `factor-not-seasoned`；没有会话可绑是 `ErrImpersonationNeedsSession`，对外同样是 403 `impersonation-restricted`；并发组的先检失败是 `ErrImpersonationActive`（409）。
 - **注册验证状态单独判定，排在任一授权与强度判定之前。** 发起者视为未验证（`SignupPending`：有邮箱而没有一条已证明的）时不能开始代为操作，答 403 `contact-required`（`ErrContactRequired`），与结构性限制的 403 `impersonation-restricted` 不同码，以便界面把用户引到验证邮箱的入口。它在身份确定之后、`Decider` 询问与保障等级、新鲜度、认证方式集、`Seasoned` 之前判定，只收紧不放行；否则未验证账户通常先撞上 `factor-not-seasoned`，拿不到解除限制的指引。服务账户不是发起者的候选（种类必须是 `user`），没有邮箱的账户视为 `SignupNone`、不受此限。状态经 `SignupVerification.SignupStateOf` 读取，读失败答 503，不按放行处理。
 - **并发组有两道关口。** 先检在强制档审计之前，属于本表的拒绝，审计写 `denied`；两个并发的开始同时通过先检时，由记录事务插入处的部分唯一索引裁决，败者按“记录事务失败”处置：409，审计补一行 `failed`，见“开始失败的处置”。
-- **被拒的尝试尽力写一行结果为 `denied` 的接口级审计**，并计入指标的 `denied`；写不成不改变拒绝。
+- **被拒的尝试尽力写一行结果为 `denied` 的接口级审计**，并计入指标的 `denied`；写不成不改变拒绝。这一行的明细带 `reason_class`，取调用方收到的应答的类别：`step-up-required`（401 `insufficient_user_authentication`）、`factor-not-seasoned`、`impersonation-restricted`（含没有会话可绑）、`forbidden`（`Decider` 判否）与 `impersonation-active`（并发组的先检）；三组里具体违反哪一条不写，与应答同样不区分（取值表见 [design-authn-events](design-authn-events.md)）。各组读依赖失败而答 503 的尝试不是拒绝，不写审计行，也不计 `denied`，与注册验证状态读失败的处置相同。
 - **设置读取。** `authn.impersonation.max-ttl` 与 `authn.impersonation.max-auth-age` 读自设置的内存快照，不产生 IO；读不出时取声明的缺省值并记 Error（键、取值域与缺省值见 [design-authn-config](design-authn-config.md)）。
 
 ### 开始的顺序
@@ -397,11 +397,12 @@ sequenceDiagram
 
 | 失败点 | 应答 | 审计 | 记录 |
 |---|---|---|---|
-| 结构性限制（含并发组的先检） | 403、401 或 409，见“结构性限制” | 尽力写 `denied` | 无 |
-| `Decider` 判否 | 403 `forbidden` | 尽力写 `denied` | 无 |
+| 结构性限制（含并发组的先检） | 403、401 或 409，见“结构性限制” | 尽力写 `denied`，明细 `reason_class` 写应答的类别 | 无 |
+| `Decider` 判否 | 403 `forbidden` | 尽力写 `denied`，明细 `reason_class` 为 `forbidden` | 无 |
 | `Decider` 返回 error | 503 | 无 | 无 |
 | 结构性限制：发起者是未验证账户 | 403 `contact-required` | 无 | 无 |
 | 结构性限制：注册验证状态读取失败 | 503 | 无 | 无 |
+| 结构性限制：发起者、目标或会话的依赖读失败 | 503 | 无 | 无 |
 | 强制档审计写失败 | 503 | 无（写不进） | 无 |
 | 记录事务失败 | 503；唯一索引冲突（并发竞态）为 409 `ErrImpersonationActive` | 补一行 `failed`，用 `grant_id` 与 `granted` 行关联 | 事务回滚，无 |
 | 载体挂接失败（处理器） | 503 | 补一行 `failed`，写 Error 日志 | 补偿：条件更新结束记录，结束原因 `start-failed`，使记录不会处于“已生效而载体没指向它”的状态 |
@@ -521,7 +522,7 @@ flowchart TD
 |---|---|
 | 日志 | 网关绑 `account`（目标）、`actor`（发起者）、`session`、`impersonating=true`；开始与结束各一行 Info；强制档审计写失败与载体挂接失败写 Error。理由不进日志。 |
 | 审计，请求级与语句级 | `actor` 列取 `Key()`，即发起者；明细增 `on_behalf_of`（目标）、`impersonation_scope`、`session`，由审计模块在身份存在且 `Impersonating()` 为真时组装。“某账户名下被代为操作过的全部动作”可经明细查询；按列聚合由审计模块另议。 |
-| 审计，接口级 | 本模块写 `authn.impersonation.start`、`authn.impersonation.end` 与 `authn.impersonation.revoke` 三个动作。开始的强制档审计在事务之外、动作之前；被拒、补偿、结束与撤销的审计为尽力档。对象是目标账户标识，理由只放 `Purpose`。动作的结果取值与档位见 [design-authn-events](design-authn-events.md)。 |
+| 审计，接口级 | 本模块写 `authn.impersonation.start`、`authn.impersonation.end` 与 `authn.impersonation.revoke` 三个动作。开始的强制档审计在事务之外、动作之前；被拒、补偿、结束与撤销的审计为尽力档。被拒行的明细带应答的类别。对象是目标账户标识，理由只放 `Purpose`。动作的结果取值、档位与被拒行 `reason_class` 的取值见 [design-authn-events](design-authn-events.md)。 |
 | 事件 | `authn.impersonation.started`、`authn.impersonation.ended`，租户在信封上；载荷不放理由。载荷表见 [design-authn-events](design-authn-events.md)。 |
 | 指标 | 记录 `authn.impersonation.sessions`：开始、被拒与结束各计一次；仪器与属性取值见 [design-authn-events](design-authn-events.md)。 |
 | 限流 | 按 `Key()` 计数，即发起者；代为操作不占用目标的额度，也不能用来耗尽别人的额度（[design-ratelimit](../design-ratelimit.md)）。 |
@@ -630,6 +631,7 @@ flowchart TD
 | 路由 `POST`、`GET`、`DELETE B/impersonation`，其中 `GET` 与 `DELETE` 登记为 `Impersonable` | 已实现 | `pkg/authn/impersonation/routes.go` `mountRoutes`、`handleStart`、`handleStatus`、`handleEnd` |
 | Bearer 凭据下的代为操作访问令牌签发 | 已实现 | `pkg/authn/impersonation/routes.go` `issueImpersonation`（`authn.IssueToken` 的 `sub`、`act`、`imp`、`imp_tenant`、`sid`、有效期取 `min(access-ttl, 记录剩余时限)`）；令牌侧 `pkg/authn/token/issue.go` `signAccess` |
 | 接口级审计、事件、日志与指标 `authn.impersonation.sessions` | 已实现 | `pkg/authn/impersonation/signal.go` `writeAudit`、`publish`、`recordSession`；开始/结束的日志在 `routes.go` |
+| 被拒的开始带应答类别，读依赖失败的 503 不写行 | 已实现 | `pkg/authn/impersonation/start.go` `refuse`；`pkg/authn/impersonation/routes.go` `startFailure` |
 | 不缓存 `Active`（订阅 `authn.impersonation.ended` 清缓存的职责由校验后端承担） | 已实现 | `pkg/authn/impersonation/active.go` `Active` 每次读记录、会话与账户；订阅在 `pkg/authn/session/lifecycle.go`、`pkg/authn/token/subscribe.go` |
 | 守住假设的测试：并发开始、SQLite 文件库上的开始、各成因的失效、强认证与范围限制、装配测试 | 已实现 | `pkg/authn/impersonation/start_test.go` `TestTwoStartsOnOneSessionRaceToOne`、`TestStartWritesTheMandatoryAuditBeforeTheTransaction`、`TestStartRefusesEachStructuralRestriction`；`pkg/authn/impersonation/active_test.go` `TestActiveLapsesForEachReason`；`pkg/authn/impersonation/guard_test.go` `TestGuardRequireRefusesAnImpersonatingIdentity`、`TestAnImpersonatingIdentityIsKeyedByItsActor`（`Identity.Key()` 取发起者）；`pkg/authn/impersonation/get_test.go` `TestListConfinesToTheQueriedTenant`；`pkg/authn/impersonation/assembly_test.go` `TestTheDriveRefusesAGuardedMountEndpoint` |
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/impersonation/operations.go`；`pkg/authn/impersonation/openapi_generated_test.go`；片段 `pkg/authn/impersonation/openapi/impersonation.json` |
