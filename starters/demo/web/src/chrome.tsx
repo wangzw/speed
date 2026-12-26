@@ -21,6 +21,7 @@ import { themePresets } from '@speed/theme-presets'
 import { useInertBackground } from '@speed/ui-kit'
 import type { AppThemeModePreference } from '@speed/ui-kit'
 import { useAppServices } from './app-services.js'
+import { forgetDeviceSession } from './device-session-history.js'
 import { markSignedOut, settleSignOut } from './signed-out-mark.js'
 import {
   NotificationsNavIcon,
@@ -400,6 +401,7 @@ export function UserMenu({
   const signOut = (): void => {
     dismissSurface()
     markSignedOut()
+    forgetDeviceSession()
     const settle = (): void => settleSignOut(session)
     void session.logout().then(settle, settle)
   }
@@ -792,6 +794,7 @@ export function AccountEntry({
   const signOut = (): void => {
     dismissSurface()
     markSignedOut()
+    forgetDeviceSession()
     const settle = (): void => settleSignOut(session)
     void session.logout().then(settle, settle)
   }

@@ -23,6 +23,22 @@ const PINNED_FONT_FAMILY =
 
 const FONT_PIN_ID = 'speed-browser-tier-font-pin'
 
+// The demo host records that this device has held a session under this key
+// (starters/demo/web/src/device-session-history.ts). The demo host does not
+// consume @speed/test-utils, so this shared setup restates the key to clear it
+// between cases.
+const DEVICE_SESSION_STORAGE_KEY = 'demo-web.had-session'
+
+// Capture the real storage before a case can stub localStorage, so cleanup
+// still reaches the entry the product wrote.
+const browserStorage = ((): Storage | null => {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+})()
+
 beforeEach(() => {
   // The pin must reach every element (`body *` plus `!important`), not just
   // inherited text: MUI declares its own font stack on component classes.
@@ -35,4 +51,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  try {
+    browserStorage?.removeItem(DEVICE_SESSION_STORAGE_KEY)
+  } catch {
+    // Storage unavailable; no history can have been written there.
+  }
 })
