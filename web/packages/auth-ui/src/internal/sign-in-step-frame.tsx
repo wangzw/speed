@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import { ActionButton, ActionRow, AnnouncementRegion } from '@speed/ui-kit'
+import type { AuthnOrganization } from '@speed/auth-core'
 import { parseOtpauth } from '@speed/auth-core/otpauth'
 import { webauthnStepOf } from '@speed/auth-core/webauthn'
 import type { OpenFlowState } from './flow.js'
@@ -50,6 +51,12 @@ export function factorChoiceLabels(
     }
     return position === 1 ? kind : ordinal(kind, position)
   })
+}
+
+/** The organization's display name, or its name when it has none. */
+function organizationLabel(organization: AuthnOrganization): string {
+  const display = organization.display_name
+  return display !== undefined && display !== '' ? display : organization.name
 }
 
 /** The translated label of a known factor kind; an unknown kind is returned as given. */
@@ -326,7 +333,15 @@ export function SignInStepFrame({
     description = t('signInFlow.passkeyRegisterPrompt')
   } else if (isEnroll && step.next.kind === 'enroll') {
     title = t('signInFlow.enrollTitle')
-    description = t('signInFlow.enrollDescription')
+    const organizations = step.next.organizations ?? []
+    description =
+      organizations.length === 0
+        ? t('signInFlow.enrollDescription')
+        : t('signInFlow.enrollRequiredBy', {
+            organizations: organizations
+              .map((organization) => organizationLabel(organization))
+              .join(t('signInFlow.organizationSeparator')),
+          })
   } else if (isSecond && step.next.kind === 'factor') {
     title = t('signInFlow.factorTitle')
     description = singleFactor ? null : t('signInFlow.factorDescription')

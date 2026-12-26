@@ -83,6 +83,14 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
       }),
     ).toBeVisible()
     await expect(enroll).toBeVisible()
+    await expect(
+      enroll.getByText(
+        copy('authUi', 'signInFlow.enrollRequiredBy', {
+          organizations: TENANT,
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible()
     const totpKind = enroll.getByRole('button', {
       name: copy('authUi', 'signInFlow.factorKind.totp'),
       exact: true,

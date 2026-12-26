@@ -69,6 +69,8 @@
     "lostFactorHint": "Lost these verification methods? Contact your administrator to reset two-step verification.",
     "enrollTitle": "Set up two-step verification",
     "enrollDescription": "Add a verification method to your account before you sign in. You will use it every time you sign in.",
+    "enrollRequiredBy": "{{organizations}} requires members to use two-step verification. Set it up to finish signing in.",
+    "organizationSeparator": ", ",
     "enrollKindHint": {
       "totp": "Generate a 6-digit code with an authenticator app on your phone.",
       "webauthn": "Confirm with this device's fingerprint, face or screen lock.",

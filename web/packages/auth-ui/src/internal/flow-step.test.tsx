@@ -1574,6 +1574,67 @@ describe('SignInStepFrame step copy', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('names the organization requiring two-step verification by its display name', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: {
+        kind: 'enroll',
+        kinds: ['totp'],
+        organizations: [{ name: 'acme', display_name: '艾克米' }],
+      },
+    })
+
+    expect(
+      screen.getByText(
+        zhCN.signInFlow.enrollRequiredBy.replace('{{organizations}}', '艾克米'),
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.signInFlow.enrollDescription)).toBeNull()
+  })
+
+  it('joins several organizations with the separator', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: {
+        kind: 'enroll',
+        kinds: ['totp'],
+        organizations: [
+          { name: 'acme', display_name: '艾克米' },
+          { name: 'globex' },
+        ],
+      },
+    })
+
+    expect(
+      screen.getByText(
+        zhCN.signInFlow.enrollRequiredBy.replace(
+          '{{organizations}}',
+          `艾克米${zhCN.signInFlow.organizationSeparator}globex`,
+        ),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to the organization name when it has no display name', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: {
+        kind: 'enroll',
+        kinds: ['totp'],
+        organizations: [{ name: 'globex', display_name: '' }],
+      },
+    })
+
+    expect(
+      screen.getByText(
+        zhCN.signInFlow.enrollRequiredBy.replace('{{organizations}}', 'globex'),
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('names the authenticator enrollment step and its action', () => {
     renderGated({
       seq: 1,
