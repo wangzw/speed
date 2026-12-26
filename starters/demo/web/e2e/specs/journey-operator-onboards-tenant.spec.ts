@@ -14,7 +14,6 @@ import { scaledTimeout } from '../fixtures/time-scale'
 import {
   adminEntry,
   backToApp,
-  closeAccountMenu,
   closeOrganizationMenu,
   currentOrganization,
   openAccountMenu,
@@ -28,6 +27,7 @@ import { copy, copyPattern } from '../helpers/i18n'
 import { expiryChoices, expectOneOfText } from '../helpers/invitation-expiry'
 import { columnIndex } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 // The admin tables render their low-priority columns only at desktop widths, and the sidebar takes part of the width; keep the viewport wide enough for every column this spec reads.
 test.use({ seedInvitee: true, viewport: { width: 1920, height: 1080 } })
@@ -279,9 +279,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
 
       await switchOrganization(page, platformOrganization.displayName)
       await expect(adminCard(page)).toBeVisible()
-      await openAccountMenu(page)
-      await expect(adminEntry(page)).toBeVisible()
-      await adminEntry(page).click()
+      await enterAdmin(page)
       const nav = adminNav(page)
       await expect(nav).toBeVisible()
 
@@ -1203,9 +1201,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
           exact: true,
         }),
       ).toHaveCount(0)
-      await openAccountMenu(invitee)
       await expect(adminEntry(invitee)).toHaveCount(0)
-      await closeAccountMenu(invitee)
     })
 
     await test.step('step 11: the operator refreshes and sees the invitation accepted and the member listed', async () => {
@@ -1320,8 +1316,7 @@ async function enterAdminFromHome(page: Page): Promise<void> {
     }),
   ).toBeVisible()
   await switchOrganization(page, platformOrganization.displayName)
-  await openAccountMenu(page)
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
 }
 

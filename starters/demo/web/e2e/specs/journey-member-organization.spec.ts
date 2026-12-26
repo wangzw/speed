@@ -6,7 +6,6 @@ import { e2eMember, e2eTenantAdmin } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import {
   expectOrganizationOnlyAsCurrent,
-  openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
 import { createAccounts } from '../helpers/accounts'
@@ -16,6 +15,10 @@ import {
   openOrganizationPage,
 } from '../helpers/organization-admin'
 import { requestOwnerTransfer } from '../helpers/ownership-transfer'
+import {
+  notificationsLink,
+  openNotifications,
+} from '../helpers/sidebar-destinations'
 
 test.use({ seedMember: true })
 
@@ -44,19 +47,15 @@ const NOTICE_BODY = copyKey(
   NOTICE_LOCALE,
 )
 
-function accountTrigger(page: Page): Locator {
-  return page.getByTestId('account-entry-trigger')
-}
-
 function countPhrase(): RegExp {
-  const template = copy('notificationUi', 'bell.labelWithCount', {
+  const template = copy('demo', 'nav.notificationsWithCount', {
     n: '\u0000',
   })
   return new RegExp(template.split('\u0000').map(escapeRegExp).join('(\\d+)'))
 }
 
 async function unreadCount(page: Page): Promise<number> {
-  const label = await accountTrigger(page).getAttribute('aria-label')
+  const label = await notificationsLink(page).getAttribute('aria-label')
   const match = label === null ? null : countPhrase().exec(label)
   return match?.[1] === undefined ? 0 : Number(match[1])
 }
@@ -144,15 +143,7 @@ test('member-organization: a member receives, reads and configures notifications
   await test.step('a notice arrives on another page and the bell counts it without a reload', async () => {
     await afterNextNotice(page)
 
-    await openAccountMenu(page)
-    await page
-      .getByRole('menu')
-      .getByRole('menuitem', {
-        name: copyPattern('demo', 'userMenu.messagesWithCount', {
-          n: '\\d+',
-        }),
-      })
-      .click()
+    await openNotifications(page)
     const list = inbox(page)
     const newest = list.getByRole('listitem').first()
     await expect(newest).toBeVisible()
@@ -163,7 +154,7 @@ test('member-organization: a member receives, reads and configures notifications
         exact: true,
       }),
     ).toBeVisible()
-    await expect(accountTrigger(page)).toHaveAccessibleName(countPhrase())
+    await expect(notificationsLink(page)).toHaveAccessibleName(countPhrase())
   })
 
   await test.step('marking the message read clears its mark and decrements the bell', async () => {
@@ -237,7 +228,7 @@ test('member-organization: a member receives, reads and configures notifications
       })
       .toBeGreaterThanOrEqual(rowsBefore)
 
-    await expect(accountTrigger(page)).not.toHaveAccessibleName(countPhrase())
+    await expect(notificationsLink(page)).not.toHaveAccessibleName(countPhrase())
   })
 
   await test.step('the preference matrix shows the type with its default channels', async () => {
@@ -371,13 +362,7 @@ test.describe('a message written while the connection is down', () => {
         await switchToTenant(proxiedPage)
         await proxiedStream
 
-        const menu = await openAccountMenu(proxiedPage)
-        await menu
-          .getByRole('menuitem', {
-            name: copy('demo', 'userMenu.messages'),
-            exact: true,
-          })
-          .click()
+        await openNotifications(proxiedPage)
         await expect(
           proxiedPage.getByRole('heading', {
             name: copy('notificationUi', 'inbox.title'),
@@ -390,7 +375,7 @@ test.describe('a message written while the connection is down', () => {
           }),
         ).toBeVisible()
         await expect(inbox(proxiedPage).getByRole('listitem')).toHaveCount(0)
-        await expect(accountTrigger(proxiedPage)).not.toHaveAccessibleName(
+        await expect(notificationsLink(proxiedPage)).not.toHaveAccessibleName(
           countPhrase(),
         )
       })
@@ -417,7 +402,7 @@ test.describe('a message written while the connection is down', () => {
             message: 'the first page did not count the transfer request',
           })
           .toBe(1)
-        await expect(accountTrigger(proxiedPage)).not.toHaveAccessibleName(
+        await expect(notificationsLink(proxiedPage)).not.toHaveAccessibleName(
           countPhrase(),
         )
       })

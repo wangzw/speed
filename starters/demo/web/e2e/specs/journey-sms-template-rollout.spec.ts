@@ -14,14 +14,11 @@ import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
 import { createAccounts } from '../helpers/accounts'
 import {
-  adminEntry,
-  openAccountMenu,
-} from '../helpers/account-menu'
-import {
   expandAccountRows,
   selectAccountSection,
 } from '../helpers/account-sections'
 import { copy } from '../helpers/i18n'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 import { switchToTenant } from '../helpers/switch-tenant'
 
 const TEMPLATE = 'demo-notice'
@@ -88,9 +85,7 @@ const ADMIN_TENANT = platformOrganization.displayName
 
 async function openSmsPage(page: Page): Promise<void> {
   await switchToTenant(page, ADMIN_TENANT)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
   await adminNav(page)
     .getByRole('link', { name: copy('adminUi', 'sms.title'), exact: true })

@@ -6,11 +6,7 @@ import {
   createAccounts,
   type Accounts,
 } from '../helpers/accounts'
-import {
-  adminEntry,
-  expectOrganizationOnlyAsCurrent,
-  openAccountMenu,
-} from '../helpers/account-menu'
+import { expectOrganizationOnlyAsCurrent } from '../helpers/account-menu'
 import {
   expandAccountRows,
   openAccountSection,
@@ -27,6 +23,7 @@ import {
   expectSessionEnded,
   sessionEndedHeading,
 } from '../helpers/session-ended'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { nextTotpCode, newTotpWindowTracker, totpCode } from '../helpers/totp'
 
@@ -62,9 +59,7 @@ function adminNav(page: Page): Locator {
 
 async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, PLATFORM_TENANT)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
 }
 

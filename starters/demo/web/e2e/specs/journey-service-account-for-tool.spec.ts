@@ -21,7 +21,6 @@ import {
   expandAccountRows,
   selectAccountSection,
 } from '../helpers/account-sections'
-import { adminEntry, openAccountMenu } from '../helpers/account-menu'
 import { createAccounts } from '../helpers/accounts'
 import { copy, copyPattern } from '../helpers/i18n'
 import {
@@ -35,6 +34,7 @@ import {
 } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
 import { settingControlName } from '../helpers/settings'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 import {
   bindServiceAccountRole,
   closeServiceAccountDetail,
@@ -358,9 +358,7 @@ async function setPlatformSetting(
   value: string,
 ): Promise<void> {
   await switchToTenant(page, platformOrganization.displayName)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   const nav = page.getByRole('navigation', {
     name: copy('adminUi', 'shell.navLabel'),
     exact: true,

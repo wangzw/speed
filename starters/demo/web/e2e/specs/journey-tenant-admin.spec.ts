@@ -29,9 +29,7 @@ import {
   selectAccountSection,
 } from '../helpers/account-sections'
 import {
-  adminEntry,
   currentOrganization,
-  openAccountMenu,
   openOrganizationMenu,
   organizationRow,
   switchOrganization,
@@ -78,6 +76,11 @@ import {
   chooseComboboxOption,
   chooseSelectOption,
 } from '../helpers/select-option'
+import {
+  enterAdmin,
+  openNotifications,
+  openTransferRequests,
+} from '../helpers/sidebar-destinations'
 
 const TENANT = 'acme'
 
@@ -2314,8 +2317,7 @@ test.describe('an impersonated session hides the organization', () => {
       await signInOperatorWithTotp(page, accounts)
       await proveOperatorEmail(page, server)
       await proveOperatorPhone(page, server)
-      await openAccountMenu(page)
-      await adminEntry(page).click()
+      await enterAdmin(page)
       await expect(adminNavigation(page)).toBeVisible()
 
       await adminNavigation(page)
@@ -2798,13 +2800,7 @@ async function confirmOwnerTransfer(
   page: Page,
   organizationName: string,
 ): Promise<void> {
-  const menu = await openAccountMenu(page)
-  await menu
-    .getByRole('menuitem', {
-      name: copy('demo', 'userMenu.transferRequests'),
-      exact: true,
-    })
-    .click()
+  await openTransferRequests(page)
   await expect(
     page.getByRole('heading', {
       level: 1,
@@ -2900,10 +2896,7 @@ async function openNotificationCentre(
     },
     { timeout: scaledTimeout(45_000) },
   )
-  const menu = await openAccountMenu(page)
-  await menu
-    .getByRole('menuitem', { name: copy('demo', 'userMenu.messages') })
-    .click()
+  await openNotifications(page)
   const body = (await (await answered).json()) as {
     messages?: readonly InboxMessage[]
   }
@@ -3892,8 +3885,7 @@ test.describe('the organization profile page belongs to its owner', () => {
           exact: true,
         }),
       ).toBeVisible()
-      await openAccountMenu(operator)
-      await adminEntry(operator).click()
+      await enterAdmin(operator)
       await operator
         .getByRole('link', {
           name: copy('adminUi', 'tenants.title'),

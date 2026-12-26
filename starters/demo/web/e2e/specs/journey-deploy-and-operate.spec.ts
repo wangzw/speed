@@ -15,6 +15,7 @@ import {
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the item the refusal step names.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -254,7 +255,6 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
     const cardHref = await card.getAttribute('href')
     expect(cardHref).not.toBeNull()
 
-    await openAccountMenu(page)
     const entry = adminEntry(page)
     await expect(entry).toBeVisible()
     const entryHref = await entry.getAttribute('href')
@@ -318,8 +318,7 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
         }),
     ).toHaveCount(0)
 
-    await openAccountMenu(page)
-    await adminEntry(page).click()
+    await enterAdmin(page)
     await expect(adminNav(page)).toBeVisible()
     await adminNav(page)
       .getByRole('link', {
@@ -380,8 +379,7 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
         exact: true,
       }),
     ).toBeVisible()
-    await openAccountMenu(page)
-    await adminEntry(page).click()
+    await enterAdmin(page)
 
     await expect(
       page.getByRole('heading', {

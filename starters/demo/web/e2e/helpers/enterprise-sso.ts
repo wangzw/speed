@@ -10,9 +10,10 @@ import {
   enterpriseIdentityProviderUser,
 } from '../fixtures/identity-provider'
 import { waitForVerificationCode } from '../fixtures/log'
-import { adminEntry, backToApp, openAccountMenu } from './account-menu'
+import { backToApp, openAccountMenu } from './account-menu'
 import { copy } from './i18n'
 import { chooseSelectOption } from './select-option'
+import { enterAdmin } from './sidebar-destinations'
 import { switchToTenant } from './switch-tenant'
 
 export const OPERATOR = {
@@ -103,9 +104,7 @@ export function providerRow(page: Page, name: string): Locator {
 
 export async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, PLATFORM_TENANT)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
 }
 
