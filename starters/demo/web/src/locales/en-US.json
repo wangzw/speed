@@ -210,6 +210,7 @@
     "heading": "Page not found",
     "body": "The page you are looking for may have been moved or removed. Check the address and try again.",
     "home": "Back to home",
+    "adminHome": "Back to the admin overview",
     "path": "Requested address: {{path}}",
     "signIn": "Sign in"
   }

@@ -23,6 +23,7 @@ import {
   notificationUiResources,
 } from '@speed/notification-ui'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
+import { ADMIN_LANDING_PATH } from './admin-routes.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import {
   setCurrentTenant,
@@ -316,6 +317,9 @@ describe('the admin area follows the path, not the feature document', () => {
     expect(
       screen.getByRole('navigation', { name: tLayout('appShell.navLabel') }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: demoEnUS.notFound.home }),
+    ).toHaveAttribute('href', '/')
   })
 })
 
@@ -342,6 +346,16 @@ describe('an admin page whose feature is absent is not reachable', () => {
     expect(
       screen.queryByRole('button', { name: tAdmin('sms.register.submit') }),
     ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: demoEnUS.notFound.adminHome }),
+    ).toHaveAttribute('href', ADMIN_LANDING_PATH)
+    expect(
+      within(
+        screen.getByRole('navigation', { name: tAdmin('shell.navLabel') }),
+      )
+        .getAllByRole('link')
+        .filter((link) => link.hasAttribute('aria-current')),
+    ).toEqual([])
   })
 
   it('renders the SMS page at /admin/sms when the document serves sms.admin', async () => {

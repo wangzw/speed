@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { toolbarClasses } from '@mui/material/Toolbar'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
@@ -21,9 +21,11 @@ import {
   createSpeedI18n,
 } from '@speed/product-shell/bootstrap'
 import type { SpeedAppServices } from '@speed/product-shell/bootstrap'
-import { RouteProvider } from '@speed/route-kit'
+import { RouteProvider, RouteView } from '@speed/route-kit'
 import { AppThemeProvider, UI_KIT_NAMESPACE, uiKitResources } from '@speed/ui-kit'
 import { AppServicesProvider } from '../app-services.js'
+import { ADMIN_LANDING_PATH } from '../admin-routes.js'
+import { NotFoundPage } from '../pages/not-found-page.js'
 import type { AuthzTenantAdminRoleView } from '../app-api/index.js'
 import demoEnUS from '../locales/en-US.json' with { type: 'json' }
 import { invitationPath } from '../paths.js'
@@ -120,7 +122,7 @@ function renderAdminArea(
           <QueryClientProvider client={services.queryClient}>
             <RouteProvider
               table={adminShellRoutes}
-              fallback={() => null}
+              fallback={(context) => <NotFoundPage path={context.path} />}
               presence={{ state: 'ready', has: () => true }}
               pending={() => null}
               failed={() => null}
@@ -258,6 +260,55 @@ describe('AdminArea', () => {
     expect(
       within(nav).getByRole('link', { name: tAdmin('tenants.title') }),
     ).not.toHaveAttribute('aria-current')
+  })
+
+  it('selects the overview and a detail page under their navigation entries', () => {
+    window.history.replaceState({}, '', '/admin')
+    renderAdminArea()
+    expect(
+      within(screen.getByRole('navigation')).getByRole('link', {
+        name: tAdmin('dashboard.title'),
+      }),
+    ).toHaveAttribute('aria-current', 'page')
+    cleanup()
+
+    window.history.replaceState({}, '', '/admin/tenants/acme')
+    renderAdminArea()
+    const nav = screen.getByRole('navigation')
+    expect(
+      within(nav).getByRole('link', { name: tAdmin('tenants.title') }),
+    ).toHaveAttribute('aria-current', 'page')
+    expect(
+      within(nav).getByRole('link', { name: tAdmin('dashboard.title') }),
+    ).not.toHaveAttribute('aria-current')
+  })
+
+  it('selects no navigation entry on an address no declaration matches', () => {
+    window.history.replaceState({}, '', '/admin/definitely-not-a-page')
+    renderAdminArea(<RouteView />)
+    const nav = screen.getByRole('navigation')
+
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .filter((link) => link.hasAttribute('aria-current')),
+    ).toEqual([])
+    expect(
+      within(nav).getByRole('link', { name: tAdmin('dashboard.title') }),
+    ).not.toHaveAttribute('aria-current')
+  })
+
+  it('offers the admin overview as the way back from a not-found page inside the frame', () => {
+    window.history.replaceState({}, '', '/admin/definitely-not-a-page')
+    renderAdminArea(<RouteView />)
+
+    const back = screen.getByRole('link', {
+      name: demoEnUS.notFound.adminHome,
+    })
+    expect(back).toHaveAttribute('href', ADMIN_LANDING_PATH)
+    expect(
+      screen.queryByRole('link', { name: demoEnUS.notFound.home }),
+    ).toBeNull()
   })
 
   it('routes an admin navigation entry in place instead of reloading', async () => {

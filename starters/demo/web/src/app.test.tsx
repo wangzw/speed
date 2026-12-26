@@ -30,6 +30,7 @@ import { renderDemoApp } from './test-utils/render.js'
 import { createBackend } from './a11y/backends.js'
 import { hasCoarsePointerTouchTarget } from './test-utils/emitted-css.js'
 import { mockMatchMedia } from './test-utils/matchMedia.js'
+import { ADMIN_LANDING_PATH } from './admin-routes.js'
 import { ACCOUNT_SECTION_PATHS } from './paths.js'
 import {
   ACCOUNT_CALLBACK_PATH,
@@ -1788,8 +1789,8 @@ describe('the not-found fallback', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(demoEnUS.notFound.body)).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: demoEnUS.notFound.home }),
-    ).toHaveAttribute('href', '/')
+      screen.getByRole('link', { name: demoEnUS.notFound.adminHome }),
+    ).toHaveAttribute('href', ADMIN_LANDING_PATH)
     expect(
       screen.getByText(
         demoEnUS.notFound.path.replace(

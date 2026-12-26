@@ -8,7 +8,12 @@ import type {
 import { AdminShell, ADMIN_UI_NAMESPACE, adminNavGroups } from '@speed/admin-ui'
 import { useTranslation } from '@speed/i18n'
 import type { AppShellShellLayout } from '@speed/layout-kit'
-import { useLocationPath, useNavigate, useNavItems } from '@speed/route-kit'
+import {
+  useLocationPath,
+  useMatch,
+  useNavigate,
+  useNavItems,
+} from '@speed/route-kit'
 import type { FeatureName } from '@speed/api-sdk/features'
 import type { ReactElement, ReactNode } from 'react'
 import {
@@ -20,7 +25,11 @@ import { CallbackLandingNotice } from '../callback-error-notice.js'
 import { ContactVerificationBanner } from '../contact-verification-banner.js'
 import { AccountEntry, AppBrand, UserMenu } from '../chrome.js'
 import type { AccountMenuDestination } from '../chrome.js'
-import { TENANT_HOME_PATH } from '../pages/not-found-page.js'
+import {
+  NotFoundHomeProvider,
+  TENANT_HOME_PATH,
+} from '../pages/not-found-page.js'
+import { ADMIN_LANDING_PATH } from '../admin-routes.js'
 import { invitationPath, ACCOUNT_PATH } from '../paths.js'
 import { DEMO_NAMESPACE } from '../resources.js'
 
@@ -38,6 +47,11 @@ export interface AdminAreaProps {
   readonly onImpersonationStarting?: AdminImpersonationStarting
 }
 
+const ADMIN_HOME = {
+  path: ADMIN_LANDING_PATH,
+  labelKey: 'notFound.adminHome',
+} as const
+
 export function AdminArea({
   routes,
   navGroups,
@@ -53,6 +67,7 @@ export function AdminArea({
   const { session } = useAppServices()
   const { path: pathname } = useLocationPath()
   const items = useNavItems()
+  const matched = useMatch() !== undefined
   const { t } = useTranslation(DEMO_NAMESPACE)
   const destination: AccountMenuDestination = {
     id: 'back-to-app',
@@ -62,8 +77,8 @@ export function AdminArea({
   }
   const isSelected = useCallback(
     (path: string): boolean =>
-      items.some((item) => item.id === path && item.selected),
-    [items],
+      matched && items.some((item) => item.id === path && item.selected),
+    [items, matched],
   )
   return (
     <AdminShell
@@ -101,7 +116,7 @@ export function AdminArea({
       <Box sx={{ mb: 2, maxWidth: 960, '&:empty': { display: 'none' } }}>
         <CallbackLandingNotice namespace={ADMIN_UI_NAMESPACE} />
       </Box>
-      {children}
+      <NotFoundHomeProvider home={ADMIN_HOME}>{children}</NotFoundHomeProvider>
     </AdminShell>
   )
 }
