@@ -24,7 +24,9 @@ state hosts give them, plus the form family's zod validation bridge
 `validatePhoneNumber`, `defaultPhoneCountry` and the grouping/parsing
 functions in `src/phone-number.ts`), the email-address rule shared by the
 surfaces that accept one (`parseEmailAddress` and
-`EMAIL_ADDRESS_MAX_BYTES` in `src/email-address.ts`), the write-feedback scope
+`EMAIL_ADDRESS_MAX_BYTES` in `src/email-address.ts`), the user-agent device
+summary shared by the session surfaces (`summarizeUserAgent` in
+`src/user-agent.ts`), the write-feedback scope
 (`useWriteFeedback`, with the slot's renderer
 `WriteFeedbackRegion`) beside its optional page-level coordination
 (`WriteFeedbackPageProvider`, which registers each scope's clear callback

@@ -13,8 +13,8 @@ import {
   type RealResponder,
 } from '../test-utils/real-client.js'
 import { renderWithProviders } from '../test-utils/render.js'
+import { summarizeUserAgent } from '@speed/ui-kit'
 import { SessionsSection } from './SessionsSection.js'
-import { summarizeUserAgent } from './internal/ua-summary.js'
 
 const SESSIONS_PATH = '/api/v1/auth/sessions'
 const PROFILE_PATH = '/api/v1/auth/me'

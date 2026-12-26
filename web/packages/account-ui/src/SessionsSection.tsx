@@ -21,13 +21,13 @@ import {
   ConfirmDialog,
   ListSkeleton,
   SectionCard,
+  summarizeUserAgent,
   useWriteFeedback,
 } from '@speed/ui-kit'
 import { AccountAsyncSection } from './internal/async-section.js'
 import { useSessionsQuery } from './internal/queries.js'
 import { useAccountTimeZone } from './internal/time-zone.js'
 import { useAccountUiTranslation } from './internal/translation.js'
-import { summarizeUserAgent } from './internal/ua-summary.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
 
 // An account can accumulate many live sessions, so the list is paged.

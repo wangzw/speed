@@ -226,6 +226,7 @@ const PUBLIC_EXPORTS = [
   'phoneCountryCallingCode',
   'phoneCountryName',
   'primaryColumnMaxWidthSx',
+  'summarizeUserAgent',
   'toE164',
   'touchTargetSx',
   'uiKitResources',

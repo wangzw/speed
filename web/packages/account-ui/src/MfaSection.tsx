@@ -33,6 +33,7 @@ import {
   ListSkeleton,
   SectionCard,
   SectionSurfaceContext,
+  summarizeUserAgent,
   useActivationGuard,
   useWriteFeedback,
   type WriteOutcome,
@@ -46,7 +47,6 @@ import { asFactorList } from './internal/models.js'
 import { useFactorsQuery, useProfileQuery } from './internal/queries.js'
 import { StepUpChallengeFrame } from './internal/step-up-challenge.js'
 import { useAccountTimeZone } from './internal/time-zone.js'
-import { summarizeUserAgent } from './internal/ua-summary.js'
 import { useAccountUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
 

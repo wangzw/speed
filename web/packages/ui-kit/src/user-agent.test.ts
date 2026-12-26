@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { summarizeUserAgent } from './ua-summary.js'
+import { summarizeUserAgent } from './user-agent.js'
 
 const MACHINE_STRINGS = ['Mozilla/', 'AppleWebKit', 'Gecko', 'curl/', 'Safari/']
 

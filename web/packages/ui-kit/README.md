@@ -59,6 +59,7 @@ reads no bundle of its own.
 | `components/PhoneNumberField.tsx` | `PhoneNumberField`, `PhoneNumberFieldProps` |
 | `phone-number.ts` | `toE164`, `validatePhoneNumber`, `formatNationalPhoneNumber`, `parseInternationalPhoneNumber`, `nationalNumberDigits`, `defaultPhoneCountry`, `phoneCountries`, `phoneCountryCallingCode`, `phoneCountryName`, `isPhoneCountry`, `PhoneNumberParts`, `PhoneNumberValidation` |
 | `email-address.ts` | `parseEmailAddress`, `EMAIL_ADDRESS_MAX_BYTES` |
+| `user-agent.ts` | `summarizeUserAgent` |
 | `zod-form-resolver.ts` | `zodFormResolver`, `INVALID_ERROR_KEY` |
 | `components/DataTable.tsx` | `DataTable`, `DataTableColumn`, `DataTableColumnCellWrap`, `DataTableColumnContentMaxWidth`, `DataTableColumnPriority`, `DataTableSort`, `DataTableSortDirection`, `DataTableFilter`, `DataTablePagination`, `DataTableProps`, `PRIMARY_COLUMN_MAX_WIDTH`, `LONG_TEXT_COLUMN_MAX_WIDTH`, `primaryColumnMaxWidthSx` |
 | `components/TablePager.tsx` | `TablePager`, `TablePagerProps` |
@@ -1043,6 +1044,26 @@ const address = parseEmailAddress(typed) // the trimmed address, or null
 It returns the trimmed address so the caller submits what it validated,
 and it does not change case: the server folds it, and folding a value the
 viewer is still editing would change what they typed.
+
+### summarizeUserAgent
+
+The device summary the session lists share. `summarizeUserAgent(ua)` reads a
+raw `User-Agent` string and returns the recognised browser and operating
+system names, each taken from a marker table ordered from the specific
+browser or platform to the broad fallback and joined with ` · `.
+
+```ts
+import { summarizeUserAgent } from '@speed/ui-kit'
+
+const device = summarizeUserAgent(session.user_agent) // 'Chrome · Linux', or null
+```
+
+Its input is the recorded raw string; it returns `null` when neither table
+matches, including an empty string, so the caller renders its own
+namespace's neutral wording. No fragment of the raw string is ever returned.
+The browser table covers Edge, Samsung Internet, Opera, Firefox, Chrome,
+curl and Safari, and the system table covers Windows, ChromeOS, iPhone,
+iPad, macOS, Android and Linux; the first matching entry in each table wins.
 
 ### DataTable
 

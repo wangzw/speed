@@ -94,6 +94,7 @@ export {
   EMAIL_ADDRESS_MAX_BYTES,
   parseEmailAddress,
 } from './email-address.js'
+export { summarizeUserAgent } from './user-agent.js'
 export {
   defaultPhoneCountry,
   formatNationalPhoneNumber,

@@ -7,7 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { getAuthnMfaFactorsQueryKey, getAuthnProfileGetQueryKey } from '@speed/api-sdk'
 import { formatInstant } from '@speed/i18n'
-import { DisplayTimeZoneProvider } from '@speed/ui-kit'
+import { DisplayTimeZoneProvider, summarizeUserAgent } from '@speed/ui-kit'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   errorResponse,
@@ -19,7 +19,6 @@ import {
   type RealResponder,
 } from '../test-utils/real-client.js'
 import { identifier, profileBody } from '../test-utils/fixtures.js'
-import { summarizeUserAgent } from './internal/ua-summary.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { captureRefreshWarning } from '../test-utils/refresh-warning.js'
 import {
