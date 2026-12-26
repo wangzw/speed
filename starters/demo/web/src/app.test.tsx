@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,8 +8,9 @@ import { listItemIconClasses } from '@mui/material/ListItemIcon'
 import { listItemTextClasses } from '@mui/material/ListItemText'
 import { ACCOUNT_UI_NAMESPACE, accountUiResources } from '@speed/account-ui'
 import type { AuthDomain, AuthSession, AuthSnapshot } from '@speed/auth-core'
-import { ApiError } from '@speed/api-client'
-import type { RequestOptions } from '@speed/api-client'
+import { ApiError, isApiError } from '@speed/api-client'
+import type { RequestFn, RequestOptions } from '@speed/api-client'
+import { authnSessionGet } from '@speed/api-sdk'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
 import {
@@ -22,6 +23,8 @@ import {
   notificationUiResources,
 } from '@speed/notification-ui'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
+import { RouteProvider, useRedirect } from '@speed/route-kit'
+import type { RouteTable } from '@speed/route-kit'
 import { glassThemePreset, themePresets } from '@speed/theme-presets'
 import { UI_KIT_NAMESPACE } from '@speed/ui-kit'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
@@ -31,6 +34,7 @@ import { createBackend } from './a11y/backends.js'
 import { hasCoarsePointerTouchTarget } from './test-utils/emitted-css.js'
 import { mockMatchMedia } from './test-utils/matchMedia.js'
 import { ADMIN_LANDING_PATH } from './admin-routes.js'
+import { useNavigationSessionCheck } from './navigation-session-check.js'
 import { ACCOUNT_SECTION_PATHS } from './paths.js'
 import {
   ACCOUNT_CALLBACK_PATH,
@@ -869,6 +873,350 @@ describe('the device session history', () => {
     expect(
       window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
     ).toBeNull()
+  })
+})
+
+describe('the navigation session check', () => {
+  beforeEach(() => {
+    settleSignOut(createTestSession(authenticatedSnapshot()))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function sessionRestoringOn401(session: TestSession): TestSession {
+    Object.assign(session, {
+      restore: (issue?: RequestFn): Promise<boolean> => {
+        const read = (): Promise<unknown> =>
+          issue === undefined
+            ? authnSessionGet()
+            : issue<unknown>('/api/v1/auth/session')
+        return read().then(
+          () => true,
+          (error: unknown) => {
+            if (!isApiError(error) || error.status !== 401) {
+              throw error
+            }
+            session.set(ANONYMOUS_SNAPSHOT)
+            return false
+          },
+        )
+      },
+    })
+    return session
+  }
+
+  function bindSessionReadBackend(
+    answer: () => Promise<unknown>,
+  ): {
+    readonly reads: () => number
+    readonly signals: () => readonly (AbortSignal | undefined)[]
+  } {
+    const backend = createBackend('data')
+    let reads = 0
+    const signals: (AbortSignal | undefined)[] = []
+    bindRequestFn(<T,>(path: string, options?: RequestOptions): Promise<T> => {
+      if (path === '/api/v1/auth/session') {
+        reads += 1
+        signals.push(options?.signal)
+        return answer().then((body) => body as T)
+      }
+      return backend(path, options)
+    })
+    return { reads: () => reads, signals: () => signals }
+  }
+
+  function revokedSessionRead(session: TestSession): () => Promise<unknown> {
+    const failure = new ApiError({
+      status: 401,
+      code: 'client.http.401',
+      attempts: 1,
+    })
+    return () => {
+      const issue: RequestFn = () => Promise.reject(failure)
+      return session.restore(issue).then(() => {
+        throw failure
+      })
+    }
+  }
+
+  const navigationCheckRoutes: RouteTable = [
+    { path: '/', view: () => null },
+    { path: '/replaced', view: () => null },
+  ]
+
+  function NavigationCheckFrame(): ReactElement {
+    useNavigationSessionCheck()
+    const redirect = useRedirect()
+    return (
+      <button type="button" onClick={() => redirect('/replaced')}>
+        redirect
+      </button>
+    )
+  }
+
+  function NavigationCheckHarness(): ReactElement {
+    return (
+      <RouteProvider
+        table={navigationCheckRoutes}
+        fallback={() => null}
+        navigationFocus="none"
+      >
+        <NavigationCheckFrame />
+      </RouteProvider>
+    )
+  }
+
+  it('ends an in-app navigation in the tenant area when the session read answers 401', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = sessionRestoringOn401(
+      createTestSession(authenticatedSnapshot()),
+    )
+    const { reads } = bindSessionReadBackend(revokedSessionRead(session))
+    const user = userEvent.setup()
+    renderDemoApp({ session })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.home.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(reads()).toBe(0)
+
+    await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(tAuth('sessionEnded.description'))).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: demoEnUS.home.heading,
+      }),
+    ).not.toBeInTheDocument()
+    expect(reads()).toBe(1)
+  })
+
+  it('ends an in-app navigation in the admin area when the session read answers 401', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const session = sessionRestoringOn401(
+      createTestSession(
+        authenticatedSnapshot({
+          system: ['tenant.read', 'settings.read'],
+        }),
+      ),
+    )
+    bindSessionReadBackend(revokedSessionRead(session))
+    const user = userEvent.setup()
+    renderDemoApp({ session })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: tAdmin('tenants.title'),
+      }),
+    ).toBeInTheDocument()
+
+    const nav = screen.getByRole('navigation', {
+      name: tAdmin('shell.navLabel'),
+    })
+    await user.click(
+      within(nav).getByRole('link', { name: tAdmin('settings.title') }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: tAdmin('settings.title'),
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the navigation when the session read answers 200 and reads exactly once', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = createTestSession(authenticatedSnapshot())
+    const { reads } = bindSessionReadBackend(() =>
+      Promise.resolve({ authenticated: true }),
+    )
+    const user = userEvent.setup()
+    renderDemoApp({ session })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.home.heading,
+      }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: demoEnUS.home.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).not.toBeInTheDocument()
+    await waitFor(() => expect(reads()).toBe(1))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(reads()).toBe(1)
+  })
+
+  it('issues one session read while a previous navigation read is in flight', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = createTestSession(authenticatedSnapshot())
+    let release!: () => void
+    const inFlight = new Promise<unknown>((resolve) => {
+      release = () => resolve({ authenticated: true })
+    })
+    const { reads } = bindSessionReadBackend(() => inFlight)
+    const user = userEvent.setup()
+    renderDemoApp({ session })
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+
+    await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
+    await waitFor(() => expect(reads()).toBe(1))
+
+    act(() => {
+      window.history.pushState({}, '', '/no-such-page')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.notFound.heading,
+      }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(reads()).toBe(1))
+
+    act(() => {
+      release()
+    })
+    await waitFor(() => expect(reads()).toBe(1))
+  })
+
+  it('does not read the session on first mount', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = createTestSession(authenticatedSnapshot())
+    const { reads } = bindSessionReadBackend(() =>
+      Promise.resolve({ authenticated: true }),
+    )
+    renderDemoApp({ session })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.home.heading,
+      }),
+    ).toBeInTheDocument()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(reads()).toBe(0)
+  })
+
+  it('does not read the session when the first navigation is a REPLACE redirect', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = createTestSession(authenticatedSnapshot())
+    const { reads } = bindSessionReadBackend(() =>
+      Promise.resolve({ authenticated: true }),
+    )
+    const user = userEvent.setup()
+    renderDemoApp({ session, wrap: () => <NavigationCheckHarness /> })
+
+    await user.click(screen.getByRole('button', { name: 'redirect' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/replaced'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(reads()).toBe(0)
+  })
+
+  it('reads the session on a later REPLACE navigation to the same path', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = createTestSession(authenticatedSnapshot())
+    const { reads } = bindSessionReadBackend(() =>
+      Promise.resolve({ authenticated: true }),
+    )
+    const user = userEvent.setup()
+    renderDemoApp({ session, wrap: () => <NavigationCheckHarness /> })
+
+    await user.click(screen.getByRole('button', { name: 'redirect' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/replaced'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(reads()).toBe(0)
+
+    await user.click(screen.getByRole('button', { name: 'redirect' }))
+    await waitFor(() => expect(reads()).toBe(1))
+  })
+
+  it('does not read the session on the account landing redirect', async () => {
+    window.history.replaceState({}, '', '/account')
+    const session = createTestSession(authenticatedSnapshot())
+    const { reads } = bindSessionReadBackend(() =>
+      Promise.resolve({ authenticated: true }),
+    )
+    renderDemoApp({ session })
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.account.sections.profile,
+      }),
+    ).toBeInTheDocument()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(reads()).toBe(0)
+  })
+
+  it('aborts an in-flight session read when the app unmounts', async () => {
+    window.history.replaceState({}, '', '/')
+    const session = createTestSession(authenticatedSnapshot())
+    let release!: () => void
+    const pending = new Promise<unknown>((resolve) => {
+      release = () => resolve({ authenticated: true })
+    })
+    const { reads, signals } = bindSessionReadBackend(() => pending)
+    const user = userEvent.setup()
+    const view = renderDemoApp({ session })
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+
+    await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
+    await waitFor(() => expect(signals().length).toBe(1))
+    expect(signals()[0]?.aborted).toBe(false)
+
+    view.unmount()
+    expect(signals()[0]?.aborted).toBe(true)
+    release()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(reads()).toBe(1)
   })
 })
 
