@@ -140,7 +140,7 @@ func TestDescriptorDeclaresExclusiveLoggerAndSchema(t *testing.T) {
 		t.Fatalf("the descriptor declares %d capabilities, want exactly one", len(m.Provides))
 	}
 	p := m.Provides[0]
-	if want := reflect.TypeOf((*Logger)(nil)); reflect.TypeOf(p.Token) != want {
+	if want := reflect.TypeFor[*Logger](); reflect.TypeOf(p.Token) != want {
 		t.Errorf("the delivered token is %T, want %v", p.Token, want)
 	}
 	if !p.Exclusive {

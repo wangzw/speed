@@ -335,7 +335,7 @@ func keyColumns(s *gormschema.Schema) [][]string {
 	return keys
 }
 
-var identifierType = reflect.TypeOf(tenant.ID(""))
+var identifierType = reflect.TypeFor[tenant.ID]()
 
 func isIdentifier(v any) bool {
 	t := reflect.TypeOf(v)

@@ -66,7 +66,7 @@ func TestTheStartRequestBodyCarriesTheDeclaredDescription(t *testing.T) {
 	if !ok {
 		t.Fatal("the start operation declares no application/json request body")
 	}
-	field, ok := reflect.TypeOf(startInput{}).FieldByName("_")
+	field, ok := reflect.TypeFor[startInput]().FieldByName("_")
 	if !ok {
 		t.Fatal("startInput declares no schema description on its blank field")
 	}

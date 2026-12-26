@@ -213,13 +213,13 @@ type impersonationIDInput struct {
 }
 
 var (
-	accountEnvelopeType  = reflect.TypeOf(AuthnAdminAccountEnvelope{})
-	factorListType       = reflect.TypeOf(AuthnAdminFactorList{})
-	removedType          = reflect.TypeOf(AuthnAdminRemoved{})
-	sessionListType      = reflect.TypeOf(AuthnAdminSessionList{})
-	revokedType          = reflect.TypeOf(AuthnAdminRevoked{})
-	providerEnvelopeType = reflect.TypeOf(AuthnAdminProviderEnvelope{})
-	verifyTokenType      = reflect.TypeOf(AuthnAdminVerifyToken{})
+	accountEnvelopeType  = reflect.TypeFor[AuthnAdminAccountEnvelope]()
+	factorListType       = reflect.TypeFor[AuthnAdminFactorList]()
+	removedType          = reflect.TypeFor[AuthnAdminRemoved]()
+	sessionListType      = reflect.TypeFor[AuthnAdminSessionList]()
+	revokedType          = reflect.TypeFor[AuthnAdminRevoked]()
+	providerEnvelopeType = reflect.TypeFor[AuthnAdminProviderEnvelope]()
+	verifyTokenType      = reflect.TypeFor[AuthnAdminVerifyToken]()
 )
 
 var challengeHeader = speedhttp.Header{

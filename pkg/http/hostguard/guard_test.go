@@ -133,7 +133,7 @@ func TestResponsesDeclaresOneDefaultProblem(t *testing.T) {
 	if got.Body.MediaType != "application/problem+json" {
 		t.Errorf("the body media type is %q, want application/problem+json", got.Body.MediaType)
 	}
-	if want := reflect.TypeOf(speedhttp.ProblemDocument{}); got.Body.Structure != want {
+	if want := reflect.TypeFor[speedhttp.ProblemDocument](); got.Body.Structure != want {
 		t.Errorf("the body structure is %v, want %v", got.Body.Structure, want)
 	}
 	lower := strings.ToLower(got.Description)

@@ -804,7 +804,7 @@ func TestTheBaselineAssemblesTheTenantAdminCounter(t *testing.T) {
 	if !ok {
 		t.Fatalf("the baseline serve roster does not assemble %q", authzpolicy.ModuleName)
 	}
-	want := reflect.TypeOf((*authz.TenantAdminCounter)(nil))
+	want := reflect.TypeFor[*authz.TenantAdminCounter]()
 	for _, token := range policy.provides {
 		if reflect.TypeOf(token) == want {
 			return
@@ -819,7 +819,7 @@ func TestTheBaselineAssemblesTheTenantAdminCounter(t *testing.T) {
 func TestTheBaselineAssemblesTheSSOReleaseForOrganizationDeletion(t *testing.T) {
 	t.Parallel()
 	modules := assembledDescriptors(t)
-	want := reflect.TypeOf((*provisioning.TenantSSOReleaser)(nil))
+	want := reflect.TypeFor[*provisioning.TenantSSOReleaser]()
 
 	sso, ok := modules[authnsso.ModuleName]
 	if !ok {

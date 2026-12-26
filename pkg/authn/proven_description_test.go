@@ -32,8 +32,8 @@ func TestTheProvenDescriptionsNameTheProvingWays(t *testing.T) {
 		name string
 		view reflect.Type
 	}{
-		{"profile", reflect.TypeOf(profile.AuthnProfileIdentifier{})},
-		{"admin", reflect.TypeOf(admin.AuthnAdminIdentifier{})},
+		{"profile", reflect.TypeFor[profile.AuthnProfileIdentifier]()},
+		{"admin", reflect.TypeFor[admin.AuthnAdminIdentifier]()},
 	}
 	for _, view := range views {
 		t.Run(view.name, func(t *testing.T) {

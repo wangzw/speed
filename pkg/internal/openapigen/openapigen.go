@@ -36,7 +36,7 @@ var (
 	nonMultipartTags = []string{"path", "query", "header", "cookie", "json", "form", "file", "raw", "formData", "contentType"}
 )
 
-var problemDocumentType = reflect.TypeOf(speedhttp.ProblemDocument{})
+var problemDocumentType = reflect.TypeFor[speedhttp.ProblemDocument]()
 
 const (
 	bearerAuthName    = "bearerAuth"
@@ -402,7 +402,7 @@ func formBodyStructure(input reflect.Type) reflect.Type {
 func multipartBodyStructure(input reflect.Type) reflect.Type {
 	return bodyStructure(input, func(field reflect.StructField) (reflect.Type, string, bool) {
 		if name := taggedName(field, "file"); name != "" {
-			return reflect.TypeOf((*multipart.FileHeader)(nil)),
+			return reflect.TypeFor[*multipart.FileHeader](),
 				string(rebuildTag(field.Tag, nonMultipartTags, "formData", name)), true
 		}
 		name := taggedName(field, "form")

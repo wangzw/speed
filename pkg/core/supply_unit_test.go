@@ -83,16 +83,16 @@ func TestTypePackageNamesTheDefiningPackageOfTheNamedTypeBehindThePointers(t *te
 		typ  reflect.Type
 		want string
 	}{
-		{"a named struct", reflect.TypeOf(sampleStruct{}), thisPackage},
-		{"a pointer to it", reflect.TypeOf(&sampleStruct{}), thisPackage},
-		{"a pointer to a pointer", reflect.TypeOf(new(*sampleStruct)), thisPackage},
-		{"a named map", reflect.TypeOf(sampleMap{}), thisPackage},
-		{"a type from another package", reflect.TypeOf(&bytes.Buffer{}), "bytes"},
+		{"a named struct", reflect.TypeFor[sampleStruct](), thisPackage},
+		{"a pointer to it", reflect.TypeFor[*sampleStruct](), thisPackage},
+		{"a pointer to a pointer", reflect.TypeFor[**sampleStruct](), thisPackage},
+		{"a named map", reflect.TypeFor[sampleMap](), thisPackage},
+		{"a type from another package", reflect.TypeFor[*bytes.Buffer](), "bytes"},
 		{"a named type of the standard library", reflect.TypeOf(time.Second), "time"},
-		{"a built-in type", reflect.TypeOf(0), ""},
-		{"a pointer to a built-in type", reflect.TypeOf(new(int)), ""},
-		{"a slice of a named type", reflect.TypeOf([]sampleStruct{}), ""},
-		{"a map written out in place", reflect.TypeOf(map[string]sampleStruct{}), ""},
+		{"a built-in type", reflect.TypeFor[int](), ""},
+		{"a pointer to a built-in type", reflect.TypeFor[*int](), ""},
+		{"a slice of a named type", reflect.TypeFor[[]sampleStruct](), ""},
+		{"a map written out in place", reflect.TypeFor[map[string]sampleStruct](), ""},
 		{"a function type", reflect.TypeOf(func() {}), ""},
 		{"a struct written out in place", reflect.TypeOf(struct{ sampleStruct }{}), ""},
 		{"a pointer to a struct written out in place", reflect.TypeOf(&struct{ sampleStruct }{}), ""},
@@ -190,9 +190,9 @@ func TestObjectOfSeparatesAStructFromItsFirstField(t *testing.T) {
 // TestCapabilityListReadsAsAPhrase pins the wording a message builds from the capabilities an
 // instance lacks, one and several.
 func TestCapabilityListReadsAsAPhrase(t *testing.T) {
-	cache := reflect.TypeOf((*cacheCap)(nil)).Elem()
-	store := reflect.TypeOf((*storeCap)(nil)).Elem()
-	reader := reflect.TypeOf((*readerCap)(nil)).Elem()
+	cache := reflect.TypeFor[cacheCap]()
+	store := reflect.TypeFor[storeCap]()
+	reader := reflect.TypeFor[readerCap]()
 	name := func(ct reflect.Type) string { return typeName(ct) }
 
 	for _, c := range []struct {
@@ -216,10 +216,10 @@ func TestInstanceTypeNameKeepsTheImportPathBehindPointers(t *testing.T) {
 		typ  reflect.Type
 		want string
 	}{
-		{reflect.TypeOf(sampleStruct{}), thisPackage + ".sampleStruct"},
-		{reflect.TypeOf(&sampleStruct{}), "*" + thisPackage + ".sampleStruct"},
-		{reflect.TypeOf(new(*sampleStruct)), "**" + thisPackage + ".sampleStruct"},
-		{reflect.TypeOf(&bytes.Buffer{}), "*bytes.Buffer"},
+		{reflect.TypeFor[sampleStruct](), thisPackage + ".sampleStruct"},
+		{reflect.TypeFor[*sampleStruct](), "*" + thisPackage + ".sampleStruct"},
+		{reflect.TypeFor[**sampleStruct](), "**" + thisPackage + ".sampleStruct"},
+		{reflect.TypeFor[*bytes.Buffer](), "*bytes.Buffer"},
 	} {
 		if got := instanceTypeName(c.typ); got != c.want {
 			t.Errorf("instanceTypeName(%s) is %q, want %q", c.typ, got, c.want)

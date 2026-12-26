@@ -50,7 +50,7 @@ func TestPostgresModuleShape(t *testing.T) {
 			"database capability", len(module.Provides))
 	}
 	provision := module.Provides[0]
-	if want := reflect.TypeOf((*db.Database)(nil)); reflect.TypeOf(provision.Token) != want {
+	if want := reflect.TypeFor[*db.Database](); reflect.TypeOf(provision.Token) != want {
 		t.Errorf("the module delivers %v, and the capability is %v", reflect.TypeOf(provision.Token), want)
 	}
 	if !provision.Exclusive {

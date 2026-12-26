@@ -73,7 +73,7 @@ func closedProblemResponses() []Response {
 		{Status: nethttp.StatusNoContent, Description: "No content"},
 		ErrorResponse(ErrorShape{
 			MediaType: "application/problem+json",
-			Structure: reflect.TypeOf(closedProblemShape{}),
+			Structure: reflect.TypeFor[closedProblemShape](),
 		}, nethttp.StatusConflict, "Conflict"),
 	}
 }
@@ -339,7 +339,7 @@ func TestAnErrorResponseWithoutAStructStructureDeclaresNoExtensionNames(t *testi
 	}{
 		{"nil body", nil},
 		{"nil structure", &Body{MediaType: "application/problem+json"}},
-		{"non-struct structure", &Body{MediaType: "application/problem+json", Structure: reflect.TypeOf([]string{})}},
+		{"non-struct structure", &Body{MediaType: "application/problem+json", Structure: reflect.TypeFor[[]string]()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			operation := NewOperation[struct{}, struct{}](
@@ -448,7 +448,7 @@ func TestATaggedOpenShapeAcceptsUndeclaredExtensionMembers(t *testing.T) {
 			{Status: nethttp.StatusNoContent, Description: "No content"},
 			ErrorResponse(ErrorShape{
 				MediaType: "application/problem+json",
-				Structure: reflect.TypeOf(openProblemShape{}),
+				Structure: reflect.TypeFor[openProblemShape](),
 			}, nethttp.StatusConflict, "Conflict"),
 		},
 	)
@@ -701,8 +701,8 @@ func TestTheProblemDocumentShapeAcceptsExtensionMembers(t *testing.T) {
 		name      string
 		structure reflect.Type
 	}{
-		{"value", reflect.TypeOf(ProblemDocument{})},
-		{"pointer", reflect.TypeOf(&ProblemDocument{})},
+		{"value", reflect.TypeFor[ProblemDocument]()},
+		{"pointer", reflect.TypeFor[*ProblemDocument]()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			operation := NewOperation[struct{}, struct{}](
@@ -760,7 +760,7 @@ func TestASameDepthFieldConflictIsNotDeclared(t *testing.T) {
 			{Status: nethttp.StatusNoContent, Description: "No content"},
 			ErrorResponse(ErrorShape{
 				MediaType: "application/problem+json",
-				Structure: reflect.TypeOf(conflictingProblemShape{}),
+				Structure: reflect.TypeFor[conflictingProblemShape](),
 			}, nethttp.StatusConflict, "Conflict"),
 		},
 	)

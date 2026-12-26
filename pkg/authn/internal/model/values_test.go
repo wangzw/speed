@@ -28,7 +28,7 @@ func requireAllSet(t *testing.T, name string, v reflect.Value) {
 			t.Fatalf("%s is empty", name)
 		}
 	case reflect.Struct:
-		if v.Type() == reflect.TypeOf(time.Time{}) {
+		if v.Type() == reflect.TypeFor[time.Time]() {
 			if v.IsZero() {
 				t.Fatalf("%s is the zero time", name)
 			}

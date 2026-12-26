@@ -1363,7 +1363,7 @@ func TestInvocationDecodeFailuresCarryKeyError(t *testing.T) {
 func TestClientInvocationDecodeContainerGivenNonTextCarriesKeyError(t *testing.T) {
 	plan := &clientPlan{
 		byPath: map[string]*manifestItem{
-			"labels": {path: "labels", kind: kindContainer, typ: reflect.TypeOf(map[string]string{})},
+			"labels": {path: "labels", kind: kindContainer, typ: reflect.TypeFor[map[string]string]()},
 		},
 		argAt: map[string]int{"labels": 0},
 		spec:  ClientSpec{Args: []Arg{{Path: "labels", Name: "LABELS", Variadic: true}}},

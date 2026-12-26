@@ -149,7 +149,7 @@ var getOperation = speedhttp.NewReplyOperation[getTenantInput](
 			Description: "The tenant",
 			Body: &speedhttp.Body{
 				MediaType: "application/json",
-				Structure: reflect.TypeOf(tenantReadBody{}),
+				Structure: reflect.TypeFor[tenantReadBody](),
 			},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
@@ -217,7 +217,7 @@ var setProfileOperation = speedhttp.NewReplyOperation[setProfileInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The tenant with the profile as written",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(tenantReadBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[tenantReadBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusBadRequest,
 			"The name is outside the slug domain, the request body is not one JSON object, a "+

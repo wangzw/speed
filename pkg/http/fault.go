@@ -77,7 +77,7 @@ type ErrorShape struct {
 // DefaultErrorShape is the problem document shape every module gets without declaring
 // one.
 func DefaultErrorShape() ErrorShape {
-	return ErrorShape{MediaType: problemMediaType, Structure: reflect.TypeOf(ProblemDocument{})}
+	return ErrorShape{MediaType: problemMediaType, Structure: reflect.TypeFor[ProblemDocument]()}
 }
 
 // ErrorResponse declares one error answer in the given shape. An empty shape falls back

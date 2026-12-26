@@ -72,7 +72,7 @@ type removeInput struct {
 	Key       string `path:"key" description:"The rest of the setting key under the namespace; dots are allowed. Joined with the namespace by a dot to form the full key, which must be declared."`
 }
 
-var settingListType = reflect.TypeOf([]SettingsAdminSetting{})
+var settingListType = reflect.TypeFor[[]SettingsAdminSetting]()
 
 var listOperation = speedhttp.NewOperation[listInput, []SettingsAdminSetting](
 	"settings.admin.settings.list",

@@ -95,7 +95,7 @@ var requestTransferOperation = speedhttp.NewReplyOperation[requestTransferInput]
 		{
 			Status:      http.StatusCreated,
 			Description: "The pending request",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(transferRequestBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[transferRequestBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusBadRequest,
 			"The name is outside the slug domain, the request body is not one JSON object, the account member is absent, or the target is already the owner"),
@@ -126,7 +126,7 @@ var pendingTransferOperation = speedhttp.NewReplyOperation[pendingTransferInput]
 		{
 			Status:      http.StatusOK,
 			Description: "The pending request, or null",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(pendingTransferBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[pendingTransferBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
@@ -186,7 +186,7 @@ var tenantRequestTransferOperation = speedhttp.NewReplyOperation[ownerRequestTra
 		{
 			Status:      http.StatusCreated,
 			Description: "The pending request",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(transferRequestBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[transferRequestBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusBadRequest,
 			"The name is outside the slug domain, the request body is not one JSON object, the account member "+
@@ -218,7 +218,7 @@ var tenantPendingTransferOperation = speedhttp.NewReplyOperation[ownerPendingTra
 		{
 			Status:      http.StatusOK,
 			Description: "The pending request, or null",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(pendingTransferBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[pendingTransferBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
@@ -271,7 +271,7 @@ var myTransferRequestsOperation = speedhttp.NewReplyOperation[struct{}](
 		{
 			Status:      http.StatusOK,
 			Description: "The caller's pending requests",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(myTransferListBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[myTransferListBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
@@ -291,7 +291,7 @@ var myTransferRequestOperation = speedhttp.NewReplyOperation[myTransferInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The request",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(myTransferBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[myTransferBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		{

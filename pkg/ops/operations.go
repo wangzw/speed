@@ -69,12 +69,12 @@ var readinessOperation = speedhttp.NewReplyOperation[struct{}](
 		{
 			Status:      http.StatusOK,
 			Description: "Ready",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(OpsReadiness{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[OpsReadiness]()},
 		},
 		{
 			Status:      http.StatusServiceUnavailable,
 			Description: "Not ready, naming each part that failed",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(OpsReadiness{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[OpsReadiness]()},
 		},
 	},
 	speedhttp.Public(),
@@ -97,7 +97,7 @@ var documentOperation = speedhttp.NewReplyOperation[struct{}](
 	[]speedhttp.Response{{
 		Status:      http.StatusOK,
 		Description: "The merged document",
-		Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(OpsDocument{})},
+		Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[OpsDocument]()},
 	}},
 	speedhttp.Public(),
 )

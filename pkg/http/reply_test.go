@@ -21,7 +21,7 @@ func jsonBodyResponse(status int) Response {
 	return Response{
 		Status:      status,
 		Description: "The body",
-		Body:        &Body{MediaType: "application/json", Structure: reflect.TypeOf(replyBody{})},
+		Body:        &Body{MediaType: "application/json", Structure: reflect.TypeFor[replyBody]()},
 	}
 }
 
@@ -79,7 +79,7 @@ func TestAnUndeclaredStatusIsAnsweredInternal(t *testing.T) {
 	operation := NewReplyOperation[struct{}]("the.module.reply", http.MethodGet, "/things", "", "", nil,
 		[]Response{{
 			Status: http.StatusOK, Description: "The body",
-			Body: &Body{MediaType: "application/json", Structure: reflect.TypeOf(replyBody{})},
+			Body: &Body{MediaType: "application/json", Structure: reflect.TypeFor[replyBody]()},
 		}})
 	handler := operation.Handle(func(context.Context, struct{}, *Meta) (Reply, error) {
 		return JSONReply(http.StatusNotFound, replyBody{Name: "absent"}), nil
@@ -399,7 +399,7 @@ func TestARedirectAgainstABodyDeclarationIsInternal(t *testing.T) {
 			Status:      http.StatusFound,
 			Description: "Moved",
 			Headers:     []Header{{Name: "Location", Description: "Where to go"}},
-			Body:        &Body{MediaType: "application/json", Structure: reflect.TypeOf(replyBody{})},
+			Body:        &Body{MediaType: "application/json", Structure: reflect.TypeFor[replyBody]()},
 		}})
 	handler := operation.Handle(func(context.Context, struct{}, *Meta) (Reply, error) {
 		return RedirectReply(http.StatusFound, "/new"), nil
@@ -449,7 +449,7 @@ func TestADeclaredDynamicHeaderIsWritten(t *testing.T) {
 			Status:      http.StatusOK,
 			Description: "The body",
 			Headers:     []Header{{Name: "X-Trace", Value: "static"}},
-			Body:        &Body{MediaType: "application/json", Structure: reflect.TypeOf(replyBody{})},
+			Body:        &Body{MediaType: "application/json", Structure: reflect.TypeFor[replyBody]()},
 		}})
 	handler := operation.Handle(func(context.Context, struct{}, *Meta) (Reply, error) {
 		return WithHeaders(JSONReply(http.StatusOK, replyBody{Name: "alice"}),
@@ -581,7 +581,7 @@ func TestAReplyOperationDescriptorHasNoSuccessBody(t *testing.T) {
 		descriptor.Description != "Description" {
 		t.Errorf("the descriptor lost the operation's metadata: %+v", descriptor)
 	}
-	if descriptor.Input != reflect.TypeOf(formInput{}) {
+	if descriptor.Input != reflect.TypeFor[formInput]() {
 		t.Errorf("the descriptor's input is %v, want formInput", descriptor.Input)
 	}
 	if descriptor.SuccessStatus != http.StatusOK {
@@ -590,7 +590,7 @@ func TestAReplyOperationDescriptorHasNoSuccessBody(t *testing.T) {
 	if descriptor.SuccessBody != nil {
 		t.Errorf("the descriptor's success body is %v, want nil", descriptor.SuccessBody)
 	}
-	if len(descriptor.Responses) != 1 || descriptor.Responses[0].Body.Structure != reflect.TypeOf(replyBody{}) {
+	if len(descriptor.Responses) != 1 || descriptor.Responses[0].Body.Structure != reflect.TypeFor[replyBody]() {
 		t.Errorf("the descriptor lost the declared responses: %+v", descriptor.Responses)
 	}
 }

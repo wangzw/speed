@@ -429,7 +429,7 @@ func checkExtensionEncodable(name string, value any) (reason string) {
 	return ""
 }
 
-var problemDocumentType = reflect.TypeOf(ProblemDocument{})
+var problemDocumentType = reflect.TypeFor[ProblemDocument]()
 
 func isOpenErrorStructure(structure reflect.Type) bool {
 	if structure == nil {

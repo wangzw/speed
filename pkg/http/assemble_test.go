@@ -337,14 +337,14 @@ func TestUnlandedConstraintIsReported(t *testing.T) {
 			"a legal assembly produces", strings.Join(warned, "\n"))
 	}
 
-	mustContain(t, absent, typeName(reflect.TypeOf((*capQuota)(nil)).Elem()),
+	mustContain(t, absent, typeName(reflect.TypeFor[capQuota]()),
 		"the capability nobody stands for")
 	mustContain(t, absent, "After[0]", "which declaration on that layer")
 	mustContain(t, absent, `endpoint=public`, "the endpoint the declaration was made on")
 	mustContain(t, absent, "cause="+string(causeNoProvider),
 		"the cause of a capability no layer on this endpoint stands for")
 
-	mustContain(t, self, typeName(reflect.TypeOf((*capRecovery)(nil)).Elem()),
+	mustContain(t, self, typeName(reflect.TypeFor[capRecovery]()),
 		"the capability the declaring layer stands for on its own")
 	mustContain(t, self, "cause="+string(causeSelfOnly),
 		"the cause of a layer standing only for the capability it names: nobody is absent here, "+
@@ -421,7 +421,7 @@ func TestALegalAssemblyStartsWithoutAWarning(t *testing.T) {
 	mustContain(t, line, "middleware=journal", "the layer that declared the constraint")
 	mustContain(t, line, "declaration=After[1]", "which declaration on that layer placed nothing")
 	mustContain(t, line, "endpoint=admin", "the endpoint the declaration was made on")
-	mustContain(t, line, typeName(reflect.TypeOf((*capTenant)(nil)).Elem()),
+	mustContain(t, line, typeName(reflect.TypeFor[capTenant]()),
 		"the capability no layer on this endpoint stands for")
 	mustContain(t, line, "cause="+string(causeNoProvider), "why the constraint placed nothing")
 }

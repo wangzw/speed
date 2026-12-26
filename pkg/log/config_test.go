@@ -107,7 +107,7 @@ func TestSchemaDeclaresOutputsAsPrimaryOnly(t *testing.T) {
 // TestSchemaItemKeysMatchCarrierFields catches a misspelled Items key.
 func TestSchemaItemKeysMatchCarrierFields(t *testing.T) {
 	fields := map[string]bool{}
-	ct := reflect.TypeOf(Config{})
+	ct := reflect.TypeFor[Config]()
 	for i := range ct.NumField() {
 		fields[ct.Field(i).Tag.Get("config")] = true
 	}

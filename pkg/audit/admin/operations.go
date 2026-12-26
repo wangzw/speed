@@ -118,7 +118,7 @@ var getOperation = speedhttp.NewReplyOperation[RecordGetInput](
 			Description: "The record",
 			Body: &speedhttp.Body{
 				MediaType: "application/json",
-				Structure: reflect.TypeOf(AuditAdminRecord{}),
+				Structure: reflect.TypeFor[AuditAdminRecord](),
 			},
 		},
 		speedhttp.ProblemResponse(http.StatusBadRequest,

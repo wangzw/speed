@@ -176,7 +176,7 @@ func oauthErrorResponse(status int, description string) speedhttp.Response {
 		Description: description,
 		Body: &speedhttp.Body{
 			MediaType: "application/json",
-			Structure: reflect.TypeOf(AuthnTokenOAuthError{}),
+			Structure: reflect.TypeFor[AuthnTokenOAuthError](),
 		},
 	}
 }
@@ -212,7 +212,7 @@ var jwksOperation = speedhttp.NewReplyOperation[struct{}](
 			}},
 			Body: &speedhttp.Body{
 				MediaType: jwksContentType,
-				Structure: reflect.TypeOf(AuthnTokenJWKS{}),
+				Structure: reflect.TypeFor[AuthnTokenJWKS](),
 			},
 		},
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "The key set could not be written"),
@@ -248,7 +248,7 @@ var tokenOperation = speedhttp.NewReplyOperation[tokenIssueInput](
 			}},
 			Body: &speedhttp.Body{
 				MediaType: "application/json",
-				Structure: reflect.TypeOf(AuthnTokenResponse{}),
+				Structure: reflect.TypeFor[AuthnTokenResponse](),
 			},
 		},
 		oauthErrorResponse(http.StatusBadRequest,

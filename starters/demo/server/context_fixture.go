@@ -125,7 +125,7 @@ var demoContextGet = speedhttp.NewReplyOperation[demoContextInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The caller's context in the tenant",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(demoContextBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[demoContextBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusNotFound,
 			"No tenant carries the path tenant, or it is not the tenant the request resolved to"),

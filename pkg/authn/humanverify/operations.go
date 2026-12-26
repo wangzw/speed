@@ -62,7 +62,7 @@ var challengeOperation = speedhttp.NewReplyOperation[challengeInput](
 		{
 			Status:      http.StatusOK,
 			Description: "A challenge, its difficulty and its lifetime",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(ChallengeResponse{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[ChallengeResponse]()},
 		},
 		speedhttp.ProblemResponseOf(http.StatusBadRequest,
 			"The scope item is missing or names no surface this gate serves",
@@ -115,7 +115,7 @@ var captchaChallengeOperation = speedhttp.NewReplyOperation[captchaChallengeInpu
 		{
 			Status:      http.StatusOK,
 			Description: "A captcha challenge, its form, its instruction key and its media paths",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(CaptchaChallengeResponse{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[CaptchaChallengeResponse]()},
 		},
 		speedhttp.ProblemResponseOf(http.StatusBadRequest,
 			"The scope item is missing or unknown, or the form or audio language is not one this provider draws",

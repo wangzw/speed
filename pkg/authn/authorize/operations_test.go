@@ -8,8 +8,8 @@ import (
 // TestAuthnAuthorizeDecisionMatchesTheDecideBody ties the exported body type to
 // the type the fragment's decide body is generated from.
 func TestAuthnAuthorizeDecisionMatchesTheDecideBody(t *testing.T) {
-	exported := jsonBodyFieldsOf(reflect.TypeOf(AuthnAuthorizeDecision{}))
-	input := jsonBodyFieldsOf(reflect.TypeOf(decideInput{}))
+	exported := jsonBodyFieldsOf(reflect.TypeFor[AuthnAuthorizeDecision]())
+	input := jsonBodyFieldsOf(reflect.TypeFor[decideInput]())
 	if !reflect.DeepEqual(input, exported) {
 		t.Fatalf("the decide input's JSON body is %+v, want the exported decision type's %+v", input, exported)
 	}

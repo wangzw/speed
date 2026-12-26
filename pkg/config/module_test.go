@@ -19,7 +19,7 @@ func TestModuleRegistersItselfWithTheProcessRegistry(t *testing.T) {
 			ModuleName)
 	}
 	if len(registered.Provides) != 1 ||
-		reflect.TypeOf(registered.Provides[0].Token) != reflect.TypeOf((*Reader)(nil)) {
+		reflect.TypeOf(registered.Provides[0].Token) != reflect.TypeFor[*Reader]() {
 		t.Errorf("the registered module declares %+v, want the delivery of Reader", registered.Provides)
 	}
 
@@ -45,7 +45,7 @@ func TestModuleDeclaresOnlyTheDeliveryOfTheReader(t *testing.T) {
 	if len(m.Provides) != 1 {
 		t.Fatalf("the descriptor declares %d capabilities, want exactly one", len(m.Provides))
 	}
-	if got, want := reflect.TypeOf(m.Provides[0].Token), reflect.TypeOf((*Reader)(nil)); got != want {
+	if got, want := reflect.TypeOf(m.Provides[0].Token), reflect.TypeFor[*Reader](); got != want {
 		t.Errorf("the delivered token is %v, want %v", got, want)
 	}
 	if m.Provides[0].Exclusive {

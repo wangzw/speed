@@ -22,7 +22,7 @@ const callbackName = "tenant:scope"
 
 const conventionField = "TenantID"
 
-var conventionType = reflect.TypeOf(tenant.Model{})
+var conventionType = reflect.TypeFor[tenant.Model]()
 
 const whereKey = "WHERE"
 

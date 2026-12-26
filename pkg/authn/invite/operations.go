@@ -341,7 +341,7 @@ var resendOperation = speedhttp.NewReplyOperation[resendInput](
 			Description: "The invitation view, the notice outcome, and the one-time token only when the notice was not sent",
 			Body: &speedhttp.Body{
 				MediaType: "application/json",
-				Structure: reflect.TypeOf(AuthnInviteIssued{}),
+				Structure: reflect.TypeFor[AuthnInviteIssued](),
 			},
 		},
 	),
@@ -367,7 +367,7 @@ var acceptViewOperation = speedhttp.NewReplyOperation[acceptViewInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The invitation view",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnInviteView{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[AuthnInviteView]()},
 		},
 		{
 			Status:      http.StatusNotFound,
@@ -396,7 +396,7 @@ var eligibilityOperation = speedhttp.NewReplyOperation[eligibilityInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The invitation's state and whether the caller has proved the invited address",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnInviteEligibility{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[AuthnInviteEligibility]()},
 		},
 		unauthorized("No usable credential"),
 		{
@@ -436,7 +436,7 @@ var acceptOperation = speedhttp.NewReplyOperation[acceptInput](
 		{
 			Status:      http.StatusCreated,
 			Description: "The membership the acceptance wrote",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnInviteAccept{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[AuthnInviteAccept]()},
 		},
 		unauthorized("No authenticated caller"),
 		speedhttp.ProblemResponseOf(http.StatusBadRequest, "The body or an argument is malformed ("+typePrefix+"bad-request)", typePrefix+"bad-request"),

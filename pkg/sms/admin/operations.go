@@ -268,7 +268,7 @@ var registerOperation = speedhttp.NewReplyOperation[registerBody](
 		Description: "The registered template",
 		Body: &speedhttp.Body{
 			MediaType: "application/json",
-			Structure: reflect.TypeOf(registeredTemplateBody{}),
+			Structure: reflect.TypeFor[registeredTemplateBody](),
 		},
 	}),
 )
@@ -299,7 +299,7 @@ var offerOperation = speedhttp.NewReplyOperation[offerBody](
 		Description: "The template the submission created",
 		Body: &speedhttp.Body{
 			MediaType: "application/json",
-			Structure: reflect.TypeOf(offeredTemplateBody{}),
+			Structure: reflect.TypeFor[offeredTemplateBody](),
 		},
 	}),
 )

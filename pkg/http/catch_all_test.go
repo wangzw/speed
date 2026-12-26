@@ -197,7 +197,7 @@ func TestAReplyOperationBindsATrailingCatchAll(t *testing.T) {
 		[]Response{{
 			Status:      nethttp.StatusOK,
 			Description: "The files",
-			Body:        &Body{MediaType: "application/json", Structure: reflect.TypeOf(catchAllOutput{})},
+			Body:        &Body{MediaType: "application/json", Structure: reflect.TypeFor[catchAllOutput]()},
 		}},
 	)
 	addr, _ := serveRoutes(t, nil, func(e Endpoint) {

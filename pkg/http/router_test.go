@@ -502,7 +502,7 @@ func TestProvidesIsRecordedOnTheLayer(t *testing.T) {
 		t.Fatalf("the recorded layer stands for %v, and the registration named one capability",
 			layers[0].provides)
 	}
-	if got := capabilityKey(layers[0].provides[0], "the recorded layer"); got != reflect.TypeOf((*probe)(nil)).Elem() {
+	if got := capabilityKey(layers[0].provides[0], "the recorded layer"); got != reflect.TypeFor[probe]() {
 		t.Errorf("the recorded layer stands for %s, and the registration named probe", got)
 	}
 }

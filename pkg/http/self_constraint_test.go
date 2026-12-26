@@ -39,7 +39,7 @@ func TestSelfReferentialConstraintIsReportedUnderItsOwnCause(t *testing.T) {
 	mustContain(t, reported[0], "cause="+string(causeSelfOnly),
 		"that the declaring layer is the only layer standing for the capability, which is "+
 			"corrected by rewriting the declaration rather than by finding a module")
-	mustContain(t, reported[0], typeName(reflect.TypeOf((*capRecovery)(nil)).Elem()),
+	mustContain(t, reported[0], typeName(reflect.TypeFor[capRecovery]()),
 		"the capability the declaration names")
 	mustContain(t, reported[0], "After[0]", "which declaration on that layer placed nothing")
 	mustContain(t, reported[0], "endpoint=public", "the endpoint the declaration was made on")

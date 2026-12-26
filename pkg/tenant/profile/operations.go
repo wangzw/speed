@@ -50,7 +50,7 @@ var getOperation = speedhttp.NewReplyOperation[profileInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The tenant's organization profile",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(profileBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[profileBody]()},
 		},
 		{
 			Status:      http.StatusNotFound,
@@ -85,7 +85,7 @@ var setOperation = speedhttp.NewReplyOperation[profileWriteInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The profile as written",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(profileBody{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[profileBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusBadRequest,
 			"The profile is outside the stated bounds, or the request body is not one JSON object"),

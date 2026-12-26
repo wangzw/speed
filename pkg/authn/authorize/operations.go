@@ -156,7 +156,7 @@ var authorizeReadRequestOperation = speedhttp.NewReplyOperation[requestInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The pending request as the consent page shows it",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnAuthorizeRequest{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[AuthnAuthorizeRequest]()},
 		},
 		unauthorized("No usable credential, or the caller is impersonating"),
 		speedhttp.ProblemResponseOf(http.StatusForbidden,
@@ -199,7 +199,7 @@ var authorizeDecideOperation = speedhttp.NewReplyOperation[decideInput](
 		{
 			Status:      http.StatusOK,
 			Description: "The client's redirect URI with the outcome",
-			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnAuthorizeRedirect{})},
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[AuthnAuthorizeRedirect]()},
 		},
 		unauthorized("No usable credential, or the caller is impersonating"),
 		speedhttp.ProblemResponseOf(http.StatusBadRequest,

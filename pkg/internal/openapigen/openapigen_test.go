@@ -1201,7 +1201,7 @@ func TestTheProblemDocumentIsPublishedAsProblem(t *testing.T) {
 			Status: 204, Description: "No content",
 		}, {
 			Status: 401, Description: "No identity",
-			Body: &speedhttp.Body{MediaType: "application/problem+json", Structure: reflect.TypeOf(speedhttp.ProblemDocument{})},
+			Body: &speedhttp.Body{MediaType: "application/problem+json", Structure: reflect.TypeFor[speedhttp.ProblemDocument]()},
 		}},
 	)})
 	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
@@ -1304,7 +1304,7 @@ type customError struct {
 func TestACustomErrorShapeIsPublishedAsDeclared(t *testing.T) {
 	shape := speedhttp.ErrorShape{
 		MediaType: "application/vnd.test.error+json",
-		Structure: reflect.TypeOf(customError{}),
+		Structure: reflect.TypeFor[customError](),
 	}
 	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
 		"the.module.read", http.MethodGet, "/items", "", "", nil,
@@ -1672,7 +1672,7 @@ func TestReplyResponsesPublishTheirBodies(t *testing.T) {
 		{
 			name:      "json",
 			mediaType: "application/json",
-			structure: reflect.TypeOf(document{}),
+			structure: reflect.TypeFor[document](),
 			ref:       "#/components/schemas/document",
 		},
 		{
@@ -1738,7 +1738,7 @@ func TestAnEventStreamWithAStructurePublishesNoBodySchema(t *testing.T) {
 		"the.module.reply", http.MethodGet, "/events", "", "", nil,
 		[]speedhttp.Response{{
 			Status: 200, Description: "The events",
-			Body: &speedhttp.Body{MediaType: "text/event-stream", Structure: reflect.TypeOf(document{})},
+			Body: &speedhttp.Body{MediaType: "text/event-stream", Structure: reflect.TypeFor[document]()},
 		}},
 	)})
 	media := contentOf(t, operationOf(t, doc), "200", "text/event-stream")
@@ -1770,7 +1770,7 @@ func TestAnOctetStreamAnswerIsBinaryWhateverItsStructureNames(t *testing.T) {
 		"the.module.reply", http.MethodGet, "/blob", "", "", nil,
 		[]speedhttp.Response{{
 			Status: 200, Description: "The bytes",
-			Body: &speedhttp.Body{MediaType: "application/octet-stream", Structure: reflect.TypeOf(document{})},
+			Body: &speedhttp.Body{MediaType: "application/octet-stream", Structure: reflect.TypeFor[document]()},
 		}},
 	)})
 	schema := contentOf(t, operationOf(t, doc), "200", "application/octet-stream")["schema"].(map[string]interface{})
@@ -1879,7 +1879,7 @@ func TestABodyOnANoBodyStatusIsRefused(t *testing.T) {
 		"the.module.reply", http.MethodGet, "/items", "", "", nil,
 		[]speedhttp.Response{{
 			Status: http.StatusNoContent, Description: "No body",
-			Body: &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(document{})},
+			Body: &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[document]()},
 		}},
 	)})
 	if err == nil {
@@ -1938,7 +1938,7 @@ func TestAnEmptySimpleOutPublishesTheEmptyObjectBody(t *testing.T) {
 		{name: "no body declared"},
 		{
 			name: "a JSON body naming a structure",
-			body: &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(document{})},
+			body: &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[document]()},
 		},
 		{
 			name: "a JSON body naming no structure",
@@ -1970,7 +1970,7 @@ func TestAReplyBodyWithoutAMediaTypeIsRefused(t *testing.T) {
 		name string
 		body *speedhttp.Body
 	}{
-		{name: "with a structure", body: &speedhttp.Body{Structure: reflect.TypeOf(document{})}},
+		{name: "with a structure", body: &speedhttp.Body{Structure: reflect.TypeFor[document]()}},
 		{name: "without a structure", body: &speedhttp.Body{}},
 	}
 	for _, testCase := range cases {
@@ -2206,7 +2206,7 @@ func TestAReplyOperationsFailurePublishesItsDeclaredHeaders(t *testing.T) {
 		[]speedhttp.Response{
 			{
 				Status: 200, Description: "The items",
-				Body: &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(document{})},
+				Body: &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[document]()},
 			},
 			{
 				Status: http.StatusTooManyRequests, Description: "Too many requests",
@@ -2655,7 +2655,7 @@ func TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies(t *testing.T) {
 	}
 
 	observedByName := map[string]interface{}{}
-	inputType := reflect.TypeOf(formDefaultSchemaInput{})
+	inputType := reflect.TypeFor[formDefaultSchemaInput]()
 	inputValue := reflect.ValueOf(observed)
 	for i := 0; i < inputType.NumField(); i++ {
 		name := strings.Split(inputType.Field(i).Tag.Get("form"), ",")[0]

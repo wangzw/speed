@@ -196,7 +196,7 @@ func (noted) TableName() string { return "orders" }
 func patchWriting(column, value string) any {
 	typ := reflect.StructOf([]reflect.StructField{{
 		Name: "Note",
-		Type: reflect.TypeOf(""),
+		Type: reflect.TypeFor[string](),
 		Tag:  reflect.StructTag("gorm:" + strconv.Quote("column:"+column)),
 	}})
 	v := reflect.New(typ).Elem()

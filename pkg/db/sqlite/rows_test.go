@@ -42,7 +42,7 @@ func TestResultSetsKeepDriverColumnTypesAndScanner(t *testing.T) {
 				t.Fatalf("ColumnTypes returned %d columns, want 3", len(types))
 			}
 			wantNames := []string{"BOOLEAN", "VARCHAR(10)", "DATETIME"}
-			wantScan := []reflect.Type{reflect.TypeOf(false), reflect.TypeOf(""), reflect.TypeOf("")}
+			wantScan := []reflect.Type{reflect.TypeOf(false), reflect.TypeFor[string](), reflect.TypeFor[string]()}
 			for i, column := range types {
 				if got := column.DatabaseTypeName(); got != wantNames[i] {
 					t.Errorf("column %d DatabaseTypeName = %q, want %q", i, got, wantNames[i])

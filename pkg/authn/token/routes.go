@@ -46,8 +46,8 @@ const (
 // The form field names each endpoint reads, taken from the declarations so the
 // request reduction and the contract cannot drift apart.
 var (
-	tokenFormFields  = formFieldNames(reflect.TypeOf(tokenIssueInput{}))
-	revokeFormFields = formFieldNames(reflect.TypeOf(revokeInput{}))
+	tokenFormFields  = formFieldNames(reflect.TypeFor[tokenIssueInput]())
+	revokeFormFields = formFieldNames(reflect.TypeFor[revokeInput]())
 )
 
 func formFieldNames(t reflect.Type) []string {

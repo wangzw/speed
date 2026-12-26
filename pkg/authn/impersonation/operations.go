@@ -62,7 +62,7 @@ var startResponse = speedhttp.Response{
 	Description: "The started record, and an access token under a bearer credential",
 	Body: &speedhttp.Body{
 		MediaType: "application/json",
-		Structure: reflect.TypeOf(AuthnImpersonationStart{}),
+		Structure: reflect.TypeFor[AuthnImpersonationStart](),
 	},
 }
 
@@ -71,7 +71,7 @@ var grantResponse = speedhttp.Response{
 	Description: "The record still valid on the session",
 	Body: &speedhttp.Body{
 		MediaType: "application/json",
-		Structure: reflect.TypeOf(AuthnImpersonationGrantEnvelope{}),
+		Structure: reflect.TypeFor[AuthnImpersonationGrantEnvelope](),
 	},
 }
 

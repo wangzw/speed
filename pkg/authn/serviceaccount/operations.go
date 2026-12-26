@@ -122,10 +122,10 @@ type (
 )
 
 var (
-	accountType      = reflect.TypeOf(AuthnServiceAccount{})
-	accountPageType  = reflect.TypeOf(AuthnServiceAccountPage{})
-	secretListType   = reflect.TypeOf(AuthnServiceAccountSecretList{})
-	secretIssuedType = reflect.TypeOf(AuthnServiceAccountSecretIssued{})
+	accountType      = reflect.TypeFor[AuthnServiceAccount]()
+	accountPageType  = reflect.TypeFor[AuthnServiceAccountPage]()
+	secretListType   = reflect.TypeFor[AuthnServiceAccountSecretList]()
+	secretIssuedType = reflect.TypeFor[AuthnServiceAccountSecretIssued]()
 )
 
 var challengeHeader = speedhttp.Header{

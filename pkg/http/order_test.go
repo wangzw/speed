@@ -317,7 +317,7 @@ func TestMissingProviderDropsConstraint(t *testing.T) {
 		t.Errorf("the report locates the constraint at %+v, and it was declared as "+
 			"endpoint public, middleware trace, After[0]", only)
 	}
-	if want := typeName(reflect.TypeOf((*capRecovery)(nil)).Elem()); only.capability != want {
+	if want := typeName(reflect.TypeFor[capRecovery]()); only.capability != want {
 		t.Errorf("the report names the capability %q, want %q: without the type name the "+
 			"reader cannot tell which module was meant to stand for it", only.capability, want)
 	}
