@@ -273,7 +273,7 @@ func fullCreateAccount() CreateAccount {
 
 func fullQuery() AccountQuery {
 	s := StatusActive
-	return AccountQuery{Status: &s, Kind: KindUser, IdentifierKind: IdentifierEmail, IdentifierPrefix: "abc", DisplayNamePrefix: "Al", After: "x", Limit: 5}
+	return AccountQuery{Status: &s, Kind: KindUser, IdentifierKind: IdentifierEmail, IdentifierPrefix: "abc", DisplayNamePrefix: "Al", MemberOf: "tenant-a", After: "x", Limit: 5}
 }
 
 func fullNewSession() NewSession {
