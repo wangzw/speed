@@ -7,7 +7,9 @@ import AppBar from '@mui/material/AppBar'
 import Card from '@mui/material/Card'
 import Dialog, { dialogClasses } from '@mui/material/Dialog'
 import Drawer, { drawerClasses } from '@mui/material/Drawer'
-import { defaultTokens } from '@speed/tokens'
+import Tooltip, { tooltipClasses } from '@mui/material/Tooltip'
+import { themePresets } from '@speed/theme-presets'
+import { deepMerge, defaultTokens } from '@speed/tokens'
 import type { TokensOverride } from '@speed/tokens'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
@@ -16,6 +18,64 @@ import { touchFloorComponents } from './touch-floor.js'
 import { mergeThemeComponents, surfaceComponents } from './surface.js'
 
 const UNIQUE_FILL = '#123456'
+
+const MIN_BODY_CONTRAST = 4.5
+
+interface Rgba {
+  readonly r: number
+  readonly g: number
+  readonly b: number
+  readonly a: number
+}
+
+function normalizedColor(value: string): string {
+  const probe = document.createElement('div')
+  probe.style.color = value
+  document.body.appendChild(probe)
+  const color = getComputedStyle(probe).color
+  probe.remove()
+  return color
+}
+
+function parseColor(value: string): Rgba {
+  const match = /rgba?\(([^)]+)\)/.exec(normalizedColor(value))
+  if (match === null) {
+    throw new Error(`unparsed colour: ${value}`)
+  }
+  const parts = (match[1] ?? '').split(/[,\s/]+/).filter(Boolean).map(Number)
+  const [r = 0, g = 0, b = 0, a = 1] = parts
+  return { r, g, b, a }
+}
+
+function compositeOver(foreground: Rgba, background: Rgba): Rgba {
+  const mix = (fg: number, bg: number) => fg * foreground.a + bg * (1 - foreground.a)
+  return {
+    r: mix(foreground.r, background.r),
+    g: mix(foreground.g, background.g),
+    b: mix(foreground.b, background.b),
+    a: 1,
+  }
+}
+
+function linearChannel(channel: number): number {
+  const value = channel / 255
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}
+
+function relativeLuminance(color: Rgba): number {
+  return (
+    0.2126 * linearChannel(color.r) +
+    0.7152 * linearChannel(color.g) +
+    0.0722 * linearChannel(color.b)
+  )
+}
+
+function contrastRatio(first: Rgba, second: Rgba): number {
+  const [lighter, darker] = [relativeLuminance(first), relativeLuminance(second)].sort(
+    (left, right) => right - left,
+  ) as [number, number]
+  return (lighter + 0.05) / (darker + 0.05)
+}
 
 describe('theme.surface resolution', () => {
   it('resolves every light surface through the palette slots', () => {
@@ -345,6 +405,44 @@ describe('surface component overrides', () => {
     expect(temporary.borderTopWidth).toBe('1px')
     expect(temporary.borderRightWidth).toBe('1px')
   })
+})
+
+describe('tooltip text color', () => {
+  for (const preset of themePresets) {
+    for (const mode of ['light', 'dark'] as const) {
+      it(`keeps the tooltip text at 4.5:1 on its surface (${preset.id}, ${mode})`, () => {
+        const { theme } = createAppTheme(preset.tokens, undefined, mode)
+        render(
+          <ThemeProvider theme={theme}>
+            <Tooltip open title="Reason the action is unavailable">
+              <button type="button">anchor</button>
+            </Tooltip>
+          </ThemeProvider>,
+        )
+        const tooltip = document.querySelector(
+          `.${tooltipClasses.tooltip}`,
+        ) as HTMLElement
+        const style = getComputedStyle(tooltip)
+        const text = parseColor(style.color)
+        const fill = parseColor(style.backgroundColor)
+        const canvas = deepMerge(defaultTokens, preset.tokens).color.background.canvas
+        const backdrops = [
+          parseColor(theme.surface.page.fill),
+          ...(canvas === undefined
+            ? []
+            : [parseColor(canvas[mode].from), parseColor(canvas[mode].to)]),
+        ]
+        const worst = Math.min(
+          ...backdrops.map((backdrop) =>
+            contrastRatio(text, compositeOver(fill, backdrop)),
+          ),
+        )
+        expect(worst, `${preset.id}: ${mode} mode`).toBeGreaterThanOrEqual(
+          MIN_BODY_CONTRAST,
+        )
+      })
+    }
+  }
 })
 
 describe('component map merge', () => {

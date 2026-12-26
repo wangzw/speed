@@ -170,7 +170,13 @@ export const surfaceComponents: ThemeOptions['components'] = {
     },
   },
   MuiTooltip: {
-    styleOverrides: { tooltip: ({ theme }) => overlayStyle(theme) },
+    styleOverrides: {
+      // Not a Paper, so MUI's white default text applies unless set here.
+      tooltip: ({ theme }) => ({
+        ...overlayStyle(theme),
+        color: theme.palette.text.primary,
+      }),
+    },
   },
   MuiTableCell: {
     styleOverrides: {
