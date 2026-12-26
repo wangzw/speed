@@ -435,8 +435,14 @@ test('impersonation-for-support: the operator acts as a member and the record an
     )
     const dialog = stepUpDialog(page)
 
+    const expectFormKept = async (): Promise<void> => {
+      await expect(targetField(page)).toHaveValue(
+        new RegExp(escapeRegExp(TARGET.displayName)),
+      )
+      await expect(reasonField(page)).toHaveValue(OVERLONG_REASON)
+    }
+
     const submitProbe = async (): Promise<void> => {
-      await chooseTarget(page)
       await reasonField(page).fill(OVERLONG_REASON)
       await expect(startButton(page)).toBeEnabled()
       await startButton(page).click()
@@ -463,6 +469,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
 
     if (await restricted.isVisible()) {
       await expect(restricted).toBeVisible()
+      await expectFormKept()
       await expect(async () => {
         if (await dialog.isVisible()) return
         await submitProbe()
@@ -484,6 +491,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
       })
       .click()
     await expect(dialog).toHaveCount(0)
+    await expectFormKept()
   })
 
   await test.step('step 3: the start is refused for freshness and the step-up replays it after SMS', async () => {

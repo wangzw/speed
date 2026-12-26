@@ -177,7 +177,21 @@ export function ImpersonationsPage({
 
   const status = useAuthnImpersonationStatus()
 
-  const notImpersonating = isNotImpersonating(status.error)
+  // A status read with no data keeps only its bare 404, and query-core resets
+  // that error to `pending` on every re-read. The last settled "not
+  // impersonating" answer therefore stands until the re-read settles, so the
+  // start form stays mounted and keeps what the operator typed.
+  const [retainedNone, setRetainedNone] = useState(false)
+  const settledNone = isNotImpersonating(status.error)
+  if (settledNone && status.data === undefined && !retainedNone) {
+    setRetainedNone(true)
+  } else if (
+    retainedNone &&
+    (status.data !== undefined || (status.error != null && !settledNone))
+  ) {
+    setRetainedNone(false)
+  }
+  const notImpersonating = settledNone || (retainedNone && status.isPending)
   const statusError = notImpersonating ? undefined : status.error
   const statusPayload: ImpersonationStatusView | undefined = notImpersonating
     ? { grant: undefined }
@@ -495,6 +509,7 @@ export function ImpersonationsPage({
               gate={gate}
               identityChange={identityChange}
               onStarted={() => void impersonations.refetch()}
+              onStartLanded={() => setRetainedNone(false)}
             />
           </Box>
         )}
@@ -597,6 +612,7 @@ function StartImpersonationForm({
   gate,
   identityChange,
   onStarted,
+  onStartLanded,
 }: {
   readonly tenant: string
   readonly feedback: WriteFeedback
@@ -605,6 +621,7 @@ function StartImpersonationForm({
     | ((change: AdminImpersonationChange) => void | Promise<void>)
     | undefined
   readonly onStarted: () => void
+  readonly onStartLanded: () => void
 }) {
   const { t } = useAdminUiTranslation()
   const onStarting = useAdminImpersonationStarting()
@@ -612,6 +629,7 @@ function StartImpersonationForm({
   const startImpersonation = useAuthnImpersonationStart({
     mutation: {
       onSuccess: () => {
+        onStartLanded()
         void queryClient.invalidateQueries({
           queryKey: getAuthnImpersonationStatusQueryKey(),
         })

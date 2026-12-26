@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { onlineManager } from '@tanstack/react-query'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -1714,6 +1715,266 @@ describe('ImpersonationsPage', () => {
     expect(posts[1]).toEqual(posts[0])
   })
 
+  describe('while the status read is re-read after settling as not impersonating', () => {
+    const REASON = 'investigate ticket 4711'
+    const TTL = '900'
+
+    afterEach(() => {
+      onlineManager.setOnline(true)
+    })
+
+    function hostReadHold(): () => () => void {
+      return () => {
+        let released = false
+        setTimeout(() => {
+          if (!released) {
+            onlineManager.setOnline(false)
+          }
+        }, 0)
+        return () => {
+          released = true
+          onlineManager.setOnline(true)
+        }
+      }
+    }
+
+    function bindStatusBackend(
+      startAnswer: (count: number) => Promise<unknown>,
+    ) {
+      const counts = {
+        statusReads: 0,
+        posts: 0,
+        rereads: [] as (() => void)[],
+      }
+      const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
+        const method = options?.method ?? 'GET'
+        if (path === '/api/v1/auth/factors') {
+          return Promise.resolve({
+            factors: [
+              {
+                id: 'factor-1',
+                kind: 'totp',
+                label: 'Authenticator app',
+                status: 'active',
+                created_at: '2026-01-01T00:00:00Z',
+              },
+            ],
+          } as T)
+        }
+        if (path === '/api/v1/auth/impersonation' && method === 'GET') {
+          counts.statusReads += 1
+          const notImpersonating = {
+            status: 404,
+            code: 'client.http.404',
+          }
+          if (counts.statusReads === 1) {
+            return Promise.reject(notImpersonating)
+          }
+          return new Promise<T>((_resolve, reject) => {
+            counts.rereads.push(() => reject(notImpersonating))
+          })
+        }
+        if (path === '/api/v1/auth/impersonation' && method === 'POST') {
+          counts.posts += 1
+          const count = counts.posts
+          return new Promise((resolve) => setTimeout(resolve, 20)).then(
+            () => startAnswer(count) as Promise<T>,
+          )
+        }
+        return Promise.resolve(undefined as T)
+      }
+      bindRequestFn(fn)
+      return counts
+    }
+
+    async function fillStartForm(
+      user: ReturnType<typeof userEvent.setup>,
+      counts: ReturnType<typeof bindStatusBackend>,
+    ): Promise<void> {
+      await screen.findByText(zhCN.impersonations.current.none)
+      await pickTenant(user)
+      await pickStartAccount(user, 'acc-9')
+      await user.type(
+        screen.getByLabelText(zhCN.impersonations.start.reasonLabel),
+        REASON,
+      )
+      await user.type(
+        screen.getByLabelText(zhCN.impersonations.start.ttlLabel),
+        TTL,
+      )
+      await flush()
+      for (const settle of counts.rereads.splice(0)) {
+        settle()
+      }
+      await flush()
+    }
+
+    function expectFormKept(): void {
+      expect(
+        screen.getByRole('combobox', {
+          name: zhCN.impersonations.start.accountLabel,
+          hidden: true,
+        }),
+      ).toHaveDisplayValue(/Target Nine/)
+      expect(
+        screen.getByLabelText(zhCN.impersonations.start.reasonLabel),
+      ).toHaveValue(REASON)
+      expect(
+        screen.getByLabelText(zhCN.impersonations.start.ttlLabel),
+      ).toHaveValue(TTL)
+    }
+
+    async function flush(): Promise<void> {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+
+    /** Holds the re-read in flight, checks the form, lets it settle as the bare
+     * 404 again, and checks the form once more. */
+    async function expectFormKeptThroughReread(
+      counts: ReturnType<typeof bindStatusBackend>,
+      readsBefore: number,
+    ): Promise<void> {
+      await waitForCondition(() =>
+        expect(counts.statusReads).toBeGreaterThan(readsBefore),
+      )
+      await flush()
+      expectFormKept()
+      const settle = counts.rereads.shift()
+      expect(settle).toBeDefined()
+      settle?.()
+      await flush()
+      expectFormKept()
+    }
+
+    it('keeps the target, reason and lifetime after a refused start', async () => {
+      const counts = bindStatusBackend(() =>
+        Promise.reject({
+          status: 403,
+          code: 'authn.impersonation_restricted',
+          message: 'restricted',
+          auth: true,
+        }),
+      )
+      const user = userEvent.setup()
+      renderWithProviders(
+        <AdminImpersonationStartingProvider
+          onImpersonationStarting={hostReadHold()}
+        >
+          <ImpersonationsPage />
+        </AdminImpersonationStartingProvider>,
+        { operations: withPage() },
+      )
+
+      await fillStartForm(user, counts)
+      const readsBefore = counts.statusReads
+      await user.click(
+        screen.getByRole('button', { name: zhCN.impersonations.start.submit }),
+      )
+
+      expect(
+        await screen.findByText(zhCN.errors.authn.impersonation_restricted),
+      ).toBeInTheDocument()
+      await expectFormKeptThroughReread(counts, readsBefore)
+    })
+
+    it('keeps the target, reason and lifetime behind and after a cancelled step-up dialog', async () => {
+      const counts = bindStatusBackend(() =>
+        Promise.reject({
+          status: 401,
+          code: 'authn.insufficient_user_authentication',
+          message: 'step up',
+          auth: true,
+        }),
+      )
+      const user = userEvent.setup()
+      renderWithProviders(
+        <AdminImpersonationStartingProvider
+          onImpersonationStarting={hostReadHold()}
+        >
+          <ImpersonationsPage />
+        </AdminImpersonationStartingProvider>,
+        {
+          operations: withPage(),
+          session: {
+            ...createStepUpSession(),
+            startAuthenticatedFlow: () => new Promise<never>(() => undefined),
+          },
+        },
+      )
+
+      await fillStartForm(user, counts)
+      const readsBefore = counts.statusReads
+      await user.click(
+        screen.getByRole('button', { name: zhCN.impersonations.start.submit }),
+      )
+
+      const dialog = await screen.findByRole('dialog', {
+        name: zhCN.stepUp.title,
+      })
+      await expectFormKeptThroughReread(counts, readsBefore)
+
+      await user.click(
+        within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+      )
+      await waitForCondition(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      )
+      await flush()
+      expectFormKept()
+      expect(counts.posts).toBe(1)
+    })
+
+    it('drops the kept answer once the start lands and shows the read in progress', async () => {
+      const counts = bindStatusBackend(() =>
+        Promise.resolve({
+          grant: {
+            id: 'imp-1',
+            target: 'acc-9',
+            tenant: 'acme',
+            starts_at: '2026-10-15T12:00:00Z',
+            ends_at: '2026-10-15T13:00:00Z',
+          },
+        }),
+      )
+      const user = userEvent.setup()
+      renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
+
+      await fillStartForm(user, counts)
+      const readsBefore = counts.statusReads
+      await user.click(
+        screen.getByRole('button', { name: zhCN.impersonations.start.submit }),
+      )
+
+      await waitForCondition(() =>
+        expect(counts.statusReads).toBeGreaterThan(readsBefore),
+      )
+      await flush()
+      expect(counts.posts).toBe(1)
+      expect(
+        screen.queryByRole('combobox', {
+          name: zhCN.impersonations.start.accountLabel,
+        }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.getByText(zhCN.impersonations.current.loading),
+      ).toBeInTheDocument()
+    })
+
+    it('keeps the target, reason and lifetime through the page refresh', async () => {
+      const counts = bindStatusBackend(() => Promise.resolve(undefined))
+      const user = userEvent.setup()
+      renderWithProviders(<ImpersonationsPage />, { operations: withPage() })
+
+      await fillStartForm(user, counts)
+      const readsBefore = counts.statusReads
+      await user.click(screen.getByRole('button', { name: zhCN.common.refresh }))
+
+      await expectFormKeptThroughReread(counts, readsBefore)
+    })
+  })
 
   it('renders the impersonation-restricted refusal without naming one cause', async () => {
     const fn: RequestFn = <T,>(path: string, options?: RequestOptions) => {
