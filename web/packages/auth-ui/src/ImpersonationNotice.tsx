@@ -13,8 +13,10 @@ import {
 } from 'react'
 import type { ReactElement, ReactNode, Ref, RefObject } from 'react'
 import Chip from '@mui/material/Chip'
+import ListItemIcon from '@mui/material/ListItemIcon'
 import MenuItem from '@mui/material/MenuItem'
 import Tooltip from '@mui/material/Tooltip'
+import type { SxProps, Theme } from '@mui/material/styles'
 import { useAuthUiTranslation } from './internal/translation.js'
 import { ImpersonationBanner } from './ImpersonationBanner.js'
 import type { ImpersonationBannerState } from './ImpersonationBanner.js'
@@ -282,13 +284,16 @@ export function ImpersonationIndicator({
   )
 }
 
-/** The host supplies the activation and divider options; the item reads the
- * notice provider for the impersonation and the shared end attempt. */
+/** The host supplies the activation, divider and style options; the item reads
+ * the notice provider for the impersonation and the shared end attempt. */
 export interface ImpersonationEndMenuItemProps {
   /** Called after the item activates, typically to close the menu. */
   readonly onActivate?: () => void
   /** Whether a divider follows the item in its menu. */
   readonly divider?: boolean
+  /** Merged onto the menu item's root, so a host aligns its padding and icon
+   * slot with its own items. */
+  readonly sx?: SxProps<Theme>
 }
 
 /** The account menu's way back to the impersonation: it starts the same shared
@@ -297,6 +302,7 @@ export interface ImpersonationEndMenuItemProps {
 export function ImpersonationEndMenuItem({
   onActivate,
   divider = false,
+  sx,
 }: ImpersonationEndMenuItemProps): ReactElement | null {
   const notice = useImpersonationNotice()
   const { t } = useAuthUiTranslation()
@@ -307,11 +313,15 @@ export function ImpersonationEndMenuItem({
     <MenuItem
       disabled={notice.pending}
       divider={divider}
+      sx={sx}
       onClick={() => {
         notice.end()
         onActivate?.()
       }}
     >
+      <ListItemIcon>
+        <ImpersonatingGlyph />
+      </ListItemIcon>
       {t(notice.pending ? 'impersonation.ending' : 'impersonation.end')}
     </MenuItem>
   )

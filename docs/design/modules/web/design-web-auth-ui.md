@@ -270,6 +270,7 @@ interface ImpersonationIndicatorProps {
 interface ImpersonationEndMenuItemProps {
   readonly onActivate?: () => void       // 激活之后，通常用来关闭菜单
   readonly divider?: boolean
+  readonly sx?: SxProps<Theme>           // 并到菜单项根上，宿主用它让内边距与图标位同自己的菜单项一致
 }
 
 // ImpersonationNoticeBanner：读提供者的横幅。隐藏控件由 dismissible 控制（缺省 true）；
@@ -486,7 +487,7 @@ sequenceDiagram
 4. **结束是宿主持有的一次写入尝试，所有入口共用它。** 宿主以 ui-kit 的 `useWriteFeedback` 持有这次尝试，横幅的结束控件与账户菜单里的“结束冒充”项都只调同一个 `onEnd`；`pending`、`failureCode`、`successMessage` 由该尝试派生，经提供者交给两处。在途时两处同时呈不可用并标忙，横幅的结束控件保持可聚焦，不发第二次；兑现即成功，成功文案“冒充已结束”落在组件自己的常驻区域，与横幅是否被隐藏无关；成功使 `impersonation` 清空、结束控件随之卸载，控件此刻持有焦点就把焦点交给常驻区域里承载这次结束播报的那一段（`tabIndex={-1}`，程序化目标，不进 Tab 序列），控件未持焦点（从账户菜单结束，焦点留在菜单触发件上）或操作者在尝试期间已移开焦点时不抢；抛出即失败，失败码文本只落在横幅内，控件保持可重试，横幅此刻被隐藏时提供者在 `failureCode` 由空变为有值的那一刻复位隐藏状态，使它出现。“当前已无冒充可结束”（服务端的裸 404）由宿主的尝试当成兑现，组件不认识 HTTP 状态。
 5. **横幅可隐藏，隐藏的是横幅本体；隐藏状态由 `ImpersonationNoticeProvider` 持有。** 给了 `onDismiss` 才渲染“隐藏”控件（图标按钮，可及名“隐藏冒充提示”）。点击调 `dismiss`，横幅本体卸载，**焦点移到应用栏里的 `ImpersonationIndicator`**，不留在已卸载的控件上。常驻的 live region 与身份指示不受影响，开始与结束的播报照常。隐藏状态是提供者的内存状态，不落任何存储，整页重载复位。下列时刻复位为显示：`grantId` 在两个已读到的值之间变化（同一账户被再次冒充也算）；`identityKey` 变化；冒充结束（`impersonation` 变为 `null`）；结束尝试失败。读到 `grantId` 之前做出的隐藏、随后 `grantId` 读到，不复位；同一授予内状态读的重读、标签页重新可见的重读与路由切换也不复位；到期临近不自动再显示。
 6. **身份指示在冒充期间始终渲染。** `ImpersonationIndicator` 在 `impersonation` 非空时渲染为一个按钮，可见文字“冒充中”，可及名取这段可见文字，颜色与图标不单独承载含义；`null` 时不渲染。它是披露控件：`aria-expanded` 为横幅是否显示，`aria-controls` 指向横幅，激活调 `onToggle`，焦点留在指示上。它的提示文字随状态在“隐藏冒充提示”与“显示冒充提示”之间切换。触屏上的可点击目标不小于 44×44（[布局](design-web-layout.md)）。
-7. **账户菜单在冒充期间多一项“结束冒充”。** `ImpersonationEndMenuItem` 在提供者之内且 `impersonation` 非空时渲染，文字是“结束冒充”，在途时是“正在结束冒充……”并呈不可用（仍可聚焦）；激活调共用的 `end`，再调 `onActivate`（宿主用它关闭菜单）；提供者之外或没有冒充时不渲染。
+7. **账户菜单在冒充期间多一项“结束冒充”。** `ImpersonationEndMenuItem` 在提供者之内且 `impersonation` 非空时渲染，项首是 `ListItemIcon` 图标位，放与身份指示紧凑形态相同的图形，文字是“结束冒充”，在途时是“正在结束冒充……”并呈不可用（仍可聚焦）；宿主经 `sx` 让它的内边距与图标位同自己的菜单项一致；激活调共用的 `end`，再调 `onActivate`（宿主用它关闭菜单）；提供者之外或没有冒充时不渲染。
 
 ### 失败横幅与步骤的推进
 

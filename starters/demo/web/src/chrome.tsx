@@ -575,9 +575,23 @@ function AccountMenuItems({
     dividerBeforeDestination || destination !== undefined
   const notificationsShown =
     unread !== undefined && unread.badgeText !== null
+  const impersonationEndSx = {
+    ...itemSx,
+    '& .MuiListItemIcon-root': {
+      ...accountMenuItemIconSx,
+      // MenuItem's own rule pins the icon slot's min-width, which would hold
+      // it at 36px when the preset's spacing unit is smaller.
+      minWidth: 0,
+      '& svg': { width: 24, height: 24 },
+    },
+  }
   return (
     <>
-      <ImpersonationEndMenuItem divider onActivate={onClose} />
+      <ImpersonationEndMenuItem
+        divider
+        onActivate={onClose}
+        sx={impersonationEndSx}
+      />
       <MenuItem
         onClick={() => onNavigate(NOTIFICATIONS_PATH)}
         sx={itemSx}

@@ -4,7 +4,10 @@ import { alpha } from '@mui/material/styles'
 import axe from 'axe-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { page } from 'vitest/browser'
+import type { RequestOptions, RequestFn } from '@speed/api-client'
+import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { attachSession } from '@speed/auth-core'
+import { AUTH_UI_NAMESPACE, authUiResources } from '@speed/auth-ui'
 import type { AppShellNavItem } from '@speed/layout-kit'
 import {
   createQueryClient,
@@ -189,6 +192,24 @@ function menuItemLabelLeft(item: HTMLElement): number | undefined {
   return undefined
 }
 
+async function openSettledAccountMenu(
+  trigger: HTMLElement,
+): Promise<HTMLElement> {
+  await userEvent.setup().click(trigger)
+  const menu = await screen.findByRole('menu')
+  const paper = menu.parentElement as HTMLElement
+  await waitFor(() => {
+    const transform = getComputedStyle(paper).transform
+    const settled =
+      transform === 'none' ||
+      /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(transform)
+    if (!settled) {
+      throw new Error(`menu still transforming: ${transform}`)
+    }
+  })
+  return menu
+}
+
 function checkDivider(
   issues: string[],
   divider: Element,
@@ -323,18 +344,8 @@ describe('the account menu across theme presets', () => {
           }
         }
 
-        await userEvent.setup().click(trigger)
-        const menu = await screen.findByRole('menu')
+        const menu = await openSettledAccountMenu(trigger)
         const paper = menu.parentElement as HTMLElement
-        await waitFor(() => {
-          const transform = getComputedStyle(paper).transform
-          const settled =
-            transform === 'none' ||
-            /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(transform)
-          if (!settled) {
-            throw new Error(`menu still transforming: ${transform}`)
-          }
-        })
 
         const paperRect = paper.getBoundingClientRect()
         const paperStyle = getComputedStyle(paper)
@@ -473,6 +484,93 @@ describe('the account menu across theme presets', () => {
   }
 })
 
+const textI18n = createSpeedI18n({
+  supportedLanguages: ['zh-CN', 'en-US'],
+  defaultLanguage: 'en-US',
+  storage: null,
+  urlParameterName: null,
+  navigatorLanguages: [],
+  namespaces: [
+    { namespace: AUTH_UI_NAMESPACE, resources: authUiResources },
+    { namespace: DEMO_NAMESPACE, resources: demoResources },
+  ],
+})
+const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
+const tDemo = textI18n.getFixedT('en-US', DEMO_NAMESPACE)
+
+function activeGrant() {
+  return {
+    id: 'imp-1',
+    target: 'account-1',
+    tenant: 'acme',
+    starts_at: new Date(Date.now() - 60_000).toISOString(),
+    ends_at: new Date(Date.now() + 3_600_000).toISOString(),
+  }
+}
+
+describe('the impersonation end item across theme presets', () => {
+  for (const preset of themePresets) {
+    for (const mode of COLOR_MODES) {
+      it(`aligns its label with the messages item under ${preset.id} / ${mode}`, async () => {
+        await page.viewport(1280, 900)
+        const label = `${preset.id} / ${mode}`
+        const grant = activeGrant()
+        const request = <T,>(
+          path: string,
+          options?: RequestOptions,
+        ): Promise<T> => {
+          if (
+            path === '/api/v1/auth/impersonation' &&
+            (options?.method ?? 'GET') === 'GET'
+          ) {
+            return Promise.resolve({ grant } as T)
+          }
+          return Promise.reject(new Error(`unscripted request: ${path}`))
+        }
+        bindRequestFn(request as RequestFn)
+
+        renderDemoApp({
+          session: createTestSession(
+            authenticatedSnapshot({ impersonating: true }),
+          ),
+          theme: {
+            presets: themePresets,
+            defaultPreset: preset.id,
+            defaultMode: mode,
+            projectTokens: {},
+          },
+        })
+
+        await waitFor(() => {
+          expect(
+            screen.getByRole('region', {
+              name: tAuth('impersonation.regionLabel'),
+            }),
+          ).toHaveTextContent(grant.tenant)
+        })
+
+        const trigger = await screen.findByTestId('account-entry-trigger')
+        const menu = await openSettledAccountMenu(trigger)
+        const endItem = within(menu).getByRole('menuitem', {
+          name: tAuth('impersonation.end'),
+        })
+        const messages = within(menu).getByRole('menuitem', {
+          name: tDemo('userMenu.messages'),
+        })
+        const endLeft = menuItemLabelLeft(endItem)
+        const messagesLeft = menuItemLabelLeft(messages)
+        if (endLeft === undefined || messagesLeft === undefined) {
+          throw new Error(`${label}: missing the end or messages label`)
+        }
+        expect(
+          Math.abs(endLeft - messagesLeft),
+          `${label}: end label left ${px(endLeft)}px, messages item label left ${px(messagesLeft)}px`,
+        ).toBeLessThanOrEqual(TOLERANCE)
+      })
+    }
+  }
+})
+
 describe("the account trigger's Label in Name", () => {
   it('keeps the visible initials and name inside its accessible name', async () => {
     await page.viewport(1280, 900)
@@ -499,14 +597,7 @@ const ORGANIZATION_ITEM: AppShellNavItem = {
 }
 
 function renderAccountEntry(accountSections: boolean): void {
-  const i18n = createSpeedI18n({
-    supportedLanguages: ['zh-CN', 'en-US'],
-    defaultLanguage: 'en-US',
-    storage: null,
-    urlParameterName: null,
-    navigatorLanguages: [],
-    namespaces: [{ namespace: DEMO_NAMESPACE, resources: demoResources }],
-  })
+  const i18n = textI18n
   const queryClient = createQueryClient()
   const session = createTestSession(authenticatedSnapshot())
   attachSession(session)
@@ -557,18 +648,7 @@ describe('the account menu section rhythm', () => {
     renderAccountEntry(accountSections)
 
     const trigger = await screen.findByTestId('account-entry-trigger')
-    await userEvent.setup().click(trigger)
-    const menu = await screen.findByRole('menu')
-    const paper = menu.parentElement as HTMLElement
-    await waitFor(() => {
-      const transform = getComputedStyle(paper).transform
-      const settled =
-        transform === 'none' ||
-        /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(transform)
-      if (!settled) {
-        throw new Error(`menu still transforming: ${transform}`)
-      }
-    })
+    const menu = await openSettledAccountMenu(trigger)
 
     const dividers = Array.from(menu.children).filter(
       (child): child is HTMLElement => child.tagName === 'HR',

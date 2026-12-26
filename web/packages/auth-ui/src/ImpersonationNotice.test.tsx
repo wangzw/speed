@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import MenuList from '@mui/material/MenuList'
+import type { SxProps, Theme } from '@mui/material/styles'
 import { I18nextProvider } from '@speed/i18n'
 import { AppThemeProvider } from '@speed/ui-kit'
 import {
@@ -34,6 +35,7 @@ interface HostProps {
   readonly failureCode?: string | null
   readonly onEnd?: () => void
   readonly compact?: boolean
+  readonly endItemSx?: SxProps<Theme>
 }
 
 function Probe(): ReactElement {
@@ -79,6 +81,7 @@ function Host({
   failureCode = null,
   onEnd = () => {},
   compact = false,
+  endItemSx,
 }: HostProps) {
   return (
     <ImpersonationNoticeProvider
@@ -91,7 +94,7 @@ function Host({
       <h1>Page</h1>
       <Chip compact={compact} />
       <MenuList>
-        <ImpersonationEndMenuItem />
+        <ImpersonationEndMenuItem sx={endItemSx} />
       </MenuList>
       <Probe />
     </ImpersonationNoticeProvider>
@@ -222,6 +225,28 @@ describe('ImpersonationIndicator', () => {
 })
 
 describe('ImpersonationEndMenuItem', () => {
+  it('leads with an icon slot whose decorative glyph stays out of the name', () => {
+    renderHost({ impersonation: IMPERSONATION })
+    const item = screen.getByRole('menuitem', {
+      name: zhCN.impersonation.end,
+    })
+    const icon = item.querySelector('.MuiListItemIcon-root')
+    expect(icon).not.toBeNull()
+    const glyph = icon?.querySelector('svg')
+    expect(glyph).not.toBeNull()
+    expect(glyph).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('merges the host sx onto the menu item root', () => {
+    renderHost({
+      impersonation: IMPERSONATION,
+      endItemSx: { pl: '6px' },
+    })
+    expect(
+      screen.getByRole('menuitem', { name: zhCN.impersonation.end }),
+    ).toHaveStyle({ paddingLeft: '6px' })
+  })
+
   it('starts the shared attempt and names itself from the auth-ui bundle', async () => {
     const onEnd = vi.fn()
     const user = userEvent.setup()
