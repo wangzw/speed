@@ -1,6 +1,6 @@
 // @journey journey-impersonation-for-support.md
 // @covers REQ-platform-admin-001, REQ-platform-admin-003, REQ-platform-admin-021, REQ-platform-admin-022, REQ-platform-admin-023, REQ-platform-admin-024, REQ-platform-admin-027, REQ-platform-admin-029, REQ-platform-admin-078, REQ-platform-admin-081, REQ-platform-admin-082, REQ-platform-admin-084, REQ-platform-admin-109, REQ-platform-admin-110, REQ-security-014, REQ-security-015, REQ-security-047, REQ-tenancy-024, REQ-tenancy-038
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Request } from '@playwright/test'
 
 import { e2eImpersonationFactors, platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
@@ -126,7 +126,7 @@ function reasonField(page: Page): Locator {
   })
 }
 function ttlField(page: Page): Locator {
-  return page.getByRole('textbox', {
+  return page.getByRole('combobox', {
     name: copy('adminUi', 'impersonations.start.ttlLabel'),
     exact: true,
   })
@@ -142,13 +142,25 @@ function targetLabel(): string {
   return `${TARGET.displayName} (${TARGET.username})`
 }
 
-async function chooseTarget(page: Page): Promise<void> {
+async function chooseAccount(
+  page: Page,
+  username: string,
+  displayName: string,
+): Promise<void> {
   const field = targetField(page)
   await field.click()
-  await field.fill(TARGET.username)
+  await field.fill(username)
   await page
-    .getByRole('option', { name: new RegExp(escapeRegExp(TARGET.displayName)) })
+    .getByRole('option', { name: new RegExp(escapeRegExp(displayName)) })
     .click()
+}
+
+async function chooseTarget(page: Page): Promise<void> {
+  await chooseAccount(page, TARGET.username, TARGET.displayName)
+}
+
+async function chooseOperatorAsTarget(page: Page): Promise<void> {
+  await chooseAccount(page, OPERATOR.username, OPERATOR.displayName)
 }
 
 async function accountIdFromRoster(
@@ -314,12 +326,13 @@ test('impersonation-for-support: the operator acts as a member and the record an
   const dialog = stepUpDialog(page)
   const expectFormKept = async (): Promise<void> => {
     await expect(targetField(page)).toHaveValue(
-      new RegExp(escapeRegExp(TARGET.displayName)),
+      new RegExp(escapeRegExp(OPERATOR.displayName)),
     )
-    await expect(reasonField(page)).toHaveValue(OVERLONG_REASON)
+    await expect(reasonField(page)).toHaveValue(REASON)
   }
   const submitProbe = async (): Promise<void> => {
-    await reasonField(page).fill(OVERLONG_REASON)
+    await chooseOperatorAsTarget(page)
+    await reasonField(page).fill(REASON)
     await expect(startButton(page)).toBeEnabled()
     await startButton(page).click()
   }
@@ -378,6 +391,18 @@ test('impersonation-for-support: the operator acts as a member and the record an
       page.getByRole('heading', {
         level: 1,
         name: copy('adminUi', 'impersonations.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('heading', {
+        level: 2,
+        name: copy('adminUi', 'impersonations.records.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      page.getByText(copy('adminUi', 'impersonations.scope.description'), {
         exact: true,
       }),
     ).toBeVisible()
@@ -452,12 +477,39 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await chooseTarget(page)
     await expect(startButton(page)).toBeEnabled()
 
-    await expect(ttlField(page)).toHaveValue('')
+    await expect(ttlField(page)).toContainText(
+      copy('adminUi', 'impersonations.start.ttlOption.deploymentDefault'),
+    )
 
+    let startPosts = 0
+    const countStartPost = (request: Request): void => {
+      if (
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === '/api/v1/auth/impersonation'
+      ) {
+        startPosts += 1
+      }
+    }
+    page.on('request', countStartPost)
     await reasonField(page).fill(OVERLONG_REASON)
     await startButton(page).click()
+    await expect(
+      page.getByText(
+        copy('adminUi', 'impersonations.start.reasonTooLong', {
+          max: 500,
+          count: 501,
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible()
+    await expect(dialog).toHaveCount(0)
+    await expect(restricted).toHaveCount(0)
+    expect(startPosts).toBe(0)
+    page.off('request', countStartPost)
 
-    // Either the in-window reason refusal appears at once or the freshness refusal opens the step-up; in the second case the step-up replays the same overlong request, which is then refused for its reason.
+    await submitProbe()
+
+    // Either the in-window refusal appears at once or the freshness refusal opens the step-up; in the second case the step-up replays the same request, which is then refused.
     await expect(restricted.or(dialog)).toBeVisible({
       timeout: scaledTimeout(20_000),
     })
@@ -494,7 +546,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
       await verify.click()
       await expect(codeField).toHaveCount(0)
       await expect(dialog).toHaveCount(0)
-      expect(startReasons.slice(verifiedFrom)).toEqual([OVERLONG_REASON])
+      expect(startReasons.slice(verifiedFrom)).toEqual([REASON])
       await expect(restricted).toBeVisible()
     }
   })
@@ -823,7 +875,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
         name: copy('adminUi', 'impersonations.terminate'),
         exact: true,
       }),
-    ).toBeDisabled()
+    ).toHaveCount(0)
 
     await adminNav(page)
       .getByRole('link', {
