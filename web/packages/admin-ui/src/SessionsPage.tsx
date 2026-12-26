@@ -15,9 +15,10 @@ import {
   EmptyState,
   ListSkeleton,
   PRIMARY_COLUMN_MAX_WIDTH,
-  primaryColumnMaxWidthSx,
   SectionCard,
+  summarizeUserAgent,
   useFormatInstant,
+  useFormatInstantSegments,
   useWriteFeedback,
 } from '@speed/ui-kit'
 import type { DataTableColumn } from '@speed/ui-kit'
@@ -46,10 +47,23 @@ import { AdminPageHeader } from './internal/page-header.js'
 const ACCOUNT_HINT_ID = 'sessions-account-hint'
 
 function assuranceKey(assurance: number): string {
-  if (assurance >= 2) {
+  if (assurance === 2) {
     return 'sessions.assurance.multi'
   }
-  return assurance === 1 ? 'sessions.assurance.single' : 'sessions.assurance.none'
+  if (assurance === 1) {
+    return 'sessions.assurance.single'
+  }
+  return 'sessions.assurance.none'
+}
+
+function kindKey(kind: string): string {
+  if (kind === 'browser') {
+    return 'sessions.kind.browser'
+  }
+  if (kind === 'token') {
+    return 'sessions.kind.token'
+  }
+  return 'sessions.kind.other'
 }
 
 /**
@@ -59,6 +73,7 @@ export function SessionsPage() {
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
   const formatTime = useFormatInstant()
+  const formatSegments = useFormatInstantSegments()
 
   const [selectedAccount, setSelectedAccount] = useState<AdminAccount | null>(
     null,
@@ -134,6 +149,103 @@ export function SessionsPage() {
 
   const columns: DataTableColumn<AdminAccountSession>[] = [
     {
+      id: 'device',
+      header: t('sessions.column.device'),
+      cellWrap: 'wrap',
+      contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
+      cell: (session) => {
+        const summary =
+          session.user_agent === ''
+            ? null
+            : summarizeUserAgent(session.user_agent)
+        const deviceLabel = summary ?? t('sessions.deviceUnknown')
+        const address = session.client_ip
+        const segments = formatSegments(session.last_seen_at)
+        const hasActivity =
+          `${segments.date}${segments.separator}${segments.time}` !== ''
+        const activityLabel = hasActivity
+          ? t('sessions.rowActivity', { time: '' }).trimEnd()
+          : ''
+        const detailPrefix =
+          address !== '' && hasActivity
+            ? t('sessions.rowDetail', { address, time: '' }).trimEnd()
+            : address
+        const labelStart = hasActivity
+          ? detailPrefix.lastIndexOf(activityLabel)
+          : -1
+        const addressPart =
+          address !== '' && hasActivity && labelStart > 0
+            ? detailPrefix.slice(0, labelStart).trimEnd()
+            : address
+        return (
+          <Box>
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                columnGap: 1,
+                minWidth: 0,
+              }}
+            >
+              <Typography
+                variant="body2"
+                noWrap
+                title={deviceLabel}
+                sx={{ minWidth: 0 }}
+              >
+                {deviceLabel}
+              </Typography>
+              {session.current === true && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  color="primary"
+                  label={t('sessions.current')}
+                  sx={{ flexShrink: 0 }}
+                />
+              )}
+            </Box>
+            {(addressPart !== '' || hasActivity) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: 'block', overflowWrap: 'normal' }}
+              >
+                {addressPart !== '' && (
+                  <>
+                    <Box
+                      component="span"
+                      sx={{ overflowWrap: 'anywhere' }}
+                    >
+                      {addressPart}
+                    </Box>
+                    {hasActivity && ' '}
+                  </>
+                )}
+                {hasActivity && (
+                  <>
+                    <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+                      {activityLabel}
+                    </Box>
+                    {' '}
+                    <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+                      <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+                        {segments.date}
+                      </Box>
+                      {segments.separator}
+                      <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+                        {segments.time}
+                      </Box>
+                    </Box>
+                  </>
+                )}
+              </Typography>
+            )}
+          </Box>
+        )
+      },
+    },
+    {
       id: 'id',
       header: t('sessions.column.id'),
       priority: 'low',
@@ -152,7 +264,7 @@ export function SessionsPage() {
       header: t('sessions.column.kind'),
       priority: 'low',
       cellWrap: 'nowrap',
-      cell: (session) => session.kind,
+      cell: (session) => t(kindKey(session.kind)),
     },
     {
       id: 'assurance',
@@ -164,38 +276,20 @@ export function SessionsPage() {
     {
       id: 'created',
       header: t('sessions.column.created'),
+      priority: 'high',
       cellWrap: 'nowrap',
       cell: (session) => {
         const formatted = formatTime(session.created_at)
         return (
-          <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 1 }}>
-            <Typography
-              variant="body2"
-              noWrap
-              sx={primaryColumnMaxWidthSx}
-              title={formatted === '' ? undefined : formatted}
-            >
-              {formatted}
-            </Typography>
-            {session.current === true && (
-              <Chip
-                size="small"
-                variant="outlined"
-                color="primary"
-                label={t('sessions.current')}
-                sx={{ flexShrink: 0 }}
-              />
-            )}
-          </Box>
+          <Typography
+            variant="body2"
+            noWrap
+            title={formatted === '' ? undefined : formatted}
+          >
+            {formatted}
+          </Typography>
         )
       },
-    },
-    {
-      id: 'lastSeen',
-      header: t('sessions.column.lastSeen'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (session) => <InstantCell value={session.last_seen_at} />,
     },
     {
       id: 'expires',

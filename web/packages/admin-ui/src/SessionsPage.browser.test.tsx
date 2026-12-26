@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
+import { formatInstantSegments } from '@speed/i18n'
+import { themePresets } from '@speed/theme-presets'
+import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { SessionsPage } from './SessionsPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { chooseAccount } from '../test-utils/account-selector.js'
@@ -19,21 +22,54 @@ import type {
   AdminRevokeSessionInput,
 } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const FLOOR_WIDTHS = [600, 900, 1200] as const
+
+function lineTopsOfText(root: HTMLElement, text: string): Set<number> {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const content = node.textContent ?? ''
+    const start = content.indexOf(text)
+    if (start < 0) continue
+    const range = document.createRange()
+    range.setStart(node, start)
+    range.setEnd(node, start + text.length)
+    return new Set(
+      Array.from(range.getClientRects(), (rect) => Math.round(rect.top)),
+    )
+  }
+  throw new Error(`the detail line holds no "${text}" text`)
+}
+
+function detailLineTops(root: HTMLElement): Set<number> {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const tops = new Set<number>()
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if ((node.textContent ?? '').trim() === '') continue
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    for (const rect of range.getClientRects()) {
+      tops.add(Math.round(rect.top))
+    }
+  }
+  return tops
+}
 
 const ACCOUNT = accountFixture({
   id: 'acc-9',
   display_name: 'Ada',
 })
 
+const SAMSUNG_CHROMEOS_UA =
+  'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 SamsungBrowser/25.0'
+
 const SESSIONS: readonly AdminAccountSession[] = [
   {
     id: 'session-identifier-with-a-long-value-0001',
-    kind: 'workload',
-    client_ip: '203.0.113.7',
-    user_agent:
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    kind: 'browser',
+    client_ip: '2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+    user_agent: SAMSUNG_CHROMEOS_UA,
     assurance: 1,
     auth_time: '2026-09-28T16:38:00Z',
     created_at: '2026-09-28T16:38:00Z',
@@ -44,7 +80,7 @@ const SESSIONS: readonly AdminAccountSession[] = [
   },
   {
     id: 'session-identifier-with-a-long-value-0002',
-    kind: 'workload',
+    kind: 'token',
     client_ip: '203.0.113.7',
     user_agent:
       'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -191,7 +227,7 @@ describe('SessionsPage horizontal overflow in Chromium', () => {
 })
 
 describe('SessionsPage columns at laptop width in Chromium', () => {
-  it('shows every column the requirements name at the laptop container widths', async () => {
+  it('shows the eight designed columns at 1184px and 1152px laptop containers', async () => {
     await page.viewport(1512, 982)
 
     const operations = createAdminOperations(
@@ -205,17 +241,132 @@ describe('SessionsPage columns at laptop width in Chromium', () => {
 
     const user = userEvent.setup()
     await chooseAccount(user, enUS.sessions.accountLabel, 'Ada', 'Ada')
+    await screen.findByRole('columnheader', {
+      name: enUS.sessions.column.device,
+    })
+
+    const columns = [
+      enUS.sessions.column.device,
+      enUS.sessions.column.id,
+      enUS.sessions.column.kind,
+      enUS.sessions.column.assurance,
+      enUS.sessions.column.created,
+      enUS.sessions.column.expires,
+      enUS.sessions.column.state,
+      enUS.sessions.column.actions,
+    ]
+    const headers = Array.from(
+      document.querySelectorAll('.MuiTableContainer-root thead th'),
+    ).map((cell) => cell.textContent)
+    expect(headers).toEqual(columns)
 
     await expectColumnsVisibleAtContainerWidths({
-      widths: [1161, 1182],
-      columns: [
-        enUS.sessions.column.kind,
-        enUS.sessions.column.assurance,
-        enUS.sessions.column.created,
-        enUS.sessions.column.lastSeen,
-        enUS.sessions.column.expires,
-        enUS.sessions.column.state,
-      ],
+      widths: [1184, 1152],
+      columns,
     })
+  })
+})
+
+describe('SessionsPage device detail wrapping in Chromium', () => {
+  for (const { width, preset, language } of [
+    { width: 1512, preset: 'default', language: 'zh-CN' },
+    { width: 1512, preset: 'compact', language: 'zh-CN' },
+    { width: 1512, preset: 'compact', language: 'en-US' },
+    { width: 390, preset: 'default', language: 'zh-CN' },
+  ] as const) {
+    it(`keeps the date and clock segments whole when the detail line wraps at ${width}px (${preset}, ${language})`, async () => {
+      await page.viewport(width, width === 390 ? 844 : 982)
+      const copy = language === 'en-US' ? enUS : zhCN
+      const lastSeen = '2026-12-27T15:00:00Z'
+      const segments = formatInstantSegments(lastSeen, language, {
+        timeZone: TEST_TIME_ZONE,
+      })
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listAccounts: () =>
+            Promise.resolve({ accounts: [ACCOUNT], next_cursor: '' }),
+          listAccountSessions: () =>
+            Promise.resolve([
+              {
+                ...sessionRow('wrap-session'),
+                client_ip: '203.0.113.7',
+                last_seen_at: lastSeen,
+              },
+            ]),
+        }),
+      )
+      renderWithProviders(<SessionsPage />, {
+        operations,
+        language,
+        presets: themePresets,
+        defaultPreset: preset,
+      })
+
+      const user = userEvent.setup()
+      await chooseAccount(user, copy.sessions.accountLabel, 'Ada', 'Ada')
+      await screen.findByText('wrap-ses')
+
+      const detail = document.querySelector(
+        '.MuiTypography-caption',
+      ) as HTMLElement | null
+      expect(detail).not.toBeNull()
+      const detailElement = detail as HTMLElement
+      expect(detailElement.textContent).toContain(segments.date)
+      expect(detailElement.textContent).toContain(segments.time)
+      expect(detailLineTops(detailElement).size).toBeGreaterThan(1)
+      const addressTops = lineTopsOfText(detailElement, '203.0.113.7')
+      const activityTops = lineTopsOfText(
+        detailElement,
+        copy.sessions.rowActivity.replace('{{time}}', '').trim(),
+      )
+      const dateTops = lineTopsOfText(detailElement, segments.date)
+      const timeTops = lineTopsOfText(detailElement, segments.time)
+      expect(addressTops.size).toBe(1)
+      expect(activityTops.size).toBe(1)
+      expect(dateTops.size).toBe(1)
+      expect(timeTops.size).toBe(1)
+      expect(dateTops).toEqual(timeTops)
+    })
+  }
+})
+
+describe('SessionsPage current-session chip at phone width in Chromium', () => {
+  it('keeps the current-session chip inside the device cell and truncates the device name', async () => {
+    await page.viewport(390, 844)
+
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: [ACCOUNT], next_cursor: '' }),
+        listAccountSessions: () =>
+          Promise.resolve([
+            {
+              ...sessionRow('sess-phone'),
+              client_ip: '2001:db8::1',
+              user_agent: SAMSUNG_CHROMEOS_UA,
+              current: true,
+            },
+          ]),
+      }),
+    )
+    renderWithProviders(<SessionsPage />, { operations, language: 'en-US' })
+
+    const user = userEvent.setup()
+    await chooseAccount(user, enUS.sessions.accountLabel, 'Ada', 'Ada')
+    await screen.findByText('sess-pho')
+
+    const deviceName = screen.getByTitle('Samsung Internet · ChromeOS')
+    const chip = screen
+      .getByText(enUS.sessions.current)
+      .closest('.MuiChip-root') as HTMLElement
+    const deviceCell = chip.closest('td') as HTMLElement
+    expect(deviceCell).not.toBeNull()
+
+    const cellRect = deviceCell.getBoundingClientRect()
+    const chipRect = chip.getBoundingClientRect()
+    expect(chipRect.width).toBeGreaterThan(0)
+    expect(chipRect.right).toBeLessThanOrEqual(cellRect.right + 1)
+    expect(chipRect.left).toBeGreaterThanOrEqual(cellRect.left - 1)
+    expect(deviceName.scrollWidth).toBeGreaterThan(deviceName.clientWidth)
   })
 })
