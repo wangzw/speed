@@ -234,6 +234,7 @@ const PUBLIC_EXPORTS = [
   'useAppThemePreset',
   'useDisplayTimeZone',
   'useFormatInstant',
+  'useFormatInstantSegments',
   'useInertBackground',
   'useInertSelectMenu',
   'usePageRefresh',

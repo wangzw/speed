@@ -225,6 +225,7 @@ export {
 } from './display-time-zone.js'
 export {
   useFormatInstant,
+  useFormatInstantSegments,
   useResolvedTimeZone,
   type UseFormatInstantOptions,
 } from './use-format-instant.js'

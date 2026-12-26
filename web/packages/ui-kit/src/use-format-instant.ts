@@ -1,8 +1,13 @@
 /** The one entry a rendering surface formats an instant through. */
 
 import { useCallback, useMemo } from 'react'
-import { formatInstant, resolveTimeZone, useTranslation } from '@speed/i18n'
-import type { FormatInstantOptions } from '@speed/i18n'
+import {
+  formatInstant,
+  formatInstantSegments,
+  resolveTimeZone,
+  useTranslation,
+} from '@speed/i18n'
+import type { FormatInstantOptions, InstantSegments } from '@speed/i18n'
 import { useDisplayTimeZone } from './display-time-zone.js'
 
 /** The options `useFormatInstant` accepts. */
@@ -36,6 +41,28 @@ export function useFormatInstant(): (
   return useCallback(
     (value: string | number | Date, options: UseFormatInstantOptions = {}) =>
       formatInstant(value, language, { timeZone, style: options.style }),
+    [language, timeZone],
+  )
+}
+
+/**
+ * A segmented formatter for instants in the resolved display zone and the
+ * active UI language: the date text, the literal between the two parts and
+ * the clock text, joined reading as `useFormatInstant`'s answer.
+ */
+export function useFormatInstantSegments(): (
+  value: string | number | Date,
+  options?: UseFormatInstantOptions,
+) => InstantSegments {
+  const { i18n } = useTranslation()
+  const timeZone = useResolvedTimeZone()
+  const language = i18n.language
+  return useCallback(
+    (value: string | number | Date, options: UseFormatInstantOptions = {}) =>
+      formatInstantSegments(value, language, {
+        timeZone,
+        style: options.style,
+      }),
     [language, timeZone],
   )
 }

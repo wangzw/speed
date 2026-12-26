@@ -5,11 +5,16 @@ import { act, renderHook } from '@testing-library/react'
 import {
   I18nextProvider,
   formatInstant,
+  formatInstantSegments,
   switchLanguage,
 } from '@speed/i18n'
 import { createTestI18n } from '@speed/test-utils/render'
 import { DisplayTimeZoneProvider } from './display-time-zone.js'
-import { useFormatInstant, useResolvedTimeZone } from './use-format-instant.js'
+import {
+  useFormatInstant,
+  useFormatInstantSegments,
+  useResolvedTimeZone,
+} from './use-format-instant.js'
 
 const BROWSER_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -135,5 +140,68 @@ describe('useFormatInstant', () => {
     expect(result.current('')).toBe('')
     expect(result.current('not an instant')).toBe('')
     expect(result.current(new Date(Number.NaN))).toBe('')
+  })
+})
+
+describe('useFormatInstantSegments', () => {
+  it('formats in the provider zone and the active language', () => {
+    const { Wrapper } = wrapperFor('Asia/Tokyo', 'zh-CN')
+    const { result } = renderHook(() => useFormatInstantSegments(), {
+      wrapper: Wrapper,
+    })
+    expect(result.current(INSTANT)).toEqual(
+      formatInstantSegments(INSTANT, 'zh-CN', { timeZone: 'Asia/Tokyo' }),
+    )
+  })
+
+  it('takes the requested length tier', () => {
+    const { Wrapper } = wrapperFor('Asia/Tokyo', 'en-US')
+    const { result } = renderHook(() => useFormatInstantSegments(), {
+      wrapper: Wrapper,
+    })
+    expect(result.current(INSTANT, { style: 'long' })).toEqual(
+      formatInstantSegments(INSTANT, 'en-US', {
+        timeZone: 'Asia/Tokyo',
+        style: 'long',
+      }),
+    )
+    expect(result.current(INSTANT, { style: 'short' })).toEqual(
+      formatInstantSegments(INSTANT, 'en-US', {
+        timeZone: 'Asia/Tokyo',
+        style: 'short',
+      }),
+    )
+  })
+
+  it('re-renders in the new language after a language switch', async () => {
+    const { i18n, Wrapper } = wrapperFor('Asia/Tokyo', 'zh-CN')
+    const { result } = renderHook(() => useFormatInstantSegments(), {
+      wrapper: Wrapper,
+    })
+    const zh = result.current(INSTANT)
+    expect(zh).toEqual(
+      formatInstantSegments(INSTANT, 'zh-CN', { timeZone: 'Asia/Tokyo' }),
+    )
+
+    await act(async () => {
+      await switchLanguage(i18n, 'en-US')
+    })
+
+    const en = result.current(INSTANT)
+    expect(en).toEqual(
+      formatInstantSegments(INSTANT, 'en-US', { timeZone: 'Asia/Tokyo' }),
+    )
+    expect(en).not.toEqual(zh)
+  })
+
+  it('answers empty segments for a value that carries no instant', () => {
+    const { Wrapper } = wrapperFor('Asia/Tokyo', 'en-US')
+    const { result } = renderHook(() => useFormatInstantSegments(), {
+      wrapper: Wrapper,
+    })
+    const empty = { date: '', separator: '', time: '' }
+    expect(result.current('')).toEqual(empty)
+    expect(result.current('not an instant')).toEqual(empty)
+    expect(result.current(new Date(Number.NaN))).toEqual(empty)
   })
 })

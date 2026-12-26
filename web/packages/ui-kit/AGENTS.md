@@ -37,7 +37,7 @@ transport), the clipboard and hand-off pair (`CopyButton`,
 the display-preference contexts
 (`DisplayTimeZoneProvider` / `useDisplayTimeZone` and
 `PhoneCountryDefaultProvider` / `usePhoneCountryDefault`), the
-time-formatting entry (`useFormatInstant` / `useResolvedTimeZone`) and the shared
+time-formatting entry (`useFormatInstant` / `useFormatInstantSegments` / `useResolvedTimeZone`) and the shared
 state primitives (`errorCodeOf`, `httpStatusOf`, the
 `visuallyHiddenSx` clip recipe, the `touchTargetSx` recipe as the
 fallback floor for interactive elements the theme does not reach, and
@@ -160,7 +160,9 @@ plumbing and deliberately not exported.
   language switch both reach the rendered time. A surface that needs the
   zone itself -- a date-time input that interprets a wall clock -- reads
   `useResolvedTimeZone()`; it never rebuilds the chain and never passes a
-  literal zone to `formatInstant`. A surface package that exposes the zone
+  literal zone to `formatInstant`. `useFormatInstantSegments()` resolves the
+  same zone and language and returns the date text, the literal between the
+  parts and the clock text, for a cell that wraps between the two. A surface package that exposes the zone
   under its own name delegates to `useResolvedTimeZone()`; it is not a
   second chain.
 

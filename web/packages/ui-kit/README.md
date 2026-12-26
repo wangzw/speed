@@ -72,7 +72,7 @@ reads no bundle of its own.
 | `components/TotpQrCode.tsx` | `TotpQrCode`, `TotpQrCodeProps` |
 | `components/TotpEnrollmentPanel.tsx` | `TotpEnrollmentPanel`, `TotpEnrollmentPanelProps`, `TotpEnrollmentParameter`, `TotpEnrollmentSecret` |
 | `display-time-zone.tsx` | `DisplayTimeZoneProvider`, `DisplayTimeZoneProviderProps`, `useDisplayTimeZone` |
-| `use-format-instant.ts` | `useFormatInstant`, `useResolvedTimeZone`, `UseFormatInstantOptions` |
+| `use-format-instant.ts` | `useFormatInstant`, `useFormatInstantSegments`, `useResolvedTimeZone`, `UseFormatInstantOptions` |
 | `phone-country-default.tsx` | `PhoneCountryDefaultProvider`, `PhoneCountryDefaultProviderProps`, `usePhoneCountryDefault` |
 | `components/WriteFeedbackRegion.tsx` | `WriteFeedbackRegion`, `WriteFeedbackRegionProps` |
 | `write-feedback.ts` | `useWriteFeedback`, `WriteFeedback`, `WriteOutcome` |
@@ -1673,6 +1673,9 @@ with: the resolved display zone and the active UI language.
 const formatInstant = useFormatInstant()
 formatInstant(session.last_seen_at) // medium date, short time
 formatInstant(session.expires_at, { style: 'long' })
+
+const formatSegments = useFormatInstantSegments()
+formatSegments(session.expires_at) // { date, separator, time }; joined, it equals formatInstant's answer
 ```
 
 The resolved zone is `resolveTimeZone(useDisplayTimeZone())` -- the
