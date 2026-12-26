@@ -431,13 +431,13 @@ describe('TenantRosterPage', () => {
     const dialog = await screen.findByRole('dialog')
     await chooseAccount(
       user,
-      zhCN.tenantLifecycle.transfer.accountLabel,
+      zhCN.ownershipTransfer.accountLabel,
       'Bob',
       'Bob',
     )
     await user.click(
       within(dialog).getByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.submit,
+        name: zhCN.ownershipTransfer.submit,
       }),
     )
 
@@ -446,7 +446,7 @@ describe('TenantRosterPage', () => {
     })
     expect(
       await screen.findByText(
-        fill(zhCN.tenantLifecycle.transfer.success, {
+        fill(zhCN.ownershipTransfer.success, {
           name: 'acme',
           target: 'Bob',
         }),

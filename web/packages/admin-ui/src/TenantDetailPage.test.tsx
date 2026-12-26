@@ -1147,13 +1147,13 @@ describe('TenantDetailPage', () => {
     const dialog = await screen.findByRole('dialog')
     await chooseAccount(
       user,
-      zhCN.tenantLifecycle.transfer.accountLabel,
+      zhCN.ownershipTransfer.accountLabel,
       'Bob',
       'Bob',
     )
     await user.click(
       within(dialog).getByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.submit,
+        name: zhCN.ownershipTransfer.submit,
       }),
     )
 

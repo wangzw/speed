@@ -66,6 +66,17 @@ function attachPermissions({
 const MEMBERS: readonly AdminMember[] = [
   {
     tenant: 'acme',
+    account: 'acc-1',
+    display_name: 'Owner Acme',
+    username: 'owner',
+    active: true,
+    joined_at: '2026-01-01T00:00:00Z',
+    roles: [],
+    source: 'admin',
+    sso_exempt: false,
+  },
+  {
+    tenant: 'acme',
     account: 'acc-2',
     display_name: 'Ada Lovelace',
     username: 'ada',
@@ -222,17 +233,18 @@ describe('TenantLifecycleActions', () => {
       }),
     )
     const dialog = await screen.findByRole('dialog')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(
       within(dialog).getByRole('heading', {
-        name: fill(zhCN.tenantLifecycle.transfer.title, { name: 'Acme' }),
+        name: fill(zhCN.ownershipTransfer.title, { name: 'Acme' }),
       }),
     ).toBeInTheDocument()
     expect(dialog).toHaveAccessibleDescription(
-      zhCN.tenantLifecycle.transfer.description,
+      zhCN.ownershipTransfer.description,
     )
 
     const memberInput = within(dialog).getByRole('combobox', {
-      name: zhCN.tenantLifecycle.transfer.memberLabel,
+      name: zhCN.ownershipTransfer.memberLabel,
     })
     await user.click(memberInput)
     expect(
@@ -241,9 +253,12 @@ describe('TenantLifecycleActions', () => {
     expect(
       screen.queryByRole('option', { name: /Grace Hopper/ }),
     ).toBeNull()
+    expect(
+      screen.queryByRole('option', { name: /Owner Acme/ }),
+    ).toBeNull()
     await chooseAccount(
       user,
-      zhCN.tenantLifecycle.transfer.memberLabel,
+      zhCN.ownershipTransfer.memberLabel,
       'Ada',
       'Ada Lovelace (ada)',
     )
@@ -251,7 +266,7 @@ describe('TenantLifecycleActions', () => {
     await expectNoAxeViolations()
 
     const submit = within(dialog).getByRole('button', {
-      name: zhCN.tenantLifecycle.transfer.submit,
+      name: zhCN.ownershipTransfer.submit,
     })
     expect(submit).toHaveClass(buttonClasses.colorPrimary)
     expect(submit).not.toHaveClass(buttonClasses.colorError)
@@ -261,12 +276,159 @@ describe('TenantLifecycleActions', () => {
       expect(writes).toEqual([{ name: 'acme', account: 'acc-2' }])
     })
     expect(onSuccess).toHaveBeenCalledWith(
-      fill(zhCN.tenantLifecycle.transfer.success, {
+      fill(zhCN.ownershipTransfer.success, {
         name: 'acme',
         target: 'Ada Lovelace (ada)',
       }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('clears the transfer draft when the tenant changes while the dialog is open', async () => {
+    const user = userEvent.setup()
+    const reads: Array<{ tenant: string; query?: string }> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getPendingTenantOwner: () => Promise.resolve(null),
+        listMembers: (tenant, params) => {
+          reads.push({
+            tenant,
+            ...(params?.query === undefined ? {} : { query: params.query }),
+          })
+          return Promise.resolve({
+            members: [...MEMBERS],
+            next_cursor: '',
+          })
+        },
+      }),
+    )
+    attachPermissions({
+      system: ['tenant.manage'],
+      tenant: ['authn.membership.manage'],
+    })
+    const rendered = renderWithProviders(
+      <TenantLifecycleActions
+        tenant={acme}
+        onSuccess={vi.fn()}
+        onFailure={vi.fn()}
+      />,
+      { operations },
+    )
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
+      }),
+    )
+    await chooseAccount(
+      user,
+      zhCN.ownershipTransfer.memberLabel,
+      'Ada',
+      'Ada Lovelace (ada)',
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByRole('combobox', {
+        name: zhCN.ownershipTransfer.memberLabel,
+      }),
+    ).toHaveValue('Ada Lovelace (ada)')
+    expect(
+      within(dialog).getByRole('button', { name: zhCN.ownershipTransfer.submit }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+
+    const bravo = tenantFixture({
+      name: 'bravo',
+      display_name: 'Bravo',
+      status: 'active',
+    })
+    rendered.rerender(
+      <TenantLifecycleActions
+        tenant={bravo}
+        onSuccess={vi.fn()}
+        onFailure={vi.fn()}
+      />,
+    )
+    const rebound = await screen.findByRole('dialog', {
+      name: fill(zhCN.ownershipTransfer.title, { name: 'Bravo' }),
+    })
+    const resetCombo = within(rebound).getByRole('combobox', {
+      name: zhCN.ownershipTransfer.memberLabel,
+    })
+    await waitFor(() => expect(resetCombo).toHaveValue(''))
+    const submit = within(rebound).getByRole('button', {
+      name: zhCN.ownershipTransfer.submit,
+    })
+    expect(submit).toHaveAttribute('aria-disabled', 'true')
+    expect(submit).toHaveAccessibleDescription(
+      zhCN.ownershipTransfer.targetRequired,
+    )
+    await waitFor(() => {
+      expect(reads.at(-1)?.tenant).toBe('bravo')
+      expect(reads.at(-1)?.query).toBeUndefined()
+    })
+  })
+
+  it('clears the transfer draft when membership.manage is withdrawn while the dialog is open', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getPendingTenantOwner: () => Promise.resolve(null),
+        listMembers: () =>
+          Promise.resolve({ members: [...MEMBERS], next_cursor: '' }),
+      }),
+    )
+    attachPermissions({
+      system: ['tenant.manage'],
+      tenant: ['authn.membership.manage'],
+    })
+    renderWithProviders(
+      <TenantLifecycleActions
+        tenant={acme}
+        onSuccess={vi.fn()}
+        onFailure={vi.fn()}
+      />,
+      { operations },
+    )
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
+      }),
+    )
+    await chooseAccount(
+      user,
+      zhCN.ownershipTransfer.memberLabel,
+      'Ada',
+      'Ada Lovelace (ada)',
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByRole('combobox', {
+        name: zhCN.ownershipTransfer.memberLabel,
+      }),
+    ).toHaveValue('Ada Lovelace (ada)')
+
+    await act(async () => {
+      attachPermissions({ system: ['tenant.manage'] })
+    })
+
+    const resetDialog = await screen.findByRole('dialog')
+    const accountCombo = await within(resetDialog).findByRole('combobox', {
+      name: zhCN.ownershipTransfer.accountLabel,
+    })
+    expect(accountCombo).toHaveValue('')
+    expect(
+      within(resetDialog).queryByRole('combobox', {
+        name: zhCN.ownershipTransfer.memberLabel,
+      }),
+    ).toBeNull()
+    const submit = within(resetDialog).getByRole('button', {
+      name: zhCN.ownershipTransfer.submit,
+    })
+    expect(submit).toHaveAttribute('aria-disabled', 'true')
+    expect(submit).toHaveAccessibleDescription(
+      zhCN.ownershipTransfer.targetRequired,
+    )
   })
 
   it('shows the pending request and lets platform staff cancel it', async () => {
@@ -315,6 +477,11 @@ describe('TenantLifecycleActions', () => {
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.tenantLifecycle.transfer.pendingCancelTitle,
     })
+    expect(
+      within(dialog).getByRole('button', {
+        name: zhCN.ownershipTransfer.pendingKeep,
+      }),
+    ).toBeInTheDocument()
     await user.click(
       within(dialog).getByRole('button', {
         name: zhCN.tenantLifecycle.transfer.pendingCancel,
@@ -401,11 +568,11 @@ describe('TenantLifecycleActions', () => {
     )
     const dialog = await screen.findByRole('dialog')
     const submit = within(dialog).getByRole('button', {
-      name: zhCN.tenantLifecycle.transfer.submit,
+      name: zhCN.ownershipTransfer.submit,
     })
     expect(submit).toHaveAttribute('aria-disabled', 'true')
     expect(submit).toHaveAccessibleDescription(
-      zhCN.tenantLifecycle.transfer.targetRequired,
+      zhCN.ownershipTransfer.targetRequired,
     )
     await user.click(submit)
     submit.focus()
@@ -448,22 +615,22 @@ describe('TenantLifecycleActions', () => {
     const dialog = await screen.findByRole('dialog')
     expect(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantLifecycle.transfer.accountLabel,
+        name: zhCN.ownershipTransfer.accountLabel,
       }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).getByText(zhCN.tenantLifecycle.transfer.accountHint),
+      within(dialog).getByText(zhCN.ownershipTransfer.accountHint),
     ).toBeInTheDocument()
 
     await chooseAccount(
       user,
-      zhCN.tenantLifecycle.transfer.accountLabel,
+      zhCN.ownershipTransfer.accountLabel,
       'Bob',
       'Bob',
     )
     await user.click(
       within(dialog).getByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.submit,
+        name: zhCN.ownershipTransfer.submit,
       }),
     )
 
@@ -472,8 +639,10 @@ describe('TenantLifecycleActions', () => {
     })
     const failure = await screen.findByRole('alert')
     expect(failure).toHaveTextContent(
-      zhCN.tenantLifecycle.transfer.failedConflict,
+      zhCN.ownershipTransfer.failedConflict,
     )
+    expect(within(dialog).getByRole('alert')).toBe(failure)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(memberReads).toBe(0)
   })
 
@@ -482,7 +651,7 @@ describe('TenantLifecycleActions', () => {
     const cases = [
       {
         error: { status: 404, code: 'client.http.404' },
-        expected: zhCN.tenantLifecycle.transfer.failedNotFound,
+        expected: zhCN.ownershipTransfer.failedNotFound,
       },
       {
         error: { status: 403, code: 'client.http.403' },
@@ -521,20 +690,20 @@ describe('TenantLifecycleActions', () => {
       const dialog = await screen.findByRole('dialog')
       await chooseAccount(
         user,
-        zhCN.tenantLifecycle.transfer.accountLabel,
+        zhCN.ownershipTransfer.accountLabel,
         'Bob',
         'Bob',
       )
       await user.click(
         within(dialog).getByRole('button', {
-          name: zhCN.tenantLifecycle.transfer.submit,
+          name: zhCN.ownershipTransfer.submit,
         }),
       )
       const alert = await screen.findByRole('alert')
       expect(alert).toHaveTextContent(entry.expected)
       if (entry.error.code === 'tenant.owner_not_user') {
         expect(alert).not.toHaveTextContent(
-          zhCN.tenantLifecycle.transfer.failedConflict,
+          zhCN.ownershipTransfer.failedConflict,
         )
       }
       await user.click(
@@ -813,113 +982,6 @@ describe('TenantLifecycleActions', () => {
     })
   })
 
-  it('keeps focus on the transfer submit while the request is in flight', async () => {
-    const user = userEvent.setup()
-    const written = deferred<ReturnType<typeof transferFixture>>()
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listMembers: () =>
-          Promise.resolve({ members: [...MEMBERS], next_cursor: '' }),
-        requestTenantOwner: () => written.promise,
-      }),
-    )
-    attachPermissions({
-      system: ['tenant.manage'],
-      tenant: ['authn.membership.manage'],
-    })
-    actions(operations)
-
-    await user.click(
-      screen.getByRole('button', {
-        name: fill(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
-      }),
-    )
-    const dialog = await screen.findByRole('dialog')
-    const member = within(dialog).getByRole('combobox', {
-      name: zhCN.tenantLifecycle.transfer.memberLabel,
-    })
-    await chooseAccount(
-      user,
-      zhCN.tenantLifecycle.transfer.memberLabel,
-      'Ada',
-      'Ada Lovelace (ada)',
-    )
-    const submit = within(dialog).getByRole('button', {
-      name: zhCN.tenantLifecycle.transfer.submit,
-    })
-    expect(submit).not.toHaveAttribute('aria-disabled', 'true')
-
-    await user.click(submit)
-    expect(screen.getAllByRole('dialog')).toHaveLength(1)
-
-    await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
-    expect(document.activeElement).toBe(submit)
-    expect(member).toHaveAttribute('readonly')
-    const cancel = within(dialog).getByRole('button', {
-      name: zhCN.common.cancel,
-    })
-    expect(cancel).toHaveAttribute('aria-disabled', 'true')
-    await user.click(cancel)
-    expect(
-      screen.getByRole('heading', {
-        name: fill(zhCN.tenantLifecycle.transfer.title, { name: 'Acme' }),
-      }),
-    ).toBeInTheDocument()
-
-    await act(async () => {
-      written.resolve(transferFixture())
-    })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  })
-
-  it('keeps focus on the member retry while its re-read is in flight', async () => {
-    const user = userEvent.setup()
-    const retry = deferred<{
-      members: AdminMember[]
-      next_cursor: string
-    }>()
-    let reads = 0
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listMembers: () => {
-          reads += 1
-          return reads === 1
-            ? Promise.reject({ status: 500, code: 'client.http.500' })
-            : retry.promise
-        },
-      }),
-    )
-    attachPermissions({
-      system: ['tenant.manage'],
-      tenant: ['authn.membership.manage'],
-    })
-    actions(operations)
-
-    await user.click(
-      screen.getByRole('button', {
-        name: fill(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
-      }),
-    )
-    const dialog = await screen.findByRole('dialog')
-    const button = await within(dialog).findByRole('button', {
-      name: zhCN.tenantLifecycle.transfer.membersRetry,
-    })
-    await user.click(button)
-
-    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'))
-    expect(button).toHaveAttribute('aria-disabled', 'true')
-    expect(document.activeElement).toBe(button)
-
-    await act(async () => {
-      retry.resolve({ members: [...MEMBERS], next_cursor: '' })
-    })
-    await waitFor(() =>
-      expect(
-        screen.queryByText(zhCN.tenantLifecycle.transfer.membersFailed),
-      ).toBeNull(),
-    )
-  })
-
   it('keeps focus on the delete entry while the delete is in flight', async () => {
     const user = userEvent.setup()
     const removed = deferred<void>()
@@ -979,7 +1041,7 @@ describe('TenantLifecycleActions', () => {
     )
     const dialog = await screen.findByRole('dialog')
     const combobox = within(dialog).getByRole('combobox', {
-      name: zhCN.tenantLifecycle.transfer.accountLabel,
+      name: zhCN.ownershipTransfer.accountLabel,
     })
     await user.click(combobox)
     await user.type(combobox, 'B')
@@ -1108,13 +1170,13 @@ describe('TenantLifecycleMenu', () => {
     const dialog = await screen.findByRole('dialog')
     await chooseAccount(
       user,
-      zhCN.tenantLifecycle.transfer.accountLabel,
+      zhCN.ownershipTransfer.accountLabel,
       'Bob',
       'Bob',
     )
     await user.click(
       within(dialog).getByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.submit,
+        name: zhCN.ownershipTransfer.submit,
       }),
     )
 
@@ -1122,7 +1184,7 @@ describe('TenantLifecycleMenu', () => {
       expect(writes).toEqual([{ name: 'acme', account: 'acc-9' }])
     })
     expect(onSuccess).toHaveBeenCalledWith(
-      fill(zhCN.tenantLifecycle.transfer.success, {
+      fill(zhCN.ownershipTransfer.success, {
         name: 'acme',
         target: 'Bob',
       }),

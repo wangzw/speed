@@ -6,8 +6,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import Box from '@mui/material/Box'
-import MenuItem from '@mui/material/MenuItem'
-import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import { useAuthState } from '@speed/auth-core'
 import {
@@ -16,7 +14,6 @@ import {
   httpStatusOf,
   SectionCard,
   useFormatInstant,
-  useInertSelectMenu,
   useWriteFeedback,
   WriteFeedbackRegion,
 } from '@speed/ui-kit'
@@ -24,13 +21,13 @@ import { identityLabel } from './internal/account-identity.js'
 import { DeleteOrganizationDialog } from './internal/delete-organization-dialog.js'
 import { OwnershipIcon } from './internal/icons.js'
 import { useSectionHeadingFocus, removedControlHeldFocus } from './internal/section-heading-focus.js'
+import { TransferOwnerDialog } from './internal/transfer-owner-dialog.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { useOrganizationAdminOperations } from './organization-operations.js'
 import type {
   AdminTenantProfile,
   AdminTenantTransfer,
 } from './organization-operations.js'
-import type { AdminMember } from './operations.js'
 
 /**
  * The local failure codes this surface resolves: UI facts, not server codes
@@ -116,6 +113,7 @@ export function TenantOwnership({
   const feedback = useWriteFeedback()
   const pendingTitleId = useId()
   const [transferOpen, setTransferOpen] = useState(false)
+  const [transferFailure, setTransferFailure] = useState<string | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   // A landed deletion withdraws the controls even without a departure action;
@@ -216,6 +214,7 @@ export function TenantOwnership({
 
   const openTransfer = (): void => {
     feedback.reset()
+    setTransferFailure(null)
     setTransferOpen(true)
   }
 
@@ -242,23 +241,28 @@ export function TenantOwnership({
   }
 
   const runRequest = (account: string, label: string): void => {
+    setTransferFailure(null)
     void feedback.run(async () => {
       try {
         await request.mutateAsync({ tenant, account })
       } catch (error) {
         // A conflict can also mean a request is already pending; re-read so the
-        // card names that case instead of the generic conflict sentence.
+        // dialog names that case instead of the generic conflict sentence.
+        let code = ownershipFailureCode(error)
         if (httpStatusOf(error) === 409) {
           const reread = await pendingRead.refetch()
           if (reread.data !== null && reread.data !== undefined) {
-            throw ownershipFailure(OWNERSHIP_PENDING)
+            code = OWNERSHIP_PENDING
           }
         }
-        throw ownershipFailure(ownershipFailureCode(error))
+        setTransferFailure(resolve(code))
+        return null
       }
+      setTransferOpen(false)
       // The request is recorded but ownership is unchanged until the target confirms.
-      return t('tenantProfile.ownership.transfer.requested', {
-        account: label,
+      return t('ownershipTransfer.success', {
+        name: displayName,
+        target: label,
       })
     })
   }
@@ -411,26 +415,32 @@ export function TenantOwnership({
         </Box>
       ) : null}
       {feedbackRegion}
-      {transferOpen && (
-        <TransferOwnershipDialog
-          tenant={tenant}
-          organizationName={displayName}
-          ownerAccount={profile.owner_account}
-          busy={feedback.pending}
-          onCancel={() => setTransferOpen(false)}
-          onConfirm={(account, label) => {
-            setTransferOpen(false)
-            runRequest(account, label)
-          }}
-        />
-      )}
+      <TransferOwnerDialog
+        open={transferOpen}
+        name={profile.name}
+        displayName={displayName}
+        ownerAccount={profile.owner_account}
+        source={{
+          kind: 'member',
+          tenant,
+          useMembers: operations.useMembers,
+        }}
+        busy={feedback.pending}
+        failure={transferFailure}
+        onSubmit={runRequest}
+        onCancel={() => {
+          setTransferFailure(null)
+          setTransferOpen(false)
+        }}
+        onClearFailure={() => setTransferFailure(null)}
+      />
       <ConfirmDialog
         open={cancelOpen}
         title={t('tenantProfile.ownership.pending.cancelTitle')}
         message={t('tenantProfile.ownership.pending.cancelMessage')}
         variant="default"
         confirmLabel={t('tenantProfile.ownership.pending.cancelConfirm')}
-        cancelLabel={t('common.cancel')}
+        cancelLabel={t('ownershipTransfer.pendingKeep')}
         confirmLoading={feedback.pending}
         onCancel={() => setCancelOpen(false)}
         onConfirm={() => {
@@ -451,134 +461,6 @@ export function TenantOwnership({
         />
       )}
     </SectionCard>
-  )
-}
-
-interface TransferOwnershipDialogProps {
-  readonly tenant: string
-  readonly organizationName: string
-  readonly ownerAccount: string
-  readonly busy: boolean
-  readonly onCancel: () => void
-  readonly onConfirm: (account: string, label: string) => void
-}
-
-function memberLabel(
-  t: ReturnType<typeof useAdminUiTranslation>['t'],
-  member: AdminMember,
-): string {
-  return (
-    identityLabel(member.display_name, member.username) ??
-    t('common.accountUnavailable')
-  )
-}
-
-/**
- * How many matches the dialog's member search asks for. An organization larger
- * than this is reached by narrowing the search, not by paging.
- */
-const MEMBER_SEARCH_LIMIT = 100
-
-/**
- * The request dialog: search one active member and choose one; the confirm
- * button submits once. Mounted only while open; the list holds the first
- * `MEMBER_SEARCH_LIMIT` matches.
- */
-function TransferOwnershipDialog({
-  tenant,
-  organizationName,
-  ownerAccount,
-  busy,
-  onCancel,
-  onConfirm,
-}: TransferOwnershipDialogProps): ReactElement {
-  const { t } = useAdminUiTranslation()
-  const operations = useOrganizationAdminOperations()
-  const targetMenu = useInertSelectMenu()
-  const [search, setSearch] = useState('')
-  const [target, setTarget] = useState('')
-  const query = search.trim()
-  const members = operations.useMembers(tenant, {
-    ...(query === '' ? {} : { query }),
-    limit: MEMBER_SEARCH_LIMIT,
-  })
-
-  const options = (members.data?.members ?? []).filter(
-    (member) => member.active && member.account !== ownerAccount,
-  )
-  const selected = options.find((member) => member.account === target)
-  const loading = members.isPending && members.data === undefined
-  const helperText = loading
-    ? t('tenantProfile.ownership.transfer.loading')
-    : members.isError
-      ? t('tenantProfile.ownership.transfer.membersError')
-      : options.length === 0
-        ? query === ''
-          ? t('tenantProfile.ownership.transfer.noMembers')
-          : t('tenantProfile.ownership.transfer.noMatches')
-        : t('tenantProfile.ownership.transfer.targetHint')
-
-  return (
-    <ConfirmDialog
-      open
-      title={t('tenantProfile.ownership.transfer.title', {
-        name: organizationName,
-      })}
-      message={t('tenantProfile.ownership.transfer.message')}
-      confirmLabel={t('tenantProfile.ownership.transfer.confirmLabel')}
-      cancelLabel={t('common.cancel')}
-      confirmLoading={busy}
-      confirmDisabled={selected === undefined}
-      confirmDisabledReason={t(
-        'tenantProfile.ownership.transfer.targetRequired',
-      )}
-      onCancel={onCancel}
-      onConfirm={() => {
-        if (selected !== undefined) {
-          onConfirm(selected.account, memberLabel(t, selected))
-        }
-      }}
-    >
-      <TextField
-        size="small"
-        fullWidth
-        label={t('tenantProfile.ownership.transfer.searchLabel')}
-        value={search}
-        onChange={(event) => {
-          setSearch(event.target.value)
-          // The previous selection may not survive the narrowed list.
-          setTarget('')
-        }}
-        // A typed field holding focus keeps it while the request runs, so a
-        // write locks it by read-only rather than by removing it from the Tab order.
-        slotProps={{ input: { readOnly: busy } }}
-        helperText={t('tenantProfile.ownership.transfer.searchHint', {
-          limit: MEMBER_SEARCH_LIMIT,
-        })}
-        autoComplete="off"
-        sx={{ mt: 2 }}
-      />
-      <TextField
-        select
-        size="small"
-        fullWidth
-        label={t('tenantProfile.ownership.transfer.targetLabel')}
-        value={target}
-        onChange={(event) => setTarget(event.target.value)}
-        // The member read keeps the native disable (focus is elsewhere when it
-        // starts); the dialog's own write turns it read-only to keep focus.
-        disabled={loading}
-        slotProps={{ input: { readOnly: busy }, select: targetMenu }}
-        helperText={helperText}
-        sx={{ mt: 2 }}
-      >
-        {options.map((member) => (
-          <MenuItem key={member.account} value={member.account}>
-            {memberLabel(t, member)}
-          </MenuItem>
-        ))}
-      </TextField>
-    </ConfirmDialog>
   )
 }
 

@@ -121,6 +121,12 @@ export interface AccountSelectorProps {
   readonly memberOf?: string
   /** Whether the picker is read-only while a write is in flight. */
   readonly readOnly?: boolean
+  /** An account id left out of the offered options, such as the current owner. */
+  readonly excludeAccount?: string
+  /** Whether the picker takes focus when it mounts. */
+  readonly autoFocus?: boolean
+  /** The id of a hint that describes the picker, linked on its input. */
+  readonly describedBy?: string
 }
 
 export function AccountSelector({
@@ -133,6 +139,9 @@ export function AccountSelector({
   accountStatus,
   memberOf,
   readOnly = false,
+  excludeAccount,
+  autoFocus = false,
+  describedBy,
 }: AccountSelectorProps) {
   const { t } = useAdminUiTranslation()
   const [input, setInput] = useState('')
@@ -177,6 +186,12 @@ export function AccountSelector({
   }, [input, selectedLabel])
 
   const searching = query !== '' && search.pending
+  const options =
+    query === '' ? EMPTY_SEARCH.rows : search.rows
+  const visibleOptions =
+    excludeAccount === undefined
+      ? options
+      : options.filter((account) => account.id !== excludeAccount)
 
   return (
     <Box>
@@ -188,7 +203,7 @@ export function AccountSelector({
         onChange={(_event, next) => onChange(next)}
         inputValue={input}
         onInputChange={(_event, nextValue) => setInput(nextValue)}
-        options={query === '' ? EMPTY_SEARCH.rows : search.rows}
+        options={visibleOptions}
         loading={searching}
         filterOptions={(options) => options}
         getOptionLabel={(account) => accountOptionLabel(t, account)}
@@ -208,9 +223,16 @@ export function AccountSelector({
           <TextField
             {...params}
             size="small"
+            autoFocus={autoFocus}
             label={label}
             slotProps={{
               ...params.slotProps,
+              htmlInput: {
+                ...params.slotProps.htmlInput,
+                ...(describedBy === undefined
+                  ? {}
+                  : { 'aria-describedby': describedBy }),
+              },
               input: {
                 ...params.slotProps.input,
                 readOnly,

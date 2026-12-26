@@ -468,7 +468,7 @@ function expectNoOwnerAccount(container: HTMLElement, account: string): void {
 }
 
 function transferTitle(): string {
-  return zhCN.tenantProfile.ownership.transfer.title.replace('{{name}}', ORG_NAME)
+  return zhCN.ownershipTransfer.title.replace('{{name}}', ORG_NAME)
 }
 
 function deleteTitle(): string {
@@ -761,7 +761,7 @@ describe('TenantProfilePage ownership', () => {
     })
   })
 
-  it('marks the transfer dialog behind its open target menu inert', async () => {
+  it('keeps the transfer dialog usable while the target combobox lists options', async () => {
     const user = userEvent.setup()
     attachAccount(OWNER)
     renderPage({
@@ -786,11 +786,11 @@ describe('TenantProfilePage ownership', () => {
     })
     await user.click(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       }),
     )
     await screen.findByRole('option', { name: 'Bob Stone (bob)' })
-    expect(dialog.closest('[inert]')).not.toBeNull()
+    expect(dialog.closest('[inert]')).toBeNull()
   })
 
   it('asks an active member to take ownership and shows the pending request without changing the owner', async () => {
@@ -834,9 +834,10 @@ describe('TenantProfilePage ownership', () => {
       }),
     )
     const dialog = await screen.findByRole('dialog', { name: transferTitle() })
+    expect(within(dialog).getAllByRole('combobox')).toHaveLength(1)
     await user.click(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       }),
     )
     expect(
@@ -854,14 +855,14 @@ describe('TenantProfilePage ownership', () => {
     )
 
     const confirm = within(dialog).getByRole('button', {
-      name: zhCN.tenantProfile.ownership.transfer.confirmLabel,
+      name: zhCN.ownershipTransfer.submit,
     })
     expect(confirm).toHaveClass(buttonClasses.colorPrimary)
     expect(confirm).not.toHaveClass(buttonClasses.colorError)
     await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.transfer.confirmLabel,
+      zhCN.ownershipTransfer.submit,
     )
 
     await waitFor(() =>
@@ -872,15 +873,15 @@ describe('TenantProfilePage ownership', () => {
         screen.queryByRole('dialog', { name: transferTitle() }),
       ).toBeNull(),
     )
+    const success = zhCN.ownershipTransfer.success
+      .replace('{{target}}', 'Bob Stone (bob)')
+      .replace('{{name}}', ORG_NAME)
+    expect(await screen.findByText(success)).toBeInTheDocument()
     expect(
-      await screen.findByText(
-        zhCN.tenantProfile.ownership.transfer.requested.replace(
-          '{{account}}',
-          'Bob Stone (bob)',
-        ),
+      screen.getByText(
+        '已向“Bob Stone (bob)”发送组织“Acme Incorporated”的转移请求。对方确认后所有权才会改变。',
       ),
     ).toBeInTheDocument()
-    expect(screen.getByText('已向Bob Stone (bob)发送转移请求。')).toBeInTheDocument()
     expect(onOrganizationLeft).not.toHaveBeenCalled()
     expect(removeMember).not.toHaveBeenCalled()
     expect(unbindTenantRole).not.toHaveBeenCalled()
@@ -916,9 +917,7 @@ describe('TenantProfilePage ownership', () => {
         name: zhCN.tenantProfile.ownership.delete.button,
       }),
     ).not.toHaveAttribute('aria-disabled', 'true')
-    expect(
-      occurrences(ownershipCard().textContent ?? '', OWNERSHIP_WAITS_FOR_CONFIRMATION),
-    ).toBe(1)
+    expect(line.textContent).not.toContain(OWNERSHIP_WAITS_FOR_CONFIRMATION)
   })
 
   it('lets the owner cancel the pending request and keeps the ownership unchanged', async () => {
@@ -952,6 +951,11 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', {
       name: zhCN.tenantProfile.ownership.pending.cancelTitle,
     })
+    expect(
+      within(dialog).getByRole('button', {
+        name: zhCN.ownershipTransfer.pendingKeep,
+      }),
+    ).toBeInTheDocument()
     await user.click(
       within(dialog).getByRole('button', {
         name: zhCN.tenantProfile.ownership.pending.cancelConfirm,
@@ -1111,11 +1115,11 @@ describe('TenantProfilePage ownership', () => {
     )
     const dialog = await screen.findByRole('dialog', { name: transferTitle() })
     const submit = within(dialog).getByRole('button', {
-      name: zhCN.tenantProfile.ownership.transfer.confirmLabel,
+      name: zhCN.ownershipTransfer.submit,
     })
     expect(submit).toHaveAttribute('aria-disabled', 'true')
     expect(submit).toHaveAccessibleDescription(
-      zhCN.tenantProfile.ownership.transfer.targetRequired,
+      zhCN.ownershipTransfer.targetRequired,
     )
 
     await user.click(submit)
@@ -1149,7 +1153,7 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: transferTitle() })
     await user.click(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       }),
     )
     await user.click(
@@ -1158,7 +1162,7 @@ describe('TenantProfilePage ownership', () => {
     await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.transfer.confirmLabel,
+      zhCN.ownershipTransfer.submit,
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -1179,6 +1183,7 @@ describe('TenantProfilePage ownership', () => {
       },
     })
     await ready()
+    const card = ownershipCard()
 
     await user.click(
       screen.getByRole('button', {
@@ -1188,7 +1193,7 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: transferTitle() })
     await user.click(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       }),
     )
     await user.click(
@@ -1197,12 +1202,22 @@ describe('TenantProfilePage ownership', () => {
     await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.transfer.confirmLabel,
+      zhCN.ownershipTransfer.submit,
     )
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
       zhCN.tenantProfile.ownership.error.conflict,
     )
+    expect(within(dialog).getByRole('alert')).toBe(alert)
+    expect(
+      screen.getByRole('dialog', { name: transferTitle() }),
+    ).toBeInTheDocument()
+    expect(
+      within(card).queryByText(
+        zhCN.tenantProfile.ownership.error.conflict,
+      ),
+    ).toBeNull()
   })
 
   it('names the missing organization for a 404 refusal', async () => {
@@ -1262,7 +1277,7 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: transferTitle() })
     await user.click(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       }),
     )
     await user.click(
@@ -1271,7 +1286,7 @@ describe('TenantProfilePage ownership', () => {
     await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.transfer.confirmLabel,
+      zhCN.ownershipTransfer.submit,
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -1451,7 +1466,7 @@ describe('TenantProfilePage ownership', () => {
 
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantProfile.ownership.transfer.searchLabel,
+        zhCN.ownershipTransfer.memberLabel,
       ),
       'Bob',
     )
@@ -1459,11 +1474,6 @@ describe('TenantProfilePage ownership', () => {
     expect(
       screen.queryByRole('option', { name: 'Carol Suspended (carol)' }),
     ).toBeNull()
-    await user.click(
-      within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
-      }),
-    )
     expect(
       await screen.findByRole('option', { name: 'Bob Stone (bob)' }),
     ).toBeInTheDocument()
@@ -1490,7 +1500,7 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: transferTitle() })
     await user.click(
       within(dialog).getByRole('combobox', {
-        name: zhCN.tenantProfile.ownership.transfer.targetLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       }),
     )
     await user.click(

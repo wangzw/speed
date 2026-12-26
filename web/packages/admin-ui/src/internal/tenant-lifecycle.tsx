@@ -3,17 +3,8 @@
  * organization, both judged with `tenant.manage`, with local 403/404/409 text.
  */
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import Alert from '@mui/material/Alert'
-import Autocomplete from '@mui/material/Autocomplete'
+import { useEffect, useId, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
-import CircularProgress from '@mui/material/CircularProgress'
-import Dialog from '@mui/material/Dialog'
-import DialogActions from '@mui/material/DialogActions'
-import DialogContent from '@mui/material/DialogContent'
-import DialogContentText from '@mui/material/DialogContentText'
-import DialogTitle from '@mui/material/DialogTitle'
-import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import { usePermission } from '@speed/auth-core'
 import {
@@ -22,29 +13,20 @@ import {
   errorCodeOf,
   httpStatusOf,
   useFormatInstant,
-  useInertBackground,
   visuallyHiddenSx,
 } from '@speed/ui-kit'
-import { AccountSelector } from './account-selector.js'
 import { DeleteOrganizationDialog } from './delete-organization-dialog.js'
 import { useAdminUiErrorText } from './error-text.js'
-import { accountUsername, identityLabel } from './account-identity.js'
+import { identityLabel } from './account-identity.js'
 import { RowActionMenu } from './row-action-menu.js'
+import { TransferOwnerDialog } from './transfer-owner-dialog.js'
 import { useAdminUiTranslation } from './translation.js'
 import { removedControlHeldFocus } from './section-heading-focus.js'
 import { useAdminOperations } from '../operations.js'
 import { displayNameOf } from '../TenantProfileFields.js'
-import type {
-  AdminAccount,
-  AdminMember,
-  AdminTenant,
-} from '../operations.js'
+import type { AdminTenant } from '../operations.js'
 
 type Translate = ReturnType<typeof useAdminUiTranslation>['t']
-
-const MEMBER_SEARCH_LIMIT = 20
-
-const MEMBER_SEARCH_DEBOUNCE_MS = 250
 
 /** The platform permission that admits both lifecycle writes. */
 const TENANT_MANAGE = 'tenant.manage'
@@ -54,28 +36,6 @@ const MEMBERSHIP_MANAGE = 'authn.membership.manage'
 /** Whether the tenant's kind names an account's own personal organization. */
 export function isPersonalTenant(kind: string): boolean {
   return kind === 'personal'
-}
-
-function memberOptionLabel(
-  t: Translate,
-  member: AdminMember,
-): string {
-  return (
-    identityLabel(member.display_name, member.username) ??
-    t('common.accountUnavailable')
-  )
-}
-
-function accountOptionLabel(
-  t: Translate,
-  account: AdminAccount,
-): string {
-  return (
-    identityLabel(
-      account.display_name,
-      accountUsername(account.identifiers),
-    ) ?? t('common.accountUnavailable')
-  )
 }
 
 /**
@@ -90,13 +50,13 @@ function transferFailureText(
 ): string {
   const status = httpStatusOf(error)
   if (status === 404) {
-    return t('tenantLifecycle.transfer.failedNotFound')
+    return t('ownershipTransfer.failedNotFound')
   }
   const code = errorCodeOf(error)
   if (status === 409) {
     return code === 'tenant.owner_not_user'
       ? resolve(code)
-      : t('tenantLifecycle.transfer.failedConflict')
+      : t('ownershipTransfer.failedConflict')
   }
   return resolve(code)
 }
@@ -120,146 +80,6 @@ function deleteFailureText(
   return resolve(errorCodeOf(error))
 }
 
-/**
- * The member selector over the tenant's active members; it takes `readOnly`, not
- * disabled, while the dialog's write runs, so a focused field keeps its focus.
- */
-function TenantMemberSelector({
-  tenant,
-  value,
-  onChange,
-  readOnly,
-}: {
-  readonly tenant: string
-  readonly value: AdminMember | null
-  readonly onChange: (member: AdminMember | null) => void
-  readonly readOnly: boolean
-}) {
-  const { t } = useAdminUiTranslation()
-  const operations = useAdminOperations()
-  const [input, setInput] = useState('')
-  const [query, setQuery] = useState('')
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuery(input.trim())
-    }, MEMBER_SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [input])
-
-  const params =
-    query === ''
-      ? { limit: MEMBER_SEARCH_LIMIT }
-      : { query, limit: MEMBER_SEARCH_LIMIT }
-  const members = operations.useMembers(tenant, params)
-  const rows = useMemo(
-    () => (members.data?.members ?? []).filter((member) => member.active),
-    [members.data],
-  )
-  const truncated =
-    members.data !== undefined && members.data.next_cursor !== ''
-  // A retry begins as a fresh fetch with no data, so the failure stands until
-  // a read succeeds; otherwise the retry button would unmount with it.
-  const [readFailed, setReadFailed] = useState(false)
-  useEffect(() => {
-    if (members.isError) {
-      setReadFailed(true)
-    } else if (members.data !== undefined) {
-      setReadFailed(false)
-    }
-  }, [members.isError, members.data])
-  const failed = readFailed || members.isError
-
-  return (
-    <Box>
-      {/* The member read never disables this field (a native disable would drop
-          the typing focus); only the dialog's write locks it, via readOnly. */}
-      <Autocomplete<AdminMember>
-        size="small"
-        value={value}
-        readOnly={readOnly}
-        onChange={(_event, next) => onChange(next)}
-        inputValue={input}
-        onInputChange={(_event, nextValue) => setInput(nextValue)}
-        options={rows}
-        loading={members.isLoading || members.isFetching}
-        filterOptions={(options) => options}
-        getOptionLabel={(member) => memberOptionLabel(t, member)}
-        isOptionEqualToValue={(option, current) =>
-          option.account === current.account
-        }
-        noOptionsText={
-          failed
-            ? t('tenantLifecycle.transfer.membersFailed')
-            : t('tenantLifecycle.transfer.noMembers')
-        }
-        loadingText={t('tenantLifecycle.transfer.searching')}
-        clearText={t('tenantLifecycle.transfer.clear')}
-        openText={t('tenantLifecycle.transfer.open')}
-        closeText={t('tenantLifecycle.transfer.close')}
-        renderInput={(params) => (
-          <TextField
-            {...params}
-            size="small"
-            label={t('tenantLifecycle.transfer.memberLabel')}
-            slotProps={{
-              ...params.slotProps,
-              input: {
-                ...params.slotProps.input,
-                readOnly,
-                endAdornment: (
-                  <>
-                    {members.isFetching ? (
-                      <CircularProgress
-                        aria-label={t('tenantLifecycle.transfer.searching')}
-                        color="inherit"
-                        size={16}
-                      />
-                    ) : null}
-                    {params.slotProps.input.endAdornment}
-                  </>
-                ),
-              },
-            }}
-          />
-        )}
-        sx={{ minWidth: 0, width: '100%' }}
-      />
-      {truncated && !failed && (
-        <Typography
-          component="p"
-          variant="caption"
-          color="text.secondary"
-          sx={{ display: 'block', mt: 0.5 }}
-        >
-          {t('tenantLifecycle.transfer.membersNarrow')}
-        </Typography>
-      )}
-      {failed && (
-        <Box sx={{ mt: 1 }}>
-          <Typography
-            component="p"
-            variant="body2"
-            color="error"
-            sx={{ mb: 0.5 }}
-          >
-            {t('tenantLifecycle.transfer.membersFailed')}
-          </Typography>
-          <ActionButton
-            type="button"
-            size="small"
-            busy={members.isFetching}
-            unavailable={readOnly}
-            onClick={() => void members.refetch()}
-          >
-            {t('tenantLifecycle.transfer.membersRetry')}
-          </ActionButton>
-        </Box>
-      )}
-    </Box>
-  )
-}
-
 export interface TenantLifecycleActionsProps {
   /** The organization the actions address. */
   readonly tenant: AdminTenant
@@ -277,11 +97,10 @@ export interface TenantLifecycleActionsProps {
 }
 
 /**
- * The transfer-request dialog: target selection and the confirm button are
- * one confirmation; it stays open on a refusal and closes once the request
- * lands.
+ * The host side of the shared transfer dialog: it owns the request write and
+ * maps its refusal into the dialog's failure text.
  */
-function TransferOwnerDialog({
+function LifecycleTransferDialog({
   open,
   tenant,
   canReadMembers,
@@ -298,51 +117,27 @@ function TransferOwnerDialog({
   const operations = useAdminOperations()
   const request = operations.useRequestTenantOwner()
   const resolveError = useAdminUiErrorText()
-  const titleId = useId()
-  const descriptionId = useId()
-  const [member, setMember] = useState<AdminMember | null>(null)
-  const [account, setAccount] = useState<AdminAccount | null>(null)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useInertBackground(open, dialogRef)
   // The heading names the organization as its profile does; the request uses the name.
-  const name = displayNameOf(tenant.display_name, tenant.name)
+  const organizationName = displayNameOf(tenant.display_name, tenant.name)
 
-  // A close, tenant change or path change withdraws the draft and its result.
+  // A close unmounts the draft; a tenant or permission change remounts it by
+  // the key below and clears the previous refusal.
   useEffect(() => {
-    setMember(null)
-    setAccount(null)
     setFailure(null)
   }, [open, tenant.name, canReadMembers])
 
-  const targetAccount =
-    canReadMembers ? (member?.account ?? null) : (account?.id ?? null)
-  const targetLabel =
-    canReadMembers
-      ? member === null
-        ? ''
-        : memberOptionLabel(t, member)
-      : account === null
-        ? ''
-        : accountOptionLabel(t, account)
-
-  const write = () => {
-    if (targetAccount === null) {
-      return
-    }
+  const write = (account: string, label: string): void => {
     setFailure(null)
     setPending(true)
     void (async () => {
       try {
-        await request.mutateAsync({
-          name: tenant.name,
-          account: targetAccount,
-        })
+        await request.mutateAsync({ name: tenant.name, account })
         onTransferred(
-          t('tenantLifecycle.transfer.success', {
+          t('ownershipTransfer.success', {
             name: tenant.name,
-            target: targetLabel,
+            target: label,
           }),
         )
       } catch (error) {
@@ -354,77 +149,27 @@ function TransferOwnerDialog({
   }
 
   return (
-    <Dialog
-      ref={dialogRef}
+    <TransferOwnerDialog
+      key={`${tenant.name}:${canReadMembers ? 'member' : 'account'}`}
       open={open}
-      onClose={() => {
-        if (!pending) {
-          onClose()
-        }
-      }}
-      fullWidth
-      maxWidth="sm"
-      aria-labelledby={titleId}
-      aria-describedby={descriptionId}
-    >
-      <DialogTitle id={titleId}>
-        {t('tenantLifecycle.transfer.title', { name })}
-      </DialogTitle>
-      <DialogContent>
-        <DialogContentText id={descriptionId}>
-          {t('tenantLifecycle.transfer.description')}
-        </DialogContentText>
-        <Box sx={{ mt: 2 }}>
-          {canReadMembers ? (
-            <TenantMemberSelector
-              tenant={tenant.name}
-              value={member}
-              onChange={setMember}
-              readOnly={pending}
-            />
-          ) : (
-            <>
-              <AccountSelector
-                label={t('tenantLifecycle.transfer.accountLabel')}
-                value={account}
-                onChange={setAccount}
-                disabled={pending}
-                fullWidth
-                accountKind="user"
-              />
-              <Typography
-                component="p"
-                variant="caption"
-                color="text.secondary"
-                sx={{ display: 'block', mt: 1 }}
-              >
-                {t('tenantLifecycle.transfer.accountHint')}
-              </Typography>
-            </>
-          )}
-        </Box>
-        {failure !== null && (
-          <Alert severity="error" sx={{ mt: 2 }}>
-            {failure}
-          </Alert>
-        )}
-      </DialogContent>
-      <DialogActions>
-        <ActionButton type="button" unavailable={pending} onClick={onClose}>
-          {t('common.cancel')}
-        </ActionButton>
-        <ActionButton
-          type="button"
-          emphasis="primary"
-          busy={pending}
-          unavailable={targetAccount === null}
-          unavailableReason={t('tenantLifecycle.transfer.targetRequired')}
-          onClick={write}
-        >
-          {t('tenantLifecycle.transfer.submit')}
-        </ActionButton>
-      </DialogActions>
-    </Dialog>
+      name={tenant.name}
+      displayName={organizationName}
+      ownerAccount={tenant.owner_account}
+      source={
+        canReadMembers
+          ? {
+              kind: 'member',
+              tenant: tenant.name,
+              useMembers: operations.useMembers,
+            }
+          : { kind: 'account' }
+      }
+      busy={pending}
+      failure={failure}
+      onSubmit={write}
+      onCancel={onClose}
+      onClearFailure={() => setFailure(null)}
+    />
   )
 }
 
@@ -622,7 +367,7 @@ export function TenantLifecycleActions({
         </Box>
       ) : null}
 
-      <TransferOwnerDialog
+      <LifecycleTransferDialog
         open={transferOpen}
         tenant={tenant}
         canReadMembers={canReadMembers}
@@ -637,7 +382,7 @@ export function TenantLifecycleActions({
         title={t('tenantLifecycle.transfer.pendingCancelTitle')}
         message={t('tenantLifecycle.transfer.pendingCancelMessage')}
         confirmLabel={t('tenantLifecycle.transfer.pendingCancel')}
-        cancelLabel={t('common.cancel')}
+        cancelLabel={t('ownershipTransfer.pendingKeep')}
         confirmLoading={cancel.isPending}
         onCancel={() => setCancelOpen(false)}
         onConfirm={() => {
@@ -785,7 +530,7 @@ export function TenantLifecycleMenu({
           },
         ]}
       />
-      <TransferOwnerDialog
+      <LifecycleTransferDialog
         open={transferOpen}
         tenant={tenant}
         canReadMembers={canReadMembers}

@@ -213,7 +213,7 @@ describe('tenant lifecycle geometry in Chromium', () => {
       )
       const transfer = await screen.findByRole('dialog')
       await within(transfer).findByRole('combobox', {
-        name: zhCN.tenantLifecycle.transfer.memberLabel,
+        name: zhCN.ownershipTransfer.memberLabel,
       })
       expectInsideViewport(transfer)
       await expectNoHorizontalOverflow()
@@ -277,12 +277,12 @@ describe('tenant lifecycle write focus in Chromium', () => {
     const dialog = await screen.findByRole('dialog')
     await chooseAccount(
       user,
-      zhCN.tenantLifecycle.transfer.memberLabel,
+      zhCN.ownershipTransfer.memberLabel,
       'Ada',
       'Ada Lovelace (ada)',
     )
     const submit = within(dialog).getByRole('button', {
-      name: zhCN.tenantLifecycle.transfer.submit,
+      name: zhCN.ownershipTransfer.submit,
     })
     await user.click(submit)
 
@@ -376,7 +376,7 @@ describe('tenant lifecycle write focus in Chromium', () => {
     await user.keyboard('{Enter}')
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByRole('combobox', {
-      name: zhCN.tenantLifecycle.transfer.memberLabel,
+      name: zhCN.ownershipTransfer.memberLabel,
     })
 
     await waitFor(() => expect(container).toHaveAttribute('inert'))
