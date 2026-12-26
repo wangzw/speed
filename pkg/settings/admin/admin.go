@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/settings"
 )
@@ -54,8 +55,9 @@ var adminSpec = speedhttp.Spec{
 func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is the descriptor a host registers. It requires the settings surface,
-// the guard, the audit capability and the signup-state read, takes logging
-// optionally, and mounts the routes when settings.admin.endpoints is configured.
+// the guard, the audit capability and the signup-state read, takes logging and
+// the message localizer optionally, and mounts the routes when
+// settings.admin.endpoints is configured.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -118,6 +120,7 @@ type product struct {
 	gate      authz.Gate
 	directory authn.TenantDirectory
 	logger    *slog.Logger
+	localizer i18n.Localizer
 
 	cfg resolved
 }
@@ -183,6 +186,12 @@ func (p *product) wire(reg *core.Registry) error {
 		return err
 	} else if found {
 		p.directory = directory
+	}
+
+	if localizer, found, err := optional[i18n.Localizer](reg, "the message localizer"); err != nil {
+		return err
+	} else if found {
+		p.localizer = localizer
 	}
 
 	router, found, err := optional[speedhttp.Router](reg, "the HTTP entry point")

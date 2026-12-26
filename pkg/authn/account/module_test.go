@@ -55,8 +55,8 @@ func TestTheDescriptorStatesWhatTheDesignStates(t *testing.T) {
 			t.Errorf("the capability %v is not one of the declared set", provision.Token)
 		}
 	}
-	if len(m.Resources) != 3 {
-		t.Errorf("Resources has %d entries, want the section, the settings and the migrations", len(m.Resources))
+	if len(m.Resources) != 4 {
+		t.Errorf("Resources has %d entries, want the section, the settings, the message catalog and the migrations", len(m.Resources))
 	}
 }
 

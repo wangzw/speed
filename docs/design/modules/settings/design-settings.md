@@ -166,9 +166,31 @@ type Mount struct {
 }
 
 type Item struct {
-    Description string
-    Sensitive   bool   // 变更事件不携带该键的值
-    Domain      Domain // 写入可以存下的值；零值接受声明类型的每一个值
+    Description    string       // 英文说明；没有本地化器或词条缺失时管理面回退到它
+    TitleKey       string       // 标题的词条键；租户可见项必填
+    DescriptionKey string       // 说明的词条键；租户可见项必填
+    Control        Control      // 管理面渲染的控件，封闭集；零值不声明控件
+    Options        []Option     // 下拉的选项；与 ControlSelect 同时出现
+    Danger         Danger       // 关闭它的破坏程度；零值不声明
+    Effect         Effect       // 改动何时生效；零值不声明
+    TenantAccess   TenantAccess // 租户面呈现到什么程度；零值只留在平台面
+    Sensitive      bool         // 变更事件不携带该键的值
+    Domain         Domain       // 写入可以存下的值；零值接受声明类型的每一个值
+}
+
+// Control 是管理面为一项渲染的控件。
+type Control string
+
+const (
+    ControlNone   Control = ""       // 不声明控件，管理面按文本输入
+    ControlSwitch Control = "switch" // 开关；声明类型必须是布尔
+    ControlSelect Control = "select" // 下拉；声明类型必须是字符串，选项取自 Options
+)
+
+// Option 是下拉里的一个选项。
+type Option struct {
+    Value    string // 选项的取值，按声明类型的文本形式写
+    LabelKey string // 选项标签的词条键；空时管理面显示取值本身
 }
 
 // Domain 是声明方给一个设置项的取值域：声明类型上的一个谓词，连同说出这个集合的规则文本。
@@ -209,6 +231,8 @@ err := store.Get(settings.ForTenant(tenantID), "ratelimit.window", &opts.Window)
 **类型集合是封闭的**：字符串、布尔、整数、浮点、时长，以及自带文本形式的类型，它以 `UnmarshalText` 从文本解码，也以 `MarshalText` 编码回文本，两个方法声明在值上还是指针上都可以（`math/big.Int` 声明在指针上）。只能解码、不能编码回文本的类型不在集合里：写入存下的是声明类型自己写出的文本，这样一个键没有一次写入能存得下，收集期即判声明缺陷。容器不在其中（见非职责）。取值纪律与配置相同（[config](../design-config.md) 的取值与校验一节），本模块不另立规则：实现 `TextUnmarshaler` 的类型按它自己的约定往返。
 
 **取值域由声明方随设置项给出**（[ADR-settings-domain](../../../adr/adr-settings-domain.md)）：`Item.Domain` 由 `DomainOf[T]` 构造，`T` 恰为这一项的声明类型，谓词收到的就是这个类型的值；规则文本是拒绝与列表报出的那一句。取值域在收集期先判一次：类型与声明类型不同、规则为空、谓词为空、声明的默认值不在域内，都是声明自身的缺陷：默认值是 `Set` 要收得回去的值（见列出设置项）。不给取值域的设置项接受声明类型的每一个值。写入时怎样判见写入接口。
+
+**呈现元数据由声明方给出，管理面照着呈现。** `TitleKey`、`DescriptionKey` 与选项的 `LabelKey` 是声明模块自己目录里的词条键，约定写成 `<完整键>.title`、`<完整键>.description` 与 `<完整键>.option.<取值>`，文案放在声明模块以 `i18n.Catalog` 声明的目录里；管理面按请求语言渲染，没有本地化器或词条缺失时说明回退到英文 `Description`。`Control` 是封闭集：`ControlSwitch` 要求声明类型是布尔，`ControlSelect` 要求声明类型是字符串并带 `Options`，带 `Options` 的项必须声明 `ControlSelect`；取值不在封闭集里或违反其中一条，都是收集期的声明缺陷。**选项不构造取值域。** 收集期把每个选项的取值交给取值域判一次，有一个不在域内、选项为空串或重复、声明的默认值不在选项里，都判声明缺陷；写入照旧只按取值域判定，下拉只是把域内有限个取值列给运营者（[ADR-settings-options](../../../adr/adr-settings-options.md)）。租户可见项另有要求，见 [settings.tenantadmin](design-settings-tenantadmin.md)。
 
 **声明的收集取自可用集**：来源是 `core.Resources[settings.Schema](reg)` 的全体；判据是键的有效性跟着二进制走，比任何一次命令长寿，因而未运行、消解落选与只被静态级纳入的模块，其声明一律在键表里。**取可用集的消费点不做减法**（每处按类型收集资源的消费点自行裁定取材域，见 [architecture](../../architecture.md) 的架构不变量一节）：一份参数声明不是由哪一次运行产生的，减法会让同一个键在一条命令下合法、在另一条下非法，而声明本身没变。两个模块声明同一个键是收集期的冲突，终止启动并点名冲突双方；单个模块的声明自身的缺陷（判据：不涉及第二方，仅凭这个模块声明的内容即可判定不可用）同样是启动失败，判据与示例归 `ErrInvalidDeclaration`。
 
@@ -331,7 +355,7 @@ type Change struct {
 
 ### 对外接口
 
-`Layer`、`Global`、`ForTenant`、`Store`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`ModuleName` 与哨兵错误是本模块与其他模块之间的接口。**设置读写用的权限码分两套**：全局层用 `settings.read`／`settings.write`；租户层（平台侧的 `layer=tenant` 与租户可达前缀下的租户侧）用 `settings.tenant.read`／`settings.tenant.write`。平台员工要在某个租户读写租户层，须在该租户持有对应的租户码，通常经该租户的 `tenant-admin`（治理集）。两套码由授权能力承载，本模块不声明也不判定它们。一个设置项的取值域是声明方的接口：给它声明或收窄取值域，以前写得进去的值随之被拒绝。键的路径派生规则与配置共用一条，改它同时改变两个模块的键名。变更事件的类型名与载荷字段名是发布方与订阅方之间的约定，改一个字段名会静默断开订阅方的读取（[event](../event/design-event.md) 记有同一条）。
+`Layer`、`Global`、`ForTenant`、`Store`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Control`、`Option`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`ModuleName` 与哨兵错误是本模块与其他模块之间的接口。**设置读写用的权限码分两套**：全局层用 `settings.read`／`settings.write`；租户层（平台侧的 `layer=tenant` 与租户可达前缀下的租户侧）用 `settings.tenant.read`／`settings.tenant.write`。平台员工要在某个租户读写租户层，须在该租户持有对应的租户码，通常经该租户的 `tenant-admin`（治理集）。两套码由授权能力承载，本模块不声明也不判定它们。一个设置项的取值域是声明方的接口：给它声明或收窄取值域，以前写得进去的值随之被拒绝。键的路径派生规则与配置共用一条，改它同时改变两个模块的键名。变更事件的类型名与载荷字段名是发布方与订阅方之间的约定，改一个字段名会静默断开订阅方的读取（[event](../event/design-event.md) 记有同一条）。
 
 表名、列名与迁移文件的组织是内部实现，不在对外接口内。
 
@@ -388,6 +412,10 @@ classDiagram
     }
     class Item {
         +string Description
+        +string TitleKey
+        +string DescriptionKey
+        +Control Control
+        +[]Option Options
         +bool Sensitive
         +Domain Domain
     }
@@ -643,6 +671,7 @@ flowchart TD
 |---|---|---|
 | 接口与数据类型 | 已实现 | `pkg/settings/settings.go` `Layer`、`Global`、`ForTenant`、`Store`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt` |
 | 取值域的收集期判定与写入判定 | 已实现 | `pkg/settings/keys.go` `domainDefect`；`pkg/settings/codec.go` `encodeValue`、`admit` |
+| 呈现元数据的收集期判定（控件封闭集、选项与取值域的对照） | 已实现 | `pkg/settings/keys.go` `controlDefect`；`pkg/settings/settings.go` `Option`、`ControlSelect` |
 | 声明接口与键表 | 已实现 | `pkg/settings/keys.go` `buildKeyTable`、`expandSchema`、`classifyLeaf`、`encodesToText`、`defaultText`、`fieldName`、`camelToKebab` |
 | 读取的三级回退与泛型封装 | 已实现 | `pkg/settings/store.go` `Get`；`pkg/settings/snapshot.go` `value`、`layer`；`pkg/settings/codec.go` `decodeValue`、`assignTarget` |
 | 写入接口与版本递增 | 已实现 | `pkg/settings/store.go` `Set`、`writeRow`、`commit`、`landed`、`Delete`、`List`、`onConnection`、`connectionWait`；`pkg/settings/codec.go` `encodeValue`、`coerce`、`fitFloat`、`textOf`、`marshalText` |

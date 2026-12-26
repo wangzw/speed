@@ -70,7 +70,6 @@ func Module() core.Module {
 		Resources: []any{
 			schema(),
 			vocabulary(),
-			messageCatalog,
 			tenantAdminSpec,
 			operations,
 			feature.Spec{Name: "settings.tenantadmin"},

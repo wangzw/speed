@@ -745,3 +745,31 @@ func TestThePlatformSurfaceWritesANumericItemWithADomain(t *testing.T) {
 		})
 	}
 }
+
+// TestTheListRendersTheTextsFromTheLocalizerWired checks that both list routes render the title and the option labels through the wired localizer.
+func TestTheListRendersTheTextsFromTheLocalizerWired(t *testing.T) {
+	r := newRig(t)
+	r.p.localizer = localizerStub{
+		"authn.account.signup.title":         "开放注册",
+		"authn.account.signup.description":   "是否允许访客自行注册。",
+		"authn.account.signup.option.closed": "关闭",
+	}
+	r.store.declared = []settings.DeclaredItem{selectItem()}
+	r.store.values["authn.account.signup"] = "closed"
+
+	for _, target := range []string{
+		"/api/v1/system/settings?layer=global",
+		"/api/v1/system/settings/authn.account?layer=global",
+	} {
+		w := r.do(http.MethodGet, target, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s ended with %d: %s", target, w.Code, w.Body.String())
+		}
+		var views []SettingsAdminSetting
+		decode(t, w, &views)
+		if len(views) != 1 || views[0].Title != "开放注册" || views[0].Control != "select" ||
+			len(views[0].Options) != 2 || views[0].Options[0].Label != "关闭" {
+			t.Errorf("%s answered %+v", target, views)
+		}
+	}
+}

@@ -1754,12 +1754,36 @@ export interface AuthzAdminPermissionView {
 }
 
 /**
+ * The control the declaration asks a surface to render for the item: "switch" for a boolean, "select" for a choice among options, empty when the declaration names none.
+ */
+export type SettingsAdminSettingControl = typeof SettingsAdminSettingControl[keyof typeof SettingsAdminSettingControl];
+
+
+export const SettingsAdminSettingControl = {
+  '': '',
+  switch: 'switch',
+  select: 'select',
+} as const;
+
+/**
+ * One choice of a select item: the text a write stores and the label a surface shows for it.
+ */
+export interface SettingsAdminOption {
+  /** The choice's label in the request's language, rendered from the option's label key; the value itself when the option names no key, no localizer is wired or the language has no entry for it. */
+  label: string;
+  /** The text a write stores for the choice. */
+  value: string;
+}
+
+/**
  * One declared setting item as this management surface shows it, on the selected layer. The declaration fields come from the key table; written, has_row and value come from that layer's rows and from the resolved read. Every value-bearing field is text in the declared type's own form, so a duration reads as "5m0s" rather than as a count of nanoseconds.
  */
 export interface SettingsAdminSetting {
+  /** The control the declaration asks a surface to render for the item: "switch" for a boolean, "select" for a choice among options, empty when the declaration names none. */
+  control: SettingsAdminSettingControl;
   /** The declared default in the declared type's text form, empty for a sensitive item */
   default: string;
-  /** The human-readable text the declaring module gave the item. */
+  /** The item's explanation in the request's language, rendered from the declaration's description key. When the declaration names no key, no localizer is wired or the language has no entry for it, the declared English description. */
   description: string;
   /** The declared rule over the item's values, empty when every value of the type is admitted */
   domain: string;
@@ -1769,8 +1793,12 @@ export interface SettingsAdminSetting {
   key: string;
   /** The module that declared the item */
   namespace: string;
+  /** The choices of a "select" item, each with the text a write stores and its label in the request's language; an empty array for every other item. The choices are presentation only: a write is judged by the item's declared domain. */
+  options: SettingsAdminOption[];
   /** Whether the item is a credential. A sensitive item's default is empty and its written and value carry a fixed mask string; has_row still reports whether the layer holds a row. */
   sensitive: boolean;
+  /** The item's title in the request's language, rendered from the declaration's title key. Empty when the declaration names no key, no localizer is wired or the language has no entry for it. */
+  title: string;
   /** The declared type's name as reflection reports it, such as "string", "int", "bool" or "time.Duration"; the item's values are stored and rendered in that type's text form. */
   type: string;
   /** The text the item resolves to after the three-level fallback, the mask string for a sensitive item */

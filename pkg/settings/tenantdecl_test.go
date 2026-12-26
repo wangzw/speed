@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -170,7 +171,7 @@ func TestACompleteTenantDeclarationBuilds(t *testing.T) {
 		if !ok {
 			t.Fatalf("the declaration produced no tenantns.flag: %v", sortedKeys(entries))
 		}
-		if got.item != item {
+		if !reflect.DeepEqual(got.item, item) {
 			t.Errorf("the key table keeps %+v, want %+v", got.item, item)
 		}
 	}

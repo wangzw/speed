@@ -1,45 +1,73 @@
 package admin
 
 import (
+	"context"
 	"encoding"
 	"fmt"
 	"reflect"
 	"strconv"
 	"time"
 
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/settings"
 )
 
 const maskedValue = settings.MaskedValue
 
 // The one place a view is built; a sensitive item's value, written and default are masked here.
-func viewOf(item settings.DeclaredItem, written string, hasRow bool, value string) SettingsAdminSetting {
-	if item.Sensitive {
-		return SettingsAdminSetting{
-			Key:         item.Key,
-			Namespace:   item.Module,
-			Type:        item.Type.String(),
-			Description: item.Description,
-			Domain:      item.Domain.Rule(),
-			Sensitive:   true,
-			Default:     "",
-			Written:     maskedValue,
-			HasRow:      hasRow,
-			Value:       maskedValue,
-		}
-	}
-	return SettingsAdminSetting{
+func viewOf(
+	ctx context.Context,
+	localizer i18n.Localizer,
+	item settings.DeclaredItem,
+	written string,
+	hasRow bool,
+	value string,
+) SettingsAdminSetting {
+	view := SettingsAdminSetting{
 		Key:         item.Key,
 		Namespace:   item.Module,
 		Type:        item.Type.String(),
-		Description: item.Description,
+		Title:       text(ctx, localizer, item.TitleKey, ""),
+		Description: text(ctx, localizer, item.DescriptionKey, item.Description),
+		Control:     string(item.Control),
+		Options:     optionsOf(ctx, localizer, item.Options),
 		Domain:      item.Domain.Rule(),
-		Sensitive:   false,
+		Sensitive:   item.Sensitive,
 		Default:     item.Default,
 		Written:     written,
 		HasRow:      hasRow,
 		Value:       value,
 	}
+	if item.Sensitive {
+		view.Default = ""
+		view.Written = maskedValue
+		view.Value = maskedValue
+	}
+	return view
+}
+
+func optionsOf(ctx context.Context, localizer i18n.Localizer, declared []settings.Option) []SettingsAdminOption {
+	options := make([]SettingsAdminOption, 0, len(declared))
+	for _, option := range declared {
+		options = append(options, SettingsAdminOption{
+			Value: option.Value,
+			Label: text(ctx, localizer, option.LabelKey, option.Value),
+		})
+	}
+	return options
+}
+
+// text renders key in the request's language. A missing key, a missing localizer
+// and a localizer that answers the key itself, which is how it reports a missing
+// entry, all give the fallback.
+func text(ctx context.Context, localizer i18n.Localizer, key, fallback string) string {
+	if localizer == nil || key == "" {
+		return fallback
+	}
+	if rendered := localizer.Localize(ctx, i18n.Key(key), nil); rendered != key {
+		return rendered
+	}
+	return fallback
 }
 
 var durationType = reflect.TypeFor[time.Duration]()

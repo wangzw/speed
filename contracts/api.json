@@ -21749,15 +21749,42 @@
         ],
         "type": "object"
       },
+      "SettingsAdminOption": {
+        "description": "One choice of a select item: the text a write stores and the label a surface shows for it.",
+        "properties": {
+          "label": {
+            "description": "The choice's label in the request's language, rendered from the option's label key; the value itself when the option names no key, no localizer is wired or the language has no entry for it.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The text a write stores for the choice.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "type": "object"
+      },
       "SettingsAdminSetting": {
         "description": "One declared setting item as this management surface shows it, on the selected layer. The declaration fields come from the key table; written, has_row and value come from that layer's rows and from the resolved read. Every value-bearing field is text in the declared type's own form, so a duration reads as \"5m0s\" rather than as a count of nanoseconds.",
         "properties": {
+          "control": {
+            "description": "The control the declaration asks a surface to render for the item: \"switch\" for a boolean, \"select\" for a choice among options, empty when the declaration names none.",
+            "enum": [
+              "",
+              "switch",
+              "select"
+            ],
+            "type": "string"
+          },
           "default": {
             "description": "The declared default in the declared type's text form, empty for a sensitive item",
             "type": "string"
           },
           "description": {
-            "description": "The human-readable text the declaring module gave the item.",
+            "description": "The item's explanation in the request's language, rendered from the declaration's description key. When the declaration names no key, no localizer is wired or the language has no entry for it, the declared English description.",
             "type": "string"
           },
           "domain": {
@@ -21776,9 +21803,20 @@
             "description": "The module that declared the item",
             "type": "string"
           },
+          "options": {
+            "description": "The choices of a \"select\" item, each with the text a write stores and its label in the request's language; an empty array for every other item. The choices are presentation only: a write is judged by the item's declared domain.",
+            "items": {
+              "$ref": "#/components/schemas/SettingsAdminOption"
+            },
+            "type": "array"
+          },
           "sensitive": {
             "description": "Whether the item is a credential. A sensitive item's default is empty and its written and value carry a fixed mask string; has_row still reports whether the layer holds a row.",
             "type": "boolean"
+          },
+          "title": {
+            "description": "The item's title in the request's language, rendered from the declaration's title key. Empty when the declaration names no key, no localizer is wired or the language has no entry for it.",
+            "type": "string"
           },
           "type": {
             "description": "The declared type's name as reflection reports it, such as \"string\", \"int\", \"bool\" or \"time.Duration\"; the item's values are stored and rendered in that type's text form.",
@@ -21797,7 +21835,10 @@
           "key",
           "namespace",
           "type",
+          "title",
           "description",
+          "control",
+          "options",
           "domain",
           "sensitive",
           "default",

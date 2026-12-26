@@ -72,8 +72,14 @@ The API is the package's godoc.
   this module, is served as it is, and a consumer that cannot act on such a
   value judges what it reads (`pkg/ratelimit` does). A load that refused
   those rows would turn a release that narrowed a domain into a read failure
-  of every row it narrowed, on every replica at once. A refusal names the
-  rule the declaration states and never quotes a sensitive item's value.
+  of every row it narrowed, on every replica at once. `controlDefect` runs at
+  the same collection step and hands the domain each value a select's
+  `Options` list, so an option no write could store is a declaration defect.
+  The options never construct a domain and `Set` never reads them: a write is
+  judged by the domain alone, so a value the domain admits is stored whether
+  or not an option lists it (`docs/adr/adr-settings-options.md`). A refusal
+  names the rule the declaration states and never quotes a sensitive item's
+  value.
 - **A pointer leaf is refused, and that is deliberate.** Settings answer "was
   this ever written" through the layers, so the third state a pointer would
   express — set to nothing — has no reader. `classifyLeaf` refusing it is what

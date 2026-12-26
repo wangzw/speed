@@ -289,17 +289,18 @@ func TestDeclaredReportsTheRuleOfEachDomain(t *testing.T) {
 	}
 }
 
-// TestADomainKeepsAnItemComparable checks that Item stays comparable with a Domain in it.
-func TestADomainKeepsAnItemComparable(t *testing.T) {
+// TestADomainStaysComparable checks that Domain stays comparable, so a declaration can tell two Domains apart.
+func TestADomainStaysComparable(t *testing.T) {
 	domain := DomainOf(positiveRule, func(v int) bool { return v > 0 })
-	same, other := Item{Domain: domain}, Item{Domain: DomainOf(positiveRule, func(v int) bool { return v > 0 })}
-	if (Item{Domain: domain}) != same {
-		t.Error("two Items carrying one Domain compare unequal")
+	other := DomainOf(positiveRule, func(v int) bool { return v > 0 })
+	same := domain
+	if domain != same {
+		t.Error("a Domain compares unequal to its copy")
 	}
-	if same == other {
-		t.Error("Items carrying Domains from two calls to DomainOf compare equal")
+	if domain == other {
+		t.Error("Domains from two calls to DomainOf compare equal")
 	}
-	if (Item{}) != (Item{Domain: Domain{}}) {
+	if (Domain{}) != (Item{}).Domain {
 		t.Error("the zero Domain is not the Domain an Item carries by default")
 	}
 }

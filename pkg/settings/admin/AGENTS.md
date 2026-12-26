@@ -89,7 +89,10 @@ fixed:
 | `key` | the full key, `<namespace>.<key>` |
 | `namespace` | the module that declared the item, which is the key's prefix segment |
 | `type` | the declared type's text form |
-| `description` | the declaration's description |
+| `title` | the declaration's title key rendered in the request's language; empty when there is no key, no localizer or no entry |
+| `description` | rendered in the request's language from the declaration's description key, falling back to the declared English description |
+| `control` | the declared control: empty, `switch` or `select` |
+| `options` | the choices of a `select` item, each `{value, label}` with the label rendered from the option's label key (the value when it cannot be rendered); an empty array for every other item |
 | `domain` | the rule the declaration states, empty when it declares none |
 | `sensitive` | whether the item is marked sensitive |
 | `default` | the declared default in the declared type's own text form |
@@ -226,8 +229,8 @@ changes nothing.
   has no entry point has nothing to mount on, which is `authz.ErrNoRouter`. The
   tenant directory is optional and taken up in `Init`: without it the global
   layer still works, and every request for a tenant layer is a 400 because no
-  name can be resolved. The logger and the route-declaration surface are also
-  optional, both taken up in `Init`.
+  name can be resolved. The logger, the message localizer and the
+  route-declaration surface are also optional, all taken up in `Init`.
 - **The module validates no value.** A value's type and domain are judged by the
   settings module when it is written; this module checks only the request's shape
   — the layer selection, the tenant name, the full key's declaration and

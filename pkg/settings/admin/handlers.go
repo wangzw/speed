@@ -72,7 +72,7 @@ func (p *product) list(ctx context.Context, sel selection, namespace string) ([]
 		if err != nil {
 			return nil, p.unavailable("resolving a setting", err)
 		}
-		views = append(views, viewOf(item, written[item.Key], present[item.Key], value))
+		views = append(views, viewOf(ctx, p.localizer, item, written[item.Key], present[item.Key], value))
 	}
 	return views, nil
 }

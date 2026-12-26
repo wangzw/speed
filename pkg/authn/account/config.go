@@ -224,77 +224,130 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			algorithmKey: {
+				TitleKey:       algorithmPath + ".title",
+				DescriptionKey: algorithmPath + ".description",
+				Control:        settings.ControlSelect,
+				Options: []settings.Option{
+					{Value: string(password.Argon2id)},
+					{Value: string(password.PBKDF2SHA256)},
+				},
 				Description: "the algorithm a new password hash is written with, argon2id or " +
 					"pbkdf2-sha256; a deployment that has to run in FIPS 140 mode takes the second",
 				Domain: settings.DomainOf("argon2id or pbkdf2-sha256", algorithmInDomain),
 			},
 			signupKey: {
-				Description: "whether a first login through a social provider or an SMS code makes an " +
-					"account, closed or open; open relaxes a check",
+				TitleKey:       signupPath + ".title",
+				DescriptionKey: signupPath + ".description",
+				Control:        settings.ControlSelect,
+				Options: []settings.Option{
+					{Value: signupClosed, LabelKey: signupPath + ".option." + signupClosed},
+					{Value: signupOpen, LabelKey: signupPath + ".option." + signupOpen},
+				},
+				Description: "whether a first login through a social provider or an SMS code that " +
+					"matches no account opens one, closed or open; closed refuses such a login, and " +
+					"open relaxes the check that a login matches an existing account and lets it go " +
+					"on to open an account",
 				Domain: settings.DomainOf("closed or open", signupInDomain),
 			},
 			passwordSignupKey: {
-				Description: "whether an anonymous username-and-password self-registration opens an " +
-					"account, closed or open; open relaxes a check",
+				TitleKey:       passwordSignupPath + ".title",
+				DescriptionKey: passwordSignupPath + ".description",
+				Control:        settings.ControlSelect,
+				Options: []settings.Option{
+					{Value: signupClosed, LabelKey: passwordSignupPath + ".option." + signupClosed},
+					{Value: signupOpen, LabelKey: passwordSignupPath + ".option." + signupOpen},
+				},
+				Description: "whether an anonymous visitor may register an account with a username " +
+					"and password, closed or open; closed refuses every self-registration request, " +
+					"and open relaxes the check that an anonymous visitor may not register and lets " +
+					"anonymous visitors submit a registration",
 				Domain: settings.DomainOf("closed or open", passwordSignupInDomain),
 			},
 			signupIPLimitKey: {
+				TitleKey:       signupIPLimitPath + ".title",
+				DescriptionKey: signupIPLimitPath + ".description",
 				Description: "how many self-registrations one source address may make in a minute, zero " +
 					"turning the budget off",
 				Domain: settings.DomainOf("whole numbers from 0 to 10000", signupIPLimitInDomain),
 			},
 			signupHourlyKey: {
-				Description: "how many self-registrations the whole deployment may make in an hour",
-				Domain:      settings.DomainOf("whole numbers from 1 to 1000000", signupHourlyInDomain),
+				TitleKey:       signupHourlyPath + ".title",
+				DescriptionKey: signupHourlyPath + ".description",
+				Description:    "how many self-registrations the whole deployment may make in an hour",
+				Domain:         settings.DomainOf("whole numbers from 1 to 1000000", signupHourlyInDomain),
 			},
 			unverifiedTTLKey: {
+				TitleKey:       unverifiedTTLPath + ".title",
+				DescriptionKey: unverifiedTTLPath + ".description",
 				Description: "how long a self-registered account that proved no email address may stay " +
 					"before it is deleted, zero turning the sweep off",
 				Domain: settings.DomainOf("durations from 0s to "+unverifiedTTLCeil.String(), unverifiedTTLInDomain),
 			},
 			unverifiedSweepKey: {
-				Description: "how often the sweep of self-registered accounts without a proved address runs",
+				TitleKey:       unverifiedSweepPath + ".title",
+				DescriptionKey: unverifiedSweepPath + ".description",
+				Description:    "how often the sweep of self-registered accounts without a proved address runs",
 				Domain: settings.DomainOf("durations from "+minUnverifiedSweep.String()+" to "+
 					maxUnverifiedSweep.String(), unverifiedSweepInDomain),
 			},
 			minLengthKey: {
-				Description: "the fewest characters a password of the account store has",
-				Domain:      settings.DomainOf("whole numbers from 8 to 64", minLengthInDomain),
+				TitleKey:       minLengthPath + ".title",
+				DescriptionKey: minLengthPath + ".description",
+				Description: "the fewest characters a newly set password may have; it is checked " +
+					"when an account is opened or a password is changed or reset, and passwords " +
+					"already stored are not affected",
+				Domain: settings.DomainOf("whole numbers from 8 to 64", minLengthInDomain),
 			},
 			argonMemoryKey: {
-				Description: "the memory in KiB an Argon2id password hash is written with; the " +
-					"combination with the two items beside it falls back to the default one when it " +
-					"is below what OWASP recommends",
+				TitleKey:       argonMemoryPath + ".title",
+				DescriptionKey: argonMemoryPath + ".description",
+				Description: "the memory in KiB an Argon2id password hash is written with; when the " +
+					"memory, the iterations and the parallelism combine below what OWASP recommends, " +
+					"new hashes use the default value of all three",
 				Domain: settings.DomainOf("whole numbers from 1 to 262144", argonMemoryInDomain),
 			},
 			argonIterationKey: {
-				Description: "the iterations an Argon2id password hash is written with",
-				Domain:      settings.DomainOf("whole numbers from 1 to 10", argonIterationsInDomain),
+				TitleKey:       argonIterationPath + ".title",
+				DescriptionKey: argonIterationPath + ".description",
+				Description:    "the iterations an Argon2id password hash is written with",
+				Domain:         settings.DomainOf("whole numbers from 1 to 10", argonIterationsInDomain),
 			},
 			argonLanesKey: {
-				Description: "the lanes an Argon2id password hash is written with",
-				Domain:      settings.DomainOf("whole numbers from 1 to 16", argonLanesInDomain),
+				TitleKey:       argonLanesPath + ".title",
+				DescriptionKey: argonLanesPath + ".description",
+				Description:    "the lanes an Argon2id password hash is written with",
+				Domain:         settings.DomainOf("whole numbers from 1 to 16", argonLanesInDomain),
 			},
 			pbkdf2IterKey: {
-				Description: "the iterations a PBKDF2-SHA256 password hash is written with",
-				Domain:      settings.DomainOf("whole numbers from 600000 to 10000000", pbkdf2IterationsInDomain),
+				TitleKey:       pbkdf2IterPath + ".title",
+				DescriptionKey: pbkdf2IterPath + ".description",
+				Description:    "the iterations a PBKDF2-SHA256 password hash is written with",
+				Domain:         settings.DomainOf("whole numbers from 600000 to 10000000", pbkdf2IterationsInDomain),
 			},
 			freeAttemptsKey: {
-				Description: "how many failed attempts one key may make before it is held back",
-				Domain:      settings.DomainOf("whole numbers from 1 to 10", freeAttemptsInDomain),
+				TitleKey:       freeAttemptsPath + ".title",
+				DescriptionKey: freeAttemptsPath + ".description",
+				Description:    "how many failed attempts one key may make before it is held back",
+				Domain:         settings.DomainOf("whole numbers from 1 to 10", freeAttemptsInDomain),
 			},
 			maxDelayKey: {
-				Description: "the longest a key is held back",
+				TitleKey:       maxDelayPath + ".title",
+				DescriptionKey: maxDelayPath + ".description",
+				Description:    "the longest a key is held back",
 				Domain: settings.DomainOf("durations from "+minThrottleDelay.String()+" to "+
 					maxThrottleDelay.String(), maxDelayInDomain),
 			},
 			decayKey: {
+				TitleKey:       decayPath + ".title",
+				DescriptionKey: decayPath + ".description",
 				Description: "how long a key may go without a failed attempt, once the wait its " +
 					"failures earned is over, before its count returns to zero",
 				Domain: settings.DomainOf("durations from "+minThrottleDecay.String()+" to "+
 					maxThrottleDecay.String(), decayInDomain),
 			},
 			reservedKey: {
+				TitleKey:       reservedPath + ".title",
+				DescriptionKey: reservedPath + ".description",
 				Description: "the usernames a deployment additionally keeps for the system, as a JSON " +
 					"array of usernames; the built-in list stays in effect and this one only adds names. " +
 					"Each element is normalized when the set is read, and one that is not a username is " +

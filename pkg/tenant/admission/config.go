@@ -147,6 +147,8 @@ func settingsSchema() settings.Schema {
 				TenantAccess:   settings.TenantReadWrite,
 			},
 			checkTTLItem: {
+				TitleKey:       ConfigNamespace + "." + checkTTLItem + ".title",
+				DescriptionKey: ConfigNamespace + "." + checkTTLItem + ".description",
 				Description: "how long a membership and a permission read from the account " +
 					"module stay in the process, from 0, which switches the memory off, to " +
 					maxCheckTTL.String() + "; global",

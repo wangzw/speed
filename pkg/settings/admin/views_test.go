@@ -1,10 +1,14 @@
 package admin
 
 import (
+	"context"
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/settings"
 )
 
@@ -61,7 +65,7 @@ func TestViewOfBuildsAnOrdinaryItem(t *testing.T) {
 			Domain:      settings.DomainOf("one of auto or manual", func(v string) bool { return v == "auto" || v == "manual" }),
 		},
 	}
-	v := viewOf(item, "manual", true, "manual")
+	v := viewOf(context.Background(), nil, item, "manual", true, "manual")
 	if v.Key != "app.mode" || v.Namespace != "app" || v.Type != "string" {
 		t.Errorf("the view is %+v", v)
 	}
@@ -81,7 +85,7 @@ func TestViewOfReportsAnEmptyTextRowAsPresent(t *testing.T) {
 		Type:    reflect.TypeFor[string](),
 		Default: "[]",
 	}
-	v := viewOf(item, "", true, "")
+	v := viewOf(context.Background(), nil, item, "", true, "")
 	if !v.HasRow {
 		t.Error("the view says the layer holds no row, want the empty-text row it was built from")
 	}
@@ -98,7 +102,7 @@ func TestViewOfReportsAMissingRow(t *testing.T) {
 		Type:    reflect.TypeFor[string](),
 		Default: "[]",
 	}
-	v := viewOf(item, "", false, "[]")
+	v := viewOf(context.Background(), nil, item, "", false, "[]")
 	if v.HasRow {
 		t.Error("the view says the layer holds a row, want none")
 	}
@@ -116,7 +120,7 @@ func TestViewOfMasksASensitiveItem(t *testing.T) {
 		Default: "",
 		Item:    settings.Item{Sensitive: true},
 	}
-	v := viewOf(item, "hunter2", true, "hunter2")
+	v := viewOf(context.Background(), nil, item, "hunter2", true, "hunter2")
 	if !v.Sensitive {
 		t.Error("the view is not marked sensitive")
 	}
@@ -141,5 +145,110 @@ func TestDecodesFromText(t *testing.T) {
 	}
 	if decodesFromText(reflect.TypeFor[time.Duration]()) {
 		t.Error("a duration is classified as carrying its own text form")
+	}
+}
+
+type localizerStub map[string]string
+
+func (l localizerStub) Localize(_ context.Context, key i18n.Key, _ i18n.Args) string {
+	if text, ok := l[string(key)]; ok {
+		return text
+	}
+	return string(key)
+}
+
+func (l localizerStub) Translate(_ i18n.Locale, key i18n.Key, _ i18n.Args) (string, bool) {
+	text, ok := l[string(key)]
+	return text, ok
+}
+
+func selectItem() settings.DeclaredItem {
+	return settings.DeclaredItem{
+		Key:     "authn.account.signup",
+		Module:  "authn.account",
+		Type:    reflect.TypeFor[string](),
+		Default: "closed",
+		Item: settings.Item{
+			Description:    "whether sign-up is open",
+			TitleKey:       "authn.account.signup.title",
+			DescriptionKey: "authn.account.signup.description",
+			Control:        settings.ControlSelect,
+			Options: []settings.Option{
+				{Value: "closed", LabelKey: "authn.account.signup.option.closed"},
+				{Value: "open"},
+			},
+		},
+	}
+}
+
+// TestViewOfRendersTheTextsInTheRequestsLanguage checks that title, description and option labels come from the localizer and the control is copied from the declaration.
+func TestViewOfRendersTheTextsInTheRequestsLanguage(t *testing.T) {
+	loc := localizerStub{
+		"authn.account.signup.title":         "开放注册",
+		"authn.account.signup.description":   "是否允许访客自行注册。",
+		"authn.account.signup.option.closed": "关闭",
+	}
+	v := viewOf(context.Background(), loc, selectItem(), "", false, "closed")
+	if v.Title != "开放注册" || v.Description != "是否允许访客自行注册。" {
+		t.Errorf("title/description are %q/%q, want the localized texts", v.Title, v.Description)
+	}
+	if v.Control != "select" {
+		t.Errorf("control is %q, want select", v.Control)
+	}
+	want := []SettingsAdminOption{{Value: "closed", Label: "关闭"}, {Value: "open", Label: "open"}}
+	if !reflect.DeepEqual(v.Options, want) {
+		t.Errorf("options are %+v, want %+v", v.Options, want)
+	}
+}
+
+// TestViewOfFallsBackWithoutTheTexts checks the fallbacks: empty title, the English description and the value as label.
+func TestViewOfFallsBackWithoutTheTexts(t *testing.T) {
+	for name, loc := range map[string]i18n.Localizer{"no localizer": nil, "no entries": localizerStub{}} {
+		t.Run(name, func(t *testing.T) {
+			v := viewOf(context.Background(), loc, selectItem(), "", false, "closed")
+			if v.Title != "" {
+				t.Errorf("title is %q, want empty", v.Title)
+			}
+			if v.Description != "whether sign-up is open" {
+				t.Errorf("description is %q, want the declared English text", v.Description)
+			}
+			want := []SettingsAdminOption{{Value: "closed", Label: "closed"}, {Value: "open", Label: "open"}}
+			if !reflect.DeepEqual(v.Options, want) {
+				t.Errorf("options are %+v, want %+v", v.Options, want)
+			}
+		})
+	}
+}
+
+// TestViewOfGivesANonSelectItemAnEmptyOptionsArray checks that options is an empty array, not absent.
+func TestViewOfGivesANonSelectItemAnEmptyOptionsArray(t *testing.T) {
+	item := settings.DeclaredItem{Key: "app.on", Module: "app", Type: reflect.TypeFor[bool](), Item: settings.Item{Control: settings.ControlSwitch}}
+	v := viewOf(context.Background(), nil, item, "", false, "false")
+	if v.Options == nil || len(v.Options) != 0 {
+		t.Errorf("options are %#v, want an empty non-nil slice", v.Options)
+	}
+	if v.Control != "switch" {
+		t.Errorf("control is %q, want switch", v.Control)
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"options":[]`) {
+		t.Errorf("the JSON is %s, want options as an empty array", raw)
+	}
+}
+
+// TestViewOfKeepsThePresentationFieldsForASensitiveItem checks that masking covers the values only.
+func TestViewOfKeepsThePresentationFieldsForASensitiveItem(t *testing.T) {
+	item := selectItem()
+	item.Sensitive = true
+	loc := localizerStub{"authn.account.signup.title": "开放注册", "authn.account.signup.option.closed": "关闭"}
+	v := viewOf(context.Background(), loc, item, "open", true, "open")
+	if v.Written != maskedValue || v.Value != maskedValue || v.Default != "" {
+		t.Errorf("the values are %q/%q/%q, want the mask and an empty default", v.Written, v.Value, v.Default)
+	}
+	if v.Title != "开放注册" || v.Control != "select" || len(v.Options) != 2 || v.Options[0].Label != "关闭" {
+		t.Errorf("the presentation fields are %+v", v)
 	}
 }

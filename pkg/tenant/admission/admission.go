@@ -74,7 +74,7 @@ func Module() core.Module {
 			{Token: (*authn.ScopeGuard)(nil), Exclusive: true},
 			{Token: (*authn.TenantMFARequirement)(nil), Exclusive: true},
 		},
-		Resources: []any{schema(), settingsSchema()},
+		Resources: []any{schema(), settingsSchema(), messageCatalog},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := core.Resolve[config.Reader](reg)

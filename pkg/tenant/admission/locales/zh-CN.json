@@ -1,0 +1,8 @@
+{
+  "tenant.admission.require-mfa.title": "要求多因素认证",
+  "tenant.admission.require-mfa.description": "成员登录时必须使用第二因素，才能使用本组织。",
+  "tenant.admission.require-sso.title": "要求企业单点登录",
+  "tenant.admission.require-sso.description": "成员必须通过本组织自己的身份提供方登录。",
+  "tenant.admission.check-ttl.title": "成员资格检查的缓存时长",
+  "tenant.admission.check-ttl.description": "从账户模块读到的成员资格和权限在进程内保留多久，到期后重新读取。时间越长读取越少，但成员资格的变更要更久才生效；设为 0 则关闭缓存。"
+}

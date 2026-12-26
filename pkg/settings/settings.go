@@ -290,9 +290,9 @@ const (
 	TenantReadWrite TenantAccess = "read-write"
 )
 
-// Control names the control a tenant surface renders for an item. The set is
-// closed, and the zero value declares no control: a tenant-facing item must
-// name one.
+// Control names the control an admin surface renders for an item. The set is
+// closed, and the zero value declares no control: a surface renders the item as
+// text, and a tenant-facing item must name one.
 type Control string
 
 const (
@@ -300,7 +300,21 @@ const (
 	ControlNone Control = ""
 	// ControlSwitch renders a switch for a boolean item.
 	ControlSwitch Control = "switch"
+	// ControlSelect renders a drop-down for a string item. The item declares
+	// the choices in Options.
+	ControlSelect Control = "select"
 )
+
+// Option is one choice of a ControlSelect item. It is presentation metadata: a
+// write is judged by the item's Domain alone.
+type Option struct {
+	// Value is the text a write stores for the choice. It is non-empty, unique
+	// among the item's options and admitted by the item's Domain.
+	Value string
+	// LabelKey is the i18n key of the choice's label. When empty a surface
+	// shows Value itself.
+	LabelKey string
+}
 
 // Danger says how destructive turning an item off is, and so whether a surface
 // confirms the change first. The zero value declares no danger.
@@ -339,9 +353,12 @@ type Item struct {
 	// DescriptionKey is the i18n key of the item's description. A
 	// tenant-facing item must declare one.
 	DescriptionKey string
-	// Control is the control a tenant surface renders for the item. A
-	// tenant-facing item must name one.
+	// Control is the control an admin surface renders for the item. A
+	// tenant-facing item must name ControlSwitch.
 	Control Control
+	// Options are the choices of a ControlSelect item, and only of one. Each
+	// is admitted by Domain, and the item's default is one of them.
+	Options []Option
 	// Danger is how destructive turning the item off is. The zero value
 	// declares none.
 	Danger Danger

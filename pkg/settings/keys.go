@@ -245,11 +245,79 @@ func (e *expander) leaf(key string, fv reflect.Value, ft reflect.Type) error {
 	if defect := domainDefect(entry); defect != "" {
 		return fmt.Errorf("%w: module %q declares %q: %s", ErrInvalidDeclaration, e.module, key, defect)
 	}
+	if defect := controlDefect(entry); defect != "" {
+		return fmt.Errorf("%w: module %q declares %q: %s", ErrInvalidDeclaration, e.module, key, defect)
+	}
 	if defect := tenantDefect(entry, e.schema.TenantFacing); defect != "" {
 		return fmt.Errorf("%w: module %q declares %q: %s", ErrInvalidDeclaration, e.module, key, defect)
 	}
 	e.entries = append(e.entries, entry)
 	return nil
+}
+
+// controlDefect judges the presentation metadata of any item: the control is in
+// the closed set and fits the declared type, and the options of a select are
+// values the item's domain admits. A write is judged by the domain alone.
+func controlDefect(entry keyEntry) string {
+	item := entry.item
+	switch item.Control {
+	case ControlNone:
+		if len(item.Options) > 0 {
+			return "it declares Options and no control. Options are the choices of a " +
+				"drop-down, so the item declares ControlSelect"
+		}
+		return ""
+	case ControlSwitch:
+		if len(item.Options) > 0 {
+			return "it declares Options under ControlSwitch. Options are the choices of a " +
+				"drop-down, so the item declares ControlSelect"
+		}
+		if entry.kind != kindBool {
+			return fmt.Sprintf("its control %q is a switch, and the item is declared as %s, "+
+				"which is not encoded as a plain boolean: a switch renders a boolean state, "+
+				"so the declared type must be bool", item.Control, typeName(entry.typ))
+		}
+		return ""
+	case ControlSelect:
+	default:
+		return fmt.Sprintf("its control %q is outside the closed set: ControlNone, "+
+			"ControlSwitch or ControlSelect", item.Control)
+	}
+	if entry.kind != kindString {
+		return fmt.Sprintf("its control %q is a drop-down, and the item is declared as %s. "+
+			"A select lists the texts of a string item, so the declared type must be string",
+			item.Control, typeName(entry.typ))
+	}
+	if len(item.Options) == 0 {
+		return "its control \"select\" declares no Options, and a drop-down with no choice " +
+			"cannot be rendered"
+	}
+	seen := make(map[string]bool, len(item.Options))
+	for _, option := range item.Options {
+		switch {
+		case option.Value == "":
+			return "one of its Options has an empty Value, which a write could not tell from " +
+				"no choice"
+		case seen[option.Value]:
+			return fmt.Sprintf("its Options list the value %q twice", option.Value)
+		}
+		seen[option.Value] = true
+		if judge := item.Domain.judge; judge != nil && judge.admits != nil && judge.typ == entry.typ {
+			value, err := decodeValue(entry, option.Value)
+			if err != nil || !judge.admits(value) {
+				return fmt.Sprintf("its option %q is outside its own domain, %s, so no write "+
+					"could store it", option.Value, judge.rule)
+			}
+		}
+	}
+	if !seen[entry.defText] {
+		if entry.item.Sensitive {
+			return "its default is not one of its Options. The default is withheld: the item " +
+				"is marked sensitive"
+		}
+		return fmt.Sprintf("its default, %q, is not one of its Options", entry.defText)
+	}
+	return ""
 }
 
 func tenantDefect(entry keyEntry, tenantFacing bool) string {
@@ -284,12 +352,6 @@ func tenantDefect(entry keyEntry, tenantFacing bool) string {
 	if entry.item.Control != ControlSwitch {
 		return fmt.Sprintf("its control %q is outside the closed set: ControlSwitch",
 			entry.item.Control)
-	}
-	if entry.kind != kindBool {
-		return fmt.Sprintf("its control %q is a switch, and the item is declared as %s, which is "+
-			"not encoded as a plain boolean: a switch renders a boolean state and the tenant "+
-			"listing reads its text with strconv.ParseBool, so the declared type must be bool",
-			entry.item.Control, typeName(entry.typ))
 	}
 	if entry.item.Danger != DangerNone && entry.item.Danger != DangerCritical {
 		return fmt.Sprintf("its danger %q is outside the closed set: DangerNone or DangerCritical",

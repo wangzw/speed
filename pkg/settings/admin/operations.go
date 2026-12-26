@@ -30,8 +30,14 @@ type SettingsAdminSetting struct {
 	Namespace string `json:"namespace" required:"true" description:"The module that declared the item"`
 	// Type is the declared type in text form.
 	Type string `json:"type" required:"true" description:"The declared type's name as reflection reports it, such as \"string\", \"int\", \"bool\" or \"time.Duration\"; the item's values are stored and rendered in that type's text form."`
-	// Description is the declared explanation.
-	Description string `json:"description" required:"true" description:"The human-readable text the declaring module gave the item."`
+	// Title is the localized title.
+	Title string `json:"title" required:"true" description:"The item's title in the request's language, rendered from the declaration's title key. Empty when the declaration names no key, no localizer is wired or the language has no entry for it."`
+	// Description is the localized explanation.
+	Description string `json:"description" required:"true" description:"The item's explanation in the request's language, rendered from the declaration's description key. When the declaration names no key, no localizer is wired or the language has no entry for it, the declared English description."`
+	// Control is the declared control.
+	Control string `json:"control" required:"true" enum:",switch,select" description:"The control the declaration asks a surface to render for the item: \"switch\" for a boolean, \"select\" for a choice among options, empty when the declaration names none."`
+	// Options are the choices of a select item.
+	Options []SettingsAdminOption `json:"options" required:"true" description:"The choices of a \"select\" item, each with the text a write stores and its label in the request's language; an empty array for every other item. The choices are presentation only: a write is judged by the item's declared domain."`
 	// Domain is the declared rule, empty when none.
 	Domain string `json:"domain" required:"true" description:"The declared rule over the item's values, empty when every value of the type is admitted"`
 	// Sensitive reports that the value is withheld.
@@ -44,6 +50,16 @@ type SettingsAdminSetting struct {
 	HasRow bool `json:"has_row" required:"true" description:"Whether the selected layer holds a row for the item. For a non-sensitive item, written is empty both when no row is held and when the row's text is empty; a sensitive item's written is the mask string whether or not a row exists."`
 	// Value is the resolved text after the fallback.
 	Value string `json:"value" required:"true" description:"The text the item resolves to after the three-level fallback, the mask string for a sensitive item"`
+}
+
+// SettingsAdminOption is one choice of a select item.
+type SettingsAdminOption struct {
+	_ struct{} `description:"One choice of a select item: the text a write stores and the label a surface shows for it."`
+
+	// Value is the text a write stores.
+	Value string `json:"value" required:"true" description:"The text a write stores for the choice."`
+	// Label is the localized label.
+	Label string `json:"label" required:"true" description:"The choice's label in the request's language, rendered from the option's label key; the value itself when the option names no key, no localizer is wired or the language has no entry for it."`
 }
 
 type listInput struct {

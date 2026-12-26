@@ -52,8 +52,7 @@ func TestTheLifetimeStaysPlatformOnly(t *testing.T) {
 	if item.TenantAccess != settings.TenantNone {
 		t.Errorf("%s carries tenant access %q, want TenantNone", checkTTLItem, item.TenantAccess)
 	}
-	if item.TitleKey != "" || item.DescriptionKey != "" || item.Control != "" ||
-		item.Danger != "" || item.Effect != "" {
-		t.Errorf("%s carries presentation metadata %+v, and it is not tenant-facing", checkTTLItem, item)
+	if item.Control != "" || item.Danger != "" || item.Effect != "" {
+		t.Errorf("%s carries tenant presentation metadata %+v, and it is not tenant-facing", checkTTLItem, item)
 	}
 }
