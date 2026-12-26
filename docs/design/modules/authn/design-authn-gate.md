@@ -10,8 +10,8 @@
 
 - 守住入口模块的受守端：对每个请求取出凭据，交给认领该凭据载体的那一个校验后端，把后端的判决收口为放行或一次拒绝响应。**受守端**指本网关在其上登记了认证层的端点；**载体**指一条凭据的出处，即 `Authorization` 头里的 scheme 或一个 cookie 名；**载体键**指一个 scheme 或一个 cookie 名。
 - 定义校验后端的接口：`Verifier`、`Accepts`、`Credential`、`Challenger`、`CookieClearer`，以及后端被纳入装配的准入条件，使每条凭据只到达一个认领它的后端。
-- 受理路由登记：`Exempt`（免认证）、`Optional`（可选认证）、`Impersonable`（允许冒充身份通过），并在请求期按已匹配的路由逐字比对。
-- 在写入身份之前复核后端交出的 `Principal`：结构与界限、账户命名空间、能力声明，以及冒充身份的范围；全部通过才盖章。
+- 受理路由登记：`Exempt`（免认证）、`Optional`（可选认证）、`Impersonable`（允许代为操作身份通过），并在请求期按已匹配的路由逐字比对。
+- 在写入身份之前复核后端交出的 `Principal`：结构与界限、账户命名空间、能力声明，以及代为操作身份的范围；全部通过才盖章。
 - 为每个受守端建立 401 的挑战头，登记凭据的脱敏规则，报出收口计数。
 - `authn.mount` 交付路由挂载口 `mount.Mounter`，使 authn 自己的路由与它的访问级别成对登记。
 - `authn.static` 交付内置口令表校验后端，作为 `basic` 的唯一认领者：按出示的用户名与口令查表，不在表里即判 `Denied`，通过时交出 `static.` 命名空间的 `Principal`。
@@ -24,7 +24,7 @@
 - **不持有会话、令牌与账户的存储，不依赖 `pkg/db`。** 读库的校验在会话与令牌后端里（见 [design-authn-session](design-authn-session.md)、[design-authn-token](design-authn-token.md)）。
 - **不做授权判定，网关不写 403。** 跨源检查不通过的拒绝也是 401。“这个身份能不能做这件事”归授权与 `Decider`（见 [design-authn-admin](design-authn-admin.md)）。
 - **不定义响应体的结构。** 本模块决定拒绝的状态码与必要的响应头，响应体由入口模块的 `Fail` 写出（见 [design-http](../http/design-http.md)）。
-- **不判定租户成员关系与租户级认证强度，也不核对冒充身份的租户范围是否相符。** 这些由租户准入层判定（见 [design-tenant-admission](../tenant/design-tenant-admission.md)）；网关只决定冒充身份能否被放进某个端或某条路由。
+- **不判定租户成员关系与租户级认证强度，也不核对代为操作身份的租户范围是否相符。** 这些由租户准入层判定（见 [design-tenant-admission](../tenant/design-tenant-admission.md)）；网关只决定代为操作身份能否被放进某个端或某条路由。
 - **不提供配置式的豁免与可选清单。** 登记只来自代码（[ADR-authn-exemption](../../../adr/adr-authn-exemption.md)）。
 - **不读入口模块的路由表。** 登记接口只列出端名，不枚举路由（见 [design-http](../http/design-http.md)）；网关无从核对一条登记是否对应一条已挂的路由。
 - **不规定其他层的位置。** 网关只给出自己的层、它所属的阶段与锚点 `(*authn.Gate)(nil)`；同处鉴别阶段的层用 `After`、`Before` 指向它，链上次序见 [design-authn](design-authn.md)。
@@ -122,7 +122,7 @@ type Gate interface {
     Exempt(endpoint, method, path string)
     // Optional 登记一条可选认证路由：无凭据放行且无身份，有凭据照常认证，凭据错仍 401。
     Optional(endpoint, method, path string)
-    // Impersonable 登记一条允许冒充身份通过的路由。
+    // Impersonable 登记一条允许代为操作身份通过的路由。
     Impersonable(endpoint, method, path string)
 }
 ```
@@ -131,13 +131,13 @@ type Gate interface {
 
 - `method` 与 `path` 是登记方传给 `Endpoint.Route` 的那一对，路径取 gin（[REF-gin](../../../references.md)）规整后的写法，网关不解释路径。登记方把传给 `Route` 的那一对值原样传给登记方法，即与 `c.FullPath()` 逐字相同。
 - **登记窗口借用 `Migrate` 到 `Start`**：登记只在这段时间内接受；窗口外调用登记方法一律 panic，这是调用点所处阶段的编程错误，不是运行期失败。登记方在自己的 `Init` 里 `core.Resolve[authn.Gate](reg)` 取登记接口，不在 `Requires` 里声明它。取不到登记接口时怎么处置由登记方自己决定；“取不到就跳过”这个默认写法落在放行一侧，列在 [design-authn](design-authn.md) 的非保证里。
-- **`Start` 关窗后逐条校验，全部失败都终止启动**：端名必须是入口模块声明的端（`ErrUnknownEndpoint`）；登记所在的端必须被本网关守（`ErrExemptionUnguarded`，各类登记共用）；同一（端，方法，路径）不得既是 `Exempt` 又是 `Optional`，也不得既是 `Exempt` 又是 `Impersonable`（`ErrAccessConflict`）。同一路由同时登记 `Optional` 与 `Impersonable` 不冲突：`Optional` 只管没有凭据的请求，`Impersonable` 只管凭据校验得出冒充身份的请求，两者作用于互不相交的情形。校验通过后登记表冻结为只读快照。
+- **`Start` 关窗后逐条校验，全部失败都终止启动**：端名必须是入口模块声明的端（`ErrUnknownEndpoint`）；登记所在的端必须被本网关守（`ErrExemptionUnguarded`，各类登记共用）；同一（端，方法，路径）不得既是 `Exempt` 又是 `Optional`，也不得既是 `Exempt` 又是 `Impersonable`（`ErrAccessConflict`）。同一路由同时登记 `Optional` 与 `Impersonable` 不冲突：`Optional` 只管没有凭据的请求，`Impersonable` 只管凭据校验得出代为操作身份的请求，两者作用于互不相交的情形。校验通过后登记表冻结为只读快照。
 - 同一类别内对同一（方法，路径）的重复登记仍是一条登记，冻结时合并，启动诊断里只出现一次。
 - 审计行与诊断只写端名、方法与路径，不写自报的模块名：登记接口拿不到调用方的身份。由此带来的非保证见 [design-authn](design-authn.md) 的非保证。
 
 宿主为网关预置的实例不是本模块的产物时，网关对从 `Migrate` 到 `Close` 的回调都不做事（以 `productOf` 判别），预置的一方持有窗口、校验与冻结；`mount.endpoints` 的每一项是否受守、各作用域与租户两层的覆盖关系、`Impersonable` 与 `ScopeGuard` 的核对也随之缺席，由预置自己网关的宿主负责。脱敏规则同样不登记，非保证见 [design-authn](design-authn.md)。这样的宿主仍可纳入 `authn.mount` 与挂路由的 authn 模块，它们只经 `Gate` 的公开登记接口登记（[ADR-supplied-instance](../../../adr/adr-supplied-instance.md)）。
 
-### 冒充范围守卫的取用
+### 代为操作范围守卫的取用
 
 ```go
 // ScopeGuard 由租户准入层排他交付，声明它守哪些端。
@@ -146,18 +146,18 @@ type ScopeGuard interface {
 }
 ```
 
-网关在 `Init` 里对 `ScopeGuard` 做可选取用：在场时，冒充身份可以被放进 `Covers` 为真的端；缺席时，冒充身份只被放进登记为 `Impersonable` 的路由。接口在根包定义，使网关不 import `pkg/tenant`（依赖方向见依赖）。冒充范围的完整规则见核心算法与流程。
+网关在 `Init` 里对 `ScopeGuard` 做可选取用：在场时，代为操作身份可以被放进 `Covers` 为真的端；缺席时，代为操作身份只被放进登记为 `Impersonable` 的路由。接口在根包定义，使网关不 import `pkg/tenant`（依赖方向见依赖）。代为操作范围的完整规则见核心算法与流程。
 
 ### 路由挂载口
 
-`mount.Mounter` 的接口定义在 `pkg/authn/internal/mount`，只在 `pkg/authn/` 之下可见；由独立模块 `authn.mount` 排他交付，挂路由的 authn 模块（登录、会话、令牌、因素、SSO、冒充、管理面）`Requires` 它。`authn.mount` 自己 `Requires` `Gate`，经 `Gate` 的公开登记接口成对登记。
+`mount.Mounter` 的接口定义在 `pkg/authn/internal/mount`，只在 `pkg/authn/` 之下可见；由独立模块 `authn.mount` 排他交付，挂路由的 authn 模块（登录、会话、令牌、因素、SSO、代为操作、管理面）`Requires` 它。`authn.mount` 自己 `Requires` `Gate`，经 `Gate` 的公开登记接口成对登记。
 
 ```go
 package mount
 
 type Option func(*routeSpec)
 
-// Impersonable 让这条路由允许冒充身份通过：经 Gate.Impersonable 登记。
+// Impersonable 让这条路由允许代为操作身份通过：经 Gate.Impersonable 登记。
 func Impersonable() Option
 
 type Mounter interface {
@@ -231,7 +231,7 @@ var ErrMalformedHash error
 
 `bases` 的格式检查与 `public-url` 的 https、回环判断在网关与 `authn.mount` 各有一份（各自的 `config` 校验做一次），因为预置自有 `Gate` 的宿主没有网关来校验这些键，而 `authn.mount` 把 `BaseIn(scope)` 与 `PublicURL()` 交给全部挂路由模块。可信来源的规范与挂载端规则则共用 `internal/mount` 的一份，不各推一遍。
 
-**作用域与端的对应由判定域决定，不由路径里有没有租户决定。** `tenants` 作用域的路由既按租户寻址（租户是路径段）、又在该租户的策略域判定，因此它们所挂的端必须同时受解析与准入两层守护。`system` 下的名册、授权、审计、设置与冒充记录不满足这两条：名册的单行路由、授权与冒充记录按租户寻址而判定在平台域，租户是数据；名册的集合路由不按租户寻址；审计在整张表上读、行上带租户；设置的租户层由查询串点名。这些路由即使路径带租户，也留在两层之外（[ADR-http-api-path-scopes](../../../adr/adr-http-api-path-scopes.md)）。
+**作用域与端的对应由判定域决定，不由路径里有没有租户决定。** `tenants` 作用域的路由既按租户寻址（租户是路径段）、又在该租户的策略域判定，因此它们所挂的端必须同时受解析与准入两层守护。`system` 下的名册、授权、审计、设置与代为操作记录不满足这两条：名册的单行路由、授权与代为操作记录按租户寻址而判定在平台域，租户是数据；名册的集合路由不按租户寻址；审计在整张表上读、行上带租户；设置的租户层由查询串点名。这些路由即使路径带租户，也留在两层之外（[ADR-http-api-path-scopes](../../../adr/adr-http-api-path-scopes.md)）。
 
 ### 对宿主的要求
 
@@ -240,7 +240,7 @@ var ErrMalformedHash error
 - **默认守全部端，宿主没有想到的端也被守住。** 探活、指标与运维端要显式处理：把要守的端逐个写进 `endpoints` 收窄，或由挂路由的模块经 `Gate.Exempt` 开出豁免。这是 [ADR-http-endpoints](../../../adr/adr-http-endpoints.md) 的“认证与限流只加在业务端”与默认守全部之间的衔接方式。
 - **宿主自己的路由用 `Route` 加 `Gate.Exempt`、`Gate.Optional` 或 `Gate.Impersonable` 配对登记**，并共用同一组常量。
 - **宿主自写校验后端时声明自己的账户前缀**，并自己负责它交回的账户标识的真伪。
-- **在允许冒充的端上不对业务路由开租户解析的豁免**：这样的路由没有租户上下文，冒充身份仍到得了它们（见 [design-authn](design-authn.md) 的非保证）。
+- **在允许代为操作的端上不对业务路由开租户解析的豁免**：这样的路由没有租户上下文，代为操作身份仍到得了它们（见 [design-authn](design-authn.md) 的非保证）。
 - **自备 `Gate` 时自己核对挂载端。** `mount.endpoints` 指向网关不守的端、而挂路由模块只登记 `Guarded` 路由时，唯一拦住它的是网关 `Start` 的 `ErrRoutesUnguarded`；租户作用域还要求该端被租户两层覆盖，这一核对同样只在网关的 `Start` 里。宿主预置自己的 `Gate` 替身、不纳入 `authn.gate` 时没有这些检查，`Guarded` 路由会在无人守护的端上被静默公开，租户管理路由也可能落在没有租户层的端上。预置自有 `Gate` 的宿主因此自己负责这些核对。
 - **鉴别阶段里排在网关之外的层（经 `Before`、取比网关小的 `Order`，或 `Order` 相同而先于网关登记），作不作答、怎样作答，不取决于请求匹配了哪条路由、有没有匹配。** 这样的层不凭 `c.FullPath()` 或 `c.Params` 决定应答，读它们写日志、打点不在此限。入口模块对观测阶段与防护阶段的层立有同一条契约（见 [design-http](../http/design-http.md) 的各阶段的契约），却不认识网关，排在网关之前的鉴别层由写它的模块作者与纳入它的宿主负责。
 - **同一端上，[匿名路由](../../../glossary.md)与其余路由的匹配域不相交。** 同一端上可能同时挂出的一条匿名路由与一条其余路由，不得有某个（方法，路径）同时被两者的模式匹配：gin 的静态段优先于参数段，一条静态路由会遮住另一条带参数路由的一部分取值，被遮住的请求在两种装配下分别命中匿名路由与其余路由，应答的差异暴露那条非匿名路由所属的模块在不在场。网关不读路由表，入口模块不认识匿名登记，两者都判不出这一条；它由写匿名路由的模块作者与宿主负责。
@@ -363,15 +363,15 @@ flowchart TD
     K -- "故障 或 超预算" --> R4["503"]
     K -- 通过 --> L{"出口检查通过 含账户命名空间与能力声明"}
     L -- 否 --> R6["401 出口检查不符 网关名下 挑战取该后端的被拒变体"]
-    L -- 是 --> L2{"冒充身份"}
+    L -- 是 --> L2{"代为操作身份"}
     L2 -- 否 --> M
     L2 -- 是 --> L3{"路由登记为 Impersonable 或端被 ScopeGuard 守"}
-    L3 -- 否 --> R7["401 冒充范围 后端名下 挑战取该后端的被拒变体"]
+    L3 -- 否 --> R7["401 代为操作范围 后端名下 挑战取该后端的被拒变体"]
     L3 -- 是 --> M["网关盖章 写 Identity 与 Access 绑定日志字段"]
     M --> N["链上其余各层"]
 ```
 
-图固定的是定序：`Exempt` 的判定先于读取任何凭据，所以豁免路由上没有后端被调用；头优先且排他，头无效时不回退到 cookie；浏览器可能自己附带的载体上的不安全方法先过跨源检查再问后端；分派先于校验，一条凭据只到达认领它的那一个后端；出口检查与冒充范围核对发生在后端作答之后、盖章之前。图中每一条指向调用方的拒绝响应，都是网关设好响应头之后经入口模块的 `Fail` 写出的；网关自身 panic 的收口 500 不经过后端，图中不画。
+图固定的是定序：`Exempt` 的判定先于读取任何凭据，所以豁免路由上没有后端被调用；头优先且排他，头无效时不回退到 cookie；浏览器可能自己附带的载体上的不安全方法先过跨源检查再问后端；分派先于校验，一条凭据只到达认领它的那一个后端；出口检查与代为操作范围核对发生在后端作答之后、盖章之前。图中每一条指向调用方的拒绝响应，都是网关设好响应头之后经入口模块的 `Fail` 写出的；网关自身 panic 的收口 500 不经过后端，图中不画。
 
 登记与比对的时序如下。挂路由的模块经 `Mounter` 一次调用写下路由与登记，窗口关闭时网关一并校验，请求期只查冻结的表。
 
@@ -412,7 +412,7 @@ sequenceDiagram
 | 桶 | 落入 |
 |---|---|
 | `authenticated` | 判决为通过且盖章放行 |
-| `denied` | 401：网关自产的拒绝、后端的拒绝、出口检查不符、冒充范围不符 |
+| `denied` | 401：网关自产的拒绝、后端的拒绝、出口检查不符、代为操作范围不符 |
 | `unspoken` | 判决为零值 |
 | `unavailable` | 503 的各种成因 |
 | `anonymous` | 可选路由上没有凭据而放行 |
@@ -463,14 +463,14 @@ sequenceDiagram
    - 零值判决：401，记在后端名下，Error，计 `unspoken`；
    - `Denied`：401，记在后端名下，计 `denied`；凭据来自 cookie 且后端实现了 `CookieClearer` 时调用它清除该 cookie；
    - `Unavailable` 或超预算：503；
-   - 通过：先做出口检查（不符即 401，网关自产，Error，计 `denied`），再做冒充范围核对（见下），都通过才盖章；出口检查与冒充范围核对这类网关自判的拒绝按“请求带着某后端认领的凭据而被拒”设挑战头，见 `WWW-Authenticate`。
-9. **盖章与放行**：把 `Principal` 逐项写进 `Identity`（属性集深拷贝），`Backend()` 取自 `Verifier.Name()`，重新认证用的挑战方案名 `Challenge()` 按凭据载体盖章（来自头时是该 scheme 的规范写法，来自 cookie 时是 `Cookie`），`Backend()` 与 `Challenge()` 都不取自后端交出的任何值；写入 `Access`；经 `log.WithAttrs` 绑定日志字段 `account`、`backend`，冒充时加 `actor` 与 `impersonating=true`，有会话时加 `session`；更新 `c.Request` 的上下文；调用 `c.Next()`。
+   - 通过：先做出口检查（不符即 401，网关自产，Error，计 `denied`），再做代为操作范围核对（见下），都通过才盖章；出口检查与代为操作范围核对这类网关自判的拒绝按“请求带着某后端认领的凭据而被拒”设挑战头，见 `WWW-Authenticate`。
+9. **盖章与放行**：把 `Principal` 逐项写进 `Identity`（属性集深拷贝），`Backend()` 取自 `Verifier.Name()`，重新认证用的挑战方案名 `Challenge()` 按凭据载体盖章（来自头时是该 scheme 的规范写法，来自 cookie 时是 `Cookie`），`Backend()` 与 `Challenge()` 都不取自后端交出的任何值；写入 `Access`；经 `log.WithAttrs` 绑定日志字段 `account`、`backend`，代为操作时加 `actor` 与 `impersonating=true`，有会话时加 `session`；更新 `c.Request` 的上下文；调用 `c.Next()`。
 
 `Access` 取本次命中的登记级别：`Exempt` 命中是 `AccessOpen`；`Optional` 命中是 `AccessOptional`，带凭据通过的请求同样如此；其余受守请求是 `AccessRequired`；未受守的端不写，读出的是 `AccessUnknown`。`Identity` 与 `Access` 的读取结构见 [design-authn](design-authn.md)；`FromContext` 无回退，请求链上的注入只有网关做，注入口的写入方名单见 [design-authn](design-authn.md)。
 
 **`Optional` 路由上带了凭据而凭据不成立，仍是 401**：`Optional` 只回答“没有凭据怎么办”，有凭据就一定走完分派到收口。**凭据存在而后端答不了是 503，不是匿名**，可选路由上也一样：把服务故障读成没有凭据，会让攻击者靠制造故障绕开认证。
 
-**受守端上，不命中 `Exempt` 登记、也不是不带凭据而命中 `Optional` 登记的未认证请求，网关的应答与请求匹配了哪条路由、有没有匹配、方法是否被允许都无关**（[ADR-authn-unmatched-request](../../../adr/adr-authn-unmatched-request.md)）。这里的未认证请求指不带凭据的请求，以及网关没能从所带凭据得出一个通过出口检查的主体的请求，例如后端判否或未作答、没有后端认领该 scheme、载体有歧义、跨源检查不过、出口检查不过。主体成立、只因冒充范围不被该路由接纳而被拒的请求不在其列：那条拒绝读路由的 `Impersonable` 登记（见[冒充范围规则](#冒充范围规则)），它的调用方已认证。请求方法与 `c.FullPath()` 只用来查登记表：`FullPath` 为空串（没有匹配的路由，或路径存在而方法不被允许）时访问级别取零值，与已登记的受守路由走同一条判定。下列情形是这条承诺的实例，不穷举：
+**受守端上，不命中 `Exempt` 登记、也不是不带凭据而命中 `Optional` 登记的未认证请求，网关的应答与请求匹配了哪条路由、有没有匹配、方法是否被允许都无关**（[ADR-authn-unmatched-request](../../../adr/adr-authn-unmatched-request.md)）。这里的未认证请求指不带凭据的请求，以及网关没能从所带凭据得出一个通过出口检查的主体的请求，例如后端判否或未作答、没有后端认领该 scheme、载体有歧义、跨源检查不过、出口检查不过。主体成立、只因代为操作范围不被该路由接纳而被拒的请求不在其列：那条拒绝读路由的 `Impersonable` 登记（见[代为操作范围规则](#代为操作范围规则)），它的调用方已认证。请求方法与 `c.FullPath()` 只用来查登记表：`FullPath` 为空串（没有匹配的路由，或路径存在而方法不被允许）时访问级别取零值，与已登记的受守路由走同一条判定。下列情形是这条承诺的实例，不穷举：
 
 - 不带凭据：同一个 401，带同一条挑战头与 `Vary`；
 - 带被拒绝的 `Authorization` 头凭据：同一个 401；
@@ -488,7 +488,7 @@ sequenceDiagram
 |---|---|---|---|---|
 | 401 | 没有凭据；头多于一个、空白或 scheme 为空；没有后端认领该 scheme；同名 cookie 多于一个，或两个不同名的被认领 cookie 并存；cookie 或 `Bearer` 以外的头来源的不安全方法跨源检查不通过 | 网关 | Info | `denied` |
 | 401 | 出口检查不符（结构、账户命名空间、能力声明） | 网关 | Error | `denied` |
-| 401 | 冒充身份到了既不被 `ScopeGuard` 守、也未登记 `Impersonable` 的路由（成因 `impersonation-scope`） | 后端名下 | Info | `denied` |
+| 401 | 代为操作身份到了既不被 `ScopeGuard` 守、也未登记 `Impersonable` 的路由（成因 `impersonation-scope`） | 后端名下 | Info | `denied` |
 | 401 | 后端 `Denied`，含限流与退避锁定 | 后端 | Info | `denied` |
 | 401 | 判决为零值 | 后端 | Error | `unspoken` |
 | 503 | 后端 `Unavailable`、超预算、后端 panic | 后端 | Warn；panic 为 Error 并带调用栈 | `unavailable` |
@@ -501,7 +501,7 @@ sequenceDiagram
 - **归因的判据是成因出自哪一侧，不是状态码。** 网关停止接受调用、进行中闸门满、请求自己的 `ctx` 先结束，后端一次都没被问到或正在如实报告自己答不了，算到后端头上会把操作者送去查一个正常的凭据来源，所以记在网关名下。
 - **请求自己的 `ctx` 先结束时，改记到网关名下的只有“答不了”这一种回答。** 通过与拒绝是关于这条凭据的回答，零值是后端自己的缺陷，这几种判决照常收口。网关预算与请求 `ctx` 谁先到，决定它是调用方的事还是后端超出预算。请求与预算几乎同时结束时，归给哪一方取决于两个信号谁先被观察到，不作保证。
 - **预算之内交回的拒绝，成因哪怕是一个超时错误值，仍是 401。** 抬成故障的只有一种情形：网关给这次调用的预算已经用完，由网关看自己塞进调用 `ctx` 的 deadline 判定，不看后端在拒绝里放了什么。否则单个后端即可把“口令不对”变成 503。
-- **级别按谁有事要做定**：调用方的事（没有凭据、凭据不成立、跨源检查不过、冒充范围不符、可选路由的匿名放行、调用方自己断开）记 Info；要运维去查的故障记 Warn；缺陷（零值判决、出口检查不符、后端与网关的 panic）记 Error。出口检查不符记在网关名下，级别却与后端缺陷同档：归因说谁作出判定，级别说谁有事要做。级别是日志管线最先施加的过滤，零值判决写成 Info 会在生产配置下整体消失，所以它单独计数、单独记 Error。
+- **级别按谁有事要做定**：调用方的事（没有凭据、凭据不成立、跨源检查不过、代为操作范围不符、可选路由的匿名放行、调用方自己断开）记 Info；要运维去查的故障记 Warn；缺陷（零值判决、出口检查不符、后端与网关的 panic）记 Error。出口检查不符记在网关名下，级别却与后端缺陷同档：归因说谁作出判定，级别说谁有事要做。级别是日志管线最先施加的过滤，零值判决写成 Info 会在生产配置下整体消失，所以它单独计数、单独记 Error。
 - **500 靠网关自己 `recover` 才归得到它名下。** 不 `recover` 时 panic 落到入口模块的兜底层，那里写出的同样是 500，却不区分崩的是哪一层；后端的同步 panic 在调用点被接住，收口 503 并记在该后端名下。
 
 ### 出口检查
@@ -511,7 +511,7 @@ sequenceDiagram
 | 检查项 | 内容 |
 |---|---|
 | 账户标识格式 | `Account` 通过 `ParseAccountID`；`Actor` 非零时同样通过 |
-| `Actor` 的关系 | `Actor` 非零时不等于 `Account`，且 `Session` 与 `Scope` 非空；`Scope` 非零时 `Actor` 非零：`Scope` 只随冒充出现，单独出现的 `Scope` 不视为收窄，按拒绝处置；`BoundTenant` 非零时 `Actor` 为零：冒充身份的租户范围只由 `Scope` 表达 |
+| `Actor` 的关系 | `Actor` 非零时不等于 `Account`，且 `Session` 与 `Scope` 非空；`Scope` 非零时 `Actor` 非零：`Scope` 只随代为操作出现，单独出现的 `Scope` 不视为收窄，按拒绝处置；`BoundTenant` 非零时 `Actor` 为零：代为操作身份的租户范围只由 `Scope` 表达 |
 | 方式集 | `Methods` 非空、每项在闭集内、无重复，至多 8 项 |
 | 等级 | `Assurance` 不超过 `AssuranceMulti`（零值按 `AssuranceSingle`）；`IDPAssured` 为真时等级为多因素且 `Provider` 非空 |
 | 认证时刻 | `AuthTime` 非零且不晚于网关时钟加 120 秒；120 秒是网关里的常量，不是输入项，与令牌后端自己的时钟容差设置无关 |
@@ -539,22 +539,22 @@ sequenceDiagram
 | 拷贝 | 盖章时深拷贝；`Attributes()` 每次返回副本；没有写入口 |
 | 来源 | 账户属性（经账户快照读）并上会话载荷里记下的属性：登录会话的 `idp.*`（该次登录的属性映射结果），或 `workload` 种会话的 `authn.workload.*`（宿主挂钩交回的事实）；两者都随会话终结，不写入账户 |
 
-属性集是独立的袋子，键不得与类型化字段竞争：认证方式、等级、会话、冒充范围、提供方只经类型化字段传递。
+属性集是独立的袋子，键不得与类型化字段竞争：认证方式、等级、会话、代为操作范围、提供方只经类型化字段传递。
 
-### 冒充范围规则
+### 代为操作范围规则
 
-冒充身份指 `Actor` 非零的身份。网关对它核对范围，规则如下（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）：
+代为操作身份指 `Actor` 非零的身份。网关对它核对范围，规则如下（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）：
 
 - 判决通过且 `Actor` 非零时，放行要求下列至少一条成立：本次命中的路由登记为 `Impersonable`；所在的端被 `ScopeGuard.Covers` 守（`ScopeGuard` 在场时）。都不成立即 401，网关自产，记在后端名下，Info，成因 `impersonation-scope`，计入 `denied`。
 - `ScopeGuard` 缺席时只放 `Impersonable` 路由。
-- 非冒充身份不受这条规则影响。
-- 网关在 `Start` 校验挂载端不被 `ScopeGuard` 守：准入层对冒充身份且无租户上下文的请求答 404，覆盖 authn 自己的挂载端会使冒充身份连结束冒充都做不到。
-- 冒充身份的租户范围本身由准入层核对（`Scope()` 不符答 404，见 [design-tenant-admission](../tenant/design-tenant-admission.md)）；`authn.impersonation` 把 `ScopeGuard` 当必需依赖，没有准入层的装配启动失败（见 [design-authn-impersonation](design-authn-impersonation.md)）。网关、准入层与 `authn.impersonation` 的必需依赖共同执行租户范围，缺其一，换一个不带租户解析的端就越过了限制；网关只管冒充身份能被放进哪里。
-- 准入层不守的端对冒充身份只开放 `Impersonable` 路由，所以宿主的 admin 一类端对冒充身份是 401。`ScopeGuard.Covers` 只说准入层守哪些端，不核对租户解析的豁免；由此留下的缺口属于非保证，见 [design-authn](design-authn.md) 的非保证。
+- 非代为操作身份不受这条规则影响。
+- 网关在 `Start` 校验挂载端不被 `ScopeGuard` 守：准入层对代为操作身份且无租户上下文的请求答 404，覆盖 authn 自己的挂载端会使这种身份连结束代为操作都做不到。
+- 代为操作身份的租户范围本身由准入层核对（`Scope()` 不符答 404，见 [design-tenant-admission](../tenant/design-tenant-admission.md)）；`authn.impersonation` 把 `ScopeGuard` 当必需依赖，没有准入层的装配启动失败（见 [design-authn-impersonation](design-authn-impersonation.md)）。网关、准入层与 `authn.impersonation` 的必需依赖共同执行租户范围，缺其一，换一个不带租户解析的端就越过了限制；网关只管代为操作身份能被放进哪里。
+- 准入层不守的端对代为操作身份只开放 `Impersonable` 路由，所以宿主的 admin 一类端对代为操作身份是 401。`ScopeGuard.Covers` 只说准入层守哪些端，不核对租户解析的豁免；由此留下的缺口属于非保证，见 [design-authn](design-authn.md) 的非保证。
 
 ### 登记的比对
 
-请求期用（请求方法，`c.FullPath()`）查该端对应类别的登记表，与登记的（方法，路径）逐字相同即命中。方法是比对的一部分：只豁免 `GET /both` 时，`POST /both` 照常要凭据。带路径参数与通配的路由，登记写成与路由登记时相同的写法，如 `GET /accounts/:id`、`GET /public/*path`。每请求的开销是对一张只读表的一次查询，路由匹配只发生一次，在 gin 里。各类命中的效果见 [ADR-authn-exemption](../../../adr/adr-authn-exemption.md)：`Exempt` 不取凭据；`Optional` 只改变“没有凭据”的结果；`Impersonable` 只改变冒充身份是否被放进这条路由，不改变凭据校验。
+请求期用（请求方法，`c.FullPath()`）查该端对应类别的登记表，与登记的（方法，路径）逐字相同即命中。方法是比对的一部分：只豁免 `GET /both` 时，`POST /both` 照常要凭据。带路径参数与通配的路由，登记写成与路由登记时相同的写法，如 `GET /accounts/:id`、`GET /public/*path`。每请求的开销是对一张只读表的一次查询，路由匹配只发生一次，在 gin 里。各类命中的效果见 [ADR-authn-exemption](../../../adr/adr-authn-exemption.md)：`Exempt` 不取凭据；`Optional` 只改变“没有凭据”的结果；`Impersonable` 只改变代为操作身份是否被放进这条路由，不改变凭据校验。
 
 ### 可信来源的规范形式
 
@@ -569,7 +569,7 @@ sequenceDiagram
 - 列出各后端认领的 scheme（去重、字典序）；后端实现了 `Challenger` 就用它给出的挑战，否则每个 scheme 写成 `<Scheme 首字母大写> realm="<端名>"`。
 - **`Basic` 仅当有后端的 `Accepts().Schemes` 含 `basic` 时出现**，即 `authn.static` 在场；装配里没有后端认领 `basic` 时，浏览器不会为一条到不了任何后端的凭据弹出口令框。
 - realm 取该端点的端名，写进头之前转义引号与反斜线、丢弃换行，否则配置里的一个引号能在挑战里多带出几个参数，一个换行能多带出一个响应头。
-- 请求带着某后端认领的凭据而被拒时，该后端的挑战用 `rejected=true` 重新生成；令牌后端写 `Bearer realm="…", error="invalid_token"`。这一条对网关自判的拒绝同样成立：出口检查不符与冒充范围不符，请求带着的仍是该后端认领的凭据，用普通挑战会让调用方去出示它已经出示过的凭据。凭据没有交给后端评判的拒绝用普通挑战：没有凭据、头不合规、没有后端认领该 scheme、被认领的 cookie 歧义、跨源检查不过。
+- 请求带着某后端认领的凭据而被拒时，该后端的挑战用 `rejected=true` 重新生成；令牌后端写 `Bearer realm="…", error="invalid_token"`。这一条对网关自判的拒绝同样成立：出口检查不符与代为操作范围不符，请求带着的仍是该后端认领的凭据，用普通挑战会让调用方去出示它已经出示过的凭据。凭据没有交给后端评判的拒绝用普通挑战：没有凭据、头不合规、没有后端认领该 scheme、被认领的 cookie 歧义、跨源检查不过。
 - 没有任何后端认领头的 scheme（只有 cookie 的装配）时，RFC 9110 要求 401 至少带一个挑战，写 `Cookie realm="<端名>"`。“Cookie”不在 IANA 的 HTTP 认证方案登记表（[REF-iana-http-authschemes](../../../references.md)）里，是一个约定而不是标准，没有标准客户端认识它，只为满足“401 必带挑战”而存在；浏览器对 `Basic`、`Digest` 之外的方案名不弹口令框。
 - 加强认证的挑战（`insufficient_user_authentication`，[REF-rfc9470](../../../references.md)）由 `guard.Require` 与 `tenant.admission` 另写，方案名取 `Identity.Challenge()`。authn 自己的处理器答的 401 只带 `Bearer` 与 `Cookie` 挑战，不带 `Basic`。
 
@@ -617,7 +617,7 @@ sequenceDiagram
 
 **哨兵表只有一个载体：[design-authn-failure](design-authn-failure.md) 的启动期哨兵表。** 网关与口令表后端判出的失败，其触发条件与修复动作逐条写在那里；本文不复述，只在产生判定的地方写判定本身：载体认领的装配期校验见准入条件，登记的校验见网关交付的功能，受守端、挂载端与基址的核对见配置键表与阶段行为，口令派生并发上限见口令表的校验缓存、失败退避与并发。
 
-取不到配置读取接口时，本模块把 `core` 的 `ErrMissingProvider` 原样外传，不另立哨兵：补救动作是宿主在驱动开始之前预置读取接口（见 [design-core](../design-core.md)）。启动诊断每行以 `authn: ` 起头。网关的实例是本模块的产物时，成功路径上无条件写出：展开后的受守端名清单；各后端名与它们认领的 scheme、cookie 名与账户前缀；每个端上被 `Exempt`、`Optional`、`Impersonable` 开出的路由；冒充身份可到达的端（准入层所守的端）；放宽项。到场的后端名单是“宿主 import 了某个后端，却既没在命令树上列举它、也没有为它预置实例”这种情形的唯一察觉途径。实例不是本模块的产物时，这些都不写。
+取不到配置读取接口时，本模块把 `core` 的 `ErrMissingProvider` 原样外传，不另立哨兵：补救动作是宿主在驱动开始之前预置读取接口（见 [design-core](../design-core.md)）。启动诊断每行以 `authn: ` 起头。网关的实例是本模块的产物时，成功路径上无条件写出：展开后的受守端名清单；各后端名与它们认领的 scheme、cookie 名与账户前缀；每个端上被 `Exempt`、`Optional`、`Impersonable` 开出的路由；代为操作身份可到达的端（准入层所守的端）；放宽项。到场的后端名单是“宿主 import 了某个后端，却既没在命令树上列举它、也没有为它预置实例”这种情形的唯一察觉途径。实例不是本模块的产物时，这些都不写。
 
 ### 失败的方向
 
@@ -629,7 +629,7 @@ sequenceDiagram
 | 后端调用的进行中闸门满、网关已停止接受调用 | 503，不排队 |
 | 请求自己的 `ctx` 先结束 | 一个后端都不问，503 记在网关名下 |
 | 一个载体上的后端不可用 | 该载体上的请求整体 503，不由别的后端接管；会话与令牌后端读库，数据库变慢时进行中闸门与预算可能先满 |
-| `ScopeGuard` 缺席 | 冒充身份只被放进 `Impersonable` 路由 |
+| `ScopeGuard` 缺席 | 代为操作身份只被放进 `Impersonable` 路由 |
 | `settings.Store` 缺席（口令表的退避与缓存参数） | 取声明的默认值，行为与默认值下的设置完全一致，只是调不了 |
 | 日志模块缺席 | 脱敏规则无处登记，脱敏层为空；这是放宽，写在 [design-authn](design-authn.md) 的非保证里（凭据不保证不进日志） |
 | 指标功能缺席 | 计数只留在进程内；取用得到缺提供者以外的错误则终止启动 |
@@ -655,7 +655,7 @@ sequenceDiagram
 
 ### 本机制不作的保证
 
-跨模块可见与装配级的非保证（例举：未被写进 `endpoints` 的端、链上能绕过认证的层、未纳入网关时的全开、预置的外来网关、命令之间后端到场不一致、凭据向内泄漏、缓存串身份、凭据进日志、入口排空超时之后的认证、准入层覆盖面之外的冒充拦截等）只在 [design-authn](design-authn.md) 与 [ADR-authn-guarantees](../../../adr/adr-authn-guarantees.md) 里写，本节不重复。以下是口令表机制自身不作的保证，也是本节的全部条目：
+跨模块可见与装配级的非保证（例举：未被写进 `endpoints` 的端、链上能绕过认证的层、未纳入网关时的全开、预置的外来网关、命令之间后端到场不一致、凭据向内泄漏、缓存串身份、凭据进日志、入口排空超时之后的认证、准入层覆盖面之外的代为操作拦截等）只在 [design-authn](design-authn.md) 与 [ADR-authn-guarantees](../../../adr/adr-authn-guarantees.md) 里写，本节不重复。以下是口令表机制自身不作的保证，也是本节的全部条目：
 
 - **口令表的失败退避在多副本下不保证总量**：每副本各算一份，有效尝试次数放大为副本数倍。
 - **口令表的失败退避表满时，被挤出的非固定键丢掉它的计数**：不在表里的名字没有口令可猜，丢掉的是它们自己的计数；表内主体的键是固定键，不在此列。
@@ -711,18 +711,18 @@ sequenceDiagram
 | 出口检查：账户命名空间核对、能力声明核对、`Principal` 的结构与属性集界限、盖章 | 已实现 | `pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/gate/dispatch.go` `inNamespace`；`pkg/authn/gate/serve.go` `identify` |
 | 出口检查对 `BoundTenant` 的格式与它与 `Actor` 互斥的核对 | 已实现 | `pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/internal/model/tenant.go` `TenantShaped` |
 | 会话载荷里 `authn.workload.*` 的分项上限 | 已实现 | `pkg/authn/internal/model/bounds.go`（`CheckWorkloadAttributes`、`SessionWorkloadAttributesMax`、`SessionWorkloadKeyMax`、`SessionWorkloadValueMax`）；`pkg/authn/session/sessions.go`（`checkNew`）；`pkg/authn/session/status.go`（`rowPayload`） |
-| 冒充范围核对与 `ScopeGuard` 的可选取用 | 已实现 | `pkg/authn/gate/serve.go` `impersonationAdmitted`；`pkg/authn/gate/gate.go` `wire` |
+| 代为操作范围核对与 `ScopeGuard` 的可选取用 | 已实现 | `pkg/authn/gate/serve.go` `impersonationAdmitted`；`pkg/authn/gate/gate.go` `wire` |
 | `endpoints` 缺省守全部端（`Router.Endpoints()` 展开、`*`、空清单与混写的 `ErrInvalidConfig`） | 已实现 | `pkg/authn/gate/gate.go` `expandGuarded`；`pkg/authn/gate/config.go` `checkEndpoints` |
 | 入口模块的端枚举与保留端名 `*` | 已实现 | `pkg/http/router.go` `(*router).Endpoints`；`pkg/http/config.go` `reservedEndpointName` |
 | `authn.gate.mount.*` 与 `trusted-origins` 配置键，`Start` 对挂载端的核对（存在、受守；`default` 与 `system` 不被 `ScopeGuard` 守且不在 `tenant.resolve.endpoints` 里，`tenants` 反向须被两者覆盖） | 已实现 | `pkg/authn/gate/config.go`；`pkg/authn/gate/gate.go` `wire`、`checkMount`、`checkSurface`、`checkTenantScope`、`resolutionEndpoints`；`pkg/authn/internal/mount/endpoint.go` `Endpoint`；`pkg/authn/mount/config.go` |
 | `authn.mount` 与 `mount.Mounter` | 已实现 | `pkg/authn/mount/mount.go` `Module`；`pkg/authn/mount/mounter.go` `(product).Guarded`、`(product).Optional`、`(product).Public`、`(product).Endpoint`；`pkg/authn/internal/mount/mount.go` `Mounter`、`Option`、`Impersonable`、`Resolve`；`pkg/authn/internal/mount/endpoint.go` `Endpoint`；`pkg/authn/internal/mount/origin.go` `Origin`、`TrustedOrigins`、`CrossOrigin`；`pkg/authn/internal/mount/wrap.go` `Wrap`、`AllowCallback`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
-| 401 的挑战头：各后端认领的 scheme、`Challenger`、只有 cookie 时的 `Cookie` 挑战、被拒时按后端重新生成（含出口检查不符与冒充范围不符） | 已实现 | `pkg/authn/gate/challenge.go` `newChallenge`、`valueFor` |
+| 401 的挑战头：各后端认领的 scheme、`Challenger`、只有 cookie 时的 `Cookie` 挑战、被拒时按后端重新生成（含出口检查不符与代为操作范围不符） | 已实现 | `pkg/authn/gate/challenge.go` `newChallenge`、`valueFor` |
 | 脱敏规则的登记 | 已实现 | `pkg/authn/gate/redact.go` `registerNewRules`、`registerValueRule`、`credentialKeyNames`、`keySpellings`、`shapeMatcher`、`credentialMatcher`；`pkg/internal/literal/literal.go` `Register`、`Matcher` |
 | 收口计数经指标功能报出，含 `anonymous` 桶，`Meter` 以 `authn` 命名（见 [design-authn-events](design-authn-events.md)） | 已实现 | `pkg/authn/gate/metrics.go` `takeMeter`、`bucketName`；`pkg/authn/gate/gate.go` `tally` |
-| 启动诊断：展开后的受守端清单、各后端认领的 scheme 与 cookie 与账户前缀、`Exempt`、`Optional` 与 `Impersonable` 开出的路由、冒充可达的端、放宽项 | 已实现 | `pkg/authn/gate/gate.go` `diagnose`、`freeze`；`pkg/authn/gate/exempt.go` |
+| 启动诊断：展开后的受守端清单、各后端认领的 scheme 与 cookie 与账户前缀、`Exempt`、`Optional` 与 `Impersonable` 开出的路由、代为操作可达的端、放宽项 | 已实现 | `pkg/authn/gate/gate.go` `diagnose`、`freeze`；`pkg/authn/gate/exempt.go` |
 | 口令表后端：`Name()` 恒为 `static`、`Accepts` 声明、`Basic` 的解析与校验、`name` 键去掉 | 已实现 | `pkg/authn/static/static.go` `Name`、`Accepts`、`Verify`；`pkg/authn/static/config.go` |
 | 口令表的校验缓存（绝对期限）、进程内失败退避（检查即预占、命中缓存不预占、成功不清零、固定键与容量上界）与并发信号量，设置里的缓存与退避参数 | 已实现 | `pkg/authn/internal/password` `Cache`、`Throttle`、`Reserve`、`Standing`、`Attempt`、`MaxThrottleKeys`、`Governor`；`pkg/authn/static/static.go` `Verify`、`fail`；`pkg/authn/static/config.go` `settingsSchema` |
 | 口令条目的 PHC 写法、`HashPBKDF2`、`ParseHash` 只校验、遗留写法只读并逐条 `Warn` | 已实现 | `pkg/authn/internal/password/phc.go` `Parse`；`pkg/authn/static/hash.go` `Hash`、`HashPBKDF2`、`ParseHash`；`pkg/authn/static/static.go` `wire` |
 | 哨兵错误 | 已实现 | `pkg/authn/errors.go`；`pkg/authn/internal/mount/endpoint.go` `Endpoint`；`pkg/authn/mount/config.go` |
 
-行为由真实注册表与回环端口驱动的测试守住：描述符各回调的行为在 `pkg/authn/gate/assembly_test.go` 与 `pkg/authn/gate/endpoints_test.go`，登记、豁免比对、可选路由、无匹配路由与方法不允许时先于入口模块的应答在 `pkg/authn/gate/exempt_test.go` 与 `pkg/authn/gate/live_test.go`，冒充范围与挂载端的核对在 `pkg/authn/gate/scope_test.go` 与 `pkg/authn/gate/mountconfig_test.go`，共用的挂载端与可信来源规则在 `pkg/authn/internal/mount`，挑战头在 `pkg/authn/gate/challenge_test.go`，拒绝响应的结构与后端 panic 的收口在 `pkg/authn/gate/response_test.go`，出口检查在 `pkg/authn/gate/exitcheck_test.go`。
+行为由真实注册表与回环端口驱动的测试守住：描述符各回调的行为在 `pkg/authn/gate/assembly_test.go` 与 `pkg/authn/gate/endpoints_test.go`，登记、豁免比对、可选路由、无匹配路由与方法不允许时先于入口模块的应答在 `pkg/authn/gate/exempt_test.go` 与 `pkg/authn/gate/live_test.go`，代为操作范围与挂载端的核对在 `pkg/authn/gate/scope_test.go` 与 `pkg/authn/gate/mountconfig_test.go`，共用的挂载端与可信来源规则在 `pkg/authn/internal/mount`，挑战头在 `pkg/authn/gate/challenge_test.go`，拒绝响应的结构与后端 panic 的收口在 `pkg/authn/gate/response_test.go`，出口检查在 `pkg/authn/gate/exitcheck_test.go`。

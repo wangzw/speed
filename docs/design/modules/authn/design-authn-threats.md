@@ -20,7 +20,7 @@
 
 ### 非职责
 
-- **不承载对策本身的结构。** 退避、会话、令牌、因素、SSO、冒充、管理面、配置、事件的表、判定顺序与配置键由各自的设计文档承载；配置键只在 [design-authn-config](design-authn-config.md) 给全。本文的每个对策单元格只写机制的名字与它防的事。
+- **不承载对策本身的结构。** 退避、会话、令牌、因素、SSO、代为操作、管理面、配置、事件的表、判定顺序与配置键由各自的设计文档承载；配置键只在 [design-authn-config](design-authn-config.md) 给全。本文的每个对策单元格只写机制的名字与它防的事。
 - **不承载哨兵表与依赖不可用时每条路径的方向。** 它们由 [design-authn-failure](design-authn-failure.md) 承载；本文只写这些方向在威胁上的含义。
 - **不承载设计取舍。** 为什么选这个对策、否决了哪些替代、接受了什么代价的论证，在决策记录里。
 - **不防护[未覆盖的威胁](#未覆盖的威胁)里列出的威胁。**
@@ -55,13 +55,13 @@
 | 口令猜测、撞库、喷洒 | 按提交标识的失败退避：自由尝试用尽后指数退避并设上限，退避期内不派生、不比对；账户级静默退避；口令表的进程内退避在检查时预占一次尝试、成功不清零，并发的猜测互相计数，穿插一次合法请求也清不掉失败计数；口令用 Argon2id（[REF-rfc9106](../../../references.md)）；口令派生有并发上限；`Passwords.Verify` 统一应答并对未知标识做诱饵派生 | [design-authn-account](design-authn-account.md)、[design-authn-login](design-authn-login.md) | 用户的口令在别处泄露且攻击者对每个账户只试一两次时，退避挡不住，靠第二因素；不做泄露口令库比对；登录尝试不经人机验证（验证闸的是发送，见[短信、枚举与时序](#短信枚举与时序)）。**接受** |
 | 暴力破解一次性码（TOTP、短信，[REF-rfc6238](../../../references.md)） | 以因素与手机号为键的退避；每个短信码尝试次数用尽即作废；TOTP 计数器只进不退；重发不清零失败计数 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-sms](design-authn-sms.md) | 对单个因素的在线猜测被限到每天百次量级；每天 100 次猜测对 6 位码（10^6 个取值）的命中概率上界是 10^-4，同时有效的码有 k 个时按 k 倍计 |
 | 退避被用来锁住受害者 | 退避只针对口令方式，其他方式照常；上限与窗口是设置；标识级与账户级退避并存；运维主体（口令表）另有进程内退避 | [design-authn-login](design-authn-login.md)、[design-authn-account](design-authn-account.md) | 匿名攻击者对任一已知标识连续失败，可使其口令登录在 `throttle-max-delay` 之内不可用；换标识拼写不是缓解，账户级静默计数按账户计；受害者可改用短信、社交、SSO 与通行密钥登录。**接受** |
-| SIM 劫持与号码携转 | 短信是受限认证器（[REF-nist-sp-800-63b](../../../references.md)）：不计入管理面动作的强认证；冒充发起与重置他人因素、口令不接受仅短信 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-impersonation](design-authn-impersonation.md) | 以短信作登录或第二因素的普通账户仍受影响，短信登录与短信因素是本功能目录提供的方式；发送前的风险信号检查不做；号码被回收后，新持有者可用短信登录旧账户。**接受** |
+| SIM 劫持与号码携转 | 短信是受限认证器（[REF-nist-sp-800-63b](../../../references.md)）：不计入管理面动作的强认证；发起代为操作与重置他人因素、口令不接受仅短信 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-impersonation](design-authn-impersonation.md) | 以短信作登录或第二因素的普通账户仍受影响，短信登录与短信因素是本功能目录提供的方式；发送前的风险信号检查不做；号码被回收后，新持有者可用短信登录旧账户。**接受** |
 | 邀请链接被签发者或任何持链接者用来加入他人组织：令牌被当成地址归属的凭据 | 令牌只授予加入，不证明被邀请地址的归属；接受要求已登录账户持有一条与邀请地址规范化后相等的已证明邮箱（`Verification.Proves` 为真，`invite`、`admin`、`import-unverified` 与 `self` 都不算），未证明答 403 `invitation-email-unproved` 且邀请保持待接受；接受从不建账户、不写标识，也不把地址选作登录方式；签发者持有同一枚令牌，单独不能完成接受；成员被停用或移除时其待接受邀请被撤销，组织被删除时该租户的待接受邀请被收回，停用组织的令牌被拒绝且行保持待接受；已过期与已撤销的令牌只返回状态，已接受的令牌只返回组织名称与显示名；签发与接受探测各有固定窗口的预算，超限 429 且不透露令牌是否存在 | [design-authn-invite](design-authn-invite.md) | 能证明被邀请地址的账户就是受邀人：共享邮箱、邮箱转发或地址回收之后，新持有人可以证明并加入；链接仍可转发，但转发本身不足以接受；签发者决定把链接交给谁，本模块只拒绝已属于成员、服务账户、系统租户与已有未过期待接受邀请的目标。**接受** |
 | 预占抢注：先用受害者的邮箱建号，等受害者经 SSO 或社交登录时被并入该账户 | 提供方声明的地址只用于判定需先绑定、与企业预置账户的邮箱标识比对和社交首登开户；社交首登开户把它写成新账户的邮箱标识，只限提供方声明为已验证且没有账户持有的地址，企业即时开通不写（[design-authn-account](design-authn-account.md) 的 A3、A4，REQ-signup-048）；它不关联提供方，也不进入其他既有账户。命中现有账户已登记的邮箱时报告 `link-required`，不进入该账户也不另开账户，当事人以自己的登录方式登录后显式绑定该提供方；企业预置的账户由 IdP 断言同一邮箱直接进入，只限该提供方所属租户的有效成员，这是租户预先开户的合同，不是按地址关联既有账户 | [design-authn-account](design-authn-account.md)、[design-authn-login](design-authn-login.md) | 预置账户的匹配采信管理员断言的邮箱，管理员写错邮箱即错配；迁移导入的邮箱不经验证，由导入方负责标成 `import-unverified`。**接受** |
 | 社交与 SSO 的账户关联接管 | 键永远是（提供方，主体）；提供方声明的地址不参与识别，只用于判定需先绑定、匹配企业预置账户和社交首登开户；社交首登开户把它写成新账户的邮箱标识，只限提供方声明为已验证且没有账户持有的地址，企业即时开通不写（[design-authn-account](design-authn-account.md) 的 A3、A4）；邮箱变化不更新账户；关联与解绑要求新鲜的本地多因素；`link-required` 只对提供方已证明邮箱或其域的调用者给出 | [design-authn-account](design-authn-account.md)、[design-authn-login](design-authn-login.md) | 提供方的“已验证”只在断言那一刻成立：Google Workspace（[REF-google-workspace-change-user-email](../../../references.md)）管理员可改邮箱，邮箱地址可被回收；它改变不了账户归属，但当事人显式绑定时采信的是那一刻的断言。**接受** |
 | 租户 IdP 对跨租户的全局账户的权限边界 | 企业 SSO 的 JIT 从不并入现有账户，`merge_existing` 的取值不打开并入；`preprovisioned` 只匹配带该邮箱标识、且首登时是该租户有效成员的账户，匹配不上即拒绝且不写绑定；成员关系只在建绑定的同一事务里新建，已有绑定的登录不读不写成员关系，被暂停或移除的成员不会被复活；IdP 声明的多因素只在该提供方所属租户内算数，账户安全类操作不采信；IdP 行的变更是强制审计的管理动作 | [design-authn-sso](design-authn-sso.md)、[design-authn-account](design-authn-account.md) | 租户的 IdP 管理员对自己租户新建的账户有登录控制权，这是企业 SSO 的本质；预置账户的邮箱由管理员断言，写错即错配；该 IdP 对预置账户有永久的登录能力，直到绑定被解除，移除或暂停成员关系不解除绑定；租户管理员写成员关系不需要账户持有人同意，把一个带本租户已验证域下邮箱标识的已存在账户写成成员，该 IdP 即可在首登时绑定它，成员关系的写入是强制审计的管理动作；IdP 允许员工自行修改自己的邮箱属性时，一名员工能绑定同事尚未经该提供方首次登录的预置账户，这由 IdP 的配置负责。**接受** |
-| 租户 A 的 IdP 声明的多因素被租户 B 的 `require-mfa` 采信，或覆盖账户自己的因素 | `idp_assured` 记在会话上，只在该提供方所属的租户内算数；账户有因素时 IdP 的声明盖不过；账户安全类操作与冒充发起不采信 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-sso](design-authn-sso.md) | 租户 A 的 IdP 管理员对自己租户内请求的 MFA 判定有话语权，这是企业 SSO 的信任边界。**接受** |
-| 首次登记的因素被抢先：持口令者先于真用户登记自己的因素 | 登录期间登记的因素不计入本次保障等级；账户安全类操作要求本地验证过的因素；冒充发起与管理员重置要求启用已满规定时长的因素（`MFA.Seasoned`） | [design-authn-mfa](design-authn-mfa.md) | 账户尚无因素时，持口令者与真用户不可区分：抢先登记者得到一个普通的多因素会话，真用户被锁在外，要靠管理员重置；首次登记没有带外证明（本模块不以邮箱验证码作因素证明）。**接受** |
+| 租户 A 的 IdP 声明的多因素被租户 B 的 `require-mfa` 采信，或覆盖账户自己的因素 | `idp_assured` 记在会话上，只在该提供方所属的租户内算数；账户有因素时 IdP 的声明盖不过；账户安全类操作与发起代为操作不采信 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-sso](design-authn-sso.md) | 租户 A 的 IdP 管理员对自己租户内请求的 MFA 判定有话语权，这是企业 SSO 的信任边界。**接受** |
+| 首次登记的因素被抢先：持口令者先于真用户登记自己的因素 | 登录期间登记的因素不计入本次保障等级；账户安全类操作要求本地验证过的因素；发起代为操作与管理员重置要求启用已满规定时长的因素（`MFA.Seasoned`） | [design-authn-mfa](design-authn-mfa.md) | 账户尚无因素时，持口令者与真用户不可区分：抢先登记者得到一个普通的多因素会话，真用户被锁在外，要靠管理员重置；首次登记没有带外证明（本模块不以邮箱验证码作因素证明）。**接受** |
 | 恶意租户管理员用自己的 IdP 断言别家的邮箱 | 企业 SSO 的邮箱域必须属于该租户已验证的域；已验证的域全局唯一；预置模式只绑定该租户的有效成员，域下已有、不属于该租户的账户不会因为带该域的地址而得到绑定 | [design-authn-sso](design-authn-sso.md)、[design-authn-account](design-authn-account.md) | 域名所有权后来转手，旧租户的 IdP 仍可断言，直到管理者移除 |
 | 钓鱼与实时代理 | 协议层：WebAuthn 与通行密钥绑定 RP ID 与来源，对钓鱼免疫；装配层：`__Host-`（[REF-rfc6265bis](../../../references.md)） cookie；`return_to` 校验 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-session](design-authn-session.md) | TOTP、短信、口令对实时代理不免疫；启动校验只要求 `rp-id` 等于基址主机或其父域，不核对父域是否为公共后缀（[REF-public-suffix-list](../../../references.md)），取公共后缀时凭据的作用域覆盖该后缀下的全部站点，见 [design-authn-mfa](design-authn-mfa.md)。**接受** |
 | 找回路径绕过 MFA | 匿名口令重置只写口令、不触碰因素，不产生会话；经短信、社交、SSO 登录后同样过第二因素；管理员重置不绕过第一因素 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-login](design-authn-login.md) | 邮箱或短信被接管者可改口令；没有第二因素的账户因此等于被接管，有第二因素的账户仍进不去。只有一个因素又无管理员的账户丢失因素后没有自助找回；管理员重置依赖宿主的核验流程，社会工程是风险。**接受** |
@@ -69,7 +69,7 @@
 | 匿名口令重置的验证码猜解与重放 | 六位码、每码尝试上限、码有效期、重发间隔与按地址/号码、来源、全局的预算；验证码通过时以比较并交换消费记录，写口令前再以 `verified→processing` 的比较并交换保证一次生效；并发与重放败者答 `flow-invalid` | [design-authn-login](design-authn-login.md)、[design-authn-sms](design-authn-sms.md) | 攻击者在预算内仍可在线猜测，命中概率受尝试上限与码空间约束；没有跨挑战的标识退避，攻击者可按发送预算重复取得新码并各试数次；受害者可换渠道或走管理员。**接受** |
 | 匿名口令重置的发送轰炸与审计缺失 | 每次发送先过人机验证门槛（手机号面缺省自托管人机验证码、其余面缺省自托管工作量证明；短信路径在 `SMSCodes.Send` 内，邮箱路径在重置路由上，均在任何预算之前），再受按地址或号码、按来源、按来源不同目的地、按来源确定失败、按用途、跨渠道上界与全局预算约束；邮箱发送在有界工作池里；匿名口令重置在写口令之前写强制档 `authn.password.reset` 的 `attempted` 行，写不成即 503 且不写口令，成功或拒绝在其后补行；审计或渠道缺失时发现接口不发布该能力 | [design-authn-login](design-authn-login.md)、[design-authn-events](design-authn-events.md)、[ADR-authn-human-verification](../../../adr/adr-authn-human-verification.md) | 显式把模式写成 `off` 时，轰炸仍只受预算约束；全局或跨渠道上界耗尽会抑制所有目标的发送，合法用户也收不到码；进程在 `attempted` 行与结局行之间崩溃会留下一条没有结局的行，不误报成功。**接受** |
 | 特权写入伪造 `verified_via` | 匿名口令重置的资格只读 `email-code` 与 `sms-code`；`email-code` 与 `sms-code` 由自助验证码兑现路径写入。持有 `AccountAdmin` 的宿主命令与管理面也能写同一标签，但它们本就能直接重置口令，不构成新的提权 | [design-authn-account](design-authn-account.md)、[design-authn-login](design-authn-login.md) | 有管理权限的调用方可以绕过验证码把一条标识标成已证明；这是管理权限的既有能力，不是匿名调用方可达的路径。**接受** |
-| 匿名口令重置与冒充的交互 | 重置推进目标账户的 `valid_after`；cookie 冒充会话属于发起者，继续有效；目标账户的 bearer（[REF-rfc6750](../../../references.md)）冒充令牌按 `valid_after` 失效 | [design-authn-token](design-authn-token.md)、[design-authn-impersonation](design-authn-impersonation.md) | 同一次重置对 bearer 冒充令牌与 cookie 冒充会话的结果不同；这是 `valid_after` 判定的直接结果，事故处置需按令牌种类区分。**接受** |
+| 匿名口令重置与代为操作的交互 | 重置推进目标账户的 `valid_after`；cookie 代为操作会话属于发起者，继续有效；目标账户的 bearer（[REF-rfc6750](../../../references.md)）代为操作令牌按 `valid_after` 失效 | [design-authn-token](design-authn-token.md)、[design-authn-impersonation](design-authn-impersonation.md) | 同一次重置对 bearer 代为操作令牌与 cookie 代为操作会话的结果不同；这是 `valid_after` 判定的直接结果，事故处置需按令牌种类区分。**接受** |
 | 账户停用后仍可用 | 状态与 `valid_after` 在 `authn.account` 的事务里写；`Sessions.Status` 把账户启用与 `CreatedAt` 不早于 `valid_after` 写进有效性，所有调用 `Sessions.Status` 的校验路径共用；校验后端再查账户快照；清理由钩子同步调用、事件补偿 | [design-authn-account](design-authn-account.md)、[design-authn-session](design-authn-session.md) | 缓存内的校验至 `check-ttl`；`check-session=false` 下至令牌到期；钩子失败时残留行不能用于认证，但抹除不保证 |
 | 账户枚举 | 统一应答与等时；失败退避按提交内容计；账户级退避静默；短信对已登记与未登记的号码走共享台账的同一条计数路径与一致应答（未登记且注册关闭时写抑制行）；发现只看域不看本地部分；因素清单只在首因素通过后给；`link-required` 在社交路径上只在 `EmailVerified` 为真时给，企业 JIT 路径以邮箱域属于该提供方所属租户已验证的域为前提 | [design-authn-login](design-authn-login.md)、[design-authn-sms](design-authn-sms.md)、[design-authn-sso](design-authn-sso.md) | `link-required` 对已被提供方证明拥有该邮箱或其域的调用者暴露其账户存在，接受；口令表的用户名因快速拒绝而可被枚举，接受；开户开放时，未知号码也会真的发送；设置变更之后到账户升级哈希之前，已知与未知标识的口令派生耗时有差别。**接受** |
 
@@ -77,7 +77,7 @@
 
 | 威胁 | 对策 | 落点 | 残余风险 |
 |---|---|---|---|
-| 用户名冒充系统路径或运营方 | 内置保留用户名清单与部署追加集合（`authn.account.reserved-usernames`）在每条写用户名的路径上拒绝；用户名字符集限定 `[a-z0-9._-]`，同形字在规范化阶段即被拒 | [design-authn-account](design-authn-account.md)、[design-authn-config](design-authn-config.md) | 清单是字面集合，不做同形字折叠；部署只能追加、不能移除内置项；清单之外的仿冒名不被拦。**接受** |
+| 用户名仿冒系统路径或运营方 | 内置保留用户名清单与部署追加集合（`authn.account.reserved-usernames`）在每条写用户名的路径上拒绝；用户名字符集限定 `[a-z0-9._-]`，同形字在规范化阶段即被拒 | [design-authn-account](design-authn-account.md)、[design-authn-config](design-authn-config.md) | 清单是字面集合，不做同形字折叠；部署只能追加、不能移除内置项；清单之外的仿冒名不被拦。**接受** |
 | 用户名枚举 | 注册先做用户名唯一性检查，冲突答 409 `username-taken`；邮箱冲突答 409 `email-taken`：注册在同一事务里插入联系方式预留，`(kind, value)` 唯一索引是地址的唯一仲裁点，自助添加邮箱在过人机验证之后、发码之前读标识与未证明预留；来源预算、全局小时预算与按用户名的退避限定单位时间内的探测次数 | [design-authn-login](design-authn-login.md)、[design-authn-config](design-authn-config.md) | 匿名者可以确认某个用户名或邮箱地址已被占用，这是显式取舍；预算只给探测次数一个上界，不隐藏占用事实。**接受** |
 | 批量注册 | 按来源地址的分钟预算（`authn.account.signup-ip-limit`）、全局小时预算与 `ratelimit` 的地址盾（按来源地址限制单位时间内的请求数，不数消息）；注册派生有独立的并发名额；注册不发送任何邮件，不为批量提交附带发送成本 | [design-authn-config](design-authn-config.md)、[design-authn-login](design-authn-login.md)、[design-ratelimit](../design-ratelimit.md) | 预算额度之内仍可批量建号；注册不发送消息，因此不经人机验证；不做行为风控与一次性邮箱识别（见[未覆盖的威胁](#未覆盖的威胁)）。**接受** |
 | 注册的口令派生（Argon2id）耗尽 CPU 与内存 | 注册使用独立的派生并发上限，耗尽答 503，不挤占口令登录的派生容量；先做用户名唯一性检查，再做派生 | [design-authn-account](design-authn-account.md)、[design-authn-config](design-authn-config.md) | 独立容量之内的占用仍可拖慢注册；注册关闭的部署没有这条路径 |
@@ -90,7 +90,7 @@
 
 | 威胁 | 对策 | 落点 | 残余风险 |
 |---|---|---|---|
-| 会话固定 | 令牌只由服务端生成（scs 对未知令牌新建会话，不沿用客户端给的令牌，[REF-scs](../../../references.md)）；没有登录前的匿名会话；登录、提权、冒充开始时换令牌；登录时撤销请求带来的旧会话；`__Host-` cookie 阻止子域预置 | [design-authn-session](design-authn-session.md) | 回环主机的 http 基址上 cookie 不带前缀，本机进程能预置同名 cookie，预置的令牌不在库里，按无此会话处理。**接受** |
+| 会话固定 | 令牌只由服务端生成（scs 对未知令牌新建会话，不沿用客户端给的令牌，[REF-scs](../../../references.md)）；没有登录前的匿名会话；登录、提权、开始代为操作时换令牌；登录时撤销请求带来的旧会话；`__Host-` cookie 阻止子域预置 | [design-authn-session](design-authn-session.md) | 回环主机的 http 基址上 cookie 不带前缀，本机进程能预置同名 cookie，预置的令牌不在库里，按无此会话处理。**接受** |
 | cookie 被盗 | `HttpOnly`、`Secure`（https 基址上不可关；回环主机的 http 基址上不写，那里的流量不出本机）、`__Host-`；库里只存哈希；空闲与绝对超时；可撤销、可列出；会话期 cookie | [design-authn-session](design-authn-session.md) | 窃取者在会话有效期内可用，没有设备绑定（NAT 与移动网络下绑定会误杀）；缓解是缩短期限与 `strict`。**接受** |
 | cookie 投放与子域接管 | `__Host-` 前缀；同名 cookie 出现多次即 401 | [design-authn-session](design-authn-session.md)、[design-authn-gate](design-authn-gate.md) | 设了共享域（`__Secure-`）即失去这一层；设了共享域时启动诊断写 Warn。回环主机的 http 基址上三个 cookie 不带前缀（[ADR-authn-session](../../../adr/adr-authn-session.md)），能为这个源写 cookie 的只有本机进程，这一层在那里没有对象；启动诊断为此写一行 Info。**接受** |
 | CSRF（浏览器可能自己附带的凭据） | `SameSite=Lax`；网关对这些载体来源的非安全方法做 `CrossOriginProtection`，失败答 401、不清 cookie、凭据不交给后端；哪些载体算在内的判据只在 [design-authn-gate](design-authn-gate.md) 的请求期给出 | [design-authn-session](design-authn-session.md)、[design-authn-gate](design-authn-gate.md) | 既无 `Sec-Fetch-Site` 又无 `Origin` 的请求被放行（极旧的浏览器与非浏览器客户端）；`same-site` 的兄弟子域按跨源处理，除非列入 `trusted-origins`；同源 XSS 能借浏览器发请求，XSS 是宿主前端的责任 |
@@ -113,15 +113,15 @@
 | JWKS（[REF-rfc7517](../../../references.md)）缓存陈旧，致撤销的密钥仍被外部校验方接受 | JWKS 的缓存期有界；认证核心不依赖外部校验方的缓存 | [design-authn-token](design-authn-token.md) | 外部校验方的缓存时间之内 |
 | 访问令牌带角色而无法撤销 | 默认不带角色；`ClaimsContributor` 由宿主显式选择 | [design-authn-token](design-authn-token.md) | 宿主选了就承担 |
 
-#### 冒充滥用
+#### 代为操作滥用
 
 | 威胁 | 对策 | 落点 | 残余风险 |
 |---|---|---|---|
-| 管理员账户被攻破后冒充他人；内部人滥用 | `Decider` 默认全拒；发起者要有新鲜的本地多因素、非短信，且名下有启用已满规定时长的非短信因素；限定一个租户，目标须是该租户的成员；有时限；理由必填；强制审计（事务之外先写）；不可链式；`protected` 账户不可冒充 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-admin](design-authn-admin.md) | 有权限的发起者在授权范围内的滥用，靠审计事后发现；`Decider` 写得过宽时，管理员账户被攻破即等于可冒充；被冒充者不被通知。**接受** |
-| 冒充身份越过租户范围：访问不带租户解析的端，或带着 cookie 与令牌去别处 | 网关对冒充身份只放进准入层所守的端与 `Impersonable` 路由，其余答 401；`authn.impersonation` 把 `ScopeGuard` 当必需依赖；准入层对无租户上下文与范围不符的冒充身份答 404；冒充令牌带 `imp_tenant`，使外部校验方读到范围 | [design-authn-gate](design-authn-gate.md)、[design-tenant-admission](../tenant/design-tenant-admission.md)、[design-authn-impersonation](design-authn-impersonation.md) | 准入层所守的端上、租户解析豁免的业务路由没有租户上下文，非冒充请求照常放行；`ScopeGuard.Covers` 只说准入层守哪些端，不核对宿主有没有在那些端上开解析豁免；外部资源服务器若不读 `imp_tenant`，则不受范围约束。**接受** |
-| 冒充期间改变目标的认证事实、借冒充接管目标账户 | 冒充限一个租户、有硬性期限、不可续期；发起者须有本地验证过的新鲜非短信多因素且因素成熟；被冒充的账户不持平台域权限；每个动作的审计记为发起者并带被冒充账户 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-mfa](design-authn-mfa.md) | 期限之内可以改目标的凭据并接管其账户，只能靠审计事后发现。**接受** |
-| 无记录的冒充、冒充令牌被续期 | 审计落点是必需依赖，开始前先写审计，写失败即不开始；不发刷新令牌；`exp` 不晚于记录到期；撤销级联 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-events](design-authn-events.md) | 动作失败时，审计里是一条 `granted` 加一条补写的 `failed`（以 `grant_id` 关联）；令牌在有效期内可重放 |
-| 冒充绕过租户的 MFA 与 SSO 要求 | 发起者的强认证在开始时核验；冒充限定租户 | [design-authn-impersonation](design-authn-impersonation.md) | 该租户的 SSO 与 MFA 要求，在冒充期间对被冒充者本人不起作用 |
+| 管理员账户被攻破后代他人操作；内部人滥用 | `Decider` 默认全拒；发起者要有新鲜的本地多因素、非短信，且名下有启用已满规定时长的非短信因素；限定一个租户，目标须是该租户的成员；有时限；理由必填；强制审计（事务之外先写）；不可链式；`protected` 账户不可被代为操作 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-admin](design-authn-admin.md) | 有权限的发起者在授权范围内的滥用，靠审计事后发现；`Decider` 写得过宽时，管理员账户被攻破即等于可以代为操作；被代为操作的账户不被通知。**接受** |
+| 代为操作身份越过租户范围：访问不带租户解析的端，或带着 cookie 与令牌去别处 | 网关对这种身份只放进准入层所守的端与 `Impersonable` 路由，其余答 401；`authn.impersonation` 把 `ScopeGuard` 当必需依赖；准入层对无租户上下文与范围不符者答 404；代为操作令牌带 `imp_tenant`，使外部校验方读到范围 | [design-authn-gate](design-authn-gate.md)、[design-tenant-admission](../tenant/design-tenant-admission.md)、[design-authn-impersonation](design-authn-impersonation.md) | 准入层所守的端上、租户解析豁免的业务路由没有租户上下文，非代为操作请求照常放行；`ScopeGuard.Covers` 只说准入层守哪些端，不核对宿主有没有在那些端上开解析豁免；外部资源服务器若不读 `imp_tenant`，则不受范围约束。**接受** |
+| 代为操作期间改变目标的认证事实、借以接管目标账户 | 代为操作限一个租户、有硬性期限、不可续期；发起者须有本地验证过的新鲜非短信多因素且因素成熟；目标账户不持平台域权限；每个动作的审计记为发起者并带目标账户 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-mfa](design-authn-mfa.md) | 期限之内可以改目标的凭据并接管其账户，只能靠审计事后发现。**接受** |
+| 无记录的代为操作、代为操作令牌被续期 | 审计落点是必需依赖，开始前先写审计，写失败即不开始；不发刷新令牌；`exp` 不晚于记录到期；撤销级联 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-events](design-authn-events.md) | 动作失败时，审计里是一条 `granted` 加一条补写的 `failed`（以 `grant_id` 关联）；令牌在有效期内可重放 |
+| 代为操作绕过租户的 MFA 与 SSO 要求 | 发起者的强认证在开始时核验；代为操作限定租户 | [design-authn-impersonation](design-authn-impersonation.md) | 该租户的 SSO 与 MFA 要求，在代为操作期间对被代为操作的账户本人不起作用 |
 
 #### SSO 断言攻击
 
@@ -214,11 +214,11 @@
 | 宿主自己的 handler 与中间件不记录请求体与表单 | 秘密不进日志 | authn 管不到宿主自己写出的记录 |
 | 签名私钥文件的权限与部署的秘密管理由宿主负责；db 根密钥与数据库分开保管 | 令牌的签名私钥不在库里；加密列 | 文件与部署的秘密管理失守即全部令牌可伪造；根密钥与库一起失守则加密列全失 |
 | 各副本使用 NTP 或等价的时间同步 | 期限类判断；撤销以账户状态与 `valid_after` 为准，不依赖时钟 | 期限类判断偏移，偏差超过容差时零星拒绝；撤销不受影响 |
-| 宿主交付的 `Decider` 对授权范围的判断正确 | 管理面与冒充的判定接口 | `Decider` 过宽则管理面与冒充过宽；缺席时他人账户与租户级资源的管理面动作、冒充一律拒绝 |
+| 宿主交付的 `Decider` 对授权范围的判断正确 | 管理面与代为操作的判定接口 | `Decider` 过宽则管理面与代为操作过宽；缺席时他人账户与租户级资源的管理面动作、代为操作一律拒绝 |
 | `authn.*` 与 `tenant.admission.*` 设置不对租户或普通管理员开放写权限 | 放宽方向的开关是设置项，其变更与其余安全项一样由订阅 `settings.changed` 写 Warn 与审计；经 `settings.admin` 管理面写全局层时另由平台域判定并留强制档审计，宿主自建的写入口由宿主鉴权 | 拿到全局写权限的主体可把放宽开关、`throttle-*` 与短信预算调松；变更事后可见、不能事前阻止 |
 | 管理员重置因素与口令之前，宿主有自己的核验流程 | 找回路径不绕过 MFA | 重置依赖宿主流程的质量，社会工程是风险 |
 | 迁移导入的邮箱由导入方标成 `import-unverified` | 预占抢注的对策 | 未标记的导入邮箱被当作已验证标识，可成为口令登录名与默认联系地址 |
-| 外部资源服务器读 `imp_tenant`，并按 JWKS 的缓存期刷新密钥 | 冒充范围对外部校验方成立；密钥撤销对外部校验方生效 | 外部资源服务器不受冒充范围约束；撤销的密钥在其缓存期内仍被接受 |
+| 外部资源服务器读 `imp_tenant`，并按 JWKS 的缓存期刷新密钥 | 代为操作范围对外部校验方成立；密钥撤销对外部校验方生效 | 外部资源服务器不受代为操作范围约束；撤销的密钥在其缓存期内仍被接受 |
 | 元数据抓取必须经出站代理的网络，由宿主以网络层隔离代替对端地址检查 | 对 IdP 元数据抓取的服务端请求伪造防护 | 对端地址检查被放弃，防护只剩网络层隔离 |
 | 来源地址的前置减负与 `ratelimit` 的地址盾由宿主装配，且地址盾覆盖登录、匿名口令重置与自托管机制挑战路由所在的端 | 预认证请求使表无界增长的缓解；被证明拒绝的登录第一步按来源的请求数上界；自托管机制挑战签发的总工作量上界 | 地址盾按来源地址限制单位时间内的请求数，发送预算按收件人、来源与账户限制消息数，两者不互相替代；地址盾不覆盖该端时，被拒绝的第一步没有按来源的请求数上界；自托管机制的挑战签发有覆盖全部来源的全局上界，但逐来源的请求仍可把它推到该上界，进程仍可被这些请求驱动绘制挑战。两者都不在场时，匿名洪泛期间 `authn_throttles` 表变大，行数上界仍是失败请求速率乘 `throttle-decay`。本仓库的默认文档把这些路由所在的 `account` 端列入 `address-endpoints`，端到端装配只放宽地址盾的阈值而不撤下该层（见 [design-starters](../design-starters.md)） |
 | 接入真实的邮件投递通道之后才把 `authn.account.password-signup` 设为 `open` | 邮箱的验证与未验证账户的限制解除 | 没有邮件通道时，注册建出的账户与管理员预置、导入的账户都无法证明邮箱，停在受限状态；缺省 `closed` 使注册路径不出现，但预置与导入的账户仍需要投递能力才能解除 |
@@ -258,7 +258,7 @@
 | 账户接管 | [design-authn-account](design-authn-account.md)、[design-authn-login](design-authn-login.md)、[design-authn-mfa](design-authn-mfa.md)、[design-authn-sso](design-authn-sso.md) | [ADR-authn-throttling](../../../adr/adr-authn-throttling.md)、[ADR-authn-external-binding](../../../adr/adr-authn-external-binding.md)、[ADR-authn-accounts](../../../adr/adr-authn-accounts.md)、[ADR-authn-account-lifecycle](../../../adr/adr-authn-account-lifecycle.md)、[ADR-authn-mfa](../../../adr/adr-authn-mfa.md)、[ADR-authn-mfa-recovery](../../../adr/adr-authn-mfa-recovery.md)、[ADR-authn-password-hash](../../../adr/adr-authn-password-hash.md)、[ADR-authn-contact-and-login-ways](../../../adr/adr-authn-contact-and-login-ways.md) |
 | 会话与 CSRF | [design-authn-session](design-authn-session.md)、[design-authn-gate](design-authn-gate.md) | [ADR-authn-session](../../../adr/adr-authn-session.md)、[ADR-authn-credential-dispatch](../../../adr/adr-authn-credential-dispatch.md) |
 | 令牌的窃取与重放 | [design-authn-token](design-authn-token.md) | [ADR-authn-token](../../../adr/adr-authn-token.md) |
-| 冒充滥用 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-admin](design-authn-admin.md)、[design-tenant-admission](../tenant/design-tenant-admission.md) | [ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)、[ADR-authn-decision-seam](../../../adr/adr-authn-decision-seam.md)、[ADR-tenant-admission](../../../adr/adr-tenant-admission.md) |
+| 代为操作滥用 | [design-authn-impersonation](design-authn-impersonation.md)、[design-authn-admin](design-authn-admin.md)、[design-tenant-admission](../tenant/design-tenant-admission.md) | [ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)、[ADR-authn-decision-seam](../../../adr/adr-authn-decision-seam.md)、[ADR-tenant-admission](../../../adr/adr-tenant-admission.md) |
 | SSO 断言攻击 | [design-authn-sso](design-authn-sso.md) | [ADR-authn-sso](../../../adr/adr-authn-sso.md) |
 | 短信、枚举与时序 | [design-authn-sms](design-authn-sms.md)、[design-authn-login](design-authn-login.md) | [ADR-authn-sms](../../../adr/adr-authn-sms.md)、[ADR-authn-throttling](../../../adr/adr-authn-throttling.md)、[ADR-authn-human-verification](../../../adr/adr-authn-human-verification.md) |
 | OAuth（[REF-rfc6749](../../../references.md)）与 OIDC 回调 | [design-authn-login](design-authn-login.md) | [ADR-authn-oauth-flow](../../../adr/adr-authn-oauth-flow.md)、[ADR-authn-wechat](../../../adr/adr-authn-wechat.md) |
@@ -273,14 +273,14 @@
 | `pkg/db`（[design-db](../design-db.md)） | 加密列与根密钥；唯一约束与条件更新作原子仲裁 | 根密钥与库一起失守，加密列全失；仲裁失效则一次性凭据可被重复消费 |
 | `pkg/kv`（[design-kv](../design-kv.md)） | `CompareAndSwap` 只在当前值等于旧值时写入 | 流程记录的比较并交换失效，授权码可能被换多次；工作量证明与自托管人机验证码的一次性消费失效，同一证明可被重复提交；Turnstile 已消费令牌的声明写不进去时校验答 503，发送不发生 |
 | `pkg/ratelimit`（[design-ratelimit](../design-ratelimit.md)） | 入口层限流按责任键计 | 预认证洪泛的前置减负缺席 |
-| `pkg/audit`（[design-audit](../audit/design-audit.md)） | 强制档审计由调用方在事务之外、动作之前写；尽力档写失败不令动作失败 | 强制档缺席则冒充与管理面动作不开始；尽力档缺失只丢审计行 |
+| `pkg/audit`（[design-audit](../audit/design-audit.md)） | 强制档审计由调用方在事务之外、动作之前写；尽力档写失败不令动作失败 | 强制档缺席则代为操作与管理面动作不开始；尽力档缺失只丢审计行 |
 | `pkg/settings`（[design-settings](../settings/design-settings.md)） | 变更事件 `settings.changed` 可订阅 | 放宽的设置变更没有 Warn 与审计 |
 | `pkg/http`（[design-http](../http/design-http.md)） | `Router.Endpoints()` 与保留端名 `*`；中间件链按阶段与阶段内的 `After`、`Before`、`Order` 组装 | 默认守全部端无从展开；链上次序不成立则准入层与限流的次序保证不成立 |
-| `pkg/tenant` 的 `tenant.admission`（[design-tenant-admission](../tenant/design-tenant-admission.md)） | 非成员与范围不符的冒充身份得 404 | 跨租户访问与冒充越界的拦截缺席 |
+| `pkg/tenant` 的 `tenant.admission`（[design-tenant-admission](../tenant/design-tenant-admission.md)） | 非成员与范围不符的代为操作身份得 404 | 跨租户访问与代为操作越界的拦截缺席 |
 | go-jose/v4 | `pkg/go.mod` 的版本下限，对应畸形令牌触发 panic 的缺陷；数值见 [design-authn-token](design-authn-token.md) | 删去该要求会使依赖图把版本带回受影响的版本 |
 | goxmldsig | `pkg/go.mod` 的版本下限，对应签名绕过缺陷；数值见 [design-authn-sso](design-authn-sso.md) | 同上 |
 | scs | 对库里没有的令牌新建会话，不沿用客户端给的令牌 | 会话固定对策失效 |
-| Turnstile（[REF-cloudflare-turnstile](../../../references.md)）的 siteverify | 同一 token 的第二次提交答 `success` 为假；`hostname` 与 `action` 如实报告；本模块在接受后另把令牌的 SHA-256 摘要声明进 `kv`，重放即使拿到 `success` 也被本地拒绝 | 上游被替换、被代理或被冒充时，本地声明仍是单次性；绕过本模块直接使用另一校验器的实现没有这层保护，重放的证明可能被再次接受 |
+| Turnstile（[REF-cloudflare-turnstile](../../../references.md)）的 siteverify | 同一 token 的第二次提交答 `success` 为假；`hostname` 与 `action` 如实报告；本模块在接受后另把令牌的 SHA-256 摘要声明进 `kv`，重放即使拿到 `success` 也被本地拒绝 | 上游被替换、被代理或被仿冒时，本地声明仍是单次性；绕过本模块直接使用另一校验器的实现没有这层保护，重放的证明可能被再次接受 |
 
 ## UML 图
 
@@ -304,7 +304,7 @@ flowchart LR
     end
     subgraph process["authn 所在进程"]
         gate["网关与校验后端"]
-        engine["登录引擎、会话、令牌、授权码、工作负载、因素、冒充、管理面"]
+        engine["登录引擎、会话、令牌、授权码、工作负载、因素、代为操作、管理面"]
         hv["人机验证：自托管人机验证码或工作量证明"]
         adm["tenant.admission"]
     end
@@ -333,7 +333,7 @@ flowchart LR
 - 外部身份提供方的信任有范围：IdP 声明的多因素只在该提供方所属租户内算数；邮箱验证声明不用于解析账户或关联提供方，只在社交登录上使用：判定需先绑定，以及决定首登开户是否写入该地址；企业提供方的账户解析不据它判定，地址的可信来源见 [design-authn-account](design-authn-account.md) 的 A5；租户 IdP 管理员只对自己租户新建的账户与为自己租户预置、首登时是该租户有效成员的账户有登录控制权。
 - 客户端元数据文档的发布方只决定客户端的名字与回跳地址：名字只作展示并标明是自述的，回跳地址只约束这个客户端自己的授权；它取得的权能来自用户的批准（见 [design-authn-authorize](design-authn-authorize.md)）。
 - 工作负载签发方的信任有范围：只接受部署者声明的签发方与受众，签名经它公开的密钥核对；身份令牌由哪个账户承接、是否接受，由宿主的挂钩决定（见 [design-authn-workload](design-authn-workload.md)）。
-- 外部资源服务器是令牌的校验方，不是 authn 的一部分：冒充范围与密钥撤销能否对它生效，取决于它读不读 `imp_tenant` 与何时刷新 JWKS（见[部署层前提](#部署层前提)）。
+- 外部资源服务器是令牌的校验方，不是 authn 的一部分：代为操作范围与密钥撤销能否对它生效，取决于它读不读 `imp_tenant` 与何时刷新 JWKS（见[部署层前提](#部署层前提)）。
 - 人机验证的机制按发送面选择：自托管的工作量证明与自托管人机验证码都在进程内校验、不经外部方，因此 `hv` 在进程内；自托管人机验证码的挑战形式由服务端在图片与可键盘操作的滑块拼图之间轮换，客户端能请求且会被采纳的只有作为无障碍替代的音频；Turnstile 由进程经受限出站客户端调用，是唯一的外部校验方。证明的有效性与一次性由提供方、它自己的存储或本模块的键值存储保证（Turnstile 的已消费令牌由本模块以摘要声明），校验失败时发送不发生（见 [design-authn-login](design-authn-login.md)、[design-authn-config](design-authn-config.md)）。
 - db 持有权威状态，丢失会放宽校验的状态都在 db；kv 只持有丢失只会让流程失败的状态（[ADR-authn-state-placement](../../../adr/adr-authn-state-placement.md)）。
 - 宿主是前提的提供方：本图里 authn 不信任它之外的任何东西，却依赖宿主提供的前提。
@@ -345,12 +345,12 @@ flowchart LR
 ```mermaid
 flowchart LR
     req["请求"] --> obs["采集"]
-    obs --> gate["网关：载体认领、被认领 cookie 并存的拒绝、浏览器可能自己附带的载体的跨源检查、出口检查、冒充范围核对"]
+    obs --> gate["网关：载体认领、被认领 cookie 并存的拒绝、浏览器可能自己附带的载体的跨源检查、出口检查、代为操作范围核对"]
     gate -->|"Exempt 命中的公开路由"| pre["认证前端点：退避、枚举防护、流程绑定、state、PKCE、nonce、短信预算、发送前人机凭证"]
     gate --> resolve["租户解析"]
     resolve --> rl["限流"]
     rl --> audit["审计"]
-    audit --> adm["租户准入：成员判定、冒充范围、租户级强度"]
+    audit --> adm["租户准入：成员判定、代为操作范围、租户级强度"]
     adm --> authz["授权：不在本文范围"]
     authz --> handler["handler"]
 ```
@@ -369,10 +369,10 @@ flowchart LR
 | 匿名注册路由 | 用户名枚举、批量注册、注册的口令派生耗尽 | [design-authn-login](design-authn-login.md) 的注册处理器；`authn.account` 的 `Signups.Register` |
 | 网关取凭据与分派 | cookie 投放、同名与不同名的被认领 cookie 并存、cookie 与 `Basic` 头来源的 CSRF、载体撞车 | [design-authn-gate](design-authn-gate.md) |
 | 校验后端 | 令牌类型与算法混淆、畸形令牌、会话固定、撤销与账户停用后仍可用 | [design-authn-session](design-authn-session.md)、[design-authn-token](design-authn-token.md) |
-| 网关出口检查与冒充范围核对 | 后端越权盖章、冒充身份越过范围 | [design-authn-gate](design-authn-gate.md) |
-| 租户准入 | 跨租户访问、无租户上下文或范围不符的冒充身份 | [design-tenant-admission](../tenant/design-tenant-admission.md) |
-| authn 自己的敏感端点 | 账户安全类操作缺新鲜因素、冒充中改变认证事实、管理面滥用 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-admin](design-authn-admin.md)、[design-authn-impersonation](design-authn-impersonation.md) |
-| 授权与 handler | 资源级越权、业务路由上冒充身份的敏感操作 | 授权模块与宿主，不在本文范围 |
+| 网关出口检查与代为操作范围核对 | 后端越权盖章、代为操作身份越过范围 | [design-authn-gate](design-authn-gate.md) |
+| 租户准入 | 跨租户访问、无租户上下文或范围不符的代为操作身份 | [design-tenant-admission](../tenant/design-tenant-admission.md) |
+| authn 自己的敏感端点 | 账户安全类操作缺新鲜因素、代为操作中改变认证事实、管理面滥用 | [design-authn-mfa](design-authn-mfa.md)、[design-authn-admin](design-authn-admin.md)、[design-authn-impersonation](design-authn-impersonation.md) |
+| 授权与 handler | 资源级越权、业务路由上代为操作身份的敏感操作 | 授权模块与宿主，不在本文范围 |
 
 ### 贯穿各类别的机制
 
@@ -383,7 +383,7 @@ flowchart LR
 | 统一应答与等时、诱饵派生 | 账户枚举、计时侧信道 | [design-authn-account](design-authn-account.md)、[design-authn-login](design-authn-login.md) |
 | 一次性凭据与流程的消费靠原子的条件写 | 断言重放、授权码重放、验证码重用、刷新令牌重用 | [design-authn](design-authn.md) 的设计原则；各模块文档 |
 | 发送前的一次性人机证明 | 短信与邮件轰炸 | [design-authn-login](design-authn-login.md)、[design-authn-config](design-authn-config.md) |
-| 默认拒绝 | 端点漏守、管理面滥用、冒充、跨租户访问 | [design-authn-gate](design-authn-gate.md)、[design-authn-admin](design-authn-admin.md)、[design-tenant-admission](../tenant/design-tenant-admission.md) |
+| 默认拒绝 | 端点漏守、管理面滥用、代为操作、跨租户访问 | [design-authn-gate](design-authn-gate.md)、[design-authn-admin](design-authn-admin.md)、[design-tenant-admission](../tenant/design-tenant-admission.md) |
 | 放宽项各是显式开关，缺省取最严，启动诊断各占一行 Warn | 配置错误、设置写权限滥用 | [design-authn-config](design-authn-config.md) |
 | 状态按丢失的方向放置 | 缓存或 kv 丢失导致校验被放宽 | [ADR-authn-state-placement](../../../adr/adr-authn-state-placement.md) |
 | 凭据与秘密不以明文落地：哈希、摘要、加密列、脱敏 | 数据库转储、秘密进入日志与事件 | [design-authn-account](design-authn-account.md)、[design-authn-events](design-authn-events.md) |
@@ -442,11 +442,11 @@ flowchart LR
 
 ## 实现状态
 
-下表是威胁模型所依赖的各项对策的实现状态，以代码为准。账户、会话、令牌、登录、多因素、短信、SSO、冒充与管理面各自的细粒度状态由对应的设计文档承载，本表只给每项对策的汇总。
+下表是威胁模型所依赖的各项对策的实现状态，以代码为准。账户、会话、令牌、登录、多因素、短信、SSO、代为操作与管理面各自的细粒度状态由对应的设计文档承载，本表只给每项对策的汇总。
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 网关默认守全部端、出口检查、浏览器可能自己附带的载体的跨源检查与冒充范围核对 | 已实现 | `pkg/http/router.go` `(*router).Endpoints`；`pkg/authn/gate/gate.go` `expandGuarded`；`pkg/authn/gate/serve.go` `admit`、`identify`、`impersonationAdmitted`；`pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/gate/dispatch.go` `inNamespace` |
+| 网关默认守全部端、出口检查、浏览器可能自己附带的载体的跨源检查与代为操作范围核对 | 已实现 | `pkg/http/router.go` `(*router).Endpoints`；`pkg/authn/gate/gate.go` `expandGuarded`；`pkg/authn/gate/serve.go` `admit`、`identify`、`impersonationAdmitted`；`pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/gate/dispatch.go` `inNamespace` |
 | 后端不可用时拒绝：503 而非匿名、预算、进行中闸门、`recover` | 已实现 | `pkg/authn/gate/serve.go` `enter`、`verify` |
 | 判决不可字面构造、零值视为没答 | 已实现 | `pkg/authn/internal/verdict/verdict.go` `Verdict`、`OutcomeOf` |
 | 免认证登记按已匹配的路由逐字比对 | 已实现 | `pkg/authn/gate/exempt.go` `Exempt`、`Optional`、`Impersonable`、`seal`、`accessOf` |
@@ -463,7 +463,7 @@ flowchart LR
 | 短信的共享台账预算（号码、来源、来源不同目的地、来源确定失败、全局发送与失败、跨渠道上界）、抑制行与号码前缀白名单 | 已实现 | `pkg/authn/sms/send.go`、`verify.go`、`register.go`；`pkg/authn/sms/settings.go`；`pkg/sms/budget/store.go`、`budget.go`、`module.go`；`pkg/authn/sms/budget_ledger_dimensions_test.go`、`budget_abuse_test.go`、`budget_integration_test.go` |
 | 发送前人机验证：证明在 `authn.sms.Send` 内以手机号面校验并消费，其余面由各自的路由校验；手机号面缺省自托管人机验证码、其余面缺省自托管工作量证明 | 已实现 | `pkg/authn/humanverify/module.go` `Module`；`pkg/authn/humanverify/config.go` `configDefaults`、`resolveSurface`；`pkg/authn/humanverify/provider.go` `newProvider`、`(*gate).forScope`；`pkg/authn/humanverify/pow/pow.go` `(*Provider).Verify`；`pkg/authn/humanverify/captcha/captcha.go` `(*Provider).Issue`、`Verify`；`pkg/authn/humanverify/turnstile/turnstile.go` `(*Provider).Verify`；`pkg/authn/sms/send.go` `checkProof`；`pkg/authn/login/human.go` `(*routes).checkHumanProof`；`pkg/authn/login/reset.go` `passwordResetStart`；`pkg/authn/login/internal/selfservice/human.go` `(*routes).checkHumanProof`；`pkg/authn/login/internal/selfservice/addidentifier.go` `(*routes).addEmail` |
 | 企业 SSO 的断言补充校验、SHA-1 预扫描与受限出站客户端 | 已实现 | `pkg/authn/sso/saml/assertion.go`、`pkg/authn/sso/saml/sha1.go`；`pkg/authn/internal/egress/egress.go` `New` |
-| 冒充的结构性限制、租户范围与审计先于动作 | 已实现 | `pkg/authn/impersonation/routes.go` `handleStart`、`handleStatus`、`handleEnd`；`active.go`、`end.go`、`store.go`、`settings.go` |
+| 代为操作的结构性限制、租户范围与审计先于动作 | 已实现 | `pkg/authn/impersonation/routes.go` `handleStart`、`handleStatus`、`handleEnd`；`active.go`、`end.go`、`store.go`、`settings.go` |
 | 判定接口 `Decider` 与管理面的强制审计 | 已实现 | `pkg/authn/decide.go` `Decider`；`pkg/authn/admin/audit.go` `mandatory`、`newActionID`；`pkg/authn/admin/admin.go` |
 | 租户准入层 `tenant.admission` | 已实现 | `pkg/tenant/admission/admission.go` `Module`；`pkg/tenant/admission/decide.go` `decide`；`pkg/tenant/capabilities.go` `Admission` |
 | 放宽方向的设置变更订阅与 `authn.*` 设置写权限的硬要求 | 已实现 | `pkg/authn/account/relax.go`；`pkg/authn/{sms,session,token,static,login,mfa,sso,impersonation}/relax.go`；`pkg/tenant/admission/relax.go`；`pkg/authn/AGENTS.md` |

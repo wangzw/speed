@@ -9,7 +9,7 @@
 - **登记因素。** 为账户的每个因素写一行 `authn_factors`，登记簿统一放在 `authn.mfa`；只有种类专属的数据（TOTP 种子、通行密钥的凭据，[REF-rfc6238](../../../references.md)、[REF-webauthn](../../../references.md)）才放各因素子包自己的表。
 - **判定第二因素。** 在第一因素通过之后按账户级、全局级与租户级策略回答是否还要第二因素，并给出可用的因素清单。租户级策略经接口 `authn.TenantMFARequirement` 读账户所属租户的有效值，在登录时参与“只能登记”的判定；请求期的租户准入仍独立执行同一份要求，约束进入该租户的请求（[tenant.admission](../tenant/design-tenant-admission.md)）。
 - **编排因素的登记、发码与校验。** `MFA` 驱动各因素实现，并在自己这一处统一做失败退避、审计记录与事件发布，因素实现不做（[ADR-authn-mfa](../../../adr/adr-authn-mfa.md)）。
-- **合成保障等级。** 由 `MFA.Assurance` 计算整个认证功能目录唯一的保障等级，网关的校验后端、请求期的租户准入、`guard.Require` 与冒充发起读到的都是登录会话行里已记录的值。
+- **合成保障等级。** 由 `MFA.Assurance` 计算整个认证功能目录唯一的保障等级，网关的校验后端、请求期的租户准入、`guard.Require` 与发起代为操作读到的都是登录会话行里已记录的值。
 - **给出最高权限动作的因素要求。** 由 `MFA.Seasoned` 判定因素年龄，并约定账户安全类动作对 `Requirement.Local` 与因素年龄的要求。
 - **删除、重置与清理因素。** `MFA.Remove` 先让因素实现清掉种类专属数据，再删掉因素行；`MFA.Reset` 置 `mfa_required`、停用账户的全部因素、经 `Sessions.RevokeAccount` 撤销账户的全部会话（`Sessions` 缺席时跳过），并在提交后发布 `authn.factor.changed`（`reset`）；账户删除钩子随账户删除清掉该账户的全部因素与 `authn_webauthn_users` 里的行。
 - **实现因素种类。** TOTP、短信与 WebAuthn 各由子包实现为一个模块，只做密码学与自己的状态。
@@ -115,7 +115,7 @@ type MFA interface {
 | 方法 | 承诺 |
 |---|---|
 | `Factors` | 返回账户名下的因素行，含状态；不含任何种子、公钥或其他种类专属数据。 |
-| `Require` | 按“策略判定”一节的顺序回答结局；结局为 `MFAFactor` 时同时返回可用清单：状态为启用、且认证方式与 `first.Methods` 不相交的因素。清单可以为空，空清单即该次登录无法完成。结局按 `requirement` 账户的因素与策略取定，清单取 `proof` 账户的因素：两者在普通登录里是同一账户，冒充期间分别是生效账户与发起者自己的账户。租户级 `require-mfa` 经 `authn.TenantMFARequirement` 读取，读失败按“要求”处理。 |
+| `Require` | 按“策略判定”一节的顺序回答结局；结局为 `MFAFactor` 时同时返回可用清单：状态为启用、且认证方式与 `first.Methods` 不相交的因素。清单可以为空，空清单即该次登录无法完成。结局按 `requirement` 账户的因素与策略取定，清单取 `proof` 账户的因素：两者在普通登录里是同一账户，代为操作期间分别是生效账户与发起者自己的账户。租户级 `require-mfa` 经 `authn.TenantMFARequirement` 读取，读失败按“要求”处理。 |
 | `Challenge` | 对选定的因素发码或生成断言选项；先 `Throttle.Check`，退避中不发。TOTP 无事可做。 |
 | `Verify` | 先 `Throttle.Check`（`ScopeFactor`，键为因素标识），退避中不校验；再转调 `Factor.Verify`；失败 `Throttle.Fail`，成功 `Throttle.Succeed`；审计与事件在此统一。 |
 | `Enroll` | 登记的唯一入口：按种类核对上限（`max-per-kind`，验证器应用另封顶为 1，再登记即替换）、写待确认行、转调 `Factor.Enroll`、最后一步置启用。 |
@@ -131,14 +131,14 @@ type MFA interface {
 
 ### 登记、删除与加强认证的路由与要求
 
-“新鲜的第一因素”指 `Requirement{Assurance: AssuranceSingle, MaxAge: 5 分钟}`，5 分钟是固定值，不是设置。“新鲜的本地多因素”指 `Requirement{Assurance: AssuranceMulti, MaxAge: recent-window, Local: true}`，`recent-window` 是设置 `authn.mfa.recent-window`。读这个键的是各使用方，不是本模块：因素路由的处理器、登录引擎的自助路由与准入层各自经设置存储从全局层读同一个键，构成 `MaxAge`；读取出错或取值越出取值域时取声明的缺省值（10 分钟）。`MaxAge` 为零或负按没有任何身份满足处理，不是“不要求新鲜”：取值域由读取方保证，构造 `Requirement` 时落进来的域外取值因此落在拒绝一侧。路由相对基路径 `B`，访问级别均为 `Required`。除管理面的 `POST B/accounts/:id/mfa-reset` 外，下表路由登记为 `Impersonable`：冒充期间它们作用于被冒充账户（[design-authn-impersonation](design-authn-impersonation.md)）。下表是这些动作的完整集合。
+“新鲜的第一因素”指 `Requirement{Assurance: AssuranceSingle, MaxAge: 5 分钟}`，5 分钟是固定值，不是设置。“新鲜的本地多因素”指 `Requirement{Assurance: AssuranceMulti, MaxAge: recent-window, Local: true}`，`recent-window` 是设置 `authn.mfa.recent-window`。读这个键的是各使用方，不是本模块：因素路由的处理器、登录引擎的自助路由与准入层各自经设置存储从全局层读同一个键，构成 `MaxAge`；读取出错或取值越出取值域时取声明的缺省值（10 分钟）。`MaxAge` 为零或负按没有任何身份满足处理，不是“不要求新鲜”：取值域由读取方保证，构造 `Requirement` 时落进来的域外取值因此落在拒绝一侧。路由相对基路径 `B`，访问级别均为 `Required`。除管理面的 `POST B/accounts/:id/mfa-reset` 外，下表路由登记为 `Impersonable`：代为操作期间它们作用于被代为操作的账户（[design-authn-impersonation](design-authn-impersonation.md)）。下表是这些动作的完整集合。
 
 | 动作 | 路由 | 要求 |
 |---|---|---|
 | 列出自己的因素 | `GET B/factors` | 无附加要求 |
-| 登记因素 | `POST B/flows/authenticated {purpose:"enroll", input:{kind, label?}}`，随后经 `POST B/flows/answer {step:"enroll"}` 推进；登记只经登录引擎这一个入口 | 账户已有有效因素：新鲜的本地多因素；账户没有因素：新鲜的第一因素；CSRF。冒充期间登记的是被冒充账户的因素，认证事实取自发起者自己的会话。 |
-| 删除因素 | `DELETE B/factors/:id` | 新鲜的本地多因素；目标正是账户最后一个启用因素时改以新鲜的第一因素放行（有口令的账户须再证明口令，没有口令的账户凭一次重新登录），因为那一个不能证明自己的删除；该例外不适用于冒充中的发起者，那时仍要发起者自己的新鲜本地多因素；`mfa_required` 的账户仍不得删最后一个；CSRF。冒充期间删除的是被冒充账户的因素。因素标识不存在或不属于调用者时按已删除处理，答 204，删除因此是幂等的；两种情况不区分，区分会变成存在性探测。行已不在也可能是“删除已落地、会话收口失败”的重试，故这次 204 仍收口会话，并在轮换时带上新 cookie。调用者账户种类为 `service` 时答 403 `account-unavailable`，不删因素、不处理会话（见“失败方向”）。 |
-| 改名因素 | `PATCH B/factors/:id` | 无附加要求，标签是元数据；CSRF。冒充期间改名的是被冒充账户的因素。因素标识不存在或不属于调用者时答 404，`Problem.Type` 为 `urn:speed:authn:factor-not-found`；两种情况共用一个码，区分会变成存在性探测。调用者账户种类为 `service` 时答 403 `account-unavailable`，不改标签（见“失败方向”）。 |
+| 登记因素 | `POST B/flows/authenticated {purpose:"enroll", input:{kind, label?}}`，随后经 `POST B/flows/answer {step:"enroll"}` 推进；登记只经登录引擎这一个入口 | 账户已有有效因素：新鲜的本地多因素；账户没有因素：新鲜的第一因素；CSRF。代为操作期间登记的是被代为操作账户的因素，认证事实取自发起者自己的会话。 |
+| 删除因素 | `DELETE B/factors/:id` | 新鲜的本地多因素；目标正是账户最后一个启用因素时改以新鲜的第一因素放行（有口令的账户须再证明口令，没有口令的账户凭一次重新登录），因为那一个不能证明自己的删除；该例外不适用于代为操作中的发起者，那时仍要发起者自己的新鲜本地多因素；`mfa_required` 的账户仍不得删最后一个；CSRF。代为操作期间删除的是被代为操作账户的因素。因素标识不存在或不属于调用者时按已删除处理，答 204，删除因此是幂等的；两种情况不区分，区分会变成存在性探测。行已不在也可能是“删除已落地、会话收口失败”的重试，故这次 204 仍收口会话，并在轮换时带上新 cookie。调用者账户种类为 `service` 时答 403 `account-unavailable`，不删因素、不处理会话（见“失败方向”）。 |
+| 改名因素 | `PATCH B/factors/:id` | 无附加要求，标签是元数据；CSRF。代为操作期间改名的是被代为操作账户的因素。因素标识不存在或不属于调用者时答 404，`Problem.Type` 为 `urn:speed:authn:factor-not-found`；两种情况共用一个码，区分会变成存在性探测。调用者账户种类为 `service` 时答 403 `account-unavailable`，不改标签（见“失败方向”）。 |
 | 加强认证 | `POST B/flows/authenticated {purpose:"step-up"}` | 复用登录引擎；见“加强认证” |
 | 管理员重置因素 | `POST B/accounts/:id/mfa-reset`（路由由 `authn.admin` 挂） | 见“删除与重置” |
 
@@ -154,10 +154,10 @@ type MFA interface {
 |---|---|
 | 删除因素、解绑与关联外部身份、改口令、添加用户名、把邮箱或手机选作或取消登录方式、设置默认联系地址、删除标识 | 账户有因素：新鲜的本地多因素；无因素：新鲜的第一因素；改口令不绕过多因素；删除因素另有一个单一因素账户的例外，见上表 |
 | 账户删除与停用（管理面），服务密钥的签发与撤销，服务账户的停用、启用与删除（`authn.serviceaccount` 的路由） | 新鲜的本地多因素 |
-| 管理员重置因素、管理员重置口令 | 新鲜的本地多因素，且其强认证的方式集含 `otp` 或 `webauthn`；发起者 `MFA.Seasoned` 为真；发起者不是静态口令表主体、不在冒充中 |
-| 冒充发起 | 新鲜的本地多因素，方式集含 `otp` 或 `webauthn`；`MFA.Seasoned(actor)` 为真；其余限制见 [authn-impersonation](design-authn-impersonation.md) |
+| 管理员重置因素、管理员重置口令 | 新鲜的本地多因素，且其强认证的方式集含 `otp` 或 `webauthn`；发起者 `MFA.Seasoned` 为真；发起者不是静态口令表主体、不在代为操作中 |
+| 发起代为操作 | 新鲜的本地多因素，方式集含 `otp` 或 `webauthn`；`MFA.Seasoned(actor)` 为真；其余限制见 [authn-impersonation](design-authn-impersonation.md) |
 
-短信因素允许登记与使用，但在管理员重置与冒充发起的强认证里不计：短信是受限认证器（[REF-nist-sp-800-63b](../../../references.md)）。没有登记任何因素的账户永远不能发起冒充，也不能重置他人的因素或口令，这是 `MFA.Seasoned` 的直接结果。`Seasoned` 为假时这些动作答 403 `factor-not-seasoned`（`ErrFactorNotSeasoned`），加强认证解不了这一条，要等因素启用满 `sensitive-min-age`，或先登记一个非短信因素再等；保障等级、新鲜度、`Local` 与认证方式集不满足答 401 `insufficient_user_authentication`（[REF-rfc9470](../../../references.md)），加强认证可解。应答不带年龄，年龄是部署配置，界面据码给出等待说明。`Seasoned` 的年龄门槛使登录期间抢先登记的因素换不到这些动作。
+短信因素允许登记与使用，但在管理员重置与发起代为操作的强认证里不计：短信是受限认证器（[REF-nist-sp-800-63b](../../../references.md)）。没有登记任何因素的账户永远不能开始代为操作，也不能重置他人的因素或口令，这是 `MFA.Seasoned` 的直接结果。`Seasoned` 为假时这些动作答 403 `factor-not-seasoned`（`ErrFactorNotSeasoned`），加强认证解不了这一条，要等因素启用满 `sensitive-min-age`，或先登记一个非短信因素再等；保障等级、新鲜度、`Local` 与认证方式集不满足答 401 `insufficient_user_authentication`（[REF-rfc9470](../../../references.md)），加强认证可解。应答不带年龄，年龄是部署配置，界面据码给出等待说明。`Seasoned` 的年龄门槛使登录期间抢先登记的因素换不到这些动作。
 
 ### 加强认证的应答与 `guard.Require`
 
@@ -530,7 +530,7 @@ CREATE TABLE authn_webauthn_credentials (
 - 登记与发码都以账户已验证的那条手机标识为目标；登记要求账户已持有已验证的手机标识，没有则答 403 `phone-required`，要先走 `POST B/phone`、`POST B/phone/verify`。登记面板点名这个号码，不提供手机号选择框：因素绑定的就是这一个标识。这些路由要求新渠道验证，本身不要求新鲜认证，但新号码取代已启用短信因素发码目标时，证明时要求新鲜认证。
 - 发码与校验共用 `authn.sms` 的验证码引擎，用途为 `mfa`，同一套预算、重发间隔、尝试次数、摘要与消费语义（[authn-sms](design-authn-sms.md)）。
 - 发码时因素把 `FlowState.Source` 原样填进 `SendCode.Source`，所以短信第二因素也计入来源预算。`FlowState.Source` 只由登录引擎的 `challengeFactor` 从发起这次挑战的请求填入；因素自己没有请求，空值表示没有可信来源，引擎按 fail-open 不施加来源维度。因素不读 HTTP，也不从别处猜一个地址。
-- 通过的结论 `Pass.Methods` 为 `sms`。短信因素是受限认证器：允许登记与使用，管理员重置与冒充发起的强认证里不计。
+- 通过的结论 `Pass.Methods` 为 `sms`。短信因素是受限认证器：允许登记与使用，管理员重置与发起代为操作的强认证里不计。
 - 登录与因素的短信预算按用途分设，登录的预算耗尽不挤占已通过口令的第二因素与登记。
 
 ### WebAuthn 与通行密钥
@@ -569,7 +569,7 @@ CREATE TABLE authn_webauthn_credentials (
 3. 经 `Sessions.RevokeAccount` 撤销账户的全部会话；`Sessions` 缺席时跳过。
 4. 事务提交之后 `Bus.Publish` `authn.factor.changed`（`reset`）。
 
-重置不绕过第一因素：重置后的下一次登录仍要先过第一因素，然后只能登记新因素；不提供“重置后直接登录”。重置也不借道冒充接口。
+重置不绕过第一因素：重置后的下一次登录仍要先过第一因素，然后只能登记新因素；不提供“重置后直接登录”。重置也不借道代为操作接口。
 
 **重置的授权与强认证核验在管理面处理器。** 处理器先经 `Decider`（动作 `authn.mfa.reset`，`Decider` 缺席即全拒），再核验发起者的要求（见“账户安全类动作与 `Requirement.Local`、`Seasoned`”），然后写强制审计，审计写成功之后、调用 `MFA.Reset` 之前，经 `AccountAdmin.HasLoginWayOtherThanPasskey` 核对目标账户是否持有口令凭据、`Proves` 为真的手机号与外部身份中的至少一种；一种都没有（只剩因素，例如只有通行密钥，或只剩未证明的手机号）时答 409 `last-login-method`（`ErrLastLoginMethod`），不调 `Reset`，补一条 `failed` 审计行。重置失败时同样补 `failed` 行（[authn-admin](design-authn-admin.md)）。`Reset` 的 `reason` 形参由处理器填入，本模块不使用它记录或发事件：`authn.factor.changed`（`reset`）不带原因，会话撤销固定用 `authn.ReasonFactorReset`，重置的来由落在处理器写的强制档审计里。签名保留该形参，供宿主与处理器表达重置的来由。
 
@@ -581,7 +581,7 @@ CREATE TABLE authn_webauthn_credentials (
 
 1. **冗余。** 账户登记了不止一个因素时，丢了一个，用另一种做加强认证，撤销丢失的并重新登记。账户只有一个因素时，本实现不发 `warnings` 提示：登录与登记的应答不带该字段，建议再登记一个的提示由客户端承担。
 2. **匿名口令重置。** 路由见 [design-authn-login](design-authn-login.md) 的“匿名口令重置”。账户本人凭一条已证明的邮箱（`email-code`）或手机（`sms-code`）收码并设定新口令，不建立会话；因素行不被触碰，重置后的下一次登录仍要先过第一因素，再按账户原来的要求过第二因素。
-3. **管理员重置因素。** 路由 `POST B/accounts/:id/mfa-reset`，效果见“删除与重置”。发起者必须有新鲜的本地多因素，其强认证里含非短信因素，名下有启用已满 `sensitive-min-age` 的非短信因素（`MFA.Seasoned`），不得是静态口令表主体，不得在冒充中。`Decider` 可以实现双人复核。
+3. **管理员重置因素。** 路由 `POST B/accounts/:id/mfa-reset`，效果见“删除与重置”。发起者必须有新鲜的本地多因素，其强认证里含非短信因素，名下有启用已满 `sensitive-min-age` 的非短信因素（`MFA.Seasoned`），不得是静态口令表主体，不得在代为操作中。`Decider` 可以实现双人复核。
 4. **管理员重置口令。** 路由 `POST B/accounts/:id/password`，经 `Decider`（动作 `authn.account.update`，缺席即全拒）；发起者的要求同管理员重置因素；管理员提交的临时口令是请求体，从不回显、不进日志与审计，缺省置 `must_change`；强制审计；成功后撤销该账户的全部会话。这是只有口令登录名的管理员创建账户的唯一重置路径，也是组织内的口令找回途径。
 5. **运维经 Go 接口。** 宿主的命令直接调用 `MFA.Reset` 与 `Passwords.Set`，不经 `Decider`，是最后手段。
 
@@ -615,7 +615,7 @@ CREATE TABLE authn_webauthn_credentials (
 | `ErrFactorFlagged` | WebAuthn 凭据疑似克隆（计数回退或库置的克隆告警） | 并入 `login-failed`；因素以此作成因拒绝，`MFA.Verify` 据它停用该因素行并发 `authn.factor.changed`（`flagged`） | 拒 |
 | `ErrThrottled` | `ScopeFactor` 退避中 | 429 带 `Retry-After` | 拒 |
 | `ErrStepUpRequired` | 保障等级、新鲜度或 `Local` 不满足 | 401 `insufficient_user_authentication` | 拒 |
-| `ErrFactorNotSeasoned` | `Seasoned` 为假：冒充发起、管理员重置因素与重置口令的发起者名下没有启用已满 `sensitive-min-age` 的非短信因素 | 403 `factor-not-seasoned` | 拒 |
+| `ErrFactorNotSeasoned` | `Seasoned` 为假：发起代为操作、管理员重置因素与重置口令的发起者名下没有启用已满 `sensitive-min-age` 的非短信因素 | 403 `factor-not-seasoned` | 拒 |
 | `ErrNoFactor` | 纳入 `authn.mfa` 而没有任何 `Factor`，且设了 `global-required`，或库里已有账户登记了某个种类而该种类没有实现 | 启动失败，点名缺的模块 | 拒 |
 | `ErrFactorConflict` | 两个 `Factor` 同种 | 启动失败，点名双方 | 拒 |
 | `ErrLastLoginMethod` | 重置因素时目标账户没有口令凭据、`Proves` 为真的手机号与外部身份中的任何一种（未证明的手机号不算），只剩因素一种登录方式 | 409 `last-login-method` | 拒 |

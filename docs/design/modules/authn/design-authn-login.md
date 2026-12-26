@@ -172,12 +172,12 @@ type Proof struct {
 | `GET B/methods` | Open | 列出已纳入且未被 `disabled-methods` 关掉的登录方式描述符；口令方式不因该设置隐藏；并发布注册开关、可用的第二因素种类与按发送面的人机验证门槛 |
 | `POST B/flows` | Open | 开始 `login` 流程，body `{method, delivery, return_to, binding, input, human_proof}`；不读 cookie；流程绑定在此建立；口令方式不因 `disabled-methods` 被拒 |
 | `POST B/register` | Open | 匿名自助注册，body `{username, email, password, display_name?, locale?, time_zone?}`；邮箱必填并作为未证明预留写入，不是登录方式、联系方式或默认联系地址；一次事务建号，不建会话、不发邮件 |
-| `POST B/flows/authenticated` | Required，`Impersonable` | 在已登录的身份上开始 `link`、`step-up` 或 `enroll`（body 同上加 `purpose`）；流程记录绑定生效账户与会话；冒充期间绑定被冒充账户与发起者的会话；`enroll` 是因素登记的唯一入口；`link` 与 `enroll` 写入调用者账户，调用者账户种类为 `service` 时答 403 `account-unavailable`，在写流程记录与任何写入之前判定，`step-up` 不写调用者账户，不受这条拒绝；起始状态与前置要求见“在已登录身份上开始流程” |
+| `POST B/flows/authenticated` | Required，`Impersonable` | 在已登录的身份上开始 `link`、`step-up` 或 `enroll`（body 同上加 `purpose`）；流程记录绑定生效账户与会话；代为操作期间绑定被代为操作的账户与发起者的会话；`enroll` 是因素登记的唯一入口；`link` 与 `enroll` 写入调用者账户，调用者账户种类为 `service` 时答 403 `account-unavailable`，在写流程记录与任何写入之前判定，`step-up` 不写调用者账户，不受这条拒绝；起始状态与前置要求见“在已登录身份上开始流程” |
 | `POST B/flows/answer` | Open | 答复当前步，body `{seq, step, input, human_proof}`；`step` 取 `answer`、`factor`、`enroll`、`complete`；要求流程绑定。待建号状态下的 `step=answer` 由引擎处理用户名，不交给方法 |
 | `GET B/flows/current`、`DELETE B/flows/current` | Open | 读当前流程状态，供界面刷新后续接；放弃流程，幂等，删除记录前先让为流程保存状态的一方释放它（见“LoginMethod 接口”）；要求绑定 |
 | `GET\|POST B/callback/:provider` | Open | OAuth（[REF-rfc6749](../../../references.md)）与企业 OIDC 的回跳、SAML 的 ACS；`:provider` 对社交类方法是方法名，对企业 SSO 是 IdP 标识；`POST` 登记跨源检查旁路。`GET` 按回跳处理；`POST` 不处理回跳，只答一页把收到的表单原样提交给 `POST B/callback/:provider/resume` 的页面，见“跨站回跳 POST 的转投”；SAML 回跳的体上限见 [authn-sso](design-authn-sso.md) |
 | `POST B/callback/:provider/resume` | Open | 按回跳处理转投页以同源导航提交的表单，含 IdP 发起的 SAML；不在跨源检查的旁路之内 |
-| `PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id` | Required，`Impersonable` | 账户自助：改口令、添加或更换邮箱与手机、添加用户名、设置标识的登录方式与默认联系地址、删标识、解绑外部身份；改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF，登记并验证一条邮箱或手机本身不要求新鲜认证、不轮换会话、不结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证；冒充身份与被冒充账户本人相同；`POST B/phone` 与 `POST B/phone/verify` 只在 `SMSCodes` 在场时挂；`POST B/identifiers` 的邮箱分支只在 `EmailCodeSender` 在场时可用；发送验证码的分支（`POST B/phone` 与邮箱分支）先校验人机凭证；调用者账户种类为 `service` 时，每条自助路由在任何写入之前答 403 `account-unavailable` |
+| `PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id` | Required，`Impersonable` | 账户自助：改口令、添加或更换邮箱与手机、添加用户名、设置标识的登录方式与默认联系地址、删标识、解绑外部身份；改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF，登记并验证一条邮箱或手机本身不要求新鲜认证、不轮换会话、不结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证；代为操作身份与被代为操作的账户本人相同；`POST B/phone` 与 `POST B/phone/verify` 只在 `SMSCodes` 在场时挂；`POST B/identifiers` 的邮箱分支只在 `EmailCodeSender` 在场时可用；发送验证码的分支（`POST B/phone` 与邮箱分支）先校验人机凭证；调用者账户种类为 `service` 时，每条自助路由在任何写入之前答 403 `account-unavailable` |
 | `POST B/password-reset` | Open | 匿名口令重置的第一步：body `{channel, identifier, human_proof?}`；按渠道发送验证码或走抑制路径，合格与不合格目标的应答一致；建立独立的重置绑定 cookie（名字见[流程令牌与绑定](#流程令牌与绑定)），不读登录流程 cookie |
 | `GET\|DELETE B/password-reset/current` | Open | 读当前重置流程或放弃它；要求重置绑定；`GET` 只答状态与期限，不答账户或标识 |
 | `POST B/password-reset/verify` | Open | 提交验证码，body `{code}`；通过则进入已证明状态，错码、过期与抑制路径同答 401 `login-failed` |
@@ -277,7 +277,7 @@ type Proof struct {
 
 **预算与重发。** 邮箱复用 `authn.login.email-*` 的数值设置，按重置用途使用独立的计数键；按账户的预算只在合格目标上计数，超限抑制。短信复用 `authn.sms` 的按号码、按来源、按来源不同目的地、按来源确定失败与按用途的发送和失败预算，另受部署的跨渠道上界约束；`reset` 不填 `Account`，不设按账户维度。重发窗口按发往的地址或号码持有，跨渠道用途共享：一个收件箱或号码在窗口内只发一条码。邮箱的发送交给有界工作池，响应路径不等待载体；工作池满时在写记录之前答 503，合格与抑制目标走同一次容量判定。短信发送本来就在 `authn.sms` 的有界工作池里。人机凭证在发送入口、任何预算被消耗之前核验；短信路径在 `SMSCodes.Send` 内。邮箱路径在重置路由上先于来源前置减负与资格判定核验并消费证明，因此一次随后被来源前置减负或同一 cookie 的重发间隔以 429 拒绝的请求，其一次性证明已经用掉；针对不合格目标的请求同样在资格判定之前用掉证明。这个次序的取舍见 [ADR-authn-human-verification](../../../adr/adr-authn-human-verification.md)。
 
-**写入与结算。** `POST B/password-reset/complete` 在写口令之前写强制档审计 `authn.password.reset` 的 `attempted` 行；审计写不成即答 503，口令不变，记录留在 `verified`。`Passwords.Set` 的 `AdvanceValidAfter` 在同一事务里把 `valid_after` 推进到本秒之后，撤销语句随后结束该账户的 browser 与 token 会话；`Set` 成功后补一条 `success` 审计行，拒绝时补一条 `denied` 行，两条都用同一个 `action_id` 关联。`Set` 拒绝时口令不变，记录回到 `verified`；撤销失败只记 Error，口令已改，应答仍是 204。`authn.password.changed` 由 `Set` 发出，`by=reset`、`channel` 取本次渠道；`authn.session.revoked` 由撤销语句发出，`reason_class=password-change`。重置不结束发起者的 cookie 冒充会话（它属于发起者）；目标账户的 bearer（[REF-rfc6750](../../../references.md)）冒充令牌按 `valid_after` 失效，这是目标凭据变更的自然结果。`success`/`denied` 行写失败只记 Error 与指标，不改变已提交的口令；`attempted` 行是这条路径的强制留痕。
+**写入与结算。** `POST B/password-reset/complete` 在写口令之前写强制档审计 `authn.password.reset` 的 `attempted` 行；审计写不成即答 503，口令不变，记录留在 `verified`。`Passwords.Set` 的 `AdvanceValidAfter` 在同一事务里把 `valid_after` 推进到本秒之后，撤销语句随后结束该账户的 browser 与 token 会话；`Set` 成功后补一条 `success` 审计行，拒绝时补一条 `denied` 行，两条都用同一个 `action_id` 关联。`Set` 拒绝时口令不变，记录回到 `verified`；撤销失败只记 Error，口令已改，应答仍是 204。`authn.password.changed` 由 `Set` 发出，`by=reset`、`channel` 取本次渠道；`authn.session.revoked` 由撤销语句发出，`reason_class=password-change`。重置不结束发起者的 cookie 代为操作会话（它属于发起者）；目标账户的 bearer（[REF-rfc6750](../../../references.md)）代为操作令牌按 `valid_after` 失效，这是目标凭据变更的自然结果。`success`/`denied` 行写失败只记 Error 与指标，不改变已提交的口令；`attempted` 行是这条路径的强制留痕。
 
 **MFA。** 因素行、`mfa_required` 与因素启用时长都不改变。重置不解除、不降级、不重新登记任何因素；下一次用新口令登录仍按账户原来的要求过第二因素。
 
@@ -302,9 +302,9 @@ type Proof struct {
 | 409 | `domain-verification-failed` | 管理面验证邮箱域：`_speed-authn.<域>` 的查询解析成功而没有一条记录持有该声明的令牌，解析器答该名字或它的 TXT 数据不存在也算 |
 | 415、429、503 | `unsupported-media-type`、`throttled`（带 `Retry-After`）、`unavailable` | `unavailable` 对外不区分是哪个依赖不可用 |
 
-401 一律带 `WWW-Authenticate`。挂在本模块路由上的 401 有三种来源。**网关自产的 401**（没有凭据、头不合规、出口检查不符、冒充范围不符，以及网关自己对浏览器会自行附带的凭据做的跨源检查不过）取网关为该端建成的挑战，含口令表后端在场时的 `Basic`。**本模块处理器答的 401**（`login-failed`、`flow-invalid`、`link-required`、`insufficient_user_authentication`）与 **`Mounter` 的 `Wrap` 为挂载路由写的跨源检查 401**，挑战去掉 `Basic`，只用 `Bearer` 与 `Cookie`：同源页面的 `fetch` 收到带 `Basic` 的 401 会让浏览器弹出原生口令框，而这些 401 不是在要求 Basic 凭据（[ADR-authn-credential-dispatch](../../../adr/adr-authn-credential-dispatch.md)）。三种 401 的 realm 都取该端点的端名，与网关写的 realm 同源：处理器与 `Wrap` 经 `mount.Mounter.Endpoint()` 得到端名，再交给路由部件的 401 写出函数（[authn-gate](design-authn-gate.md)）。
+401 一律带 `WWW-Authenticate`。挂在本模块路由上的 401 有三种来源。**网关自产的 401**（没有凭据、头不合规、出口检查不符、代为操作范围不符，以及网关自己对浏览器会自行附带的凭据做的跨源检查不过）取网关为该端建成的挑战，含口令表后端在场时的 `Basic`。**本模块处理器答的 401**（`login-failed`、`flow-invalid`、`link-required`、`insufficient_user_authentication`）与 **`Mounter` 的 `Wrap` 为挂载路由写的跨源检查 401**，挑战去掉 `Basic`，只用 `Bearer` 与 `Cookie`：同源页面的 `fetch` 收到带 `Basic` 的 401 会让浏览器弹出原生口令框，而这些 401 不是在要求 Basic 凭据（[ADR-authn-credential-dispatch](../../../adr/adr-authn-credential-dispatch.md)）。三种 401 的 realm 都取该端点的端名，与网关写的 realm 同源：处理器与 `Wrap` 经 `mount.Mounter.Endpoint()` 得到端名，再交给路由部件的 401 写出函数（[authn-gate](design-authn-gate.md)）。
 
-登录与注册的自助路由没有 404 问题码：`ErrAccountNotFound` 在自助路由上视为身份已失效，答裸 401（不带问题码）。因素路由的 404 只写 `factor-not-found`，见上表。自助路由不因冒充拒绝：判据只取被冒充账户的权限，处理器不以 `Impersonating()` 写出 `impersonation-restricted`。自助路由上调用者账户的种类为 `service` 时答 403 `account-unavailable`，在身份与会话检查之后、任何写入之前判定。`POST B/flows/authenticated` 的 `link` 与 `enroll` 目的同样拒绝种类为 `service` 的调用者，答 403 `account-unavailable`，在会话检查之后、写记录与任何写入之前判定；`step-up` 不写调用者账户，不受这条拒绝。
+登录与注册的自助路由没有 404 问题码：`ErrAccountNotFound` 在自助路由上视为身份已失效，答裸 401（不带问题码）。因素路由的 404 只写 `factor-not-found`，见上表。自助路由不因代为操作拒绝：判据只取被代为操作账户的权限，处理器不以 `Impersonating()` 写出 `impersonation-restricted`。自助路由上调用者账户的种类为 `service` 时答 403 `account-unavailable`，在身份与会话检查之后、任何写入之前判定。`POST B/flows/authenticated` 的 `link` 与 `enroll` 目的同样拒绝种类为 `service` 的调用者，答 403 `account-unavailable`，在会话检查之后、写记录与任何写入之前判定；`step-up` 不写调用者账户，不受这条拒绝。
 
 ### 校验顺序与 return_to
 
@@ -346,7 +346,7 @@ type Proof struct {
 | `Memberships` | 是 | 企业 SSO 首登：预置首登核对账户在提供方所属租户的成员关系，即时开通建户时写入成员关系 |
 | `Throttle` | 是 | 失败退避的存取接口 |
 | `Sessions` | 是 | `Create`、`Current`、`Revoke`、`StatusFresh`、`Elevate`、`RevokeAccount`、`Rotate`、`SetCookie`：`session` 与 `token` 交付都先建会话；请求带着可解析的旧会话 cookie 时撤销旧会话；`link`、`step-up`、`enroll` 的完成复核 |
-| `Impersonation` | 可选 | `Active`：完成复核确认冒充流程开始时绑定的那条记录仍然有效，并取它绑定的生效账户；缺席时冒充流程的完成一律 401 `flow-invalid` |
+| `Impersonation` | 可选 | `Active`：完成复核确认代为操作流程开始时绑定的那条记录仍然有效，并取它绑定的生效账户；缺席时代为操作流程的完成一律 401 `flow-invalid` |
 | `MFA` | 是 | 第二因素与登记的编排、保障等级的合成 |
 | 全部 `LoginMethod` | 经 `ResolveAll` | 缺席合法，但没有任何方法即启动期 `ErrNoLoginMethod` |
 | `Tokens` | 可选 | `Issue` 与 `NewRefresh`；缺席时 `delivery=token` 不启用，启动诊断写一行 |
@@ -616,7 +616,7 @@ cookie 的属性是 `Secure; HttpOnly; Path=/`（http 基址上不带 `Secure`�
 
 `POST B/flows/authenticated` 的访问级别是 `Required`，请求到达处理器时网关已认定身份。按下列次序处理，任一项不过即拒绝，不写流程记录：
 
-1. 按“校验顺序与 return_to”校验。冒充身份照常通过，生效账户是被冒充账户。
+1. 按“校验顺序与 return_to”校验。代为操作身份照常通过，生效账户是被代为操作的账户。
 2. 取 `purpose`：`link`、`step-up`、`enroll` 之外一律 `bad-request`。
 3. `purpose=link` 而发起者是未验证账户（`SignupStateOf` 为 `SignupPending`：有邮箱而没有一条已证明的）时，403 `contact-required`，不写记录。没有邮箱的账户视为 `SignupNone`，不受这条门控约束，`step-up` 与 `enroll` 也不受。外部身份绑定是平台强制门控的身份接口，门控由本模块执行。判定读 `SignupVerification.SignupStateOf`，读失败答 503，不按放行处理。
 4. `Sessions.StatusFresh(身份的会话)` 须有效，账户与身份一致。
@@ -645,17 +645,17 @@ cookie 的属性是 `Secure; HttpOnly; Path=/`（http 基址上不带 `Secure`�
 
 **账户没有因素时的第一因素通道。** 这种 `step-up` 只重新证明会话建立时使用的第一因素通道（REQ-security-016）：口令会话只接受 `password`，短信会话只接受 `sms`，社交或企业登录建立的会话只接受重定向方式。请求命名的方法已装配但与会话的通道不符时，引擎在写记录与调用方法之前答 400 `bad-request`；命名的方法未装配时同答此码。
 
-`step-up` 的可用清单这样产生：引擎以会话的方式集构造只含 `Methods` 的 `Proof`，调 `MFA.Require(证明账户, 生效账户, Proof)` 取认证方式与会话方式不相交的启用因素，再按启用时刻分成两类（`FactorRecord.ActivatedAt`）：启用时刻早于会话 `AuthTime` 的因素可直接加强会话；启用时刻不早于它的因素是本次会话期间登记的因素，只有在账户再次证明一个第一因素之后才可加强会话。证明账户是发起者自己的账户，不冒充时就是生效账户；结局按生效账户取定，清单取证明账户的因素。`Require` 的结局不是 `MFAFactor` 即生效账户没有因素，起始状态取 `first`；结局是 `MFAFactor` 且其中存在早于会话认证时刻的因素，起始状态取 `second`，清单是这类因素；结局是 `MFAFactor`、证明账户只有本次会话期间登记的因素时，请求带了部署收下的 `method`（显式命名 `password` 而账户没有口令可再证明时除外）的起始状态取 `first`、记录的 `method` 为该名，该第一因素证明后这些因素作为第二因素提供；请求没带 `method`、或带的是部署没有收下的名字时，账户有口令则起始状态取 `first`、记录的 `method` 为 `password`，没有口令则 401 `insufficient_user_authentication`，不写记录。清单为空在只有一种因素种类的装配里是常态：会话在登录时已答过该种类，没有不相交的因素可提供，所以这样的装配取到满足要求的 200 靠登录时完成第二因素，加强认证的入口留给种类多于一种的装配。
+`step-up` 的可用清单这样产生：引擎以会话的方式集构造只含 `Methods` 的 `Proof`，调 `MFA.Require(证明账户, 生效账户, Proof)` 取认证方式与会话方式不相交的启用因素，再按启用时刻分成两类（`FactorRecord.ActivatedAt`）：启用时刻早于会话 `AuthTime` 的因素可直接加强会话；启用时刻不早于它的因素是本次会话期间登记的因素，只有在账户再次证明一个第一因素之后才可加强会话。证明账户是发起者自己的账户，未代为操作时就是生效账户；结局按生效账户取定，清单取证明账户的因素。`Require` 的结局不是 `MFAFactor` 即生效账户没有因素，起始状态取 `first`；结局是 `MFAFactor` 且其中存在早于会话认证时刻的因素，起始状态取 `second`，清单是这类因素；结局是 `MFAFactor`、证明账户只有本次会话期间登记的因素时，请求带了部署收下的 `method`（显式命名 `password` 而账户没有口令可再证明时除外）的起始状态取 `first`、记录的 `method` 为该名，该第一因素证明后这些因素作为第二因素提供；请求没带 `method`、或带的是部署没有收下的名字时，账户有口令则起始状态取 `first`、记录的 `method` 为 `password`，没有口令则 401 `insufficient_user_authentication`，不写记录。清单为空在只有一种因素种类的装配里是常态：会话在登录时已答过该种类，没有不相交的因素可提供，所以这样的装配取到满足要求的 200 靠登录时完成第二因素，加强认证的入口留给种类多于一种的装配。
 
 **删除因素时的排除。** `step-up` 的 `input.exclude_factor` 命名一个因素，引擎把它从可用清单里去掉：其它判据不变，值不是本账户的因素时等于不过滤。去掉后清单为空、证明账户有口令时，起始状态取 `first`、记录的 `method` 为 `password`，口令证明后流程直接 `ready`：这是删除最后一个可用因素的通道，那个因素可能正是丢失的那一个；账户没有口令则仍 401 `insufficient_user_authentication`。该键只过滤可用清单，不改变要求本身，也不让任何一次证明多出别的效力。
 
 请求显式命名 `password` 而账户没有口令可再证明时，起点即按“请求命名了一个部署不能服务的方式”答 400 `bad-request`：不写记录，也不把失败推到证明阶段。该判定先于表中“账户没有因素”与“账户的因素都在本次会话认证后启用”两行取定起始状态。
 
-`step-up` 在 `first` 起始时，方法证明的账户必须是那条证明所属的人，否则落入 `failed`，401 `login-failed`：不是冒充身份时它就是记录的 `account`；冒充期间需要证明现有因素的是发起者，方法证明的因此是发起者自己的账户（见下段）。`link` 的外部身份不按绑定解析账户，账户取记录的 `account`。
+`step-up` 在 `first` 起始时，方法证明的账户必须是那条证明所属的人，否则落入 `failed`，401 `login-failed`：不是代为操作身份时它就是记录的 `account`；代为操作期间需要证明现有因素的是发起者，方法证明的因此是发起者自己的账户（见下段）。`link` 的外部身份不按绑定解析账户，账户取记录的 `account`。
 
-**冒充期间的因素核验对象是发起者。** 流程记录的 `account` 仍是生效账户，也就是被冒充账户，登记因素、关联外部身份这些终态动作落在它上面。要求本身按生效账户取定：它名下有启用因素时要求新鲜的本地多因素，没有时要求新鲜的第一因素。满足这个要求的那几步（`step-up`，以及 `enroll` 与 `link` 的起始证明）核验的是发起者名下的因素与发起者会话的方式集，因为能被证明的只有动手的人；被冒充账户名下的因素决定要求的高低，不参与证明。
+**代为操作期间的因素核验对象是发起者。** 流程记录的 `account` 仍是生效账户，也就是被代为操作的账户，登记因素、关联外部身份这些终态动作落在它上面。要求本身按生效账户取定：它名下有启用因素时要求新鲜的本地多因素，没有时要求新鲜的第一因素。满足这个要求的那几步（`step-up`，以及 `enroll` 与 `link` 的起始证明）核验的是发起者名下的因素与发起者会话的方式集，因为能被证明的只有动手的人；被代为操作的账户名下的因素决定要求的高低，不参与证明。
 
-**完成时的复核**由 `complete` 在终态动作之前做，`link`、`step-up`、`enroll` 共用：`StatusFresh(记录的 session)` 有效、生效账户与记录的 `account` 一致，任一项不过为 401 `flow-invalid`。冒充期间生效账户由流程开始时绑定的记录给出：复核要求 `Impersonation.Active(记录)` 为真、冒充记录的 `Actor` 与 `Target` 分别等于流程记录的 `actor` 与 `account`，会话属于发起者并仍带同一记录标识，任一项不过同为 401 `flow-invalid`；`Impersonation` 能力缺席时无法确认记录，冒充流程的完成按同一条拒绝。`link` 与 `enroll` 另按上表的起始要求再核对一次，不满足为 401 `insufficient_user_authentication`；该要求取流程开始时账户有无有效因素取定的那一份（记录的 `require_multi`），使登记在其最后一步刚置启用的因素不抬高它自己完成所按的门槛（[ADR-authn-login-flow](../../../adr/adr-authn-login-flow.md)）。
+**完成时的复核**由 `complete` 在终态动作之前做，`link`、`step-up`、`enroll` 共用：`StatusFresh(记录的 session)` 有效、生效账户与记录的 `account` 一致，任一项不过为 401 `flow-invalid`。代为操作期间生效账户由流程开始时绑定的记录给出：复核要求 `Impersonation.Active(记录)` 为真、代为操作记录的 `Actor` 与 `Target` 分别等于流程记录的 `actor` 与 `account`，会话属于发起者并仍带同一记录标识，任一项不过同为 401 `flow-invalid`；`Impersonation` 能力缺席时无法确认记录，代为操作流程的完成按同一条拒绝。`link` 与 `enroll` 另按上表的起始要求再核对一次，不满足为 401 `insufficient_user_authentication`；该要求取流程开始时账户有无有效因素取定的那一份（记录的 `require_multi`），使登记在其最后一步刚置启用的因素不抬高它自己完成所按的门槛（[ADR-authn-login-flow](../../../adr/adr-authn-login-flow.md)）。
 
 ### 答复与迁移
 
@@ -909,13 +909,13 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 
 ### 短信与其他方式
 
-- **短信（`sms`）**：`phone`（E.164）步与 `code` 步。号码前缀必须在放行表里，缺省为空即一律拒绝（`unsupported-region`）。发码、预算、挑战行与抑制行归 [authn-sms](design-authn-sms.md)；方法在发码前后按“短信发送的每流程上限”核对并报告条数；验证码通过时交 `StepProven`，`Proof.Identifier` 是被证明的手机，`Methods = [sms]`；已登记的手机只有被持有人选作登录方式时才完成登录，未被选中的号码按凭据失败处理，不进入开户（REQ-signin-011）；账户解析判定要开户时，引擎停在待建号收集用户名、可选的显示名与口令。**单凭短信码只算一个因素。** `step-up` 的短信通道只向流程账户已证明的手机号发码：方法在调用 `SMSCodes.Send` 之前读该账户的标识，号码不是它已证明的手机号时按凭据失败拒绝，不发送；冒充期间核对的是发起者自己的账户。发码时方法把请求的来源地址填进 `SendCode.Source`：`Begin` 取 `Start.Client.IP`，`Answer` 取 `StepInput.Client.IP`；引擎把两者都从本次请求填入，所以短信发送计入来源预算（[authn-sms](design-authn-sms.md) 的“预算维度”）。
+- **短信（`sms`）**：`phone`（E.164）步与 `code` 步。号码前缀必须在放行表里，缺省为空即一律拒绝（`unsupported-region`）。发码、预算、挑战行与抑制行归 [authn-sms](design-authn-sms.md)；方法在发码前后按“短信发送的每流程上限”核对并报告条数；验证码通过时交 `StepProven`，`Proof.Identifier` 是被证明的手机，`Methods = [sms]`；已登记的手机只有被持有人选作登录方式时才完成登录，未被选中的号码按凭据失败处理，不进入开户（REQ-signin-011）；账户解析判定要开户时，引擎停在待建号收集用户名、可选的显示名与口令。**单凭短信码只算一个因素。** `step-up` 的短信通道只向流程账户已证明的手机号发码：方法在调用 `SMSCodes.Send` 之前读该账户的标识，号码不是它已证明的手机号时按凭据失败拒绝，不发送；代为操作期间核对的是发起者自己的账户。发码时方法把请求的来源地址填进 `SendCode.Source`：`Begin` 取 `Start.Client.IP`，`Answer` 取 `StepInput.Client.IP`；引擎把两者都从本次请求填入，所以短信发送计入来源预算（[authn-sms](design-authn-sms.md) 的“预算维度”）。
 - **通行密钥（`passkey`）**：WebAuthn 仪式数据放在 `FlowState.Private`，由 `StepData` 把选项交给客户端；登录断言要求用户验证（`userVerification: required`），因此 `Proof.UserVerified` 为真（[authn-mfa](design-authn-mfa.md)）。
 - **企业 OIDC 与 SAML**：提供方是库里的行，不是配置；校验与补充校验归 [authn-sso](design-authn-sso.md)。
 
 ### 账户自助
 
-下列路由在已认证的身份上执行，并登记为可冒充。改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF；登记并验证一条邮箱或手机只要求身份与登录会话，本身不要求新鲜认证，也不轮换当前会话或结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证。冒充身份与被冒充账户本人相同，判据只取被冒充账户的权限，认证事实取自发起的会话。新鲜认证的强度取“账户安全类动作的要求”：账户有因素时是新鲜的本地多因素，没有因素时退回新鲜的第一因素（[authn-mfa](design-authn-mfa.md)）。调用者账户的种类为 `service` 时，每条自助路由在读取身份与会话之后、任何写入之前答 403 `account-unavailable`，不写口令、标识或外部绑定，不轮换或撤销会话，不写审计行，也不发事件。
+下列路由在已认证的身份上执行，并登记为可代为操作。改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF；登记并验证一条邮箱或手机只要求身份与登录会话，本身不要求新鲜认证，也不轮换当前会话或结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证。代为操作身份与被代为操作的账户本人相同，判据只取该账户的权限，认证事实取自发起的会话。新鲜认证的强度取“账户安全类动作的要求”：账户有因素时是新鲜的本地多因素，没有因素时退回新鲜的第一因素（[authn-mfa](design-authn-mfa.md)）。调用者账户的种类为 `service` 时，每条自助路由在读取身份与会话之后、任何写入之前答 403 `account-unavailable`，不写口令、标识或外部绑定，不轮换或撤销会话，不写审计行，也不发事件。
 
 | 路由 | 行为 |
 |---|---|

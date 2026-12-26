@@ -117,7 +117,7 @@ authn:
 | `POST B/authorize/requests/:id` | `{decision, tenant}`：`decision` 取 `approve` 或 `deny`，`tenant` 可选 | 200 `{redirect_to}`：批准时带 `code`，拒绝时带 `error=access_denied`，都带 `state` 与 `iss` | 404 `authorize-request-invalid`；403 `browser-session-required`；400 `authorize-tenant-invalid`；400 `bad-request`；503 `unavailable` |
 
 - 两条路由都要求身份的会话是 `browser` 种：令牌、服务与工作负载会话换来的身份答 403 `browser-session-required`。批准是用户在浏览器里的决定，持令牌的程序不能替用户批准另一个客户端。
-- 两条路由都不登记 `Impersonable`，冒充身份由网关拒绝（REQ-programmatic-access-001）。
+- 两条路由都不登记 `Impersonable`，代为操作身份由网关拒绝（REQ-programmatic-access-001）。
 - `POST` 经 `Mounter` 的跨源检查，带 CSRF 防护。
 - `redirect_host` 是回跳地址的主机与端口；`self_described` 为真时同意页标明客户端是自述的。
 - `tenants` 是账户有效成员关系所在租户的名称，按名称排序。名称经可选的 `authn.TenantNameResolver` 从标识换成，换不出名称的租户不列出；接口缺席时是空列表。

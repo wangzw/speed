@@ -104,7 +104,7 @@ type ServiceAccounts interface {
 - **租户组拒绝平台租户。** 路径租户是 `system` 租户时答 404，与授权功能目录的租户侧路由一致；`system` 租户的服务账户只经平台组管理。个人租户的 `tenant-admin` 允许集不含 `tenant.client.manage`，判定接口因此拒绝个人租户里的每一条路由（REQ-service-account-012）。
 - **宿主的登记。** 租户组挂在受授权守卫的端上时，守卫的缺省关闭会先拒；宿主须在守卫的声明接口上把这组路由登记为开放，与管理面的租户管理路由相同（[design-authn-admin](design-authn-admin.md)）。宿主在租户作用域的端上挂的路径租户核对同样覆盖这组路由（[design-authz](../design-authz.md)）。
 - **判定顺序与管理面相同**（[design-authn-admin](design-authn-admin.md) 的处理器的判定顺序）：身份、注册验证状态的门控、`Decider`、强度核验、防提权判定、强制档审计、动作。`Decider` 缺席即全拒。强度核验读 `authn.mfa.recent-window` 构造新鲜的本地多因素要求。删除的审计与其余写一样在动作之前写强制档；管理面的账户路由删除服务账户时也是如此（[design-authn-admin](design-authn-admin.md)），在提交之后补写只用于删除用户账户。
-- **冒充。** 租户组的判定域是该租户，路由登记为可冒充；平台组不登记。签发与撤销密钥是例外：冒充身份到达这两条路由时答 403 `impersonation-restricted`，不询问 `Decider`（REQ-service-account-030，[design-authn-impersonation](design-authn-impersonation.md)）。
+- **代为操作。** 租户组的判定域是该租户，路由登记为可代为操作；平台组不登记。签发与撤销密钥是例外：代为操作身份到达这两条路由时答 403 `impersonation-restricted`，不询问 `Decider`（REQ-service-account-030，[design-authn-impersonation](design-authn-impersonation.md)）。
 - **审计记下所属组织**（REQ-service-account-034）。租户组挂在租户作用域的端上，行的租户列取租户解析放进上下文的路径租户。平台组挂在没有租户上下文的端上，而本模块不 import `pkg/tenant`，进不了 `system` 租户的上下文：平台组写的每一行审计在明细里带 `tenant`，取 `system` 租户的标识，行的租户列为空。
 - **视图。** 服务账户的视图是 `id`、`tenant`、`display_name`、`status`、`created_at`，其中 `tenant` 是所属租户的名称，经可选的 `TenantNameResolver` 解析，解析不到时为空串，内部标识不进视图；密钥的视图是 `id`、`label`、`created_at`、`expires_at`、`last_used_at`、`status`，另带签发者的 `issued_by_name` 与 `issued_by_username`，签发的应答另带 `secret`。签发者的名字取自 `issued_by` 指向的账户，`issued_by_name` 与 `issued_by_username` 缺席的规则同邀请视图的 `invited_by_name` 与 `invited_by_username`（[design-authn-invite](design-authn-invite.md)），`issued_by` 为空时都缺席；签发者此后被降权或离开组织不影响它们。`status` 由服务端按当前时刻判定，取 `active`、`expired` 或 `revoked`，已撤销优先于已到期；`expires_at` 与 `last_used_at` 为 `null` 分别表示永不到期与从未使用。时间按带 `Z` 的 UTC ISO 8601 写出（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）。
 - **停用与删除经 `AccountAdmin`。** 停用、启用与删除调用 `AccountAdmin.SetStatus` 与 `AccountAdmin.Delete`，会话的清理、墓碑与事件都是账户存储的既有路径。
@@ -332,7 +332,7 @@ CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id)
 - 撤销密钥之后，直接出示、换令牌与此前换出的访问令牌都被拒；同一账户的另一把密钥不受影响。
 - 清扫删除到期或已撤销的密钥行之前，它的 `service` 种会话行已撤销；`RevokeCredential` 失败时这一行留到下一轮。
 - 撤销与同一把密钥的首次换令牌并发时，不留下未撤销的会话行。
-- 冒充身份签发与撤销密钥得 403 `impersonation-restricted`。
+- 代为操作身份签发与撤销密钥得 403 `impersonation-restricted`。
 - 未知客户端与错密钥的换令牌应答相同；退避键与账户是否存在无关。
 - 密钥的明文只在签发的应答里出现一次，列表、审计与日志里都没有它。
 - 最长有效期大于 0 时，不带到期时刻与超过上限的签发都被拒。
@@ -352,7 +352,7 @@ CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id)
 | `ErrSecretExpiryTooLong` | 到期时刻晚于最长有效期 | 400 `secret-expiry-too-long` |
 | `ErrSecretEscalation` | 签发者的权限不覆盖目标账户的权限，或防提权判定缺席 | 403 `secret-escalation` |
 | `ErrContactRequired` | 发起者是邮箱未证明的用户账户 | 403 `contact-required` |
-| `ErrImpersonationRestricted` | 冒充身份签发或撤销密钥 | 403 `impersonation-restricted` |
+| `ErrImpersonationRestricted` | 代为操作身份签发或撤销密钥 | 403 `impersonation-restricted` |
 | `ErrCleanupIncomplete` | 密钥已撤销而会话撤销失败 | 503，重试幂等 |
 | `ErrTokenInvalid` | 直接出示的密钥不成立 | 401，挑战 `invalid_token` |
 | `ErrSessionRevoked` | 换令牌时密钥的会话行已撤销 | 令牌端点 `invalid_grant` |

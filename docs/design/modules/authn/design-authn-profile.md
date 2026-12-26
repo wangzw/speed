@@ -36,7 +36,7 @@
 
 “访问”是 `Mounter` 登记时同时声明的级别；表中所列的路由都登记为 `Required`，网关认证该端，没有凭据的请求到不了处理器。
 
-两条路由都登记为可冒充：冒充身份读的是被冒充的账户，写的也是被冒充的账户，判据只取该账户的权限，发起者自己的权限不生效（[authn-impersonation](design-authn-impersonation.md)）。
+两条路由都登记为可代为操作：代为操作身份读写的都是被代为操作的账户，判据只取该账户的权限，发起者自己的权限不生效（[authn-impersonation](design-authn-impersonation.md)）。
 
 ### 读的应答
 
@@ -94,7 +94,7 @@
 
 ### 对外接口
 
-- 路由路径 `GET B/me`、`PATCH B/me` 与访问级别 `Required` 属于宿主可见接口；两条路由都登记为可冒充。
+- 路由路径 `GET B/me`、`PATCH B/me` 与访问级别 `Required` 属于宿主可见接口；两条路由都登记为可代为操作。
 - 模块名 `authn.profile` 属于宿主可见接口。
 - 自写字段集的字段名（`display_name`、`attributes`、`locale`、`time_zone`、`color_mode`）与应答字段名属于宿主可见接口；请求体的字段集是封闭集，新增可自写字段要有新的决定。`color_mode` 的取值是封闭集 `light`、`dark`、`system`。
 - `GET B/me` 应答的 `verification.state`、`verification.email`、`verification.since` 与 `identifiers[].proven`、`identifiers[].contact`、`identifiers[].sign_in`、`identifiers[].default_contact` 属于宿主可见接口；`state` 的取值是封闭集 `none`、`pending`、`verified`：`pending` 是“有邮箱而没有一条已证明的”，`none` 是“没有邮箱”，没有第四种取值。
@@ -105,7 +105,7 @@
 | 依赖 | 用途 |
 |---|---|
 | `pkg/core` | 模块描述符与登记 |
-| `pkg/authn`（根包） | `FromContext` 读身份；`Accounts` 读账户、标识与外部绑定；`SignupVerification` 读注册验证状态；`AccountAdmin` 写显示名与属性；`Identity` 的账户与冒充判定 |
+| `pkg/authn`（根包） | `FromContext` 读身份；`Accounts` 读账户、标识与外部绑定；`SignupVerification` 读注册验证状态；`AccountAdmin` 写显示名与属性；`Identity` 的账户与代为操作判定 |
 | `pkg/authn/internal/mount` | 挂路由与访问级别；401、403 与回绝的应答部件 |
 | `pkg/i18n` | 语言与时区的属性键（`LocaleAttributeKey`、`TimeZoneAttributeKey`）与校验（`ValidLocaleTag`、`ValidTimeZone`） |
 | `pkg/audit`（可选） | 写档案时写尽力档审计行 |
@@ -174,7 +174,7 @@ classDiagram
 3. 读正文：格式不符、`display_name` 超过 100 字符、属性越界、`locale`、`time_zone` 或 `color_mode` 取值域不符，任一即 400。
 4. 读账户、按“整体替换或并入键”合成新的属性集。
 5. `SetDisplayName` 与 `SetAttributes` 各调一次；`display_name` 缺席则略过 `SetDisplayName`，`attributes`、`locale`、`time_zone`、`color_mode` 全缺席则略过 `SetAttributes`。
-6. 若审计能力在场，写一行尽力档审计；写失败只记 Error，不改应答。冒充身份的审计行把实际操作者记为发起者，并带被冒充账户、组织与会话。
+6. 若审计能力在场，写一行尽力档审计；写失败只记 Error，不改应答。代为操作身份的审计行把实际操作者记为发起者，并带被代为操作的账户、组织与会话。
 7. 应答 200 与写后的可自写字段。
 
 `SetDisplayName` 与 `SetAttributes` 各是一次账户模块的写，不构成一次原子变更：`SetDisplayName` 成功而 `SetAttributes` 失败时，显示名的改动已生效，应答是那次失败的应答（与管理面逐字段写、失败即收口一致）。

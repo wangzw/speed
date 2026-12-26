@@ -1,6 +1,6 @@
 # 认证
 
-认证功能的文档索引。主文档给出职责边界、模块清单与依赖、身份与判决的结构、状态放置与链上次序；网关、账户、登录、会话、令牌、授权码、工作负载、服务账户、多因素、短信、企业 SSO、冒充、管理面、邀请、用户档案及各项横切主题各一份子模块文档。
+认证功能的文档索引。主文档给出职责边界、模块清单与依赖、身份与判决的结构、状态放置与链上次序；网关、账户、登录、会话、令牌、授权码、工作负载、服务账户、多因素、短信、企业 SSO、代为操作、管理面、邀请、用户档案及各项横切主题各一份子模块文档。
 
 ## 索引
 
@@ -18,7 +18,7 @@
 | [authn-workload](design-authn-workload.md) | 工作负载身份：签发方的声明与密钥、令牌交换、宿主的承接挂钩 |
 | [authn-serviceaccount](design-authn-serviceaccount.md) | 服务账户：建立与归属、服务密钥的签发、校验与撤销、密钥的两种用法、管理路由 |
 | [authn-sso](design-authn-sso.md) | 企业单点登录：租户自有身份提供方的登记、邮箱域所有权与发现、SAML（[REF-saml2](../../../references.md)）与企业 OIDC（[REF-openid-connect-core](../../../references.md)）的校验 |
-| [authn-impersonation](design-authn-impersonation.md) | 冒充：有期限的冒充记录、结构性限制、有效性判定、审计先于动作 |
+| [authn-impersonation](design-authn-impersonation.md) | 代为操作：有期限的代为操作记录、结构性限制、有效性判定、审计先于动作 |
 | [authn-admin](design-authn-admin.md) | 对授权的承诺：判定接口、管理面模块、自助范围的判据、403 的收窄 |
 | [authn-invite](design-authn-invite.md) | 邀请：自持状态机与不透明令牌、接受即兑现的成员关系创建、被邀请地址须由接受人自己证明 |
 | [authn-profile](design-authn-profile.md) | 用户档案自服务接口：身份取自上下文、路径不带账户标识的读改路由、联系方式与登录方式的读出 |

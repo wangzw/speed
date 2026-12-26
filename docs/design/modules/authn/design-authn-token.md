@@ -24,7 +24,7 @@
 - **不携带注册验证状态。** 账户是否已验证邮箱不进访问令牌、刷新令牌或它们的校验：声明集是封闭集，不因这个状态增减；状态由 `GET B/me` 与 `SignupVerification.SignupStateOf` 在请求期活读，门控在请求期按当前值判定（[design-authn](design-authn.md)）。
 - **不持有登录会话。** 会话行、撤销标记与期限判定归 `authn.session`，本模块经 `Sessions` 接口读取与撤销（[design-authn-session](design-authn-session.md)）；清扫的批量删除条件直接 JOIN `authn_sessions`，是本模块唯一直接读会话表的地方（见[清扫](#清扫)）。
 - **不持有账户与服务密钥。** 账户与 `valid_after` 归 `authn.account`，本模块经 `Accounts` 取用（[design-authn-account](design-authn-account.md)）；服务密钥的存放、签发、校验与 `client_credentials` 的处理归 `authn.serviceaccount`，本模块只把令牌端点上的客户端认证与带登记前缀的 `bearer` 凭据原样交给它（[design-authn-serviceaccount](design-authn-serviceaccount.md)）。
-- **不持有冒充记录。** 记录的开始、结束与有效性归 `authn.impersonation`；本模块只读 `Impersonation.Active`，并在撤销冒充令牌时结束对应记录（[design-authn-impersonation](design-authn-impersonation.md)）。
+- **不持有代为操作记录。** 记录的开始、结束与有效性归 `authn.impersonation`；本模块只读 `Impersonation.Active`，并在撤销代为操作令牌时结束对应记录（[design-authn-impersonation](design-authn-impersonation.md)）。
 - **不做授权判定，不写 403。** 令牌端点与撤销端点答 OAuth 的错误结构，校验后端只交回 `Authenticated`、`Denied` 或 `Unavailable`。
 - **不维护按 `jti` 的撤销清单。** 撤销入口只有会话，令牌侧没有第二份撤销状态；`jti` 只用于日志与关联。
 - **不自动生成与轮换签名密钥，不提供 KMS 或 HSM 的签名扩展点。** 密钥来自配置给出的文件，轮换由运维按流程执行。
@@ -40,8 +40,8 @@
 |---|---|---|---|
 | 令牌组 | token family | 刷新令牌 | 同一个登录会话下相继签发的全部刷新令牌。组与会话一一对应，撤销会话即令牌组整体失效，没有独立于会话的组标识。 |
 | 重用 | reuse | 刷新令牌 | 出示一个库里存在、`used_at` 非空、且不在 `authn.token.refresh-grace` 之内的刷新令牌。出示库里不存在的字符串不是重用。 |
-| 普通令牌 | ordinary token | 访问令牌 | 不是冒充令牌、service 种令牌与 workload 种令牌的访问令牌：由登录会话或授权码换来，`sub` 是登录的账户。 |
-| 冒充令牌 | impersonation token | 访问令牌 | 声明里带 `imp` 的访问令牌，为一次冒充记录签发，没有刷新令牌。 |
+| 普通令牌 | ordinary token | 访问令牌 | 不是代为操作令牌、service 种令牌与 workload 种令牌的访问令牌：由登录会话或授权码换来，`sub` 是登录的账户。 |
+| 代为操作令牌 | impersonation token | 访问令牌 | 声明里带 `imp` 的访问令牌，为一次代为操作记录签发，没有刷新令牌。 |
 | service 种令牌 | service token | 访问令牌 | 以服务密钥经 `client_credentials` 换来、`sid` 指向该密钥那一行 `service` 种会话的访问令牌，没有刷新令牌，恒带服务账户所属租户的 `tenant`。直接出示的服务密钥不是访问令牌，不属于这一种。 |
 | workload 种令牌 | workload token | 访问令牌 | 经令牌交换签发、`sid` 指向 `workload` 种会话行的访问令牌，没有刷新令牌。 |
 
@@ -65,14 +65,14 @@
 ```go
 type IssueToken struct {
     Account         AccountID
-    Actor           AccountID     // 冒充时的操作者
+    Actor           AccountID     // 代为操作时的操作者
     Session         SessionID
     Methods         []Method
     Assurance       Assurance
     AuthTime        time.Time
-    ImpersonationID string        // 冒充令牌
-    Scope           string        // 冒充令牌：冒充记录的租户，写进声明 imp_tenant
-    BoundTenant     string        // 限定租户的标识，写进声明 tenant；冒充令牌必须为空，方法集含 client-secret 或 workload 时必须非空
+    ImpersonationID string        // 代为操作令牌
+    Scope           string        // 代为操作令牌：代为操作记录的租户，写进声明 imp_tenant
+    BoundTenant     string        // 限定租户的标识，写进声明 tenant；代为操作令牌必须为空，方法集含 client-secret 或 workload 时必须非空
     ClientID        string        // 服务账户与工作负载取账户标识，授权码换来的取客户端标识，其余取配置 authn.token.client-id
     TTL             time.Duration // 零表示取 access-ttl；取值规则见「声明集」的 exp 行
 }
@@ -96,7 +96,7 @@ type Tokens interface {
 - `Issue` 不依赖请求上下文里的身份：签发的全部事实由 `IssueToken` 携带；唯一的例外是 `ImpersonationID` 非空：`Issue` 经可选 `Impersonation` 读记录，用它给有效期封顶（见[签发](#签发)）。有效期按[声明集](#声明集)的 `exp` 行取值。
 - 没有配置签名私钥时 `Issue` 返回 `ErrNoSigningKey`，签发路径上的调用方据此答 503。
 - 方法集含 `client-secret` 或 `workload` 而 `BoundTenant` 为空时，`Issue` 以 `authn.ErrInvalidArgument` 拒绝：以服务账户取得的访问一律限定在它所属的租户（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。`BoundTenant` 与 `ImpersonationID` 同时非空同样拒绝。
-- `NewRefresh` 只接受 `token` 种会话；其余种类返回 `ErrInvalidGrant`。冒充会话、客户端凭据与令牌交换不签发刷新令牌。
+- `NewRefresh` 只接受 `token` 种会话；其余种类返回 `ErrInvalidGrant`。代为操作会话、客户端凭据与令牌交换不签发刷新令牌。
 - `RefreshToken.ExpiresAt` 是刷新令牌行的空闲到期时刻，不是会话的绝对期限。
 - `Revoke` 在令牌有效、无效或不存在时一律返回成功，使出示者无从借撤销端点探测令牌的状态；依赖答不出来时返回 `ErrUnavailable`，撤销端点据此答 503，而不是报一个会话并不背书的成功。按令牌种类的处理见[撤销](#撤销)。
 
@@ -236,23 +236,23 @@ type Registrar interface {
 | 声明 | 取值 | 校验 |
 |---|---|---|
 | `iss` | `authn.token.issuer`，缺省取 `public-url` | 逐字相等 |
-| `sub` | 生效账户标识（冒充时是被冒充者）；service 种令牌里也是该服务账户的标识，不是 `client_id`，避免客户端自选 `sub` 的混淆（RFC 9068 §5） | 合法 `AccountID` |
+| `sub` | 生效账户标识（代为操作时是被代为操作的账户）；service 种令牌里也是该服务账户的标识，不是 `client_id`，避免客户端自选 `sub` 的混淆（RFC 9068 §5） | 合法 `AccountID` |
 | `aud` | `authn.token.audience`；缺省为空时取 `[iss]`，显式写成空列表也等同未设置 | 与配置集合有交集 |
-| `exp`、`iat`、`nbf` | `iat + TTL`、签发时刻、签发时刻；`TTL` 为零取 `authn.token.access-ttl`，冒充令牌取 `min(access-ttl, 冒充记录剩余时限)`，使 `exp` 不晚于记录到期；任何取值都不得使 `exp - iat` 超过 1 小时 | `exp` 与 `iat` 必须存在；容差 `leeway`；`exp - iat` 不得超过 1 小时 |
+| `exp`、`iat`、`nbf` | `iat + TTL`、签发时刻、签发时刻；`TTL` 为零取 `authn.token.access-ttl`，代为操作令牌取 `min(access-ttl, 代为操作记录剩余时限)`，使 `exp` 不晚于记录到期；任何取值都不得使 `exp - iat` 超过 1 小时 | `exp` 与 `iat` 必须存在；容差 `leeway`；`exp - iat` 不得超过 1 小时 |
 | `jti` | UUIDv7（[REF-rfc9562](../../../references.md)）文本 | 必须存在；只用于日志与关联 |
-| `sid` | `SessionID`；冒充令牌指向发起者的会话；service 种令牌指向该密钥那一行 service 会话 | 必须存在；对应会话有效 |
-| `amr`、`acr`、`auth_time` | `Methods` 数组、`"1"` 或 `"2"`、认证时刻（秒）；冒充令牌取发起者会话的同名值 | **不与会话行比较，也不因不一致而拒绝** |
-| `act` | `{"sub": "<操作者>"}`，仅冒充（RFC 8693 §4.1，[REF-rfc8693](../../../references.md)） | 与会话账户一致 |
-| `imp` | 冒充记录标识，仅冒充 | `Impersonation.Active(imp)` 有效，其目标等于 `sub`、操作者等于 `act.sub` |
-| `imp_tenant` | 冒充记录的租户标识，仅冒充 | 只供外部校验方读到冒充的范围；本进程校验时范围取自冒充记录，不取这个声明 |
+| `sid` | `SessionID`；代为操作令牌指向发起者的会话；service 种令牌指向该密钥那一行 service 会话 | 必须存在；对应会话有效 |
+| `amr`、`acr`、`auth_time` | `Methods` 数组、`"1"` 或 `"2"`、认证时刻（秒）；代为操作令牌取发起者会话的同名值 | **不与会话行比较，也不因不一致而拒绝** |
+| `act` | `{"sub": "<操作者>"}`，仅代为操作（RFC 8693 §4.1，[REF-rfc8693](../../../references.md)） | 与会话账户一致 |
+| `imp` | 代为操作记录标识，仅代为操作 | `Impersonation.Active(imp)` 有效，其目标等于 `sub`、操作者等于 `act.sub` |
+| `imp_tenant` | 代为操作记录的租户标识，仅代为操作 | 只供外部校验方读到代为操作的范围；本进程校验时范围取自代为操作记录，不取这个声明 |
 | `tenant` | 限定租户的标识，只在限定了租户的令牌里出现；service 种与 workload 种令牌恒带它，取服务账户所属的租户（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)） | 本进程读会话行时，声明必须等于会话行的限定租户，任一方向不同（含一侧为空）判 `Denied`；普通令牌、service 种与 workload 种令牌的限定租户取自会话行，`check-session` 为假时取这个声明 |
 | `client_id` | RFC 9068 必备：service 种与 workload 种令牌取账户标识；会话记下了客户端的（授权码换来的会话）取该客户端标识；其余会话换来的令牌取 `authn.token.client-id`，缺省 `speed` | 非空 |
 
-`amr`、`acr`、`auth_time` 只为让外部资源服务器不必再查会话。本进程校验时身份的这几项取自会话行（`check-session` 关闭时取自令牌，见[校验次序](#校验次序)），所以加强认证之前签发、仍在有效期内的访问令牌继续有效，它的 `acr` 偏低是保守的一侧。冒充令牌的 `amr`、`acr` 与 `auth_time` 取自发起的会话，与发起者本人的令牌同源：冒充期间身份的认证事实取自发起者。签发的 `amr` 与 `acr` 取自 `Method` 与 `Assurance` 的闭集（[ADR-authn-mfa](../../../adr/adr-authn-mfa.md)）；校验不对 `amr`、`acr` 与 `auth_time` 的取值设拒绝条件。
+`amr`、`acr`、`auth_time` 只为让外部资源服务器不必再查会话。本进程校验时身份的这几项取自会话行（`check-session` 关闭时取自令牌，见[校验次序](#校验次序)），所以加强认证之前签发、仍在有效期内的访问令牌继续有效，它的 `acr` 偏低是保守的一侧。代为操作令牌的 `amr`、`acr` 与 `auth_time` 取自发起的会话，与发起者本人的令牌同源：代为操作期间身份的认证事实取自发起者。签发的 `amr` 与 `acr` 取自 `Method` 与 `Assurance` 的闭集（[ADR-authn-mfa](../../../adr/adr-authn-mfa.md)）；校验不对 `amr`、`acr` 与 `auth_time` 的取值设拒绝条件。
 
 ### 外部资源服务器的义务
 
-外部资源服务器用 JWKS 离线校验访问令牌时，必须校验 `iss`、`aud`、`typ`、`exp` 与签名，并接受它读不到撤销这一事实；外部资源服务器接受这一点是假设，其失效条件见 [ADR-authn-token](../../../adr/adr-authn-token.md)。冒充令牌的租户范围读 `imp_tenant`，限定租户读 `tenant`。JWKS 的缓存时长决定了撤销一把密钥后外部校验方仍可能接受它的窗口；本进程的校验只用本地密钥集，不依赖外部缓存。
+外部资源服务器用 JWKS 离线校验访问令牌时，必须校验 `iss`、`aud`、`typ`、`exp` 与签名，并接受它读不到撤销这一事实；外部资源服务器接受这一点是假设，其失效条件见 [ADR-authn-token](../../../adr/adr-authn-token.md)。代为操作令牌的租户范围读 `imp_tenant`，限定租户读 `tenant`。JWKS 的缓存时长决定了撤销一把密钥后外部校验方仍可能接受它的窗口；本进程的校验只用本地密钥集，不依赖外部缓存。
 
 ### 对外接口
 
@@ -266,13 +266,13 @@ type Registrar interface {
 | `mount.Mounter` | `Requires` | 经 `Public` 登记 Open 路由（[design-authn-gate](design-authn-gate.md)） |
 | `Accounts` | `Requires` | 账户快照：状态与 `valid_after` |
 | `Sessions` | `Requires` | `Status`、`StatusFresh`、`Revoke` |
-| `Impersonation` | 可选 | `Active`；撤销冒充令牌时结束记录；缺席而令牌带 `imp` 则 `Denied` |
+| `Impersonation` | 可选 | `Active`；撤销代为操作令牌时结束记录；缺席而令牌带 `imp` 则 `Denied` |
 | `ClaimsContributor` | 可选，`ResolveAll` | 签发时追加声明；缺席即不追加 |
 | `settings.Store` | 可选 | 运行期读取 `authn.token.*` 设置；缺席取声明的默认值 |
 | `observability.MeterProvider`、`event.Bus`、`audit.Audit` | 可选 | 指标、`authn.token.reuse-detected` 事件与 `authn.token.refresh-reuse` 审计；缺席合法 |
 | `go-jose/go-jose/v4`（`jose`、`jwt`，[REF-go-jose](../../../references.md)） | 库 | JOSE（[REF-rfc7515](../../../references.md)）的唯一桥；`pkg/go.mod` 对它的下限是 v4.1.5，且由 `pkg/go.mod` 自己声明，不靠传递依赖带入；选型理由见 [ADR-authn-token](../../../adr/adr-authn-token.md) |
 
-`Requires` 里没有任何非排他功能：`Verifier` 与 `ClaimsContributor` 一律 `ResolveAll`（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。`Impersonation` 是可选取用，因为令牌后端在没有冒充能力的装配里仍要工作；令牌带 `imp` 而能力缺席是 `Denied`，不是放行。`authn.token` 依赖的全是 authn 目录内的根包接口与基础设施功能，不 import `pkg/tenant`，方向满足自底向上的依赖不变量（[architecture](../../architecture.md)）。`grant.Registrar` 与 `bearer.Registrar` 的登记方取用本模块，本模块不取用登记方。冒充令牌的租户范围由网关与准入层在请求期执行（[design-tenant-admission](../tenant/design-tenant-admission.md)），本模块只负责把范围放进 `Principal.Scope`。
+`Requires` 里没有任何非排他功能：`Verifier` 与 `ClaimsContributor` 一律 `ResolveAll`（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。`Impersonation` 是可选取用，因为令牌后端在没有代为操作能力的装配里仍要工作；令牌带 `imp` 而能力缺席是 `Denied`，不是放行。`authn.token` 依赖的全是 authn 目录内的根包接口与基础设施功能，不 import `pkg/tenant`，方向满足自底向上的依赖不变量（[architecture](../../architecture.md)）。`grant.Registrar` 与 `bearer.Registrar` 的登记方取用本模块，本模块不取用登记方。代为操作令牌的租户范围由网关与准入层在请求期执行（[design-tenant-admission](../tenant/design-tenant-admission.md)），本模块只负责把范围放进 `Principal.Scope`。
 
 ## UML 图
 
@@ -320,7 +320,7 @@ classDiagram
     TokenModule ..> ClaimsContributor : 可选，全部取用
 ```
 
-图固定的是方向：`authn.token` 只依赖根包接口，不依赖 `authn.session`、`authn.account` 或 `authn.impersonation` 的实现包；`Sessions` 与 `Impersonation` 之外没有任何模块写会话行与冒充记录。实线是 `Requires`，虚线是可选取用。
+图固定的是方向：`authn.token` 只依赖根包接口，不依赖 `authn.session`、`authn.account` 或 `authn.impersonation` 的实现包；`Sessions` 与 `Impersonation` 之外没有任何模块写会话行与代为操作记录。实线是 `Requires`，虚线是可选取用。
 
 ### 校验流程图
 
@@ -334,7 +334,7 @@ flowchart TD
     S4 --> S5["声明校验"]
     S5 --> S6["账户快照"]
     S0 -- "登记方交回 Presented" --> S6
-    S6 --> S7["会话与冒充记录"]
+    S6 --> S7["会话与代为操作记录"]
     S7 --> S8["构造 Principal"]
     S8 --> OK(["Authenticated"])
     S0 -- "超长或登记方判不成立" --> D(["Denied"])
@@ -351,7 +351,7 @@ flowchart TD
     S7 -- "db 不可用且缓存未命中" --> U
 ```
 
-按图中次序依次执行，任一步骤不符即停止，不进入后续步骤；`Principal` 只在全部通过之后才构造。次序的判据是先界限与结构、再签名、再声明、再账户快照、最后读会话与冒充记录。越靠前的步骤越不依赖外部状态，不带登记前缀的任意字节在读 db 之前，先经过限长、头、密钥与签名的拒绝；带登记前缀的凭据过了限长即交给登记方，由它按摘要查库（[ADR-authn-service-secret-presentation](../../../adr/adr-authn-service-secret-presentation.md)）。各步骤的判据见[校验次序](#校验次序)。
+按图中次序依次执行，任一步骤不符即停止，不进入后续步骤；`Principal` 只在全部通过之后才构造。次序的判据是先界限与结构、再签名、再声明、再账户快照、最后读会话与代为操作记录。越靠前的步骤越不依赖外部状态，不带登记前缀的任意字节在读 db 之前，先经过限长、头、密钥与签名的拒绝；带登记前缀的凭据过了限长即交给登记方，由它按摘要查库（[ADR-authn-service-secret-presentation](../../../adr/adr-authn-service-secret-presentation.md)）。各步骤的判据见[校验次序](#校验次序)。
 
 ### 刷新令牌行的状态
 
@@ -476,17 +476,17 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 | 验签 | 经 JOSE 桥以该公钥验签并解出声明（底层的 `token.Claims`） | `UnsafeClaimsWithoutVerification` 不得出现在非测试代码里，由 `deps_test` 或静态检查守住 |
 | 声明校验 | 验签与库自带的声明校验由 JOSE 桥执行：`iss` 逐字相等、`aud` 需与配置集合有非空交集、`exp`/`nbf`/`iat` 以 `leeway` 为容差比较；桥返回成功后，本模块再显式核对 `exp`、`iat`、`jti`、`sub`、`sid`、`client_id` 都存在、`exp - iat` 不超过 1 小时，其余声明按[声明集](#声明集)的“校验”列 | 桥把验签与声明校验分成两步，库对缺 `exp` 放行；库返回成功而本模块的补充校验失败时，一律按失败处理，记 Error 日志，说明库的默认放行被补上。校验的文件不 import JOSE 库，标准声明的比较只经桥，桥不向外暴露库的类型与规则 |
 | 账户快照 | 账户非 `Active`，或 `iat` 早于账户 `valid_after`（按秒比较），判 `Denied` | 缓存有效期取 `authn.session.check-ttl`；读取遵循与会话步骤相同的缓存与失败方向 |
-| 会话与冒充记录 | 见下文 | 见下文 |
+| 会话与代为操作记录 | 见下文 | 见下文 |
 | 构造 `Principal` | 见下文 | 见下文 |
 
-**前缀转交。** 带登记前缀的凭据由登记方校验，错误映射见[前缀登记点](#前缀登记点)。登记方交回 `Presented` 之后跳过“限长与结构”到“声明校验”各步：“账户快照”以 `Presented.Account` 读账户，账户须是 `Active`；“会话与冒充记录”核对 `Presented.Session`；再按“构造 `Principal`”表里直接出示的服务密钥一行构造身份。没有登记方时不转交，带 `spd_cs_` 前缀的凭据进入“限长与结构”，按不合结构的访问令牌拒绝。
+**前缀转交。** 带登记前缀的凭据由登记方校验，错误映射见[前缀登记点](#前缀登记点)。登记方交回 `Presented` 之后跳过“限长与结构”到“声明校验”各步：“账户快照”以 `Presented.Account` 读账户，账户须是 `Active`；“会话与代为操作记录”核对 `Presented.Session`；再按“构造 `Principal`”表里直接出示的服务密钥一行构造身份。没有登记方时不转交，带 `spd_cs_` 前缀的凭据进入“限长与结构”，按不合结构的访问令牌拒绝。
 
-**会话与冒充记录。**
+**会话与代为操作记录。**
 
-- `check-session` 为真（缺省）：`Sessions.Status(sid)` 必须有效，该判据已含各种类的期限条件与账户、`valid_after` 的核对（[design-authn-session](design-authn-session.md)）；会话的账户必须等于 `act.sub`（冒充令牌）或 `sub`（其余）；service 种令牌的 `sid` 必须指向 `service` 种的行，workload 种令牌的 `sid` 必须指向 `workload` 种的行；令牌的 `tenant` 声明必须等于会话行的限定租户，任一方向不同（含一侧为空）判 `Denied`。
+- `check-session` 为真（缺省）：`Sessions.Status(sid)` 必须有效，该判据已含各种类的期限条件与账户、`valid_after` 的核对（[design-authn-session](design-authn-session.md)）；会话的账户必须等于 `act.sub`（代为操作令牌）或 `sub`（其余）；service 种令牌的 `sid` 必须指向 `service` 种的行，workload 种令牌的 `sid` 必须指向 `workload` 种的行；令牌的 `tenant` 声明必须等于会话行的限定租户，任一方向不同（含一侧为空）判 `Denied`。
 - 直接出示的服务密钥，`check-session` 为真时：`Sessions.Status(Presented.Session)` 必须有效，行是 `service` 种，会话的账户等于 `Presented.Account`，行的限定租户等于 `Presented.BoundTenant`；任一不符判 `Denied`。
 - `imp` 非空时，**一律**读 `Impersonation.Active(imp)`，不论 `check-session`。`Active` 本身核对：记录未结束且未到期、所绑管理员会话仍活、管理员与目标仍启用、目标仍是该租户的有效成员。
-- 令牌带 `sid` 或 `imp`，而对应的会话或冒充能力缺席，判 `Denied`。
+- 令牌带 `sid` 或 `imp`，而对应的会话或代为操作能力缺席，判 `Denied`。
 - service 种令牌在 `client_credentials` 没有登记时判 `Denied`，不论 `check-session`：`authn.serviceaccount` 不在装配里或配置不接受换令牌时，此前换得的访问令牌随之失效。
 - db 不可用时：缓存命中按缓存，未命中判 `Unavailable`（网关收口 503），**不放行**。
 
@@ -494,26 +494,26 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 
 | 令牌种类 | `Account` | `Actor` | `Session` | `Methods`、`Assurance`、`AuthTime` | `IDPAssured` | `Scope` | `BoundTenant` |
 |---|---|---|---|---|---|---|---|
-| 普通令牌 | `sub` | 零值 | `sid` | 取自会话行 | 取自会话行 | 空 | 取自会话行（读行时声明须与它相等，见“会话与冒充记录”；`check-session` 为假时取声明 `tenant`） |
+| 普通令牌 | `sub` | 零值 | `sid` | 取自会话行 | 取自会话行 | 空 | 取自会话行（读行时声明须与它相等，见“会话与代为操作记录”；`check-session` 为假时取声明 `tenant`） |
 | service 种令牌 | `sub` | 零值 | `sid` | `Methods` 为 `[client-secret]`，`Assurance` 为 `AssuranceSingle`，`AuthTime` 取令牌的 `iat`；会话行里的认证时刻只在创建时写，不随每次换令牌更新 | 假 | 空 | 取自会话行（`check-session` 为假时取声明 `tenant`） |
 | 直接出示的服务密钥 | `Presented.Account` | 零值 | `Presented.Session` | `Methods` 为 `[client-secret]`，`Assurance` 为 `AssuranceSingle`，`AuthTime` 取本次请求的时刻 | 假 | 空 | 取自会话行（`check-session` 为假时取 `Presented.BoundTenant`） |
 | workload 种令牌 | `sub` | 零值 | `sid` | 取自会话行：`Methods` 为 `[workload]`，`Assurance` 为 `AssuranceSingle`，`AuthTime` 是交换的时刻 | 假 | 空 | 取自会话行（`check-session` 为假时取声明 `tenant`） |
-| 冒充令牌 | `sub` | `act.sub` | `sid` | 方式集、等级与认证时刻取自会话行，不封顶（`check-session` 为假时取自令牌） | 取自会话行（`check-session` 为假时为假） | 取自冒充记录 `grant.Tenant`，不取令牌的 `imp_tenant` | 空 |
+| 代为操作令牌 | `sub` | `act.sub` | `sid` | 方式集、等级与认证时刻取自会话行，不封顶（`check-session` 为假时取自令牌） | 取自会话行（`check-session` 为假时为假） | 取自代为操作记录 `grant.Tenant`，不取令牌的 `imp_tenant` | 空 |
 
-表中各种类的 `EstablishedAt`，直接出示的服务密钥在内，都取所核对会话行的建立时刻；`check-session` 为假时读不到会话行，留零值，身份按 `AuthTime` 读。普通令牌的 `Provider` 取自会话行，`Attributes` 取账户快照并上会话载荷里的 `idp.*`；workload 种令牌的 `Attributes` 取账户快照并上会话载荷里的 `authn.workload.*`（[design-authn-workload](design-authn-workload.md)）；冒充令牌的 `Provider` 同普通令牌，`check-session` 为假时为空。冒充令牌与会话端的规则对称（[design-authn-impersonation](design-authn-impersonation.md)）：取 `grant := Impersonation.Active(imp)`，核对 `grant.Actor == act.sub`、`grant.Target == sub`、管理员会话的账户等于 `act.sub`，任一不符判 `Denied`。
+表中各种类的 `EstablishedAt`，直接出示的服务密钥在内，都取所核对会话行的建立时刻；`check-session` 为假时读不到会话行，留零值，身份按 `AuthTime` 读。普通令牌的 `Provider` 取自会话行，`Attributes` 取账户快照并上会话载荷里的 `idp.*`；workload 种令牌的 `Attributes` 取账户快照并上会话载荷里的 `authn.workload.*`（[design-authn-workload](design-authn-workload.md)）；代为操作令牌的 `Provider` 同普通令牌，`check-session` 为假时为空。代为操作令牌与会话端的规则对称（[design-authn-impersonation](design-authn-impersonation.md)）：取 `grant := Impersonation.Active(imp)`，核对 `grant.Actor == act.sub`、`grant.Target == sub`、管理员会话的账户等于 `act.sub`，任一不符判 `Denied`。
 
-**`check-session` 放宽开关。** `authn.token.check-session` 是设置项，缺省为真，在每次令牌校验、会话步骤之前读取当前值。设为假时关闭整个会话步骤：不再读 `Sessions.Status`，也随之跳过 service 种令牌的 `sid` 须指向 `service` 种行这一核对，以及直接出示的服务密钥对 `Presented.Session` 的核对。成为“对普通令牌无状态”的模式：撤销最晚到令牌 `exp` 才生效；此时普通令牌的方式集、等级与认证时刻取自令牌自己的 `amr`、`acr`、`auth_time`（这几个值是本模块自己签的），`Provider` 为空、`IDPAssured` 为假（令牌不携带这两项）；冒充令牌的方式集、等级与认证时刻同样取自令牌的 `amr`、`acr` 与 `auth_time`；`IDPAssured` 为假、提供方为空。workload 种令牌此时 `Methods` 仍为 `[workload]`、`Assurance` 仍为 `AssuranceSingle`，`AuthTime` 取自令牌的 `auth_time`；会话载荷里的 `authn.workload.*` 读不到，依据它判定的宿主会拒绝这类请求。限定租户此时取自声明 `tenant`：它是本模块自己签的，关闭会话步骤不使限定失效；直接出示的服务密钥没有声明，限定租户取登记方交回的 `Presented.BoundTenant`。**不受开关影响、永远执行的**：账户快照步骤（账户状态与 `valid_after`）；`imp` 非空时的 `Impersonation.Active(imp)`，使冒充的结束、管理员或目标被停用、成员关系被移除、记录被管理面撤销照常即时生效，冒充令牌不因该开关而无法撤销（该性质是假设，守住它的测试见 [ADR-authn-token](../../../adr/adr-authn-token.md) 的失效条件）；“能力缺席而令牌带 `imp` 判 `Denied`”。这是显式的放宽开关：缺省不开；运行期设为假时写一行 `Warn` 并记 `authn.settings.relaxed`，启动时已是假时写同一行 `Warn`。开关是设置的理由见 [ADR-authn-settings-and-secrets](../../../adr/adr-authn-settings-and-secrets.md)，开关与别的设置项的取值域见 [design-authn-config](design-authn-config.md)。
+**`check-session` 放宽开关。** `authn.token.check-session` 是设置项，缺省为真，在每次令牌校验、会话步骤之前读取当前值。设为假时关闭整个会话步骤：不再读 `Sessions.Status`，也随之跳过 service 种令牌的 `sid` 须指向 `service` 种行这一核对，以及直接出示的服务密钥对 `Presented.Session` 的核对。成为“对普通令牌无状态”的模式：撤销最晚到令牌 `exp` 才生效；此时普通令牌的方式集、等级与认证时刻取自令牌自己的 `amr`、`acr`、`auth_time`（这几个值是本模块自己签的），`Provider` 为空、`IDPAssured` 为假（令牌不携带这两项）；代为操作令牌的方式集、等级与认证时刻同样取自令牌的 `amr`、`acr` 与 `auth_time`；`IDPAssured` 为假、提供方为空。workload 种令牌此时 `Methods` 仍为 `[workload]`、`Assurance` 仍为 `AssuranceSingle`，`AuthTime` 取自令牌的 `auth_time`；会话载荷里的 `authn.workload.*` 读不到，依据它判定的宿主会拒绝这类请求。限定租户此时取自声明 `tenant`：它是本模块自己签的，关闭会话步骤不使限定失效；直接出示的服务密钥没有声明，限定租户取登记方交回的 `Presented.BoundTenant`。**不受开关影响、永远执行的**：账户快照步骤（账户状态与 `valid_after`）；`imp` 非空时的 `Impersonation.Active(imp)`，使代为操作的结束、管理员或目标被停用、成员关系被移除、记录被管理面撤销照常即时生效，代为操作令牌不因该开关而无法撤销（该性质是假设，守住它的测试见 [ADR-authn-token](../../../adr/adr-authn-token.md) 的失效条件）；“能力缺席而令牌带 `imp` 判 `Denied`”。这是显式的放宽开关：缺省不开；运行期设为假时写一行 `Warn` 并记 `authn.settings.relaxed`，启动时已是假时写同一行 `Warn`。开关是设置的理由见 [ADR-authn-settings-and-secrets](../../../adr/adr-authn-settings-and-secrets.md)，开关与别的设置项的取值域见 [design-authn-config](design-authn-config.md)。
 
 ### 签发
 
 `Tokens.Issue` 按下列次序执行：
 
 1. 没有签名私钥则返回 `ErrNoSigningKey`。
-2. `ImpersonationID` 非空时读冒充记录：能力缺席返回 `ErrUnavailable`，`Active` 读失败返回 `ErrUnavailable`，记录不生效返回 `ErrNotImpersonating`，都不签发；记录有效时取剩余时限参与下一步。
+2. `ImpersonationID` 非空时读代为操作记录：能力缺席返回 `ErrUnavailable`，`Active` 读失败返回 `ErrUnavailable`，记录不生效返回 `ErrNotImpersonating`，都不签发；记录有效时取剩余时限参与下一步。
 3. `BoundTenant` 与 `ImpersonationID` 同时非空，或方法集含 `client-secret` 或 `workload` 而 `BoundTenant` 为空，以 `authn.ErrInvalidArgument` 拒绝：以服务账户取得的访问一律限定在它所属的租户（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。
-4. 确定有效期：取值规则见[声明集](#声明集)的 `exp` 行，冒充令牌取 `min(access-ttl, 记录剩余时限)`；取值不大于 0 或使 `exp - iat` 超过 1 小时，以 `authn.ErrInvalidArgument` 拒绝：这是调用方传错了 TTL，不是请求的错误。
+4. 确定有效期：取值规则见[声明集](#声明集)的 `exp` 行，代为操作令牌取 `min(access-ttl, 记录剩余时限)`；取值不大于 0 或使 `exp - iat` 超过 1 小时，以 `authn.ErrInvalidArgument` 拒绝：这是调用方传错了 TTL，不是请求的错误。
 5. 调用全部 `ClaimsContributor`，每个交回的映射含保留名即以 `ErrReservedClaim` 拒绝整次签发；交回 error 同样拒绝。
-6. 按[声明集](#声明集)构造声明，冒充令牌另带该表里仅冒充的声明，`BoundTenant` 非空时另带 `tenant`；`acr` 取 `Assurance` 的十进制文本。
+6. 按[声明集](#声明集)构造声明，代为操作令牌另带该表里仅代为操作的声明，`BoundTenant` 非空时另带 `tenant`；`acr` 取 `Assurance` 的十进制文本。
 7. 以签名密钥签名，头带 `kid` 与 `typ: at+jwt`。
 
 声明集里没有角色、权限与范围，也没有注册验证状态：账户事实新增一项时不自动成为声明，进声明集要有单独的改动。租户只以限定租户的声明出现。`ErrReservedClaim` 是宿主实现的缺陷，不是请求的问题。
@@ -538,7 +538,7 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 - 签发或插入新行失败使事务回滚，旧令牌保持未用，客户端可以重试同一个令牌。
 - 绝对期限是会话的 `expires_at`（`authn.session.token-absolute-timeout`；`Provider` 非空的会话与 `authn.session.sso-absolute-timeout` 取较小者）；空闲期限在刷新令牌行上，每次轮换重置为 `refresh-idle-ttl`。`token` 种会话不受浏览器会话的空闲期限约束。
 - 改口令、停用账户、会话被撤销都使整组失效，因为每次刷新都核对会话行；本模块不级联写刷新令牌表。
-- 冒充会话、客户端凭据与令牌交换不签发刷新令牌，`NewRefresh` 对它们不适用。
+- 代为操作会话、客户端凭据与令牌交换不签发刷新令牌，`NewRefresh` 对它们不适用。
 
 ### 撤销
 
@@ -548,7 +548,7 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 |---|---|
 | 刷新令牌 | 撤销它所属的会话（`Sessions.Revoke`），整组失效 |
 | 普通访问令牌，验签通过 | 撤销其 `sid` 对应的会话 |
-| 冒充令牌 | 以 `Impersonation.Revoke`（原因 `revoked`）结束它的 `imp` 记录；无状态撤销没有可用的调用方身份，`by Identity` 传零值；管理员的会话不撤销 |
+| 代为操作令牌 | 以 `Impersonation.Revoke`（原因 `revoked`）结束它的 `imp` 记录；无状态撤销没有可用的调用方身份，`by Identity` 传零值；管理员的会话不撤销 |
 | workload 种访问令牌，验签通过 | 撤销其 `sid` 对应的会话：一次交换一行，不连带别的令牌 |
 | service 种访问令牌 | 无操作；只经撤销服务密钥终结（那时 `authn.serviceaccount` 调 `Sessions.RevokeCredential` 撤销该密钥的会话行），或前移账户的 `valid_after` |
 | 其余（无法识别、验签失败、库里不存在，以及服务密钥） | 无操作 |
@@ -604,7 +604,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 - 出示库里不存在的刷新令牌只得 `invalid_grant`，不撤销任何会话；出示已用且在宽限之外的旧令牌撤销整个会话并发出 `authn.token.reuse-detected`。
 - `token` 种会话在 `authn.session.idle-timeout` 之后仍能用访问令牌与刷新令牌；`Provider` 非空且 `delivery=token` 的刷新令牌在超过 `sso-absolute-timeout` 之后得到 `invalid_grant`。
 - 改口令、停用账户、撤销会话之后，刷新得到 `invalid_grant`。
-- `Revoke` 对 service 种访问令牌无操作，对冒充令牌只结束记录；两者都仍答 200。
+- `Revoke` 对 service 种访问令牌无操作，对代为操作令牌只结束记录；两者都仍答 200。
 - `ClaimsContributor` 返回保留名使签发失败。
 - 带登记前缀的凭据不进入访问令牌的解析，不带登记前缀的凭据不到达登记方；没有登记方时，带 `spd_cs_` 前缀的凭据被拒。
 - `client_credentials` 没有登记时 service 种令牌被拒，`check-session` 为假时也一样。
@@ -650,10 +650,10 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | 不可用的依赖 | 路径 | 行为 | 方向与上界 |
 |---|---|---|---|
 | db | 访问令牌校验，`check-session` 为真 | 缓存命中按缓存放行，至 `authn.session.check-ttl`；未命中判 `Unavailable` | 有界放：`check-ttl` |
-| db | 访问令牌校验，`check-session` 为假 | 会话不读；账户快照与冒充记录的读取仍按缓存，未命中判 `Unavailable` | 显式放宽：撤销最晚到令牌 `exp` |
+| db | 访问令牌校验，`check-session` 为假 | 会话不读；账户快照与代为操作记录的读取仍按缓存，未命中判 `Unavailable` | 显式放宽：撤销最晚到令牌 `exp` |
 | db | 刷新令牌 | 不校验，503 | 拒 |
 | db | 登记的 grant、带登记前缀的凭据 | 处理器或登记方返回 `ErrUnavailable`：令牌端点答 `temporarily_unavailable`，校验后端判 `Unavailable` | 拒 |
-| db | 撤销（刷新令牌所属的会话、普通访问令牌的会话、冒充记录） | 不撤销，503 | 拒 |
+| db | 撤销（刷新令牌所属的会话、普通访问令牌的会话、代为操作记录） | 不撤销，503 | 拒 |
 | 签名密钥 | 签发 | 没有签名私钥则 503；验证用启动时已装入内存的密钥集，不依赖运行期读文件 | 拒 |
 | `ClaimsContributor` 返回 error | 签发 | 503，不带着半份声明放行 | 拒 |
 | kv | 全部令牌路径 | 不受影响，本模块不使用 kv | — |
@@ -673,7 +673,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 ### 非保证
 
 - **访问令牌被盗后在有效期内可重放。** 令牌没有持有人证明。服务账户的访问令牌无法逐枚撤销：要立即失效只能撤销密钥（连带其会话）或前移账户 `valid_after`。
-- **`check-session` 关闭时普通令牌的撤销最晚到 `exp` 才生效。** 冒充令牌不受影响。
+- **`check-session` 关闭时普通令牌的撤销最晚到 `exp` 才生效。** 代为操作令牌不受影响。
 - **外部资源服务器读不到撤销。** 离线验签只看签名与声明。
 - **刷新宽限若开，窃取者在宽限窗口内有一次不被识破的机会；缺省严格时，多个标签页并发刷新，后到的一方被当作重用，合法客户端要重新登录。**
 - **JWT 载荷只编码不加密。** 账户标识、认证方式与会话标识对持有者可读。
@@ -687,7 +687,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 - **密钥集只读。** 启动时装入后不变，校验与签发的并发读取不加锁。
 - **刷新轮换在一个事务里**：查行、核对会话、原子消费、插入子行、签发。并发出示同一个刷新令牌时，条件更新的影响行数决定胜负，败者按宽限或重用处理。重用分支不写刷新令牌表，所以没有需要回滚的本模块写入；`Sessions.Revoke` 是对另一模块接口的调用，它的写入不属于本模块的事务。
 - **会话核对强制新读**：刷新不经 `Sessions.Status` 的缓存，使刚被撤销的会话不会因缓存而换到新令牌。
-- **校验路径上本模块无写入。** 带登记前缀的凭据由登记方校验，它的写入见 [design-authn-serviceaccount](design-authn-serviceaccount.md)。账户快照与冒充记录各有进程内缓存，有效期上界是 `authn.session.check-ttl`；会话状态不另缓存，由 `Sessions.Status` 自己缓存，本模块经该接口读。本模块订阅 `authn.session.revoked`、`authn.account.status-changed`、`authn.account.deleted` 与 `authn.impersonation.ended`，听到即清对应缓存，所以同副本的撤销、停用与冒充结束即时生效，错过事件的副本最多晚 `check-ttl`；会话撤销只清账户快照（会话状态缓存归 `authn.session` 自己的订阅），代价是一次重读，是保守的一侧。
+- **校验路径上本模块无写入。** 带登记前缀的凭据由登记方校验，它的写入见 [design-authn-serviceaccount](design-authn-serviceaccount.md)。账户快照与代为操作记录各有进程内缓存，有效期上界是 `authn.session.check-ttl`；会话状态不另缓存，由 `Sessions.Status` 自己缓存，本模块经该接口读。本模块订阅 `authn.session.revoked`、`authn.account.status-changed`、`authn.account.deleted` 与 `authn.impersonation.ended`，听到即清对应缓存，所以同副本的撤销、停用与代为操作结束即时生效，错过事件的副本最多晚 `check-ttl`；会话撤销只清账户快照（会话状态缓存归 `authn.session` 自己的订阅），代价是一次重读，是保守的一侧。
 - **清扫协程**每个副本都跑，条件删除互不冲突，`Stop` 以 5 秒为界等待。
 - **幂等**：`Tokens.Revoke` 与 `POST B/token/revoke` 幂等，重复出示同一个令牌得到同样的结果。
 
@@ -709,7 +709,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | `Requires` 按依赖表，不取用 `Passwords` 与 `Throttle` | 已实现 | `pkg/authn/token/module.go` `Module`；`pkg/authn/token/product.go` `newProduct`；`pkg/authn/token/module_test.go` `TestTheModuleDeclaresWhatTheDesignSays` |
 | 前缀登记点 `bearer.Registrar` 的交付、校验次序里的前缀转交与直接出示的服务密钥的 `Principal` | 已实现 | `pkg/authn/internal/bearer/bearer.go` `Registrar`；`pkg/authn/token/prefixes.go` `HandlePrefix`、`prefixHandler`；`pkg/authn/token/verify.go` `(*product).Verify`、`verifyPresented`；`pkg/authn/token/module.go` `Module` |
 | 访问令牌签发与声明集 | 已实现 | `pkg/authn/token/issue.go`（`Issue`、`recordTTL`、`signAccess`、`contributorClaims`） |
-| 校验后端与校验次序（含冒充令牌与 `check-session`） | 已实现 | `pkg/authn/token/verify.go`（`Name`、`Accepts`、`Verify`、`checkRequiredClaims`、`authenticate`） |
+| 校验后端与校验次序（含代为操作令牌与 `check-session`） | 已实现 | `pkg/authn/token/verify.go`（`Name`、`Accepts`、`Verify`、`checkRequiredClaims`、`authenticate`） |
 | `check-session` 放宽开关与启动诊断 | 已实现 | `pkg/authn/token/settings.go`（`settingsSchema`）、`pkg/authn/token/relax.go`、`pkg/authn/token/product.go`（`diagnose`） |
 | 签名与验证密钥集的装入、启动校验与 `token.GenerateKey` | 已实现 | `pkg/authn/token/keys.go`（`loadKeySet`、`GenerateKey`） |
 | JWKS 发布 | 已实现 | `pkg/authn/token/jwks.go`（`JWKS`、`mountJWKS`） |

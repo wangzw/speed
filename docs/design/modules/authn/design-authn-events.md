@@ -6,7 +6,7 @@
 
 ## 职责
 
-`pkg/authn` 功能目录各模块产生的可观察事实经事件、审计、日志、指标这几条通路离开认证。本文固定这些通路上认证名下的全部名字与结构：事件类型与载荷、审计动作与档位、日志字段与级别、指标仪器与属性。每个信号由产生它的模块在自己的代码里发出；本文不对应单独的包，不登记模块。取舍见 [ADR-authn-events-and-audit](../../../adr/adr-authn-events-and-audit.md)，身份的两个维度见 [ADR-authn-identity](../../../adr/adr-authn-identity.md)，冒充的审计先于动作见 [ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)。
+`pkg/authn` 功能目录各模块产生的可观察事实经事件、审计、日志、指标这几条通路离开认证。本文固定这些通路上认证名下的全部名字与结构：事件类型与载荷、审计动作与档位、日志字段与级别、指标仪器与属性。每个信号由产生它的模块在自己的代码里发出；本文不对应单独的包，不登记模块。取舍见 [ADR-authn-events-and-audit](../../../adr/adr-authn-events-and-audit.md)，身份的两个维度见 [ADR-authn-identity](../../../adr/adr-authn-identity.md)，代为操作的审计先于动作见 [ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)。
 
 本文承载下列事项（封闭集合，不在其内的事项归非职责一节点名的文档）：
 
@@ -28,7 +28,7 @@
 
 ## 术语表
 
-以下术语的含义限于本文与引用本文的 `design-authn-*` 文档；它们不进项目术语表。实际操作者、责任键沿用 [design-authn](design-authn.md) 术语表的定义；生效账户指 `Identity.Account()` 的值，冒充时是被冒充者。
+以下术语的含义限于本文与引用本文的 `design-authn-*` 文档；它们不进项目术语表。实际操作者、责任键沿用 [design-authn](design-authn.md) 术语表的定义；生效账户指 `Identity.Account()` 的值，代为操作时是被代为操作的账户。
 
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
@@ -120,7 +120,7 @@
 | 订阅方 | 订阅的类型 | 处理 |
 |---|---|---|
 | 交付 `Verifier` 的校验后端 | `authn.session.revoked`、`authn.account.status-changed`、`authn.account.deleted` | 清账户快照缓存；会话状态缓存归 `authn.session` 自己的订阅，本后端经 `Sessions` 接口读，不另持一份 |
-| 询问冒充记录是否有效的校验后端 | `authn.impersonation.ended` | 清冒充记录缓存 |
+| 询问代为操作记录是否有效的校验后端 | `authn.impersonation.ended` | 清代为操作记录缓存 |
 | `authn.session`、`authn.mfa` | `authn.account.status-changed`、`authn.account.deleted` | 发件箱在场时重做各自的账户清理，补偿同步钩子的失败 |
 | `authn.sms` | `authn.account.deleted` | 发件箱在场时重做账户清理；短信的 `AccountDisabled` 与 `AccountEnabled` 都是空操作，不订阅状态变更 |
 | `authn.sso.saml`、`authn.sso.oidc` | `authn.idp.changed` | 清 `Provider` 与 `ServiceProvider` 缓存 |
@@ -131,12 +131,12 @@
 
 ### 审计
 
-认证经 `audit.Audit.Record` 的接口级通路写入，不是语句级也不是请求级。登录与 SSO 回调发生在没有身份的豁免路由上，请求级采集的 `actor` 为空，所以登录类动作由认证自己记。请求级与语句级采集沿用，不由认证配置。`Entry.Purpose` 装冒充理由。
+认证经 `audit.Audit.Record` 的接口级通路写入，不是语句级也不是请求级。登录与 SSO 回调发生在没有身份的豁免路由上，请求级采集的 `actor` 为空，所以登录类动作由认证自己记。请求级与语句级采集沿用，不由认证配置。`Entry.Purpose` 装代为操作理由。
 
 **`actor` 与生效账户**。 审计同时记实际操作者与生效账户：
 
 - `actor` 列恒取实际操作者的责任键 `Key()`。
-- 冒充时，生效账户进 `Detail` 的 `on_behalf_of`，冒充范围进 `impersonation_scope`，会话进 `session`。这些键只由 `audit/journal` 在冒充行上写入，覆盖、剥掉与不改动调用方映射的规则只在 [design-audit](../audit/design-audit.md) 的审计行的补全一节。认证自己的接口级行因此不得写这些名字，记会话标识用 `sid`。审计表的结构不变。
+- 代为操作时，生效账户进 `Detail` 的 `on_behalf_of`，代为操作范围进 `impersonation_scope`，会话进 `session`。这些键只由 `audit/journal` 在代为操作行上写入，覆盖、剥掉与不改动调用方映射的规则只在 [design-audit](../audit/design-audit.md) 的审计行的补全一节。认证自己的接口级行因此不得写这些名字，记会话标识用 `sid`。审计表的结构不变。
 - 已认证路由上，`Record` 取上下文里的身份。登录引擎记登录审计行时用新认定的身份派生上下文（`internal/identity` 的 `With`，只在 authn 树内可见，登录引擎在 [design-authn](design-authn.md) 的写入方名单里，由依赖测试断言；派生的上下文只用于这一次 `Record`、不流回请求链），使 `actor` 是登录的账户而不是空串。
 - 登录失败时 `actor` 为空；本实现不写 `identifier_mac`，同一标识的多次失败目前不经审计关联。
 - 匿名注册没有身份：成功时以新账户标识作 `actor`，与登录引擎同一做法，派生的上下文只交给这一次 `Record`；失败时 `actor` 为空。注册的审计行不带邮箱明文与验证码。
@@ -145,8 +145,8 @@
 **明细键名**是下列封闭集合：`method`、`delivery`、`reason_class`、`sid`、`peer`、`identifier_mac`、`factor_id`、`kind`、`scope`、`by`、`channel`、`tenant`、`change`、`provider`、`ttl_seconds`、`parent_sid`、`secret_id`、`source`、`on_behalf_of`、`impersonation_scope`、`session`、`grant_id`、`action_id`、`role`、`invited_by`、`client_id`、`issuer`、`subject`。明细键名不得取的名字有两部分：[design-audit](../audit/design-audit.md) 的审计敏感闭集，以及下列禁用名的封闭集合：`code`、`otp`、`refresh_token`、`id_token`、`assertion`、`state`。值只放标识、枚举、计数与密钥摘要的前缀：
 
 - `identifier_mac` 是保留键，本实现不写它：带密钥的摘要的前 16 个十六进制字符原本用来关联同一标识的多次失败而不存标识，本实现不写任何标识值。
-- `grant_id` 是冒充开始的动作标识，在 `Decide` 通过之后、审计写入之前预先生成。
-- `action_id` 是其余强制档动作的动作标识。强制档动作的先写行与补写的失败行带同一个动作标识（冒充开始用 `grant_id`，其余用 `action_id`），补写规则见核心算法与流程的“强制档的写入顺序”。
+- `grant_id` 是开始代为操作的动作标识，在 `Decide` 通过之后、审计写入之前预先生成。
+- `action_id` 是其余强制档动作的动作标识。强制档动作的先写行与补写的失败行带同一个动作标识（开始代为操作用 `grant_id`，其余用 `action_id`），补写规则见核心算法与流程的“强制档的写入顺序”。
 - 秘密、令牌、验证码、断言与 `state` 从不进明细；口令的管理员重置只记动作，明文从不进明细。
 
 **动作表**是封闭集合。“档”列是动作的归属；归属的判据是：这个动作若没有记录，事后能不能问责，能问责则尽力，不能则强制。
@@ -186,7 +186,7 @@
 
 **`authn.session.revoke` 的适用范围是“撤销本身即那次动作”的路径**：管理员撤销他人的会话，以及自助侧的登出与撤销会话。账户级动作（改口令、重置因素、停用账户、自助改凭据）与超限淘汰都会让会话结束，但那是它们的**副作用**而不是它们宣告的事实：它们各自写自己的动作行，不另写本动作。一次批量撤销命中多个对象时，准许行与失败行都逐对象各写一行。
 
-**强制档的适用范围**。 强制档对 HTTP 管理面、冒充与匿名口令重置成立：`authn.admin` 与 `authn.impersonation` 把 `audit.Audit` 当必需依赖，装配里没有审计即启动失败；登录模块的重置接口在审计缺席时不发布，成功路径在写口令之前写强制档行，写不成即拒绝。经 Go 接口的直接调用（宿主自己的命令）不受强制档约束，没有审计的装配里只写 Warn。
+**强制档的适用范围**。 强制档对 HTTP 管理面、代为操作与匿名口令重置成立：`authn.admin` 与 `authn.impersonation` 把 `audit.Audit` 当必需依赖，装配里没有审计即启动失败；登录模块的重置接口在审计缺席时不发布，成功路径在写口令之前写强制档行，写不成即拒绝。经 Go 接口的直接调用（宿主自己的命令）不受强制档约束，没有审计的装配里只写 Warn。
 
 **语句级采集**。 语句级审计行对认证自己的表照常产生，只记表、动作与受影响行数，不记值，经模型路径的写才有；登录路径上的 `Touch`、`Throttle` 与计数推进走原生 SQL，不留行。这些行没有业务语义，业务语义由接口级的行给出。
 
@@ -197,13 +197,13 @@
 | 字段 | 绑定方 | 值 | 条件 |
 |---|---|---|---|
 | `account` | `authn.gate` | 生效账户 | 已认证 |
-| `actor` | `authn.gate` | 实际操作者 | 冒充时 |
-| `impersonating` | `authn.gate` | `true` | 冒充时 |
+| `actor` | `authn.gate` | 实际操作者 | 代为操作时 |
+| `impersonating` | `authn.gate` | `true` | 代为操作时 |
 | `session` | `authn.gate` | 登录会话标识 | 有会话时 |
 | `backend` | `authn.gate` | 认定该身份的校验后端名 | 已认证 |
 | `tenant_id` | 租户解析层 | 租户标识 | 租户已解析 |
 
-任何模块都不使用日志字段 `subject`：该词在账户体系里指外部身份绑定的主体，同名字段会使读日志的人把两种标识读混；冒充时实际操作者与生效账户并存，所以身份值的字段是 `account`，实际操作者另用 `actor`。
+任何模块都不使用日志字段 `subject`：该词在账户体系里指外部身份绑定的主体，同名字段会使读日志的人把两种标识读混；代为操作时实际操作者与生效账户并存，所以身份值的字段是 `account`，实际操作者另用 `actor`。
 
 **日志字段名一律小写，词间用下划线**（`trace_id`、`tenant_id`、`reason_class`、`attributed_to`），与日志模块的关联字段、事件载荷与审计明细的键同一风格；字段名里不用连字符。
 
@@ -229,10 +229,10 @@
 | `status` | 收口行 | 响应状态码 |
 | `outcome` | 收口行、`anonymous` 放行行 | 与指标 `authn.gate.conclusions` 的 `outcome` 同一取值集 |
 | `attributed_to` | 收口行 | 这条结局记在谁名下：后端名，网关自产的拒绝为 `authn.gate` |
-| `cause` | 收口行、装配与启动检查的警告行 | 失败成因的文本；冒充范围拒绝取 `impersonation-scope` |
+| `cause` | 收口行、装配与启动检查的警告行 | 失败成因的文本；代为操作范围拒绝取 `impersonation-scope` |
 | `reason`、`backend` | 出口检查拒绝行（`backend` 另见 cookie 前缀警告行） | 出口检查拒绝的项（不带后端交出的值）与相关的后端名 |
 | `scheme_length`、`scheme_separated`、`headers`、`cookie_name` | 取凭据的拒绝行与 cookie 前缀警告行 | 只记格式：scheme 的长度与是否带分隔、`Authorization` 头的个数、cookie 名 |
-| `endpoints`、`schemes`、`cookies`、`accounts`、`impersonation`、`sso`、`configured`、`key` | 启动诊断 | `endpoints` 是展开后的受守端名清单，或冒充身份可到达的端名清单；各后端认领的 scheme、cookie 名与账户前缀，冒充与 SSO 的能力声明；`configured` 是配置读到的 `endpoints` 值，缺省时就是缺省值 `*`，不区分“键没写”与“显式写 `*`”；被核对的配置键名 |
+| `endpoints`、`schemes`、`cookies`、`accounts`、`impersonation`、`sso`、`configured`、`key` | 启动诊断 | `endpoints` 是展开后的受守端名清单，或代为操作身份可到达的端名清单；各后端认领的 scheme、cookie 名与账户前缀，代为操作与 SSO 的能力声明；`configured` 是配置读到的 `endpoints` 值，缺省时就是缺省值 `*`，不区分“键没写”与“显式写 `*`”；被核对的配置键名 |
 | `exemptions`、`optional_routes`、`impersonable_routes`，以及各端名 | 启动诊断（冻结的登记表） | 某类登记在各端上开出的路由，写成“方法 路径”，逗号连接；端名是入口模块声明的端名，原样作字段名，一类登记在某端上为空时该端不写；整类登记为空时只写标题字段，值是没有登记的说明 |
 | `panic`、`stack` | 网关自身 panic 的 Error 行 | recover 得到的值与调用栈；两者是排障信息，不在对外接口之内 |
 
@@ -240,7 +240,7 @@
 
 | 级别 | 例举 |
 |---|---|
-| Info | 登录失败、退避、验证码错、跨源检查不过、令牌过期、`link-required`、冒充被拒、`anonymous` 放行 |
+| Info | 登录失败、退避、验证码错、跨源检查不过、令牌过期、`link-required`、代为操作被拒、`anonymous` 放行 |
 | Warn | db 或 kv 不可用、短信发送方故障、IdP 断言验签失败或时间不符、刷新宽限命中、断言重放、克隆告警、放宽项在用、事件发布失败 |
 | Error | 零值判决、证明格式不合、后端与网关 panic、强制档审计写失败、SAML（[REF-saml2](../../../references.md)）校验里库返回成功而补充校验失败 |
 
@@ -322,7 +322,7 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant H as 管理面或冒充处理器
+    participant H as 管理面或代为操作处理器
     participant D as Decider
     participant A as audit.Audit
     participant T as 动作与它的事务
@@ -369,7 +369,7 @@ audit.Entry{
 	Action:  "authn.impersonation.start",
 	Object:  "<目标账户标识>",
 	Outcome: "granted",
-	Purpose: "<冒充理由>",
+	Purpose: "<代为操作理由>",
 	Detail:  map[string]string{ /* 只用明细键名的封闭集合 */ },
 }
 ```
@@ -381,18 +381,18 @@ audit.Entry{
 适用于全部强制档动作，次序是：
 
 1. 判定：`Decider.Decide`；`false` 即 403，返回 error 即 503，`Decider` 缺席等同全拒。
-2. 在事务之外 `audit.Record`，结果取动作表里的准许值（冒充开始为 `granted`，其余为 `success`），明细带动作标识。写失败（含 `ErrNotAccepting`、`ErrWriteFailed`）即应答 503、不开事务、不执行动作。
+2. 在事务之外 `audit.Record`，结果取动作表里的准许值（开始代为操作为 `granted`，其余为 `success`），明细带动作标识。写失败（含 `ErrNotAccepting`、`ErrWriteFailed`）即应答 503、不开事务、不执行动作。
 3. 开动作自己的事务执行动作；事务内只暂存发件箱事件，不调 `audit.Record` 与 `Bus.Publish`。
 4. 动作失败：补写结果为 `failed` 的审计行，与先写的行用动作标识关联，应答 503。审计与动作之间没有原子性：审计里留有一行已准许而未生效的记录，核实动作是否发生读动作自己的表。
 5. 动作成功：提交之后发布不经发件箱的事件。
 
-冒充开始的动作标识 `grant_id` 在判定通过之后、审计写入之前生成；其余强制档动作的 `action_id` 同样在审计写入之前生成。
+开始代为操作的动作标识 `grant_id` 在判定通过之后、审计写入之前生成；其余强制档动作的 `action_id` 同样在审计写入之前生成。
 
 **一次动作命中多个对象时，准许行与失败行都逐对象各写一行**。 批量撤销一个账户的会话是这种动作：它在动作之前把将被结束的那一组会话逐个读出，为每个会话写一行准许行，这些行共用同一个动作标识；动作失败时逐会话补写失败行，仍带那个标识。读出那一组用的条件与结束它们用的条件相同，所以行不会漏掉被结束的会话。读与写仍是两次操作：自助侧在同一条语句里完成，管理面读在前、写在后，两者之间与动作和审计之间一样没有原子性，即那之间新建的会话会被结束而不占一行。准许行逐对象写，其中一行写失败与动作失败一样留下没有收口的行；核实动作是否发生读动作自己的表。
 
 ### 尽力档
 
-尽力档的审计不阻塞动作。写失败只记 Error 日志并让 `authn.audit.write-failures`（`mandatory` 为 `false`）加一，动作的结果不变。冒充的结束总是允许：审计写失败不阻止结束，因为结束是朝安全方向的动作。
+尽力档的审计不阻塞动作。写失败只记 Error 日志并让 `authn.audit.write-failures`（`mandatory` 为 `false`）加一，动作的结果不变。代为操作的结束总是允许：审计写失败不阻止结束，因为结束是朝安全方向的动作。
 
 ### `Start` 之前
 
@@ -410,7 +410,7 @@ audit.Entry{
 |---|---|---|
 | 语句级审计行不带列值，只带表、动作与受影响行数 | 认证的哪些表可以经模型路径写；含加密列的模型可以经模型路径写 | 含加密列的模型经模型路径写入，断言审计行里不出现秘密字节 |
 | 审计把事件载荷的顶层字段原样写进明细，脱敏键名只比对扁平键 | 载荷只放标识、枚举与时刻 | 对每个载荷结构体反射检查：顶层字段全是标量，字段名不在审计敏感闭集与禁用名之内 |
-| 接口级 `Record` 在调用方事务里调用会在单写者引擎上等锁而失败 | 审计与动作不在同一事务里 | SQLite 文件库（默认 `IMMEDIATE` 事务）上冒充开始必须成功且审计行存在 |
+| 接口级 `Record` 在调用方事务里调用会在单写者引擎上等锁而失败 | 审计与动作不在同一事务里 | SQLite 文件库（默认 `IMMEDIATE` 事务）上开始代为操作必须成功且审计行存在 |
 
 不依赖未核实行为的纪律也各由测试守住：每个模块的错误路径输出里不含配置里的哨兵值；认证写出的每个审计明细键属于键名的封闭集合；每个仪器的属性键与取值属于指标表的闭集。
 
@@ -429,15 +429,15 @@ audit.Entry{
 | 取用 `MeterProvider` 得到缺席以外的错误，或仪器登记失败 | 终止启动 | 启动错误 |
 | 账户停用与删除之后钩子失败 | 同步调用返回错误，订阅补偿重做 | `authn.cleanup.failures` |
 
-审计库故障时，冒充与高危管理动作不可用；这是偏向留痕的方向。登录的审计属于尽力档，审计库故障不使登录不可用。
+审计库故障时，代为操作与高危管理动作不可用；这是偏向留痕的方向。登录的审计属于尽力档，审计库故障不使登录不可用。
 
 **不保证的事项**，各自写明原因：
 
 - 事件在没有发件箱的装配里是尽力而为；授权在这类装配里经账户读口对账，事件不是唯一依据。
 - 强制档的审计与动作之间没有原子性，处理见核心算法与流程的“强制档的写入顺序”。
 - 尽力档审计在审计模块拥塞时会丢，只留 Error 日志与计数。
-- 强制档只约束 HTTP 管理面与冒充；宿主经 Go 接口直接调用账户管理的方法不受它约束。
-- 按被冒充者聚合审计要扫 `Detail` 里的 JSON；高频聚合的需求由审计模块在审计表上加列来满足，那是审计模块自己的变更。
+- 强制档只约束 HTTP 管理面与代为操作；宿主经 Go 接口直接调用账户管理的方法不受它约束。
+- 按被代为操作的账户聚合审计要扫 `Detail` 里的 JSON；高频聚合的需求由审计模块在审计表上加列来满足，那是审计模块自己的变更。
 - 指标看不到哪个 IdP 或租户在失败。
 - 事件载荷里的 `account_id` 是个人信息。审计只对配置里点名的类型订阅，被点名的类型的顶层字段会进入审计明细；要求更严的宿主不点名这些类型，或在导出端过滤。
 - “`Sensitive` 值不进日志”没有机制保证，只由逐模块的错误路径测试守住；宿主自己的 handler 若记录请求体，认证管不到。
@@ -474,7 +474,7 @@ audit.Entry{
 | 日志级别与字段：其余模块 | 已实现 | `pkg/authn/account/events.go`；`pkg/authn/session/routes.go`；`pkg/authn/mfa/routes.go`；`pkg/authn/login/engine.go`；`pkg/authn/token/refresh.go`；`pkg/authn/sms/pool.go`；`pkg/authn/mount/mount.go`；`pkg/tenant/admission/decide.go`；`pkg/authn/sso/saml/reject.go`、`pkg/authn/sso/oidc/method.go`；`pkg/authn/impersonation/routes.go` |
 | 日志脱敏登记与永不记录 | 已实现 | `pkg/authn/gate/redact.go` `registerNewRules`、`registerValueRule`；`pkg/authn/login/{google,github,wechatweb,wechatmp}/secrecy_test.go`、`pkg/sms/{aliyun,tencent}/secrecy_test.go`、`pkg/authn/static/secrecy_test.go`、`pkg/authn/token/secrecy_test.go`、`pkg/authn/sso/saml/secrecy_test.go` |
 | 指标 `authn.gate.conclusions` | 已实现 | `pkg/authn/gate/metrics.go` `takeMeter`、`bucketName` |
-| 其余仪器（登录、口令、因素、会话、令牌、退避、短信、SSO、冒充、审计写失败、清理失败） | 已实现 | `pkg/authn/login/metrics.go`；`pkg/authn/mfa/mfa.go`；`pkg/authn/session/session.go`；`pkg/authn/token/product.go` `takeMeter`；`pkg/authn/account/meters.go`；`pkg/authn/sms/meters.go`；`pkg/tenant/admission/admission.go`；`pkg/authn/sso/oidc/metrics.go`、`pkg/authn/sso/saml/reject.go`；`pkg/authn/impersonation/signal.go` |
+| 其余仪器（登录、口令、因素、会话、令牌、退避、短信、SSO、代为操作、审计写失败、清理失败） | 已实现 | `pkg/authn/login/metrics.go`；`pkg/authn/mfa/mfa.go`；`pkg/authn/session/session.go`；`pkg/authn/token/product.go` `takeMeter`；`pkg/authn/account/meters.go`；`pkg/authn/sms/meters.go`；`pkg/tenant/admission/admission.go`；`pkg/authn/sso/oidc/metrics.go`、`pkg/authn/sso/saml/reject.go`；`pkg/authn/impersonation/signal.go` |
 | 守住外部行为假设与纪律的测试 | 已实现 | `pkg/authn/summary_test.go`；`pkg/authn/account/audit_test.go`；`pkg/authn/session/observability_test.go`；`pkg/tenant/admission/decide_test.go` |
 | 匿名注册的账户创建事件（`authn.account.created` 的 `via=signup`） | 已实现 | `pkg/authn/account/signup.go` `(*product).Register`、`pkg/authn/account/events.go` `accountCreated`、`bySignup` |
 | `authn.password.changed` 的 `by=reset` 与 `channel` 字段 | 已实现 | `pkg/authn/account/events.go` `byReset`、`channelEmail`、`channelSMS`；`pkg/authn/account/credentials.go` `attribution`、`(*product).Set` |

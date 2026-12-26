@@ -161,7 +161,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 |---|---|---|---|
 | 会话的校验缓存 | `authn.session.check-ttl` | 缓存命中按缓存放行；上界是该控制项的取值上限，取最小值时每个请求都读库。撤销、停用与 `valid_after` 在其他副本上最多晚该控制项的当前值生效；缓存命中而 db 不可用，与命中而 db 可用，滞后是同一个上界 | 缓存未命中且 db 不可用时 503 |
 | 成员关系的校验缓存 | `tenant.admission.check-ttl` | 与会话的校验缓存各用一份，数值各自可调；上界同样是该控制项的取值上限 | 同上 |
-| `check-session` 的显式放宽 | `authn.token.check-session`：设为假即放宽，设置项 | 访问令牌校验不核对会话是否有效，撤销最晚到令牌到期才生效；运行期设为假时写一行 Warn 并记 `authn.settings.relaxed`，启动时已是假时写同一行 Warn | 只放宽会话有效性这一项：账户状态、`valid_after` 与冒充记录的核对照常执行；冒充令牌不受影响 |
+| `check-session` 的显式放宽 | `authn.token.check-session`：设为假即放宽，设置项 | 访问令牌校验不核对会话是否有效，撤销最晚到令牌到期才生效；运行期设为假时写一行 Warn 并记 `authn.settings.relaxed`，启动时已是假时写同一行 Warn | 只放宽会话有效性这一项：账户状态、`valid_after` 与代为操作记录的核对照常执行；代为操作令牌不受影响 |
 | 设置变更的传播 | 设置模块的刷新间隔（见 [design-settings](../settings/design-settings.md)） | 变更在各副本上的生效最晚到刷新间隔，含租户刚开启强制 MFA 与 SSO 刚开启时 | 凡安全上需要立刻生效的变更不走设置，走 db 的撤销一侧 |
 | IdP 元数据的证书陈旧 | 管理员触发的刷新 | 元数据不自动刷新；刷新失败保留上一份有效配置并记 Warn，被 IdP 撤销的旧证书继续被接受，直到管理员更新成功。上界由管理员的动作而不是时间给出，没有自动到期 | 其余 IdP 与其余检查不受影响 |
 
@@ -266,7 +266,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrLastLoginMethod` | 解绑最后一种登录方式，或删除标识、取消一条登录方式会留下没有任何非因素登录方式的账户，或重置因素时目标账户只剩因素这一种登录方式 | 409 `last-login-method` |
 | `ErrFactorNotEnrolled`、`ErrReplay`、`ErrFactorFlagged` | 因素未登记；TOTP 计数器或 WebAuthn 签名计数重放；WebAuthn 凭据疑似克隆 | 对外并入 `login-failed` |
 | `ErrStepUpRequired` | 保障等级或新鲜度不足 | 401 `insufficient_user_authentication`（[REF-rfc9470](../../../references.md)） |
-| `ErrFactorNotSeasoned` | 冒充发起、管理员重置因素与重置口令时，发起者名下没有启用已满 `sensitive-min-age` 的非短信因素 | 403 `factor-not-seasoned` |
+| `ErrFactorNotSeasoned` | 发起代为操作、管理员重置因素与重置口令时，发起者名下没有启用已满 `sensitive-min-age` 的非短信因素 | 403 `factor-not-seasoned` |
 | `ErrSessionNotFound`、`ErrCSRF` | 会话不存在、已撤销或已过期；跨源检查不符 | 网关：401（`Denied`，成因进日志） |
 | `ErrTokenInvalid`、`ErrInvalidGrant`、`ErrRefreshReuse`、`ErrNoSigningKey`、`ErrReservedClaim` | 访问令牌不合法；刷新令牌不合法或已用；重用命中（整组已撤销）；要签发而没有签名密钥；`ClaimsContributor` 返回了保留名 | 401；令牌端点 `invalid_grant`；签发路径 503；`ErrReservedClaim` 是宿主实现的配置缺陷 |
 | `ErrClientUnknown`、`ErrRedirectMismatch` | 授权请求的客户端未登记，或自述客户端未开启、元数据文档取不到或不合规；回跳地址不在该客户端的列表里 | 不回跳：303 到同意页，片段 `client-unknown`、`redirect-uri-mismatch` |
@@ -274,7 +274,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired` | 同意接口读不到待批准请求（过期、已决定或不存在）；同意接口的身份不是浏览器会话 | 404 `authorize-request-invalid`；403 `browser-session-required` |
 | `ErrBoundTenantInvalid` | 批准时给出的租户解析不到、目录缺席，或账户不是它的有效成员，三者不区分 | 400 `authorize-tenant-invalid` |
 | `ErrWorkloadRejected` | 宿主的 `WorkloadResolver` 拒绝这枚身份令牌 | 令牌端点 400 `invalid_request` |
-| `ErrImpersonationRestricted`、`ErrImpersonationActive`、`ErrNotImpersonating`、`ErrImpersonationNeedsSession` | 违反冒充的硬性限制；该会话上已有未结束的冒充；结束时没有未结束的记录；调用方没有会话可绑 | 403 `impersonation-restricted`；409；404；403 `impersonation-restricted` |
+| `ErrImpersonationRestricted`、`ErrImpersonationActive`、`ErrNotImpersonating`、`ErrImpersonationNeedsSession` | 违反代为操作的硬性限制；该会话上已有未结束的代为操作；结束时没有未结束的记录；调用方没有会话可绑 | 403 `impersonation-restricted`；409；404；403 `impersonation-restricted` |
 | `ErrForbidden`、`ErrAuditRequired` | `Decider` 判否；强制档动作写审计失败 | 403 `forbidden`；503 |
 | `ErrUnsupportedRegion` | 号码前缀不在放行表 | 400 `unsupported-region` |
 | `sms.ErrThrottled`、`sms.ErrRejected`、`sms.ErrUnroutable`、`sms.ErrUncertain` | 发送方限流；模板、签名或号码被拒；当前部署送不到这个目的地（确定失败）；发送后超时、不知是否送达（不得盲目重发）。由本模块的工作池归类 | 不外露，只记指标与日志，对触发发送的请求的应答不变；确定失败（`ErrThrottled`、`ErrRejected`、`ErrUnroutable`）退还本次预算并使验证码失效，`ErrUncertain` 保留预算 |
@@ -306,8 +306,8 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 不可用的依赖 | 路径 | 行为 | 方向 |
 |---|---|---|---|
 | db | 会话校验（cookie）、访问令牌校验（`check-session` 为真） | 缓存命中按缓存放行；未命中 503 | 有界放：会话的校验缓存 |
-| db | 访问令牌校验（`check-session` 设为假） | 会话不读；账户状态、`valid_after` 与冒充记录的核对照常执行，其读取缓存未命中时 503 | 有界放：`check-session` 的显式放宽 |
-| db | 登录（口令、短信、社交、SSO）、自助注册、注册验证状态读取、匿名口令重置、刷新令牌、撤销、因素校验、管理面、冒充 | 503，不校验也不撤销；重置不写口令 | 拒 |
+| db | 访问令牌校验（`check-session` 设为假） | 会话不读；账户状态、`valid_after` 与代为操作记录的核对照常执行，其读取缓存未命中时 503 | 有界放：`check-session` 的显式放宽 |
+| db | 登录（口令、短信、社交、SSO）、自助注册、注册验证状态读取、匿名口令重置、刷新令牌、撤销、因素校验、管理面、代为操作 | 503，不校验也不撤销；重置不写口令 | 拒 |
 | db | `tenant.admission` 的成员检查 | 缓存命中按缓存放行，未命中 503 | 有界放：成员关系的校验缓存 |
 | db | 直接出示的服务密钥的校验 | 503，不校验 | 拒 |
 | db | `authn.static` 的 Basic | 不受影响（配置里的表、进程内退避、进程内缓存） | — |
@@ -335,7 +335,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 工作负载签发方的发现文档与 JWKS（经受限出站客户端） | 该签发方的令牌交换 | 令牌端点 `temporarily_unavailable`，其他签发方不受影响；未知 `kid` 的重取按签发方限频，限频期内拒绝 | 拒 |
 | 签名密钥文件 | 签发 | 没有签名密钥则 503；验证用启动时已装入内存的密钥集，不依赖运行期读文件 | 拒 |
 | `db` 根密钥缺失 | 加密列读写 | 503；启动期自检已拦 | 拒 |
-| `Decider`、`Provisioner`、`ClaimsContributor`、`WorkloadResolver` 返回 error | 管理面、冒充、首登开户、令牌签发、令牌交换 | 503，不带着半份结果放行；令牌交换答 `temporarily_unavailable` | 拒 |
+| `Decider`、`Provisioner`、`ClaimsContributor`、`WorkloadResolver` 返回 error | 管理面、代为操作、首登开户、令牌签发、令牌交换 | 503，不带着半份结果放行；令牌交换答 `temporarily_unavailable` | 拒 |
 
 ### 没答与答了拒绝
 
@@ -346,7 +346,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 ### 会话与 kv 的解耦
 
 - 会话与撤销在 db，所以 kv 不可用时已登录的用户照常使用，只是不能开始或继续登录流程与 WebAuthn 仪式。
-- db 不可用时，缓存未命中的 cookie 与令牌认证、登录、刷新、撤销、因素校验、管理面与冒充都答 503；不依赖 db 的口令表（`authn.static` 的 Basic）不受影响。
+- db 不可用时，缓存未命中的 cookie 与令牌认证、登录、刷新、撤销、因素校验、管理面与代为操作都答 503；不依赖 db 的口令表（`authn.static` 的 Basic）不受影响。
 - kv 只存流程记录，丢键的后果是流程失败，不是放宽；判据见 [ADR-authn-state-placement](../../../adr/adr-authn-state-placement.md)。
 
 ### 其他失败语义
