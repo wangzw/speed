@@ -51,7 +51,7 @@ const DEFAULT_STYLE = 'medium'
 export interface FormatInstantOptions {
   /** IANA zone the instant renders in; absent leaves the engine's default. */
   readonly timeZone?: string
-  /** Length tier: short, medium (default), or long (with zone name). */
+  /** Length tier: short, medium (default), or long (with seconds and the zone name last). */
   readonly style?: 'short' | 'medium' | 'long'
 }
 
@@ -75,6 +75,28 @@ function formatterFor(
   return formatter
 }
 
+/**
+ * Renders `date` with the zone-name part moved to the end, separated from the
+ * rest by one space. Output whose zone name is already last, or where the part
+ * following it is not plain whitespace, is returned as Intl renders it.
+ */
+function formatZoneLast(formatter: Intl.DateTimeFormat, date: Date): string {
+  const parts = formatter.formatToParts(date)
+  const zoneAt = parts.findIndex((part) => part.type === 'timeZoneName')
+  if (zoneAt < 0 || zoneAt === parts.length - 1) {
+    return formatter.format(date)
+  }
+  const separator = parts[zoneAt + 1]
+  if (separator?.type !== 'literal' || separator.value.trim() !== '') {
+    return formatter.format(date)
+  }
+  const rest = [...parts.slice(0, zoneAt), ...parts.slice(zoneAt + 2)]
+    .map((part) => part.value)
+    .join('')
+    .trim()
+  return `${rest} ${parts[zoneAt]?.value ?? ''}`
+}
+
 /** A localized rendering of an instant, or the empty string when the value carries no instant or the engine refuses the language. */
 export function formatInstant(
   value: string | number | Date,
@@ -90,9 +112,9 @@ export function formatInstant(
     return ''
   }
   try {
-    return formatterFor(language, options.style ?? DEFAULT_STYLE, options.timeZone).format(
-      date,
-    )
+    const style = options.style ?? DEFAULT_STYLE
+    const formatter = formatterFor(language, style, options.timeZone)
+    return style === 'long' ? formatZoneLast(formatter, date) : formatter.format(date)
   } catch {
     return ''
   }

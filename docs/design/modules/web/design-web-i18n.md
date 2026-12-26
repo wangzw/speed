@@ -177,7 +177,7 @@ sequenceDiagram
 
 显示时区链由 `resolveTimeZone` 给出：宿主解析出的已存值（空或全空白视为未选）、浏览器时区、`UTC`，第一个被 Intl 接受的值胜出（[ADR-web-display-time-zone](../../../adr/adr-web-display-time-zone.md)）。链不落在本包的状态里。哪个界面用哪个时区不由各组件包各自决定：全部界面都经 ui-kit 的 `useFormatInstant` 与 `useResolvedTimeZone` 读这条链，不固定 UTC，也不直接读浏览器时区。宿主经 ui-kit 的显示时区上下文把账户存下的值交给组件（见 [ui-kit](design-web-ui-kit.md)）。
 
-`formatInstant` 只经 Intl 渲染：`short`、`medium`、`long` 三档各自映射到固定的 dateStyle/timeStyle 组合（`short` 为短日期短时间、`medium` 为中等日期短时间、`long` 为中等日期带时区名的长时间），按语言、档位与时区缓存格式化器，一屏多行共用一个。空串、无法解析的文本、无效日期与 `NaN` 答空串；Intl 拒绝的语言同样答空串：一个坏值或一种坏语言从不抛进渲染。`languageDisplayName` 经 `Intl.DisplayNames` 给出标签在界面语言里的名字，取不到即回到原标签。取名对象默认是标签的基础语言子标签；`supportedLanguages` 中同基础语言的标签多于一个时，改用完整标签，地区变体因此仍然可区分。
+`formatInstant` 只经 Intl 渲染：`short`、`medium`、`long` 三档各自映射到固定的 dateStyle/timeStyle 组合（`short` 为短日期短时间、`medium` 为中等日期短时间、`long` 为中等日期加带秒的时间、时区名排在最后），按语言、档位与时区缓存格式化器，一屏多行共用一个。`long` 档按格式化片段重排：时区名片段连同它与相邻片段之间的分隔移到末尾，与前文以一个空格隔开，zh-CN 因此写作“2026年12月26日 11:36:57 GMT+8”，而不是 Intl 原样的“2026年12月26日 GMT+8 11:36:57”；时区名在 Intl 原样输出里已经排在最后的语言（如 en-US）结果不变。空串、无法解析的文本、无效日期与 `NaN` 答空串；Intl 拒绝的语言同样答空串：一个坏值或一种坏语言从不抛进渲染。`languageDisplayName` 经 `Intl.DisplayNames` 给出标签在界面语言里的名字，取不到即回到原标签。取名对象默认是标签的基础语言子标签；`supportedLanguages` 中同基础语言的标签多于一个时，改用完整标签，地区变体因此仍然可区分。
 
 **本地日期时间互转。** `instantToWallClock` 与 `wallClockToInstant` 是纯函数：前者把一个时刻按指定时区读成 `WallClock`（年、月、日、时、分、秒），后者把一份本地日期时间读数按指定时区换算成 `Date`。两端都逐字段校验，未知时区、无法解析的值、越界字段与不存在的日历读数（例如 2 月 31 日）答 `null`，不抛错、不静默归一。春季跳变的空档读数答 `null`；秋季重叠的重复一小时默认取较早的瞬间，`overlap` 为 `'later'` 时取较晚的瞬间。按整秒解析，`instantToWallClock` 丢掉亚秒。审计页把起止时间按显示时区解释时用这两个函数：下界取较早的瞬间，上界取较晚的瞬间，使筛选区间覆盖回拨时重复的两个小时；显示时区变化时用它把已应用的时刻重新读成本地日期时间，回填到输入框，已应用的时刻不变。
 

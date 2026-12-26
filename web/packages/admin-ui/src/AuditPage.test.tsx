@@ -7,6 +7,7 @@ import type { AuditAdminRecordsExportParams } from '@speed/api-sdk'
 import { DisplayTimeZoneProvider } from '@speed/ui-kit'
 import { AuditPage } from './AuditPage.js'
 import type { AdminAuditRecord } from './operations.js'
+import { formatInstant } from '@speed/i18n'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { renderWithProviders } from '../test-utils/render.js'
 import { captureDownloads } from '../test-utils/download.js'
@@ -902,11 +903,10 @@ describe('AuditPage', () => {
       )
     const expected = COPY.updatedAt.replace(
       '{{time}}',
-      new Intl.DateTimeFormat('zh-CN', {
-        dateStyle: 'medium',
-        timeStyle: 'long',
+      formatInstant(state!.state.dataUpdatedAt, 'zh-CN', {
         timeZone: TEST_TIME_ZONE,
-      }).format(new Date(state!.state.dataUpdatedAt)),
+        style: 'long',
+      }),
     )
     const label = await within(header).findByText(expected)
     const refresh = within(header).getByRole('button', { name: COPY.refresh })

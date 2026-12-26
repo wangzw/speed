@@ -9,10 +9,34 @@ const SIDE_COLUMN_WIDTH = '16rem'
 export interface DetailLayoutProps {
   readonly main: ReactNode
   readonly side: ReactNode
+  /**
+   * Places the side column before the main column in the document. It still
+   * renders on the right from `md` and above the main column below `md`.
+   */
+  readonly sideFirst?: boolean
 }
 
 /** A detail page's main + fixed-width side skeleton, stacked below `md`. */
-export function DetailLayout({ main, side }: DetailLayoutProps) {
+export function DetailLayout({ main, side, sideFirst = false }: DetailLayoutProps) {
+  const mainColumn = (
+    <Box sx={{ flex: 1, minWidth: 0, ...(sideFirst ? { order: { md: 1 } } : {}) }}>
+      {main}
+    </Box>
+  )
+  const sideColumn = (
+    <Box
+      component="aside"
+      sx={{
+        width: { xs: '100%', md: SIDE_COLUMN_WIDTH },
+        flexShrink: 0,
+        ...(sideFirst ? { order: { md: 2 } } : {}),
+      }}
+    >
+      {side}
+    </Box>
+  )
+  // An empty side renders no landmark.
+  const hasSide = side !== undefined && side !== null && side !== false
   return (
     <Box
       sx={{
@@ -22,16 +46,9 @@ export function DetailLayout({ main, side }: DetailLayoutProps) {
         alignItems: 'flex-start',
       }}
     >
-      <Box sx={{ flex: 1, minWidth: 0 }}>{main}</Box>
-      <Box
-        component="aside"
-        sx={{
-          width: { xs: '100%', md: SIDE_COLUMN_WIDTH },
-          flexShrink: 0,
-        }}
-      >
-        {side}
-      </Box>
+      {sideFirst && hasSide && sideColumn}
+      {mainColumn}
+      {!sideFirst && hasSide && sideColumn}
     </Box>
   )
 }
@@ -39,17 +56,19 @@ export function DetailLayout({ main, side }: DetailLayoutProps) {
 export interface DefinitionRowProps {
   readonly label: string
   readonly value: ReactNode
+  /** Puts the value under its label at every width, for a narrow column. */
+  readonly stacked?: boolean
 }
 
 /** One label/value row of a detail page's definition list. */
-export function DefinitionRow({ label, value }: DefinitionRowProps) {
+export function DefinitionRow({ label, value, stacked = false }: DefinitionRowProps) {
   return (
     <Box
       sx={{
         display: 'flex',
         columnGap: 2,
         rowGap: 0.5,
-        flexWrap: 'wrap',
+        ...(stacked ? { flexDirection: 'column' } : { flexWrap: 'wrap' }),
         paddingY: 1,
         borderBottom: 1,
         borderColor: 'divider',

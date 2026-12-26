@@ -178,6 +178,38 @@ describe('formatInstant', () => {
     expect(formatInstant(instant, 'not a language!', { timeZone: 'UTC' })).toBe('')
   })
 
+  it('puts the zone name last in the long tier for zh-CN', () => {
+    expect(
+      formatInstant('2026-12-26T03:36:57Z', 'zh-CN', { timeZone: 'Asia/Shanghai', style: 'long' }),
+    ).toBe('2026年12月26日 11:36:57 GMT+8')
+  })
+
+  it('leaves the long tier of languages that already end with the zone name as Intl renders it', () => {
+    const date = new Date('2026-12-26T03:36:57Z')
+    for (const language of ['en-US', 'fr-FR', 'de-DE']) {
+      const expected = new Intl.DateTimeFormat(language, {
+        dateStyle: 'medium',
+        timeStyle: 'long',
+        timeZone: 'Asia/Shanghai',
+      }).format(date)
+      expect(
+        formatInstant(date, language, { timeZone: 'Asia/Shanghai', style: 'long' }),
+      ).toBe(expected)
+    }
+  })
+
+  it('leaves the long tier as Intl renders it when what follows the zone name is not plain whitespace', () => {
+    const date = new Date('2026-12-26T03:36:57Z')
+    const expected = new Intl.DateTimeFormat('zh-TW', {
+      dateStyle: 'medium',
+      timeStyle: 'long',
+      timeZone: 'Asia/Shanghai',
+    }).format(date)
+    expect(
+      formatInstant(date, 'zh-TW', { timeZone: 'Asia/Shanghai', style: 'long' }),
+    ).toBe(expected)
+  })
+
   it('reuses one formatter per language, style and zone', () => {
     const date = new Date(instant)
     const expected = new Intl.DateTimeFormat('fr-FR', {

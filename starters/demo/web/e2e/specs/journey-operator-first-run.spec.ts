@@ -575,7 +575,7 @@ test('operator-first-run: the operator proves the email and lands the first sett
     await expect(
       page.getByRole('heading', {
         level: 1,
-        name: copy('adminUi', 'auditDetail.title'),
+        name: `settings.set ${SETTING_KEY}`,
         exact: true,
       }),
     ).toBeVisible()
@@ -594,7 +594,7 @@ test('operator-first-run: the operator proves the email and lands the first sett
     }
     await expect(
       page.getByRole('heading', {
-        level: 3,
+        level: 2,
         name: copy('adminUi', 'auditDetail.detailTitle'),
         exact: true,
       }),

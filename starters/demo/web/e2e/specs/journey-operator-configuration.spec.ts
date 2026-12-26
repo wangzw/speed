@@ -107,14 +107,20 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function term(page: Page, label: string): Locator {
-  return page.locator('dt', {
+function term(scope: Page | Locator, label: string): Locator {
+  return scope.locator('dt', {
     hasText: new RegExp(`^${escapeRegExp(label)}$`),
   })
 }
 
 function fieldValue(page: Page, label: string): Locator {
   return term(page, label).locator('xpath=following-sibling::dd[1]')
+}
+
+function detailValue(card: Locator, label: string): Locator {
+  return card
+    .locator('dt', { hasText: new RegExp(`^${escapeRegExp(label)}$`) })
+    .locator('xpath=following-sibling::dd[1]')
 }
 
 function signInHeading(page: Page): Locator {
@@ -510,7 +516,7 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       await expect(
         page.getByRole('heading', {
           level: 1,
-          name: copy('adminUi', 'auditDetail.title'),
+          name: `settings.set ${SETTING_KEY}`,
           exact: true,
         }),
       ).toBeVisible()
@@ -530,11 +536,19 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       }
       await expect(
         page.getByRole('heading', {
-          level: 3,
+          level: 2,
           name: copy('adminUi', 'auditDetail.detailTitle'),
           exact: true,
         }),
       ).toBeVisible()
+      const summary = page.getByRole('complementary')
+      for (const field of [
+        'auditDetail.field.outcome',
+        'auditDetail.field.occurredAt',
+        'auditDetail.field.actor',
+      ]) {
+        await expect(term(summary, copy('adminUi', field))).toBeVisible()
+      }
 
       await expect(
         fieldValue(page, copy('adminUi', 'auditDetail.field.action')),
@@ -555,25 +569,29 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
         fieldValue(page, copy('adminUi', 'auditDetail.field.purpose')),
       ).toHaveText(copy('adminUi', 'common.emptyValue'))
 
-      const detailHeading = page.getByRole('heading', {
-        level: 3,
+      const detailCard = page.getByRole('region', {
         name: copy('adminUi', 'auditDetail.detailTitle'),
         exact: true,
       })
-      const detailList = detailHeading.locator('xpath=following-sibling::dl[1]')
+      const detailList = detailCard.locator('dl')
       await expect(
-        detailList.getByText(SETTING_KEY, { exact: true }),
-      ).toBeVisible()
-      await expect(detailList.getByText('global', { exact: true })).toBeVisible()
+        detailValue(detailCard, copy('adminUi', 'auditDetail.detailKey.key')),
+      ).toHaveText(SETTING_KEY)
       await expect(
-        fieldValue(page, 'tenant'),
+        detailValue(detailCard, copy('adminUi', 'auditDetail.detailKey.layer')),
+      ).toHaveText('global')
+      await expect(
+        detailValue(detailCard, copy('adminUi', 'auditDetail.detailKey.tenant')),
       ).toHaveText(copy('adminUi', 'common.emptyValue'))
       await expect(
-        fieldValue(page, 'action_id'),
+        detailValue(
+          detailCard,
+          copy('adminUi', 'auditDetail.detailKey.action_id'),
+        ),
       ).not.toHaveText(copy('adminUi', 'common.emptyValue'))
       await expect(detailList.getByText(OPEN, { exact: true })).toHaveCount(0)
       await expect(detailList.getByText(CLOSED, { exact: true })).toHaveCount(0)
-      await expect(page.locator('dt', { hasText: /^value$/ })).toHaveCount(0)
+      await expect(detailList.locator('dt', { hasText: /^value$/ })).toHaveCount(0)
 
       await page
         .getByRole('link', {

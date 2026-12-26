@@ -6,6 +6,7 @@ import type { FeatureName } from '@speed/api-sdk/features'
 import { DashboardPage } from './DashboardPage.js'
 import type { DashboardPageProps } from './DashboardPage.js'
 import { AdminFeatureProvider } from './internal/features.js'
+import { formatInstant } from '@speed/i18n'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { renderWithProviders } from '../test-utils/render.js'
 import type { RenderWithProvidersOptions } from '../test-utils/render.js'
@@ -553,11 +554,10 @@ describe('DashboardPage', () => {
     )
     const expected = COPY.updatedAt.replace(
       '{{time}}',
-      new Intl.DateTimeFormat('zh-CN', {
-        dateStyle: 'medium',
-        timeStyle: 'long',
+      formatInstant(oldest, 'zh-CN', {
         timeZone: TEST_TIME_ZONE,
-      }).format(new Date(oldest)),
+        style: 'long',
+      }),
     )
     const header = screen.getByRole('banner')
     const label = await within(header).findByText(expected)

@@ -329,14 +329,14 @@
       "deleted": "Deleted"
     },
     "health": {
-      "title": "Platform health",
-      "loading": "Loading platform health",
+      "title": "Last 24 hours",
+      "loading": "Loading the last 24 hours",
       "error": {
-        "title": "Platform health could not be loaded",
+        "title": "The last 24 hours could not be loaded",
         "description": "This content didn't load. Try again shortly."
       },
-      "logins": "Successful sign-ins (24h)",
-      "activity": "Audit records (24h)",
+      "logins": "Successful sign-ins",
+      "activity": "Audit records",
       "note": "Counts cover only the newest batch of records from the last 24 hours; a \"+\" means more records are not included."
     },
     "recent": {
@@ -545,6 +545,37 @@
     "retry": "Retry",
     "summary": "Record",
     "detailTitle": "Detail",
+    "sideTitle": "Summary",
+    "sourceValue": {
+      "statement": "Data write",
+      "event": "Event",
+      "request": "API request",
+      "seam": "Module report"
+    },
+    "detailKey": {
+      "action_id": "Action ID",
+      "key": "Key",
+      "layer": "Layer",
+      "tenant": "Target organization",
+      "account": "Account",
+      "by": "Performed by",
+      "on_behalf_of": "On behalf of",
+      "impersonation_scope": "Impersonation scope",
+      "session": "Session",
+      "sid": "Session ID",
+      "reason": "Reason",
+      "method": "Method",
+      "channel": "Channel",
+      "client_id": "Client",
+      "change": "Change",
+      "delivery": "Delivery",
+      "path": "Path",
+      "endpoint": "Endpoint",
+      "code": "Code",
+      "error": "Error",
+      "ttl": "Lifetime",
+      "rows_affected": "Rows affected"
+    },
     "field": {
       "id": "Identifier",
       "tenant": "Organization",

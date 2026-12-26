@@ -744,7 +744,11 @@ describe('AuditDetailPage detail identities', () => {
       ).toBeGreaterThanOrEqual(2)
     })
     expect(screen.queryByText(UUID)).toBeNull()
-    expect(screen.getByText('role:reader')).toBeInTheDocument()
+    expect(
+      within(
+        screen.getByRole('region', { name: zhCN.auditDetail.summary }),
+      ).getByText('role:reader'),
+    ).toBeInTheDocument()
   })
 })
 

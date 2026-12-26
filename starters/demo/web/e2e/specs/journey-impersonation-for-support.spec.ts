@@ -773,7 +773,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(
       page.getByRole('heading', {
         level: 1,
-        name: copy('adminUi', 'auditDetail.title'),
+        name: `${ACTION_END} ${targetLabel()}`,
         exact: true,
       }),
     ).toBeVisible()
@@ -795,10 +795,18 @@ test('impersonation-for-support: the operator acts as a member and the record an
     ).toHaveText(copy('adminUi', 'common.emptyValue'))
 
     await expect(term(page, 'grant_id')).toBeVisible()
-    await expect(term(page, 'tenant')).toBeVisible()
-    await expect(term(page, 'sid')).toBeVisible()
-    await expect(fieldValue(page, 'tenant')).toHaveText(TENANT)
-    await expect(fieldValue(page, 'sid')).not.toHaveText('')
+    await expect(
+      term(page, copy('adminUi', 'auditDetail.detailKey.tenant')),
+    ).toBeVisible()
+    await expect(
+      term(page, copy('adminUi', 'auditDetail.detailKey.sid')),
+    ).toBeVisible()
+    await expect(
+      fieldValue(page, copy('adminUi', 'auditDetail.detailKey.tenant')),
+    ).toHaveText(TENANT)
+    await expect(
+      fieldValue(page, copy('adminUi', 'auditDetail.detailKey.sid')),
+    ).not.toHaveText('')
     const endGrantId =
       (await fieldValue(page, 'grant_id').textContent())?.trim() ?? ''
     expect(endGrantId).not.toBe('')
@@ -851,7 +859,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(
       page.getByRole('heading', {
         level: 1,
-        name: copy('adminUi', 'auditDetail.title'),
+        name: `${ACTION_START} ${targetLabel()}`,
         exact: true,
       }),
     ).toBeVisible()
@@ -866,7 +874,11 @@ test('impersonation-for-support: the operator acts as a member and the record an
     ).toHaveText(REASON)
     await expect(fieldValue(page, 'grant_id')).toHaveText(endGrantId)
     await expect(term(page, 'ttl_seconds')).toBeVisible()
-    await expect(fieldValue(page, 'sid')).not.toHaveText('')
-    await expect(fieldValue(page, 'tenant')).toHaveText(TENANT)
+    await expect(
+      fieldValue(page, copy('adminUi', 'auditDetail.detailKey.sid')),
+    ).not.toHaveText('')
+    await expect(
+      fieldValue(page, copy('adminUi', 'auditDetail.detailKey.tenant')),
+    ).toHaveText(TENANT)
   })
 })

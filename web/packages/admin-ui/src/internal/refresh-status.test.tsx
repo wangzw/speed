@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
+import { formatInstant } from '@speed/i18n'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { RefreshStatus } from './refresh-status.js'
 import { renderWithProviders } from '../../test-utils/render.js'
@@ -18,11 +19,7 @@ const EN = enUS.common as {
 const SETTLED_AT = Date.UTC(2026, 9, 15, 12, 0, 0)
 
 function longTime(language: string): string {
-  return new Intl.DateTimeFormat(language, {
-    dateStyle: 'medium',
-    timeStyle: 'long',
-    timeZone: TEST_TIME_ZONE,
-  }).format(new Date(SETTLED_AT))
+  return formatInstant(SETTLED_AT, language, { timeZone: TEST_TIME_ZONE, style: 'long' })
 }
 
 describe('RefreshStatus', () => {
@@ -50,6 +47,16 @@ describe('RefreshStatus', () => {
       ).toBeInTheDocument()
     },
   )
+
+  it('ends the zh-CN update time with the zone name, after the time of day', () => {
+    renderWithProviders(<RefreshStatus updatedAt={SETTLED_AT} announcements={0} />, {
+      language: 'zh-CN',
+    })
+    const label = screen.getByText(
+      (content) => content.startsWith(ZH.updatedAt.split('{{time}}')[0] ?? ''),
+    )
+    expect(label.textContent).toMatch(/ 08:00:00 GMT-4$/)
+  })
 
   it('fills the completion region once a refresh has completed', () => {
     renderWithProviders(

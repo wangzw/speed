@@ -329,14 +329,14 @@
       "deleted": "已删除"
     },
     "health": {
-      "title": "平台健康度",
-      "loading": "正在加载平台健康度",
+      "title": "近 24 小时活动",
+      "loading": "正在加载近 24 小时活动",
       "error": {
-        "title": "平台健康度加载失败",
+        "title": "近 24 小时活动加载失败",
         "description": "内容没有加载出来，请稍后重试。"
       },
-      "logins": "近 24 小时登录（成功）",
-      "activity": "近 24 小时审计活动",
+      "logins": "成功登录",
+      "activity": "审计记录",
       "note": "计数只统计近 24 小时内最新的一批记录；数字后带「+」表示还有更多记录未计入。"
     },
     "recent": {
@@ -545,6 +545,37 @@
     "retry": "重试",
     "summary": "记录",
     "detailTitle": "详情",
+    "sideTitle": "概要",
+    "sourceValue": {
+      "statement": "数据写入",
+      "event": "事件",
+      "request": "接口请求",
+      "seam": "模块上报"
+    },
+    "detailKey": {
+      "action_id": "操作编号",
+      "key": "键",
+      "layer": "层级",
+      "tenant": "目标组织",
+      "account": "账户",
+      "by": "执行者",
+      "on_behalf_of": "被代为操作的账户",
+      "impersonation_scope": "代为操作的组织",
+      "session": "会话",
+      "sid": "会话编号",
+      "reason": "原因",
+      "method": "方式",
+      "channel": "渠道",
+      "client_id": "客户端",
+      "change": "变更",
+      "delivery": "投递结果",
+      "path": "路径",
+      "endpoint": "端点",
+      "code": "代码",
+      "error": "错误",
+      "ttl": "有效期",
+      "rows_affected": "影响行数"
+    },
     "field": {
       "id": "标识",
       "tenant": "组织",

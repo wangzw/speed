@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { alertClasses } from '@mui/material/Alert'
-import { I18nextProvider } from '@speed/i18n'
+import { I18nextProvider, formatInstant } from '@speed/i18n'
 import {
   AppThemeProvider,
   createAppTheme,
@@ -34,11 +34,7 @@ const ACTING_AS_ZH = zhCN.impersonation.actingAs.replace(
 const TENANT_ZH = zhCN.impersonation.tenant.replace('{{tenant}}', TENANT)
 const EXPIRY_ZH = zhCN.impersonation.expiresAt.replace(
   '{{expiresAt}}',
-  new Intl.DateTimeFormat('zh-CN', {
-    dateStyle: 'medium',
-    timeStyle: 'long',
-    timeZone: TEST_TIME_ZONE,
-  }).format(EXPIRES_AT),
+  formatInstant(EXPIRES_AT, 'zh-CN', { timeZone: TEST_TIME_ZONE, style: 'long' }),
 )
 
 function labelBeforeValue(template: string): string {
@@ -164,11 +160,7 @@ describe('ImpersonationBanner', () => {
   it('render the expiry in the host’s display time zone', () => {
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const formatter = (timeZone: string): string =>
-      new Intl.DateTimeFormat('zh-CN', {
-        dateStyle: 'medium',
-        timeStyle: 'long',
-        timeZone,
-      }).format(EXPIRES_AT)
+      formatInstant(EXPIRES_AT, 'zh-CN', { timeZone, style: 'long' })
     expect(formatter('Asia/Tokyo')).not.toBe(formatter(browserZone))
     renderWithProviders(
       <DisplayTimeZoneProvider timeZone="Asia/Tokyo">
@@ -198,11 +190,7 @@ describe('ImpersonationBanner', () => {
   it('names the zone on the operator authorization expiry', () => {
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const longFormatter = (timeZone: string): string =>
-      new Intl.DateTimeFormat('zh-CN', {
-        dateStyle: 'medium',
-        timeStyle: 'long',
-        timeZone,
-      }).format(EXPIRES_AT)
+      formatInstant(EXPIRES_AT, 'zh-CN', { timeZone, style: 'long' })
     expect(longFormatter('Europe/Berlin')).not.toBe(
       longFormatter(browserZone),
     )
@@ -332,11 +320,10 @@ describe('ImpersonationBanner', () => {
   it('falls back to the browser zone when the host’s display time zone is not an IANA name', () => {
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     expect(browserZone).not.toBe('UTC')
-    const browserExpiry = new Intl.DateTimeFormat('zh-CN', {
-      dateStyle: 'medium',
-      timeStyle: 'long',
+    const browserExpiry = formatInstant(EXPIRES_AT, 'zh-CN', {
       timeZone: browserZone,
-    }).format(EXPIRES_AT)
+      style: 'long',
+    })
     renderWithProviders(
       <DisplayTimeZoneProvider timeZone="Asia/Shangai">
         <ImpersonationBanner

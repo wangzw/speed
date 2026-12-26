@@ -4,7 +4,6 @@
  */
 
 import Box from '@mui/material/Box'
-import Typography from '@mui/material/Typography'
 import { visuallyHiddenSx } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './translation.js'
 import { isNotFound } from './async-section.js'
@@ -269,6 +268,7 @@ function ResolvedAccountIdentity({
 /**
  * The neutral identity copy. A note becomes the visible title and a visually
  * hidden annotation, so it reaches assistive technology without visible text.
+ * It takes the type size of where it sits, a table cell or a page title alike.
  */
 function NeutralIdentity({ note }: { readonly note?: string }) {
   const { t } = useAdminUiTranslation()
@@ -277,17 +277,12 @@ function NeutralIdentity({ note }: { readonly note?: string }) {
     return <>{label}</>
   }
   return (
-    <Typography
-      component="span"
-      variant="body2"
-      sx={{ fontStyle: 'italic' }}
-      title={note}
-    >
+    <Box component="span" sx={{ fontStyle: 'italic' }} title={note}>
       {label}
       <Box component="span" sx={visuallyHiddenSx}>
         {` (${note})`}
       </Box>
-    </Typography>
+    </Box>
   )
 }
 

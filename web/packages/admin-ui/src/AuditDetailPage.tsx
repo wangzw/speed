@@ -1,13 +1,17 @@
 import { useMemo } from 'react'
 import Box from '@mui/material/Box'
 import Skeleton from '@mui/material/Skeleton'
-import Typography from '@mui/material/Typography'
 import {
+  httpStatusOf,
   ListSkeleton,
   SectionCard,
   useFormatInstant,
 } from '@speed/ui-kit'
-import { AdminAsyncSection } from './internal/async-section.js'
+import {
+  AdminAsyncSection,
+  isForbidden,
+  isNotFound,
+} from './internal/async-section.js'
 import {
   AccountIdentity,
   AuditActorIdentity,
@@ -21,6 +25,43 @@ import { useAdminUiTranslation } from './internal/translation.js'
 import { useAdminOperations } from './operations.js'
 import type { AdminAuditRecord } from './operations.js'
 import { AdminPageHeader } from './internal/page-header.js'
+
+const KNOWN_SOURCES: ReadonlySet<string> = new Set([
+  'statement',
+  'event',
+  'request',
+  'seam',
+])
+
+const KNOWN_DETAIL_KEYS: ReadonlySet<string> = new Set([
+  'action_id',
+  'key',
+  'layer',
+  'tenant',
+  'account',
+  'by',
+  'on_behalf_of',
+  'impersonation_scope',
+  'session',
+  'sid',
+  'reason',
+  'method',
+  'channel',
+  'client_id',
+  'change',
+  'delivery',
+  'path',
+  'endpoint',
+  'code',
+  'error',
+  'ttl',
+  'rows_affected',
+])
+
+/** The statuses besides 404 that the record read renders as not found. */
+const NOT_FOUND_STATUSES: readonly number[] = [400]
+
+const SUMMARY_SKELETON_WIDTHS = ['48%', '86%', '72%'] as const
 
 /** Props for AuditDetailPage: the record id and the optional audit query path. */
 export interface AuditDetailPageProps {
@@ -45,6 +86,17 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
   const shown = (value: string): string =>
     value === '' ? t('common.emptyValue') : value
 
+  const rows = record.data
+  const pending = record.isPending && rows === undefined
+  // A refusal or a not-found answer replaces the record in the main column, so
+  // the title and the summary drop the record an earlier read left behind.
+  const status = httpStatusOf(record.error)
+  const withdrawn =
+    isForbidden(record.error) ||
+    isNotFound(record.error) ||
+    (status !== null && NOT_FOUND_STATUSES.includes(status))
+  const shownRecord = withdrawn ? undefined : rows
+
   const crumbs = [
     { label: t('shell.title') },
     ...(parentHref === undefined
@@ -54,55 +106,44 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
   ]
 
   const main = (settled: AdminAuditRecord) => {
-    const occurred = formatTime(settled.occurred_at)
     return (
-      <SectionCard title={t('auditDetail.summary')}>
-        <Box component="dl" sx={{ margin: 0 }}>
-          <DefinitionRow label={t('auditDetail.field.id')} value={settled.id} />
-          <DefinitionRow
-            label={t('auditDetail.field.occurredAt')}
-            value={shown(occurred)}
-          />
-          <DefinitionRow
-            label={t('auditDetail.field.actor')}
-            value={
-              settled.actor === '' ? (
-                t('common.emptyValue')
-              ) : (
-                <AuditActorIdentity
-                  account={settled.actor}
-                  actorKind={settled.actor_kind}
-                />
-              )
-            }
-          />
-          <DefinitionRow label={t('auditDetail.field.action')} value={shown(settled.action)} />
-          <DefinitionRow
-            label={t('auditDetail.field.object')}
-            value={
-              settled.object === '' ? (
-                t('common.emptyValue')
-              ) : (
-                <AuditObjectIdentity object={settled.object} />
-              )
-            }
-          />
-          <DefinitionRow label={t('auditDetail.field.outcome')} value={shown(settled.outcome)} />
-          <DefinitionRow label={t('auditDetail.field.purpose')} value={shown(settled.purpose)} />
-          <DefinitionRow label={t('auditDetail.field.tenant')} value={shown(settled.tenant)} />
-          <DefinitionRow label={t('auditDetail.field.source')} value={shown(settled.source)} />
-        </Box>
+      <>
+        <SectionCard title={t('auditDetail.summary')}>
+          <Box component="dl" sx={{ margin: 0 }}>
+            <DefinitionRow label={t('auditDetail.field.id')} value={settled.id} />
+            <DefinitionRow label={t('auditDetail.field.action')} value={shown(settled.action)} />
+            <DefinitionRow
+              label={t('auditDetail.field.object')}
+              value={
+                settled.object === '' ? (
+                  t('common.emptyValue')
+                ) : (
+                  <AuditObjectIdentity object={settled.object} />
+                )
+              }
+            />
+            <DefinitionRow label={t('auditDetail.field.purpose')} value={shown(settled.purpose)} />
+            <DefinitionRow label={t('auditDetail.field.tenant')} value={shown(settled.tenant)} />
+            <DefinitionRow
+              label={t('auditDetail.field.source')}
+              value={shown(
+                KNOWN_SOURCES.has(settled.source)
+                  ? t(`auditDetail.sourceValue.${settled.source}`)
+                  : settled.source,
+              )}
+            />
+          </Box>
+        </SectionCard>
 
         {detailEntries.length > 0 && (
-          <Box sx={{ mt: 2 }}>
-            <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
-              {t('auditDetail.detailTitle')}
-            </Typography>
+          <SectionCard title={t('auditDetail.detailTitle')} sx={{ mt: 3 }}>
             <Box component="dl" sx={{ margin: 0 }}>
               {detailEntries.map(([key, value]) => (
                 <DefinitionRow
                   key={key}
-                  label={key}
+                  label={
+                    KNOWN_DETAIL_KEYS.has(key) ? t(`auditDetail.detailKey.${key}`) : key
+                  }
                   value={
                     value === ''
                       ? t('common.emptyValue')
@@ -113,19 +154,92 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
                 />
               ))}
             </Box>
+          </SectionCard>
+        )}
+      </>
+    )
+  }
+
+  const backLink =
+    parentHref === undefined ? undefined : (
+      <AdminLink href={parentHref}>{t('auditDetail.back')}</AdminLink>
+    )
+
+  const side = (settled: AdminAuditRecord | undefined) => {
+    // A failed read leaves nothing to summarize, only the way back.
+    if (settled === undefined && !pending) {
+      return backLink
+    }
+    return (
+      <SectionCard title={t('auditDetail.sideTitle')}>
+        {settled === undefined ? (
+          // The main column's loading status announces the read.
+          <Box aria-hidden>
+            {SUMMARY_SKELETON_WIDTHS.map((width) => (
+              <Box
+                key={width}
+                sx={{ paddingY: 1, borderBottom: 1, borderColor: 'divider' }}
+              >
+                <Skeleton variant="text" width={width} />
+              </Box>
+            ))}
+          </Box>
+        ) : (
+          <Box component="dl" sx={{ margin: 0 }}>
+            <DefinitionRow
+              stacked
+              label={t('auditDetail.field.outcome')}
+              value={shown(settled.outcome)}
+            />
+            <DefinitionRow
+              stacked
+              label={t('auditDetail.field.occurredAt')}
+              value={shown(formatTime(settled.occurred_at))}
+            />
+            <DefinitionRow
+              stacked
+              label={t('auditDetail.field.actor')}
+              value={
+                settled.actor === '' ? (
+                  t('common.emptyValue')
+                ) : (
+                  <AuditActorIdentity
+                    account={settled.actor}
+                    actorKind={settled.actor_kind}
+                  />
+                )
+              }
+            />
           </Box>
         )}
+        {backLink !== undefined && <Box sx={{ mt: 2 }}>{backLink}</Box>}
       </SectionCard>
     )
   }
 
-  const rows = record.data
-  const pending = record.isPending && rows === undefined
-
   return (
     <Box>
       <AdminPageHeader
-        title={t('auditDetail.title')}
+        title={
+          shownRecord === undefined || shownRecord.action === '' ? (
+            t('auditDetail.title')
+          ) : (
+            <Box component="span" sx={{ overflowWrap: 'anywhere' }}>
+              {shownRecord.action}
+              {shownRecord.object !== '' && (
+                <>
+                  {' '}
+                  <Box
+                    component="span"
+                    sx={{ fontWeight: 'fontWeightRegular', color: 'text.secondary' }}
+                  >
+                    <AuditObjectIdentity object={shownRecord.object} />
+                  </Box>
+                </>
+              )}
+            </Box>
+          )
+        }
         breadcrumbs={crumbs}
         actions={
           <RefreshButton
@@ -138,6 +252,7 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
       />
 
       <DetailLayout
+        sideFirst
         main={
           <AdminAsyncSection
             pending={pending}
@@ -168,23 +283,12 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
               retryLabel: t('auditDetail.retry'),
               onRetry: () => void record.refetch(),
             }}
-            notFoundStatuses={[400]}
+            notFoundStatuses={NOT_FOUND_STATUSES}
           >
             {main}
           </AdminAsyncSection>
         }
-        side={
-          <SectionCard title={t('auditDetail.field.id')}>
-            <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-              {id}
-            </Typography>
-            {parentHref !== undefined && (
-              <Box sx={{ mt: 2 }}>
-                <AdminLink href={parentHref}>{t('auditDetail.back')}</AdminLink>
-              </Box>
-            )}
-          </SectionCard>
-        }
+        side={side(shownRecord)}
       />
     </Box>
   )

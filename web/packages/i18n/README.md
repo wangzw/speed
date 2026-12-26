@@ -144,7 +144,7 @@ import {
 resolveTimeZone(storedPreference) // stored when Intl accepts it, else browser, else 'UTC'
 isSupportedTimeZone('Asia/Tokyo') // true; an unknown zone answers false, never throws
 formatInstant('2026-10-19T08:30:00Z', 'en-US', { timeZone: 'UTC' }) // medium date, short time
-formatInstant(Date.now(), 'en-US', { timeZone: 'UTC', style: 'long' }) // medium date, long time with zone name
+formatInstant(Date.now(), 'en-US', { timeZone: 'UTC', style: 'long' }) // medium date, time with seconds, zone name last
 instantToWallClock('2026-10-19T08:30:00Z', 'Asia/Tokyo') // { year: 2026, month: 10, day: 19, hour: 17, minute: 30, second: 0 }
 wallClockToInstant({ year: 2026, month: 10, day: 19, hour: 17, minute: 30 }, 'Asia/Tokyo') // 2026-10-19T08:30:00.000Z
 languageDisplayName('zh-CN', 'en-US') // the language's name in the UI language
@@ -158,10 +158,14 @@ guarded: a value the engine rejects is skipped like an empty one, so one
 stale preference never crashes the page that renders a session list. The
 formatting styles map to one documented Intl pair each -- `short` (short
 date and time), `medium` (medium date, short time; the default) and `long`
-(medium date, long time with the zone name) -- and one formatter is cached
-per language, style and zone. A value that carries no instant (empty
-string, unparseable text, invalid `Date`, `NaN`) renders as the empty
-string, and so does a language the engine refuses.
+(medium date, long time) -- and one formatter is cached per language, style
+and zone. The `long` style puts the time zone name last, separated from the
+rest by one space, so zh-CN reads `2026年12月26日 11:36:57 GMT+8` where
+Intl writes `2026年12月26日 GMT+8 11:36:57`. A language whose Intl output
+already ends with the zone name, such as en-US or zh-TW's bracketed
+`[GMT+8]`, keeps the Intl output unchanged. A value that carries no
+instant (empty string, unparseable text, invalid `Date`, `NaN`) renders as
+the empty string, and so does a language the engine refuses.
 
 `instantToWallClock` and `wallClockToInstant` convert between a zone's wall
 clock and an instant, the pair a date-time input needs: the input carries a
