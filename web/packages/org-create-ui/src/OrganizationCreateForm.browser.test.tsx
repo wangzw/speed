@@ -13,6 +13,10 @@ import { renderWithProviders } from '../test-utils/render.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
 
 function PlatformForm() {
+  return <ModeForm mode="platform" />
+}
+
+function ModeForm({ mode }: { readonly mode: 'platform' | 'self-service' }) {
   const [values, setValues] = useState<OrganizationCreateValues>(
     EMPTY_ORGANIZATION_CREATE_VALUES,
   )
@@ -21,7 +25,7 @@ function PlatformForm() {
   }
   return (
     <OrganizationCreateForm
-      mode="platform"
+      mode={mode}
       values={values}
       onChange={change}
       submitLabel={enUS.submit}
@@ -106,6 +110,38 @@ describe('OrganizationCreateForm reading layout', () => {
       window.innerWidth,
     )
   })
+})
+
+describe('OrganizationCreateForm submit row alignment', () => {
+  const RIGHT_EDGE_TOLERANCE = 0.5
+
+  it.each([
+    ['self-service', 1100],
+    ['self-service', 360],
+    ['platform', 1100],
+    ['platform', 360],
+  ] as const)(
+    'aligns the submit control with the field right edge in %s mode at %ipx',
+    async (mode, width) => {
+      await page.viewport(width, 900)
+      renderWithProviders(
+        <div style={{ width }}>
+          <ModeForm mode={mode} />
+        </div>,
+        { language: 'en-US' },
+      )
+
+      const name = await screen.findByLabelText(enUS.fields.name)
+      const submit = screen.getByRole('button', { name: enUS.submit })
+      const field = name
+        .closest('.MuiOutlinedInput-root')
+        ?.getBoundingClientRect()
+      expect(field).toBeDefined()
+      expect(
+        Math.abs(submit.getBoundingClientRect().right - (field?.right ?? 0)),
+      ).toBeLessThanOrEqual(RIGHT_EDGE_TOLERANCE)
+    },
+  )
 })
 
 describe('OrganizationCreateForm focus in Chromium', () => {

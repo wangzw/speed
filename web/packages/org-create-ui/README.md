@@ -14,7 +14,8 @@ so a typo is caught in place.
 
 The package owns no request, no router and no tenant state. A host that
 renders the self-service page supplies the creation operation, the
-hand-over that switches to the new organization, and the destination.
+hand-over that switches to the new organization, the destination, and
+optionally the breadcrumb trail shown above the page title.
 
 ```tsx
 import {

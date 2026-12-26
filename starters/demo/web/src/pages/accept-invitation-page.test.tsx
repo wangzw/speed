@@ -81,6 +81,10 @@ const TOKEN = 'tok-123'
 const PATH = `${INVITATION_PREFIX}/${TOKEN}`
 
 const INVITED_TENANT_NAME = 'acme-renamed'
+const JOINED = demoEnUS.home.notice.membershipTitle.replace(
+  '{{organization}}',
+  INVITED_TENANT_NAME,
+)
 
 const VIEW = {
   state: 'pending',
@@ -550,13 +554,13 @@ describe('the invitation landing', () => {
       }),
     ).toBeInTheDocument()
     const confirmation = await within(screen.getByRole('main')).findByText(
-      demoEnUS.home.notice.membershipTitle,
+      JOINED,
     )
     expect(confirmation).toBeInTheDocument()
 
     await waitFor(() => expect(document.activeElement).not.toBe(document.body))
     expect(document.activeElement).toHaveTextContent(
-      demoEnUS.home.notice.membershipTitle,
+      JOINED,
     )
 
     await user.click(
@@ -565,7 +569,7 @@ describe('the invitation landing', () => {
       }),
     )
     expect(
-      screen.queryByText(demoEnUS.home.notice.membershipTitle),
+      screen.queryByText(JOINED),
     ).not.toBeInTheDocument()
 
     await user.click(screen.getByTestId('account-entry-trigger'))
@@ -588,8 +592,67 @@ describe('the invitation landing', () => {
       }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText(demoEnUS.home.notice.membershipTitle),
+      screen.queryByText(JOINED),
     ).not.toBeInTheDocument()
+  })
+
+  it('names the joined organization by its display name in the confirmation', async () => {
+    const backend = makeInvitationBackend({
+      selfBefore: () => ({ tenants: [{ name: 'other' }] }),
+      selfAfter: () => ({
+        tenants: [
+          { name: 'other' },
+          { name: INVITED_TENANT_NAME, display_name: 'Acme Renamed Ltd' },
+        ],
+      }),
+    })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: authEn.acceptInvitation.accept,
+      }),
+    )
+
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+    expect(
+      await within(screen.getByRole('main')).findByText(
+        'You joined Acme Renamed Ltd.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to the organization name when no display name is set', async () => {
+    const backend = makeInvitationBackend({
+      selfBefore: () => ({ tenants: [{ name: 'other' }] }),
+      selfAfter: () => ({
+        tenants: [{ name: 'other' }, { name: INVITED_TENANT_NAME }],
+      }),
+    })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: authEn.acceptInvitation.accept,
+      }),
+    )
+
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+    expect(
+      await within(screen.getByRole('main')).findByText(
+        `You joined ${INVITED_TENANT_NAME}.`,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('fills one standing live region with the confirmation on acceptance', async () => {
@@ -620,7 +683,7 @@ describe('the invitation landing', () => {
         name: demoEnUS.home.notice.region,
       }),
     ).toBe(region)
-    expect(region).toHaveTextContent(demoEnUS.home.notice.membershipTitle)
+    expect(region).toHaveTextContent(JOINED)
   })
 
   it('returns a password registration to the invitation after its address is verified', async () => {
@@ -725,7 +788,7 @@ describe('the invitation landing', () => {
     ).toBeInTheDocument()
     expect(
       await within(screen.getByRole('main')).findByText(
-        demoEnUS.home.notice.membershipTitle,
+        JOINED,
       ),
     ).toBeInTheDocument()
   })

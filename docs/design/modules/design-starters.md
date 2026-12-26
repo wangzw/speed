@@ -425,6 +425,7 @@ flowchart TD
 - **`/account/callback`**：只有已认证者能到达，渲染在租户框架里。账户绑定回调页先读 URL 片段里的 `authn_error`（与登录回跳同一格式，读后清掉片段），把问题码交给 account-ui `BindingCallbackHandler` 的 `initialError`，并给它的 `onDismiss` 传返回账户设置的导航；没有片段时才由处理器读回流程。`absent` 取值是 `NotFoundPage`（[account-ui](web/design-web-account-ui.md)）。账户页给 `SocialBindingsSection` 传 `returnTo`，取值是 `/account/callback`，绑定流程据此回到这条声明。
 - **授权同意页 `/oauth/consent`**：渲染在租户框架之外，与邀请落点同一层级。页面先读 URL 片段里的 `authn_error`：授权端点因客户端不成立或回跳地址不符把浏览器送来时带着它，页面按回跳片段的同一规则把码里的 `-` 换成 `_` 并加前缀 `authn.`，得到 `authn.client_unknown` 或 `authn.redirect_uri_mismatch`，交给 auth-ui `AuthorizeConsentScreen` 的 `initialError` 并清掉片段；租户框架不挂载，外壳的片段兜底不会先读走它。没有片段时，已认证者看到同意屏：`request` 取查询参数 `request`，`operations` 的 `readRequest` 与 `decide` 分别调用同意接口的 `authn.authorize.readRequest` 与 `authn.authorize.decide`，`onRedirect` 以整页导航把浏览器送往应答的 `redirect_to`（[auth-ui](web/design-web-auth-ui.md)）。匿名访问者在同一地址看到嵌入的登录屏：口令与短信登录不导航，会话翻转后同一地址渲染成同意屏，待批准请求仍在；重定向与企业方法出发前把同意页地址连同查询记进本标签页的会话存储，`AuthCallbackPage` 收到成功回调时清掉记录并回到该地址，与邀请落点的往返是同一机制。口令注册仍落在 `/account?verify=1`，不回到同意页：待批准请求 10 分钟到期，用户从程序重新发起。同意接口不登记 `Impersonable`，冒充身份的读取由网关拒绝（[authn-authorize](authn/design-authn-authorize.md)），页面读不到请求，不给出批准与拒绝。
 - **回跳片段的兜底**：外壳在每次落地时读一次 URL 片段里的 `authn_error`，落点页面（登录页、`/account/callback`、加强认证与登记对话框所在的页面）已经消费时它不再呈现；没有落点页面消费时（例如 `authn.login.callback-error-return-to` 被配到 `/`，而落地者是已认证访客），外壳在租户框架里以一次性提示呈现该码的文案并清掉片段，拒绝因此不会静默消失。发起重定向类流程的界面同样把 `return_to` 指向自己（账户页与管理后台的加强认证对话框、登记向导），使落点本来就是会读片段的那一页。
+- **落点确认**：写入落地后把用户带到另一页的流程（自助创建组织、接受邀请、删除组织）在导航之前经 `AppNotice` 宣告一句确认，并指明落点路径。`TenantFrame` 在内容区顶部、页面标题之上渲染它：成功色的提示，带关闭控件，出现时取得焦点，路由的落点规则因此不再把焦点交给一级标题（[ADR-web-navigation-focus](../../adr/adr-web-navigation-focus.md)）。它只在落点路径上出现，关闭、离开落点或换账户之后不再出现；同一句话另由一直挂载的视觉隐藏 `role="status"` 区域播报。
 
 ### 租户清单为空或读不到时
 
@@ -434,6 +435,7 @@ flowchart TD
 - 清单读不到时当前租户保持未知，租户作用域的读保持禁用：读的失败（5xx、网络、超时，以及部署没有纳入 `tenant.self` 时这条读答的 404）一律不当作空清单，也不回退到占位清单；页面的失败与重试沿用该读自己的呈现，已落定的上一份清单留在原处。一次失败不是内容为空的清单，也不是补齐个人租户的判据。
 - 账户级的页面（账户设置、验证邮箱页）不取租户数据，照常可用；补齐个人租户失败时，失败占位只替换取租户数据的页面，不替换它们。
 - 进入租户的途径是邀请链接、管理员授予的成员关系与业务组织的自助创建；个人租户由账户创建事务写入（见“个人租户”），业务组织的自助创建由公共模块 `tenant.selfcreate` 提供，示范只装配它。前端自助创建页与表单由公共包 `org-create-ui` 交付，宿主装配 `/organizations/new` 路由、`org.create` 操作、账户菜单组织行展开区与首页卡片的入口，以及创建成功后的切换租户与落点。
+- **自助创建页的面包屑与成功确认。** 宿主给 `OrganizationCreatePage` 两层面包屑：账户的显示名（没有显示名时取用户名）与“创建组织”，都是纯文字，第一层与账户各页相同。创建落地、切换租户与本人租户重读都完成之后，宿主宣告一句落点确认，点名新组织的显示名并说明它已是当前组织，落点是组织资料页（见“租户框架与回调落点”的落点确认）。
 
 ### 个人租户
 
@@ -630,6 +632,8 @@ flowchart TD
 | 两个租户管理面模块的装配：`authz.tenantadmin`、`settings.tenantadmin` 的端点配置、`baselineServe` 点名、静态特性与契约再生成 | 已实现 | `starters/demo/server/defaults.go` `platformDefaultsDocument`；`starters/demo/server/main.go` `baselineServe`；`starters/demo/server/tenancy.go` `settingsWriteGuardModule`、`settingsWriteGuard.Denied`；`contracts/features.json`；`web/packages/api-sdk/src/features.ts` |
 | 邀请通知的邮件渲染器编入每次构建，端到端与本地配置给出接受来源并选日志邮件载体 | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/e2e/config.yaml`（`authn.invitemail.accept-base-url`、`mail.carrier`）；`starters/demo/server/local.yaml.example`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheInvitationNotifier` |
 | 组织管理面页头的两层面包屑（组织 → 页面） | 已实现 | `starters/demo/web/src/app.tsx` `AppFrame`；`starters/demo/web/src/locales/zh-CN.json`、`en-US.json` `nav.organizationAdmin` |
+| 自助创建页的两层面包屑（账户 → 创建组织）与创建成功后在组织资料页的落点确认 | 已实现 | `starters/demo/web/src/pages/organization-create-page.tsx` `OrganizationCreateRoute` |
+| 落点确认在租户框架内容区顶部渲染，只在宣告时指明的落点出现 | 已实现 | `starters/demo/web/src/app-notice.tsx` `AppNoticeProvider`、`AppNoticeBanner`；`starters/demo/web/src/app.tsx` `TenantFrame` |
 | 程序化访问的点名（工作负载）：`capabilityModules` 点名 `authn.workload` 与 `demo.workload` | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/assembly_deps_test.go` `TestTheDemoAssemblyProvidesWhatTheWorkloadModuleRequires`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheWorkloadModules`、`TestTheWorkloadModulesStandDownWithoutAnIssuer` |
 | `baselineServe` 点名 `authn.authorize` | 已实现 | `starters/demo/server/main.go` `baselineServe`；`starters/demo/server/authorize_assembly_test.go` |
 | `capabilityModules` 点名 `mcp` | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheProgrammaticAccessModules` |

@@ -27,10 +27,12 @@ export const EMPTY_ORGANIZATION_CREATE_VALUES: OrganizationCreateValues = {
 /** A field of the shared form. */
 export type OrganizationCreateField = keyof OrganizationCreateValues
 
-/** A client-side violation, keyed to a validation message leaf. */
+/** A violation shown on a field, keyed to a validation message leaf.
+ * `nameTaken` only ever comes from the server's answer. */
 export type OrganizationCreateViolation =
   | 'required'
   | 'nameShape'
+  | 'nameTaken'
   | 'nameReserved'
   | 'displayNameTooLong'
   | 'descriptionTooLong'

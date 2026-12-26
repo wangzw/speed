@@ -605,7 +605,7 @@
 
 - **验收**：邮箱已证明的账户在创建页提交未占用的名称、显示名与描述后，组织建立，创建者是 owner 且持有 tenant-admin，界面切到新组织；名称不合规、保留或已被占用时拒绝且不建组织；未证明邮箱的账户被拒绝；服务账户与冒充会话被拒绝；同一账户超出活跃组织上限或创建频率上限时被拒绝。
 - **状态**：已实现
-- **端到端测试**：`starters/demo/web/e2e/specs/journey-first-registration-to-personal-organization.spec.ts` `first-registration: a new visitor reaches a personal organization, and occupancy is refused`（覆盖创建、切换与落在资料页；拒绝分支由后端用例覆盖）
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-first-registration-to-personal-organization.spec.ts` `first-registration: a new visitor reaches a personal organization, and occupancy is refused`（覆盖创建、切换、落在资料页与落点确认，以及名称已被占用的拒绝；其余拒绝分支由后端用例覆盖）
 
 ### REQ-tenancy-071
 

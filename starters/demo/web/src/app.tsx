@@ -114,7 +114,7 @@ import {
 } from './organization-admin.js'
 import { clearCallbackFragment, readCallbackError } from './sign-in-landing.js'
 import { AdminNavIcon } from './nav-icons.js'
-import { AppNoticeHost, useAppNotice } from './app-notice.js'
+import { AppNoticeBanner, AppNoticeHost, useAppNotice } from './app-notice.js'
 import { AcceptInvitationPage } from './pages/accept-invitation-page.js'
 import { AuthCallbackPage } from './pages/auth-callback-page.js'
 import {
@@ -389,7 +389,7 @@ function AppFrame({
             protectedRoles={organizationAdminProtectedRoles}
             onTenantUpdated={loadSelfTenants}
             onOrganizationLeft={async (message) => {
-              notice.announce(message)
+              notice.announce(message, TENANT_HOME_PATH)
               await loadSelfTenants()
               navigate(TENANT_HOME_PATH)
             }}
@@ -797,6 +797,7 @@ function TenantFrame({
             channels={notificationChannels}
           >
             <Box sx={{ p: 3 }}>
+              <AppNoticeBanner />
               {children}
             </Box>
           </NotificationPresenceProvider>

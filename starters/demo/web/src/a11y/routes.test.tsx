@@ -446,8 +446,15 @@ describe('route-level accessibility (WCAG 2.1 AA)', () => {
     await user.click(
       await screen.findByRole('button', { name: authEn.acceptInvitation.accept }),
     )
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
     await within(screen.getByRole('main')).findByText(
-      demoEnUS.home.notice.membershipTitle,
+      demoEnUS.home.notice.membershipTitle.replace(
+        '{{organization}}',
+        'Acme Inc.',
+      ),
     )
     await settle()
     const result = await scanPage()

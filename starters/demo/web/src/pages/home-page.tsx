@@ -1,6 +1,4 @@
-import { useEffect, useRef } from 'react'
 import type { ReactElement } from 'react'
-import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import CardActionArea from '@mui/material/CardActionArea'
 import Typography from '@mui/material/Typography'
@@ -19,7 +17,6 @@ import {
 import { useCurrentTenant } from '../chrome.js'
 import { useOrganizationAdminAdmission } from '../organization-admin.js'
 import { ACCOUNT_PATH, NOTIFICATIONS_PATH, ORGANIZATIONS_NEW_PATH } from '../paths.js'
-import { useAppNotice } from '../app-notice.js'
 import { DEMO_NAMESPACE } from '../resources.js'
 
 type StartCard =
@@ -51,27 +48,8 @@ const START_CARDS: readonly StartCard[] = [
 
 export function HomePage(): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
-  const notice = useAppNotice()
-  const confirmation = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (notice.visible) {
-      confirmation.current?.focus()
-    }
-  }, [notice.visible])
   return (
     <PageLayout title={t('home.heading')}>
-      {notice.visible ? (
-        <Alert
-          ref={confirmation}
-          severity="success"
-          role="none"
-          tabIndex={-1}
-          onClose={notice.dismiss}
-          closeText={t('home.notice.dismiss')}
-        >
-          <Typography variant="body2">{notice.message}</Typography>
-        </Alert>
-      ) : null}
       <SectionCard>
         <Box
           sx={{

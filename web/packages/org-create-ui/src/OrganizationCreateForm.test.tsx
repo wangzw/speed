@@ -79,6 +79,19 @@ function UnavailableForm({ onSubmit }: { readonly onSubmit: () => void }) {
 }
 
 describe('OrganizationCreateForm', () => {
+  it.each(['self-service', 'platform'] as const)(
+    'puts the submit control in an action row in %s mode',
+    (mode) => {
+      renderWithProviders(<ControlledForm mode={mode} />, {
+        language: 'en-US',
+      })
+      const submit = screen.getByRole('button', {
+        name: 'Create organization',
+      })
+      expect(submit.closest('[data-action-row]')).not.toBeNull()
+    },
+  )
+
   it('renders only the self-service fields in self-service mode', () => {
     renderWithProviders(<ControlledForm mode="self-service" />, {
       language: 'en-US',
@@ -148,6 +161,32 @@ describe('OrganizationCreateForm', () => {
     expect(
       screen.getByLabelText(zhCN.fields.name),
     ).toHaveAccessibleDescription(zhCN.helpers.name)
+  })
+
+  it('keeps the zh-CN length range unbreakable in the hint and the shape error', () => {
+    const joinedRange = '3\u2060～\u206063'
+    const { unmount } = renderWithProviders(
+      <ControlledForm mode="self-service" />,
+      { language: 'zh-CN' },
+    )
+    expect(
+      screen.getByLabelText(zhCN.fields.name),
+    ).toHaveAccessibleDescription(expect.stringContaining(joinedRange))
+    unmount()
+    renderWithProviders(
+      <OrganizationCreateForm
+        mode="self-service"
+        values={{ ...EMPTY_ORGANIZATION_CREATE_VALUES, name: 'G2' }}
+        onChange={() => undefined}
+        violations={{ name: 'nameShape' }}
+        submitLabel="Create organization"
+        onSubmit={() => undefined}
+      />,
+      { language: 'zh-CN' },
+    )
+    expect(
+      screen.getByLabelText(zhCN.fields.name),
+    ).toHaveAccessibleDescription(expect.stringContaining(joinedRange))
   })
 
   it('submits through the form without a page reload', async () => {

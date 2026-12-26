@@ -31,7 +31,12 @@ import {
 } from '../focus-handoff.js'
 import { ACCOUNT_PATH } from '../paths.js'
 import { DEMO_NAMESPACE } from '../resources.js'
-import { loadSelfTenants, selfTenantName, useSelfTenantState } from '../tenant-self.js'
+import {
+  loadSelfTenants,
+  selfTenantDisplayName,
+  selfTenantName,
+  useSelfTenantState,
+} from '../tenant-self.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
 import { SignInView } from './sign-in-view.js'
 
@@ -114,9 +119,16 @@ export function AcceptInvitationPage({
   )
 
   const landInInvitedTenant = useCallback((): void => {
-    notice.announce(t('home.notice.membershipTitle'))
     const invited = acceptedTenantName.current
     void resolveInvitedTenant(invited).then((tenantName) => {
+      const organization =
+        (tenantName === null ? null : selfTenantDisplayName(tenantName)) ??
+        invited ??
+        ''
+      notice.announce(
+        t('home.notice.membershipTitle', { organization }),
+        TENANT_HOME_PATH,
+      )
       const previous = getCurrentTenant()
       if (tenantName !== null) {
         if (previous !== null && previous !== tenantName) {

@@ -241,23 +241,40 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       }),
     ).toBeVisible()
 
-    await page
-      .getByLabel(copy('orgCreateUi', 'fields.name'), { exact: true })
-      .fill(organization.username)
+    const nameField = page.getByLabel(copy('orgCreateUi', 'fields.name'), {
+      exact: true,
+    })
+    const submit = page.getByRole('button', {
+      name: copy('orgCreateUi', 'submit'),
+      exact: true,
+    })
+    await nameField.fill('acme')
     await page
       .getByLabel(copy('orgCreateUi', 'fields.displayName'), { exact: true })
       .fill(ORGANIZATION_DISPLAY_NAME)
+    await submit.click()
+
+    await expect(nameField).toHaveAttribute('aria-invalid', 'true')
+    await expect(nameField).toHaveAccessibleDescription(
+      copy('orgCreateUi', 'validation.nameTaken'),
+    )
+    await expect(nameField).toBeFocused()
+    await expect(page).toHaveURL(/\/organizations\/new$/)
+
+    await nameField.fill(organization.username)
+    await expect(nameField).not.toHaveAttribute('aria-invalid', 'true')
+    await expect(nameField).not.toHaveAccessibleDescription(
+      copy('orgCreateUi', 'validation.nameTaken'),
+    )
     await page
       .getByLabel(copy('orgCreateUi', 'fields.description'), { exact: true })
       .fill('An organization created from the self-service page.')
-    await page
-      .getByRole('button', {
-        name: copy('orgCreateUi', 'submit'),
-        exact: true,
-      })
-      .click()
+    await submit.click()
 
     await expect(page).toHaveURL(/\/organization\/admin\/profile$/)
+    await expect(page.getByRole('main')).toContainText(
+      copy('demo', 'organization.created', { name: ORGANIZATION_DISPLAY_NAME }),
+    )
     await openAccountMenu(page)
     await expect(
       page.getByRole('menu').getByText(ORGANIZATION_DISPLAY_NAME, {

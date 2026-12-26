@@ -3,14 +3,15 @@
  * attempt and the host's hand-over to the new organization.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import Typography from '@mui/material/Typography'
 import { useTranslation } from '@speed/i18n'
-import { InlineError, SectionCard } from '@speed/ui-kit'
+import { InlineError, PageLayout, SectionCard } from '@speed/ui-kit'
+import type { PageHeaderBreadcrumb } from '@speed/ui-kit'
 import { OrganizationCreateForm } from './OrganizationCreateForm.js'
 import {
   organizationCreateFailure,
@@ -49,7 +50,14 @@ export interface OrganizationCreatePageProps {
   readonly successHref: string
   /** In-place navigation; absent falls back to a full-page assignment. */
   readonly onNavigate?: (href: string) => void
+  /**
+   * The breadcrumb trail shown above the page title, the whole trail
+   * including its last level; absent renders none.
+   */
+  readonly breadcrumbs?: readonly PageHeaderBreadcrumb[]
 }
+
+const NAME_TAKEN_CODE = 'org.identifier_unavailable'
 
 type Phase = 'idle' | 'creating' | 'switching' | 'switch-failed'
 
@@ -75,6 +83,7 @@ export function OrganizationCreatePage({
   onCreated,
   successHref,
   onNavigate,
+  breadcrumbs,
 }: OrganizationCreatePageProps) {
   const { t } = useTranslation(ORG_CREATE_UI_NAMESPACE)
   const resolveErrorText = useOrganizationCreateErrorText()
@@ -88,6 +97,20 @@ export function OrganizationCreatePage({
     useState<OrganizationCreateFailure | null>(null)
   const [switchFailure, setSwitchFailure] =
     useState<OrganizationCreateFailure | null>(null)
+  const [nameTaken, setNameTaken] = useState(false)
+  const [focusRequest, setFocusRequest] = useState(0)
+  const formRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (focusRequest === 0) {
+      return
+    }
+    formRef.current
+      ?.querySelector<HTMLElement>(
+        'input[aria-invalid="true"], textarea[aria-invalid="true"]',
+      )
+      ?.focus()
+  }, [focusRequest])
 
   const navigate =
     onNavigate ??
@@ -97,6 +120,9 @@ export function OrganizationCreatePage({
 
   const change = (field: OrganizationCreateField, value: string) => {
     setValues((current) => ({ ...current, [field]: value }))
+    if (field === 'name') {
+      setNameTaken(false)
+    }
   }
 
   const enter = async (organization: CreatedOrganization) => {
@@ -117,6 +143,8 @@ export function OrganizationCreatePage({
     if (phase !== 'idle') {
       return
     }
+    setCreateFailure(null)
+    setNameTaken(false)
     setSubmitted(true)
     const normalized = normalizeOrganizationCreateValues(values)
     if (
@@ -124,9 +152,9 @@ export function OrganizationCreatePage({
         validateOrganizationCreateValues(normalized, 'self-service'),
       ).length > 0
     ) {
+      setFocusRequest((count) => count + 1)
       return
     }
-    setCreateFailure(null)
     setPhase('creating')
     let organization: CreatedOrganization
     try {
@@ -136,7 +164,13 @@ export function OrganizationCreatePage({
         description: normalized.description,
       })
     } catch (error) {
-      setCreateFailure(organizationCreateFailure(error))
+      const failure = organizationCreateFailure(error)
+      if (failure.code === NAME_TAKEN_CODE) {
+        setNameTaken(true)
+        setFocusRequest((count) => count + 1)
+      } else {
+        setCreateFailure(failure)
+      }
       setPhase('idle')
       return
     }
@@ -145,34 +179,37 @@ export function OrganizationCreatePage({
   }
 
   const valuesNow = normalizeOrganizationCreateValues(values)
-  const violations = visibleViolations(
+  const shown = visibleViolations(
     values,
     submitted,
     validateOrganizationCreateValues(valuesNow, 'self-service'),
   )
+  const violations: OrganizationCreateViolations =
+    nameTaken && shown.name === undefined
+      ? { ...shown, name: 'nameTaken' }
+      : shown
 
   return (
-    <Box component="section">
-      <Typography component="h1" variant="h4" sx={{ mb: 1 }}>
-        {t('page.title')}
-      </Typography>
-      <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-        {t('page.intro')}
-      </Typography>
-
+    <PageLayout
+      title={t('page.title')}
+      description={t('page.intro')}
+      breadcrumbs={breadcrumbs}
+    >
       <SectionCard>
-        <OrganizationCreateForm
-          mode="self-service"
-          values={values}
-          onChange={change}
-          violations={violations}
-          disabled={phase !== 'idle'}
-          pending={phase === 'creating'}
-          submitLabel={
-            phase === 'creating' ? t('submitting') : t('submit')
-          }
-          onSubmit={() => void submit()}
-        />
+        <div ref={formRef}>
+          <OrganizationCreateForm
+            mode="self-service"
+            values={values}
+            onChange={change}
+            violations={violations}
+            disabled={phase !== 'idle'}
+            pending={phase === 'creating'}
+            submitLabel={
+              phase === 'creating' ? t('submitting') : t('submit')
+            }
+            onSubmit={() => void submit()}
+          />
+        </div>
 
         {phase === 'switch-failed' && created !== null ? (
           <Alert severity="error" role="alert" sx={{ mt: 3 }}>
@@ -222,6 +259,6 @@ export function OrganizationCreatePage({
           </Box>
         )}
       </SectionCard>
-    </Box>
+    </PageLayout>
   )
 }

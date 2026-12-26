@@ -661,7 +661,9 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
         'xpath=ancestor::div[contains(@class, "MuiAlert-root")][1]',
       )
       await expect(
-        confirmation.getByText(copy('demo', 'home.notice.membershipTitle'), {
+        confirmation.getByText(copy('demo', 'home.notice.membershipTitle', {
+          organization: TENANT,
+        }), {
           exact: true,
         }),
       ).toBeVisible()

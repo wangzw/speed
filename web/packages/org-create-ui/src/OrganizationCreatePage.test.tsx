@@ -44,6 +44,7 @@ function page(
   createOrganization: (input: unknown) => Promise<CreatedOrganization>,
   onCreated: (created: CreatedOrganization) => Promise<void>,
   onNavigate = vi.fn(),
+  breadcrumbs?: readonly { readonly label: string }[],
 ) {
   renderWithProviders(
     <OrganizationCreatePage
@@ -51,6 +52,7 @@ function page(
       onCreated={onCreated}
       successHref={SUCCESS_HREF}
       onNavigate={onNavigate}
+      breadcrumbs={breadcrumbs}
     />,
     { language: 'en-US' },
   )
@@ -200,5 +202,136 @@ describe('OrganizationCreatePage', () => {
     })
     expect(createOrganization).toHaveBeenCalledTimes(1)
     expect(onCreated).toHaveBeenLastCalledWith(CREATED)
+  })
+
+  it('frames the page with the title as its h1 and no breadcrumb by default', () => {
+    page(vi.fn(), vi.fn())
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: enUS.page.title }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+
+  it('renders the breadcrumb trail the host supplies', () => {
+    page(vi.fn(), vi.fn(), vi.fn(), [
+      { label: 'Ada' },
+      { label: 'Create organization' },
+    ])
+
+    const trail = screen.getByRole('navigation')
+    expect(trail).toHaveTextContent('Ada')
+    expect(trail).toHaveTextContent('Create organization')
+  })
+
+  it('reports a taken name on the name field and focuses it', async () => {
+    const user = userEvent.setup()
+    const createOrganization = vi.fn(async () => {
+      throw { code: 'org.identifier_unavailable' }
+    })
+    page(createOrganization, vi.fn())
+
+    await fillForm(user)
+    await submit(user)
+
+    const name = screen.getByLabelText(enUS.fields.name)
+    await waitFor(() => {
+      expect(name).toHaveAttribute('aria-invalid', 'true')
+    })
+    expect(name).toHaveAccessibleDescription(enUS.validation.nameTaken)
+    expect(name).toHaveFocus()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('clears the taken-name error when the name changes', async () => {
+    const user = userEvent.setup()
+    const createOrganization = vi.fn(async () => {
+      throw { code: 'org.identifier_unavailable' }
+    })
+    page(createOrganization, vi.fn())
+
+    await fillForm(user)
+    await submit(user)
+    await screen.findByText(enUS.validation.nameTaken)
+
+    await user.type(screen.getByLabelText(enUS.fields.name), '2')
+
+    expect(screen.queryByText(enUS.validation.nameTaken)).not.toBeInTheDocument()
+  })
+
+  it('shows only the shape error after a taken name is edited into a bad one', async () => {
+    const user = userEvent.setup()
+    const createOrganization = vi.fn(async () => {
+      throw { code: 'org.identifier_unavailable' }
+    })
+    page(createOrganization, vi.fn())
+
+    await fillForm(user)
+    await submit(user)
+    await screen.findByText(enUS.validation.nameTaken)
+
+    const name = screen.getByLabelText(enUS.fields.name)
+    await user.clear(name)
+    await user.type(name, 'G2')
+    await submit(user)
+
+    expect(name).toHaveAccessibleDescription(enUS.validation.nameShape)
+    expect(screen.queryByText(enUS.validation.nameTaken)).not.toBeInTheDocument()
+  })
+
+  it('drops a form-level refusal when the next submit is rejected by validation', async () => {
+    const user = userEvent.setup()
+    const createOrganization = vi.fn(async () => {
+      throw { code: 'org.rate_limited' }
+    })
+    page(createOrganization, vi.fn())
+
+    await fillForm(user)
+    await submit(user)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    const name = screen.getByLabelText(enUS.fields.name)
+    await user.clear(name)
+    await user.type(name, 'G2')
+    await submit(user)
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('focuses the name field when an empty form is submitted', async () => {
+    const user = userEvent.setup()
+    page(vi.fn(), vi.fn())
+
+    await submit(user)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(enUS.fields.name)).toHaveFocus()
+    })
+  })
+
+  it('focuses the display name when only it is invalid', async () => {
+    const user = userEvent.setup()
+    page(vi.fn(), vi.fn())
+
+    await user.type(screen.getByLabelText(enUS.fields.name), 'acme')
+    await submit(user)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(enUS.fields.displayName)).toHaveFocus()
+    })
+  })
+
+  it('leaves focus on the submit control for a form-level refusal', async () => {
+    const user = userEvent.setup()
+    const createOrganization = vi.fn(async () => {
+      throw { code: 'authn.contact_required' }
+    })
+    page(createOrganization, vi.fn())
+
+    await fillForm(user)
+    await submit(user)
+    await screen.findByRole('alert')
+
+    expect(screen.getByRole('button', { name: enUS.submit })).toHaveFocus()
   })
 })

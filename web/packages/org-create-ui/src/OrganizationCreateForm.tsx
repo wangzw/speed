@@ -9,6 +9,7 @@ import TextField from '@mui/material/TextField'
 import { useTranslation } from '@speed/i18n'
 import {
   ActionButton,
+  ActionRow,
   FORM_MAX_WIDTH,
   useActivationGuard,
 } from '@speed/ui-kit'
@@ -136,16 +137,16 @@ export function OrganizationCreateForm({
         {platform && field('website', 'fields.website', {
           hintKey: 'helpers.website',
         })}
-      </Box>
-      <Box sx={{ mt: 3 }}>
-        <ActionButton
-          type="submit"
-          emphasis="primary"
-          busy={pending}
-          unavailable={disabled && !pending}
-        >
-          {submitLabel}
-        </ActionButton>
+        <ActionRow sx={{ alignSelf: 'stretch', mt: 1 }}>
+          <ActionButton
+            type="submit"
+            emphasis="primary"
+            busy={pending}
+            unavailable={disabled && !pending}
+          >
+            {submitLabel}
+          </ActionButton>
+        </ActionRow>
       </Box>
     </Box>
   )

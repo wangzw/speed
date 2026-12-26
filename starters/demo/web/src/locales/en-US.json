@@ -33,7 +33,7 @@
     "heading": "Get started",
     "notice": {
       "region": "Confirmation",
-      "membershipTitle": "You are now a member of the organization.",
+      "membershipTitle": "You joined {{organization}}.",
       "dismiss": "Dismiss confirmation"
     },
     "cards": {
@@ -180,6 +180,7 @@
   "organization": {
     "personal": "Organization",
     "create": "Create an organization",
+    "created": "Organization \"{{name}}\" was created and is now your current organization.",
     "accessPending": "Checking organization access",
     "accessFailed": {
       "title": "Could not check organization access",
