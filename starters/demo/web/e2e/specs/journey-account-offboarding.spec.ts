@@ -910,9 +910,9 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
     const { page, server, accounts } = demo
     const tracker = newTotpWindowTracker()
     const statusWrites: string[] = []
-    page.on('request', (request) => {
-      if (request.method() !== 'POST') return
-      const path = new URL(request.url()).pathname
+    page.on('request', (outgoing) => {
+      if (outgoing.method() !== 'POST') return
+      const path = new URL(outgoing.url()).pathname
       if (
         path.startsWith('/api/v1/system/auth/accounts/') &&
         path.endsWith('/status')

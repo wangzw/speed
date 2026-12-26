@@ -301,10 +301,10 @@ test('impersonation-for-support: the operator acts as a member and the record an
   const { page, server, accounts } = demo
   let operatorAccountId = ''
   const startReasons: string[] = []
-  page.on('request', (request) => {
-    if (request.method() !== 'POST') return
-    if (new URL(request.url()).pathname !== '/api/v1/auth/impersonation') return
-    const body = request.postDataJSON() as { readonly reason?: unknown } | null
+  page.on('request', (outgoing) => {
+    if (outgoing.method() !== 'POST') return
+    if (new URL(outgoing.url()).pathname !== '/api/v1/auth/impersonation') return
+    const body = outgoing.postDataJSON() as { readonly reason?: unknown } | null
     startReasons.push(typeof body?.reason === 'string' ? body.reason : '')
   })
   const restricted = page.getByText(
