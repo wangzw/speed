@@ -323,7 +323,7 @@ export function TenantDetailPage({
         </SectionCard>
         )}
 
-        {!deleted && lifecycle && (
+        {!deleted && !settled.system && lifecycle && (
           <TenantLifecycleCard
             tenant={settled}
             onSuccess={lifecycleFeedback.succeed}

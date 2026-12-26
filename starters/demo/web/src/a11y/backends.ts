@@ -60,12 +60,15 @@ const INSTANT = '2026-01-01T00:00:00Z'
 const TENANT: TenantAdminTenant = {
   name: 'acme',
   kind: 'business',
+  system: false,
   status: 'active',
   contact_email: 'ops@acme.example',
   description: 'The canned organization the fixture answers with.',
   display_name: 'Acme Inc.',
   website: 'https://acme.example',
   owner_account: 'account-1',
+  owner_display_name: 'Test User',
+  owner_username: '',
   created_at: INSTANT,
 }
 

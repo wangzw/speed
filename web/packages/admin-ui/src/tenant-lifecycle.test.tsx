@@ -196,15 +196,15 @@ describe('platform tenant lifecycle entries', () => {
     renderWithProviders(<TenantRosterPage />, { operations })
     await screen.findByText('Alice')
 
-    for (const id of ['personal-alice', 'gone']) {
+    for (const name of ['personal-alice', 'gone']) {
       expect(
         screen.queryByRole('button', {
-          name: text(zhCN.tenantLifecycle.transferAria, { id }),
+          name: text(zhCN.tenantLifecycle.transferAria, { name }),
         }),
       ).toBeNull()
       expect(
         screen.queryByRole('button', {
-          name: text(zhCN.tenantLifecycle.deleteAria, { id }),
+          name: text(zhCN.tenantLifecycle.deleteAria, { name }),
         }),
       ).toBeNull()
     }
@@ -213,6 +213,51 @@ describe('platform tenant lifecycle entries', () => {
         name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
       }),
     ).toBeInTheDocument()
+  })
+
+  it('hides the entries and sends no pending read for the platform tenant', async () => {
+    const pendingNames: string[] = []
+    const tenants: AdminTenant[] = [
+      tenantFixture({ name: 'system', display_name: 'System', system: true, status: 'active' }),
+      tenantFixture({ name: 'acme', display_name: 'Acme', system: false, status: 'active' }),
+    ]
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(tenants),
+        getPendingTenantOwner: (name) => {
+          pendingNames.push(name)
+          return Promise.resolve(null)
+        },
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(<TenantRosterPage />, { operations })
+    await screen.findByText('System')
+
+    expect(
+      screen.queryByRole('button', {
+        name: text(zhCN.tenantLifecycle.transferAria, { name: 'system' }),
+      }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', {
+        name: text(zhCN.tenantLifecycle.deleteAria, { name: 'system' }),
+      }),
+    ).toBeNull()
+    expect(
+      screen.getByRole('button', {
+        name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: text(zhCN.tenantLifecycle.deleteAria, { name: 'acme' }),
+      }),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(pendingNames).toContain('acme')
+    })
+    expect(pendingNames).not.toContain('system')
   })
 
   it('transfers through the member selector when membership.manage is held', async () => {
@@ -1221,6 +1266,47 @@ describe('tenant detail lifecycle', () => {
     expect(
       screen.queryByText(zhCN.tenantLifecycle.sectionDescription),
     ).toBeNull()
+  })
+
+  it('renders no lifecycle card and sends no pending read for the platform tenant', async () => {
+    let pendingReads = 0
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getTenant: (query) =>
+          Promise.resolve(
+            tenantFixture({
+              name: query.name ?? 'system',
+              display_name: 'Platform',
+              system: true,
+            }),
+          ),
+        getPendingTenantOwner: () => {
+          pendingReads += 1
+          return Promise.resolve(null)
+        },
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(<TenantDetailPage name="system" />, { operations })
+    await screen.findAllByText('Platform')
+
+    expect(
+      screen.queryByRole('button', {
+        name: text(zhCN.tenantLifecycle.transferAria, { name: 'system' }),
+      }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', {
+        name: text(zhCN.tenantLifecycle.deleteAria, { name: 'system' }),
+      }),
+    ).toBeNull()
+    expect(
+      screen.queryByText(zhCN.tenantLifecycle.sectionTitle),
+    ).toBeNull()
+    expect(
+      screen.queryByText(zhCN.tenantLifecycle.sectionDescription),
+    ).toBeNull()
+    expect(pendingReads).toBe(0)
   })
 
   it('shows the pending request on the detail page without re-reading the tenant', async () => {

@@ -528,11 +528,12 @@ export function TenantLifecycleActions({
 
   const deleted = tenant.status === 'deleted'
   const personal = isPersonalTenant(tenant.kind)
+  const system = tenant.system
   const organizationName = displayNameOf(tenant.display_name, tenant.name)
   // The pending read exists only where the controls render.
   const pendingRead = operations.usePendingTenantOwner(
     tenant.name,
-    canManage && !deleted && !personal,
+    canManage && !deleted && !personal && !system,
   )
   const pending = pendingRead.data ?? null
   // A result describes one organization; a different tenant drops it.
@@ -555,7 +556,7 @@ export function TenantLifecycleActions({
     }
   }, [pending])
 
-  if (!canManage || deleted || personal) {
+  if (!canManage || deleted || personal || system) {
     return null
   }
 

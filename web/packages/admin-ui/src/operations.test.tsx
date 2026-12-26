@@ -111,12 +111,15 @@ describe('adminOperations', () => {
             tenant: {
               name: 'acme',
               kind: 'business',
+              system: false,
               status: 'active',
               display_name: 'Acme Ltd',
               description: '',
               contact_email: '',
               website: '',
               owner_account: '',
+              owner_display_name: '',
+              owner_username: '',
               created_at: '2026-10-15T12:00:00Z',
             },
           }
