@@ -434,7 +434,7 @@ function ServiceAccountDetailWrites({
               }),
               message: t('serviceAccounts.delete.message'),
               confirmLabel: t('serviceAccounts.delete.confirmLabel'),
-              doubleConfirm: true,
+              acknowledgement: t('common.acknowledgeIrreversible'),
               run: () => void deleteOne(),
             })
           }

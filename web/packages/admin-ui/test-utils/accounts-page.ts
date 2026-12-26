@@ -1,10 +1,10 @@
 /** Shared fixtures and helpers for the AccountsPage suite. */
 
 import { expect } from 'vitest'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { zhCN as muiZhCN } from '@mui/material/locale'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
+import { uiKitResources } from '@speed/ui-kit'
 import type { AdminAccountSession } from '../src/operations.js'
 import {
   accountFixture,
@@ -147,25 +147,30 @@ export async function openDetail(user: ReturnType<typeof userEvent.setup>): Prom
   await user.click(screen.getByRole('button', { name: MANAGE_ACCOUNT_NAME }))
 }
 
-/** Opens and confirms the fixture account's two-step delete and waits for the dialog to close. */
+/** Ticks the acknowledgement and clicks the account-delete confirm button once. */
+export async function confirmDeleteDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+): Promise<void> {
+  await user.click(
+    within(dialog).getByRole('checkbox', { name: ACKNOWLEDGE_LABEL }),
+  )
+  await user.click(
+    within(dialog).getByRole('button', { name: DELETE_CONFIRM_LABEL }),
+  )
+}
+
+/** Opens and confirms the fixture account's delete and waits for the dialog to close. */
 export async function deleteThroughConfirm(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
   await user.click(screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }))
   const dialog = await screen.findByRole('dialog')
-  await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-  )
+  await confirmDeleteDialog(user, dialog)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 }
 
-/** Confirms one named row's two-step delete and waits for the dialog to leave. */
+/** Confirms one named row's delete and waits for the dialog to leave. */
 export async function deleteRowThroughConfirm(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
@@ -176,23 +181,13 @@ export async function deleteRowThroughConfirm(
     }),
   )
   const dialog = await screen.findByRole('dialog')
-  await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-  )
+  await confirmDeleteDialog(user, dialog)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 }
 
-export const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
+export const DELETE_CONFIRM_LABEL = zhCN.accounts.deleteConfirm
+
+export const ACKNOWLEDGE_LABEL = zhCN.common.acknowledgeIrreversible
 
 export const PANEL_CLOSE_LABEL = (
   uiKitResources['zh-CN'] as unknown as {

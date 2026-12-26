@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachSession } from '@speed/auth-core'
 import { formatInstant } from '@speed/i18n'
-import { uiKitResources } from '@speed/ui-kit'
+import { buttonClasses } from '@mui/material/Button'
 import { TenantProfilePage } from './TenantProfilePage.js'
 import { organizationAdminRoutes } from './organization-routes.js'
 import {
@@ -34,12 +34,6 @@ const OWNER_DISPLAY_NAME = 'Ada Lovelace'
 const OWNER_USERNAME = 'ada'
 // An owner account identifier the page must never render.
 const UNSHOWN_OWNER = '8f14e45f-ceea-467a-9d3d-0c1b7e2f4a51'
-
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
 
 function deferred<T>(): {
   readonly promise: Promise<T>
@@ -478,20 +472,15 @@ function transferTitle(): string {
 }
 
 function deleteTitle(): string {
-  return zhCN.tenantProfile.ownership.delete.title.replace('{{name}}', ORG_NAME)
+  return zhCN.organizationDelete.title.replace('{{name}}', ORG_NAME)
 }
 
-async function armAndConfirm(
+async function confirmOnce(
   user: ReturnType<typeof userEvent.setup>,
   dialog: HTMLElement,
   confirmLabel: string,
 ): Promise<void> {
   await user.click(within(dialog).getByRole('button', { name: confirmLabel }))
-  const again = await within(dialog).findByRole('button', {
-    name: CONFIRM_AGAIN_LABEL,
-  })
-  await waitFor(() => expect(again).not.toHaveAttribute('aria-disabled', 'true'))
-  await user.click(again)
 }
 
 describe('TenantProfilePage owner row', () => {
@@ -746,14 +735,14 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: deleteTitle() })
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantProfile.ownership.delete.nameLabel,
+        zhCN.organizationDelete.nameLabel,
       ),
       ORG_URL_NAME,
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.delete.confirmLabel,
+      zhCN.organizationDelete.confirmLabel,
     )
 
     await waitFor(() =>
@@ -864,7 +853,12 @@ describe('TenantProfilePage ownership', () => {
       await screen.findByRole('option', { name: 'Bob Stone (bob)' }),
     )
 
-    await armAndConfirm(
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.tenantProfile.ownership.transfer.confirmLabel,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await confirmOnce(
       user,
       dialog,
       zhCN.tenantProfile.ownership.transfer.confirmLabel,
@@ -1128,9 +1122,7 @@ describe('TenantProfilePage ownership', () => {
     submit.focus()
     await user.keyboard('{Enter}')
     await user.keyboard(' ')
-    expect(
-      within(dialog).queryByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    ).toBeNull()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(requests).toEqual([])
     expect(document.activeElement).toBe(submit)
   })
@@ -1163,7 +1155,7 @@ describe('TenantProfilePage ownership', () => {
     await user.click(
       await screen.findByRole('option', { name: 'Bob Stone (bob)' }),
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
       zhCN.tenantProfile.ownership.transfer.confirmLabel,
@@ -1202,7 +1194,7 @@ describe('TenantProfilePage ownership', () => {
     await user.click(
       await screen.findByRole('option', { name: 'Bob Stone (bob)' }),
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
       zhCN.tenantProfile.ownership.transfer.confirmLabel,
@@ -1233,14 +1225,14 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: deleteTitle() })
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantProfile.ownership.delete.nameLabel,
+        zhCN.organizationDelete.nameLabel,
       ),
       ORG_URL_NAME,
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.delete.confirmLabel,
+      zhCN.organizationDelete.confirmLabel,
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -1276,7 +1268,7 @@ describe('TenantProfilePage ownership', () => {
     await user.click(
       await screen.findByRole('option', { name: 'Bob Stone (bob)' }),
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
       zhCN.tenantProfile.ownership.transfer.confirmLabel,
@@ -1310,24 +1302,31 @@ describe('TenantProfilePage ownership', () => {
       }),
     )
     const dialog = await screen.findByRole('dialog', { name: deleteTitle() })
+    expect(
+      within(dialog).getByText(
+        zhCN.organizationDelete.nameHintWithDisplayName
+          .replace('{{name}}', ORG_URL_NAME)
+          .replace('{{displayName}}', ORG_NAME),
+      ),
+    ).toBeInTheDocument()
     const confirm = within(dialog).getByRole('button', {
-      name: zhCN.tenantProfile.ownership.delete.confirmLabel,
+      name: zhCN.organizationDelete.confirmLabel,
     })
     expect(confirm).toHaveAttribute('aria-disabled', 'true')
     expect(confirm).toHaveAccessibleDescription(
-      zhCN.tenantProfile.ownership.delete.nameMismatch,
+      zhCN.organizationDelete.nameMismatch,
     )
 
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantProfile.ownership.delete.nameLabel,
+        zhCN.organizationDelete.nameLabel,
       ),
       ORG_URL_NAME,
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.delete.confirmLabel,
+      zhCN.organizationDelete.confirmLabel,
     )
 
     await waitFor(() => expect(deletes).toEqual([{ tenant: TENANT }]))
@@ -1362,14 +1361,14 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: deleteTitle() })
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantProfile.ownership.delete.nameLabel,
+        zhCN.organizationDelete.nameLabel,
       ),
       ORG_URL_NAME,
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.delete.confirmLabel,
+      zhCN.organizationDelete.confirmLabel,
     )
 
     const message = zhCN.tenantProfile.ownership.delete.saved.replace(
@@ -1409,14 +1408,14 @@ describe('TenantProfilePage ownership', () => {
     const dialog = await screen.findByRole('dialog', { name: deleteTitle() })
     await user.type(
       within(dialog).getByLabelText(
-        zhCN.tenantProfile.ownership.delete.nameLabel,
+        zhCN.organizationDelete.nameLabel,
       ),
       ORG_URL_NAME,
     )
-    await armAndConfirm(
+    await confirmOnce(
       user,
       dialog,
-      zhCN.tenantProfile.ownership.delete.confirmLabel,
+      zhCN.organizationDelete.confirmLabel,
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent(

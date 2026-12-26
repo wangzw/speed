@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import { attachSession } from '@speed/auth-core'
 import { ServiceAccountsPage } from './ServiceAccountsPage.js'
 import type {
@@ -27,7 +26,6 @@ import {
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { enableThemeExitDuration } from '../test-utils/motion.js'
 import {
-  CONFIRM_AGAIN_LABEL,
   NEXT_PAGE_LABEL,
   PANEL_CLOSE_LABEL,
   UNKNOWN_TOTAL_LABEL,
@@ -90,7 +88,7 @@ async function openDetail(
   return screen.findByRole('dialog', { name })
 }
 
-async function confirmTwice(
+async function confirmOnce(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog', {
@@ -99,17 +97,14 @@ async function confirmTwice(
     }),
   })
   await user.click(
+    within(dialog).getByRole('checkbox', {
+      name: zhCN.common.acknowledgeIrreversible,
+    }),
+  )
+  await user.click(
     within(dialog).getByRole('button', {
       name: zhCN.serviceAccounts.delete.confirmLabel,
     }),
-  )
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
   )
 }
 
@@ -575,7 +570,7 @@ describe('ServiceAccountsPage', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('deletes after a double confirmation and lands the success under the list after exit', async () => {
+  it('deletes after ticking the acknowledgement and lands the success under the list after exit', async () => {
     enableThemeExitDuration()
     const user = userEvent.setup()
     const calls: unknown[] = []
@@ -599,24 +594,23 @@ describe('ServiceAccountsPage', () => {
       }),
     })
     expect(dialog).toHaveTextContent(zhCN.serviceAccounts.delete.message)
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.serviceAccounts.delete.confirmLabel,
+    })
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
+    expect(calls).toEqual([])
     await user.click(
-      within(dialog).getByRole('button', {
-        name: zhCN.serviceAccounts.delete.confirmLabel,
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
       }),
     )
-    expect(calls).toEqual([])
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
     const success = fill(zhCN.serviceAccounts.delete.saved, {
       name: ACCOUNT.display_name,
     })
     const watcher = watchSuccessDuringPanel(success, ACCOUNT.display_name)
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
+    await user.click(confirm)
     await waitForCondition(() => expect(calls).toEqual([{ id: 'sa-1' }]))
     await waitFor(() =>
       expect(
@@ -654,7 +648,7 @@ describe('ServiceAccountsPage', () => {
         name: zhCN.serviceAccounts.delete.button,
       }),
     )
-    await confirmTwice(user)
+    await confirmOnce(user)
     await waitForCondition(() => expect(calls).toHaveLength(2))
     expect(calls).toEqual([{ id: 'sa-1' }, { id: 'sa-1' }])
     expect(startFlow).toHaveBeenCalled()
@@ -794,7 +788,7 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
         name: zhCN.serviceAccounts.delete.button,
       }),
     )
-    await confirmTwice(user)
+    await confirmOnce(user)
     await waitFor(() =>
       expect(
         screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
@@ -856,7 +850,7 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
         name: zhCN.serviceAccounts.delete.button,
       }),
     )
-    await confirmTwice(user)
+    await confirmOnce(user)
     await waitFor(() =>
       expect(
         screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
@@ -957,7 +951,7 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
         name: zhCN.serviceAccounts.delete.button,
       }),
     )
-    await confirmTwice(user)
+    await confirmOnce(user)
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
@@ -1168,7 +1162,7 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
         name: zhCN.serviceAccounts.delete.button,
       }),
     )
-    await confirmTwice(user)
+    await confirmOnce(user)
     await waitFor(() => expect(close).toHaveAttribute('aria-disabled', 'true'))
     await user.click(close)
     expect(panel).toBeInTheDocument()
@@ -1300,17 +1294,14 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
       }),
     })
     await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
+    )
+    await user.click(
       within(dialog).getByRole('button', {
         name: zhCN.serviceAccounts.delete.confirmLabel,
       }),
-    )
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
     )
     const next = await screen.findByRole('button', {
       name: fill(zhCN.serviceAccounts.manageAria, { name: 'Second agent' }),
@@ -1341,7 +1332,7 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
         name: zhCN.serviceAccounts.delete.button,
       }),
     )
-    await confirmTwice(user)
+    await confirmOnce(user)
     expect(await screen.findByText(zhCN.stepUp.ssoRequired)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: zhCN.common.cancel }))
     await waitFor(() =>

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import type { AuthSession } from '@speed/auth-core'
-import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import Box from '@mui/material/Box'
 import { page, userEvent } from 'vitest/browser'
 import { AccountsPage } from './AccountsPage.js'
@@ -23,8 +22,8 @@ import {
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import {
-  CONFIRM_AGAIN_LABEL,
-  CONFIRM_LABEL,
+  ACKNOWLEDGE_LABEL,
+  DELETE_CONFIRM_LABEL,
   DELETE_ACCOUNT_NAME,
   NEXT_PAGE_LABEL,
   PREVIOUS_PAGE_LABEL,
@@ -397,13 +396,10 @@ describe('AccountsPage pager focus in Chromium', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(
-      within(dialog).getByRole('button', { name: CONFIRM_LABEL }),
-    )
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
+      within(dialog).getByRole('checkbox', { name: ACKNOWLEDGE_LABEL }),
     )
     await userEvent.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+      within(dialog).getByRole('button', { name: DELETE_CONFIRM_LABEL }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // The dialog's exit hands focus back to the row control; let that land

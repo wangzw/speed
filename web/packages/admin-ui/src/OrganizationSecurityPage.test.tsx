@@ -9,10 +9,7 @@ import {
   type AdminTenantSettings,
 } from './organization-operations.js'
 import type { AdminSsoProvider } from './operations.js'
-import {
-  CONFIRM_ARM_LOCKOUT_MS,
-  uiKitResources,
-} from '@speed/ui-kit'
+import { buttonClasses } from '@mui/material/Button'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
@@ -233,7 +230,7 @@ describe('OrganizationSecurityPage', () => {
     })
   }
 
-  it('asks for the two-step confirmation before turning a policy off', async () => {
+  it('asks once before turning a policy off, with the action label in the default tone', async () => {
     const user = userEvent.setup()
     const writes: unknown[] = []
     renderPage({
@@ -265,23 +262,12 @@ describe('OrganizationSecurityPage', () => {
     expect(dialog).toHaveTextContent(zhCN.organization.security.confirm.title.replace('{{title}}', MFA.title))
     expect(writes).toHaveLength(0)
 
-    await user.click(
-      screen.getByRole('button', { name: zhCN.common.confirm }),
-    )
-    expect(writes).toHaveLength(0)
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
+    const confirm = screen.getByRole('button', {
+      name: zhCN.organization.security.confirm.confirmLabel,
     })
-    const confirmAgain = (
-      uiKitResources['zh-CN'] as unknown as {
-        readonly confirmDialog: { readonly confirmAgainLabel: string }
-      }
-    ).confirmDialog.confirmAgainLabel
-    await user.click(
-      screen.getByRole('button', { name: confirmAgain }),
-    )
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(confirm)
 
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
@@ -366,7 +352,9 @@ describe('OrganizationSecurityPage', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(writes).toHaveLength(0)
     await user.click(
-      screen.getByRole('button', { name: zhCN.common.confirm }),
+      screen.getByRole('button', {
+        name: zhCN.organization.security.confirm.confirmLabel,
+      }),
     )
     await waitFor(() => expect(writes).toHaveLength(1))
   })

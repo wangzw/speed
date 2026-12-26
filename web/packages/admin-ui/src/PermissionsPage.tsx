@@ -498,8 +498,7 @@ function PermissionsPageBody({
       title: t('permissions.roles.removeTitle'),
       message: t('permissions.roles.removeMessage', { role: role.role }),
       confirmLabel: t('permissions.roles.removeConfirm'),
-      // Role deletion revokes its grants and bindings and cannot be undone.
-      doubleConfirm: true,
+      acknowledgement: t('common.acknowledgeIrreversible'),
       run: () => {
         setFailedRole(null)
         roleRemoval.current = {
@@ -551,17 +550,23 @@ function PermissionsPageBody({
         })
         .finally(() => setPendingGrantWrite(null))
     }
-    // A dangerous permission widens power over other accounts or the policy, so
-    // it takes the deliberate two-step confirmation.
-    if (permissionByCode.get(permission)?.dangerous === true) {
+    const entry = permissionByCode.get(permission)
+    if (entry?.dangerous === true) {
       confirm.ask({
         title: t('permissions.grants.dangerousTitle'),
-        message: t('permissions.grants.dangerousMessage', {
-          permission,
-          role: selectedRole,
-        }),
+        message:
+          entry.description === ''
+            ? t('permissions.grants.dangerousMessageCode', {
+                permission,
+                role: selectedRole,
+              })
+            : t('permissions.grants.dangerousMessage', {
+                label: entry.description,
+                permission,
+                role: selectedRole,
+              }),
         confirmLabel: t('permissions.grants.dangerousConfirm'),
-        doubleConfirm: true,
+        variant: 'default',
         run,
       })
       return

@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import { AccountsPage } from './AccountsPage.js'
 import type {
   AdminAccount,
@@ -22,9 +21,8 @@ import {
   withAccounts,
   search,
   openDetail,
-  CONFIRM_AGAIN_LABEL,
   PANEL_CLOSE_LABEL,
-  CONFIRM_LABEL,
+  confirmDeleteDialog,
   CREATE_PANEL_NAME,
   openCreate,
   confirmDialog,
@@ -238,15 +236,7 @@ describe('AccountsPage', () => {
 
     await user.click(screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
-    })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
+    await confirmDeleteDialog(user, dialog)
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })

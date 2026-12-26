@@ -593,8 +593,8 @@ export function AccountsPage({
               confirm.ask({
                 title: t('accounts.deleteTitle'),
                 message: deleteMessageFor(row),
-                confirmLabel: t('common.confirm'),
-                doubleConfirm: true,
+                confirmLabel: t('accounts.deleteConfirm'),
+                acknowledgement: t('common.acknowledgeIrreversible'),
                 run: () => void deleteOne(row),
               })
             }

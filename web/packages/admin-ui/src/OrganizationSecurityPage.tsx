@@ -489,8 +489,6 @@ export function OrganizationSecurityPage({
 
   const toggle = (setting: AdminTenantSetting, next: boolean): void => {
     if (!next) {
-      // Any declared danger other than "critical" gets the single-step
-      // confirmation, never treated as harmless.
       if (setting.danger === '') {
         void apply(setting, false)
         return
@@ -503,8 +501,8 @@ export function OrganizationSecurityPage({
           title: itemTitle({ setting, t }),
           impact: itemImpact({ setting, t }),
         }),
-        confirmLabel: t('common.confirm'),
-        doubleConfirm: setting.danger === 'critical',
+        confirmLabel: t('organization.security.confirm.confirmLabel'),
+        variant: 'default',
         run: () => {
           void apply(setting, false)
         },

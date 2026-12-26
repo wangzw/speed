@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { attachSession } from '@speed/auth-core'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
+import { buttonClasses } from '@mui/material/Button'
 import { TenantRosterPage } from './TenantRosterPage.js'
 import { TenantDetailPage } from './TenantDetailPage.js'
 import type { AdminMember, AdminTenant } from './operations.js'
@@ -21,12 +21,6 @@ import {
 import { chooseAccount } from '../test-utils/account-selector.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
-
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
 
 function deferred<T>(): {
   readonly promise: Promise<T>
@@ -91,21 +85,13 @@ const MEMBERS: readonly AdminMember[] = [
   },
 ]
 
-/** The two-step danger confirmation: arm, wait out the lockout, confirm. */
-async function confirmTwice(
+/** Confirm once in the open dialog. */
+async function confirmOnce(
   user: ReturnType<typeof userEvent.setup>,
   confirmLabel: string,
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.click(within(dialog).getByRole('button', { name: confirmLabel }))
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-  )
 }
 
 async function confirmDelete(
@@ -114,12 +100,10 @@ async function confirmDelete(
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.type(
-    within(dialog).getByLabelText(
-      zhCN.tenantLifecycle.deleteConfirm.nameLabel,
-    ),
+    within(dialog).getByLabelText(zhCN.organizationDelete.nameLabel),
     name,
   )
-  await confirmTwice(user, zhCN.tenantLifecycle.deleteConfirm.confirmLabel)
+  await confirmOnce(user, zhCN.organizationDelete.confirmLabel)
 }
 
 afterEach(() => {
@@ -322,16 +306,17 @@ describe('platform tenant lifecycle entries', () => {
 
     await expectNoAxeViolations()
 
-    await user.click(
-      within(dialog).getByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.submit,
-      }),
-    )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
+    const submit = within(dialog).getByRole('button', {
+      name: zhCN.tenantLifecycle.transfer.submit,
+    })
+    expect(submit).toHaveClass(buttonClasses.colorPrimary)
+    expect(submit).not.toHaveClass(buttonClasses.colorError)
+    await user.click(submit)
 
     await waitFor(() => {
       expect(writes).toEqual([{ name: 'acme', account: 'acc-2' }])
     })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(
       await screen.findByText(
         text(zhCN.tenantLifecycle.transfer.success, {
@@ -586,11 +571,7 @@ describe('platform tenant lifecycle entries', () => {
     submit.focus()
     await user.keyboard('{Enter}')
     await user.keyboard(' ')
-    expect(
-      screen.queryByText(
-        text(zhCN.tenantLifecycle.transfer.confirmTitle, { name: 'Acme' }),
-      ),
-    ).toBeNull()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(writes).toEqual([])
     expect(document.activeElement).toBe(submit)
   })
@@ -634,7 +615,7 @@ describe('platform tenant lifecycle entries', () => {
     expect(submit).not.toHaveAttribute('aria-disabled', 'true')
 
     await user.click(submit)
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
     await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
     expect(document.activeElement).toBe(submit)
@@ -758,7 +739,6 @@ describe('platform tenant lifecycle entries', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     await waitFor(() => {
       expect(writes).toEqual([{ name: 'acme', account: 'acc-9' }])
@@ -810,7 +790,6 @@ describe('platform tenant lifecycle entries', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.tenantLifecycle.transfer.failedNotFound,
@@ -852,7 +831,6 @@ describe('platform tenant lifecycle entries', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.errors.client.httpForbidden,
@@ -861,7 +839,7 @@ describe('platform tenant lifecycle entries', () => {
 })
 
 describe('platform tenant deletion', () => {
-  it('deletes through the two-step confirmation and refreshes the roster', async () => {
+  it('deletes through one confirmation and refreshes the roster', async () => {
     const user = userEvent.setup()
     let tenants: AdminTenant[] = [
       tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
@@ -892,7 +870,7 @@ describe('platform tenant deletion', () => {
     )
     const dialog = await screen.findByRole('dialog')
     expect(
-      within(dialog).getByText(zhCN.tenantLifecycle.deleteConfirm.message),
+      within(dialog).getByText(zhCN.organizationDelete.message),
     ).toBeInTheDocument()
     await expectNoAxeViolations()
 
@@ -1084,27 +1062,27 @@ describe('platform tenant deletion', () => {
     )
     const dialog = await screen.findByRole('dialog')
     const field = within(dialog).getByLabelText(
-      zhCN.tenantLifecycle.deleteConfirm.nameLabel,
+      zhCN.organizationDelete.nameLabel,
     )
     const confirm = within(dialog).getByRole('button', {
-      name: zhCN.tenantLifecycle.deleteConfirm.confirmLabel,
+      name: zhCN.organizationDelete.confirmLabel,
     })
 
     expect(field).toHaveValue('')
     expect(confirm).toHaveAttribute('aria-disabled', 'true')
     expect(confirm).toHaveAccessibleDescription(
-      zhCN.tenantLifecycle.deleteConfirm.nameMismatch,
+      zhCN.organizationDelete.nameMismatch,
     )
     await user.type(field, 'acm')
     expect(confirm).toHaveAttribute('aria-disabled', 'true')
     expect(confirm).toHaveAccessibleDescription(
-      zhCN.tenantLifecycle.deleteConfirm.nameMismatch,
+      zhCN.organizationDelete.nameMismatch,
     )
     await user.clear(field)
     await user.type(field, 'acme')
     expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
     expect(confirm).not.toHaveAccessibleDescription(
-      zhCN.tenantLifecycle.deleteConfirm.nameMismatch,
+      zhCN.organizationDelete.nameMismatch,
     )
   })
 
@@ -1359,7 +1337,6 @@ describe('tenant detail lifecycle', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
 
     await waitFor(() => {
       expect(writes).toEqual([{ name: 'acme', account: 'acc-2' }])
@@ -1511,7 +1488,6 @@ describe('the platform owner-transfer selector and refusal', () => {
         name: zhCN.tenantLifecycle.transfer.submit,
       }),
     )
-    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.tenant.owner_not_user)
     expect(alert).not.toHaveTextContent(

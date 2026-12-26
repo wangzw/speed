@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { attachSession } from '@speed/auth-core'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
+import { uiKitResources } from '@speed/ui-kit'
 import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
 import { OrganizationPermissionsPage } from './organization-pages.js'
 import type { AdminRoute } from './route.js'
@@ -52,11 +53,9 @@ function deferred<T>(): {
   return { promise, resolve, reject }
 }
 
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
+const uiKitZh = uiKitResources['zh-CN'] as unknown as {
+  readonly confirmDialog: { readonly acknowledgeRequired: string }
+}
 
 function role(overrides: Partial<AdminTenantRole> = {}): AdminTenantRole {
   return {
@@ -299,14 +298,6 @@ beforeEach(() => {
 afterEach(() => {
   attachSession(createStepUpSession(ANONYMOUS_SNAPSHOT))
 })
-
-async function waitForArmedConfirm(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-}
 
 async function openRowActions(
   user: ReturnType<typeof userEvent.setup>,
@@ -627,7 +618,7 @@ describe('the role catalog', () => {
     expect(recorder.writes).toEqual([])
   })
 
-  it('deletes a role only after the two-step confirmation', async () => {
+  it('deletes a role once the acknowledgement is ticked', async () => {
     const user = userEvent.setup()
     const { backend, recorder } = scripted()
     renderRolesPage(backend)
@@ -639,16 +630,23 @@ describe('the role catalog', () => {
       zhCN.permissions.roles.remove,
     )
     const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.permissions.roles.removeConfirm,
+    })
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).toHaveAccessibleDescription(
+      uiKitZh.confirmDialog.acknowledgeRequired,
+    )
+    await user.click(confirm)
+    expect(recorder.removes).toEqual([])
+
     await user.click(
-      within(dialog).getByRole('button', {
-        name: zhCN.permissions.roles.removeConfirm,
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
       }),
     )
-    expect(recorder.removes).toEqual([])
-    await waitForArmedConfirm()
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
     await waitFor(() => expect(recorder.removes).toEqual([ROLE_AUDITOR.role]))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(
@@ -1056,7 +1054,7 @@ describe('the selected role grants', () => {
     expect(within(listbox).queryByText('Legacy read')).toBeNull()
   })
 
-  it('requires the two-step confirmation before granting a dangerous permission', async () => {
+  it('confirms a dangerous permission once, naming it readably in the default tone', async () => {
     const user = userEvent.setup()
     const { backend, recorder } = scripted()
     renderRolesPage(backend)
@@ -1079,7 +1077,60 @@ describe('the selected role grants', () => {
     expect(
       within(dialog).getByText(
         text(zhCN.permissions.grants.dangerousMessage, {
+          label: 'Manage roles',
           permission: 'authz.tenant.role.manage',
+          role: ROLE_AUDITOR.role,
+        }),
+      ),
+    ).toBeInTheDocument()
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.permissions.grants.dangerousConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(confirm)
+    await waitFor(() =>
+      expect(recorder.grants).toEqual([
+        {
+          tenant: TENANT,
+          role: ROLE_AUDITOR.role,
+          permission: 'authz.tenant.role.manage',
+        },
+      ]),
+    )
+  })
+
+  it('falls back to the permission code when the catalog has no readable name', async () => {
+    const user = userEvent.setup()
+    const { backend, recorder } = scripted({
+      listTenantPermissions: () =>
+        Promise.resolve([
+          permission('legacy.danger', '', 'legacy', true),
+        ]),
+    })
+    renderRolesPage(backend)
+    await selectRole(user, ROLE_AUDITOR.role)
+    await screen.findByText(
+      text(zhCN.permissions.grants.forRole, { role: ROLE_AUDITOR.role }),
+    )
+
+    await user.click(
+      screen.getByRole('combobox', {
+        name: zhCN.permissions.grants.permissionLabel,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('option', { name: /legacy\.danger/ }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.permissions.grants.add }),
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText(
+        text(zhCN.permissions.grants.dangerousMessageCode, {
+          permission: 'legacy.danger',
           role: ROLE_AUDITOR.role,
         }),
       ),
@@ -1089,17 +1140,12 @@ describe('the selected role grants', () => {
         name: zhCN.permissions.grants.dangerousConfirm,
       }),
     )
-    expect(recorder.grants).toEqual([])
-    await waitForArmedConfirm()
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
     await waitFor(() =>
       expect(recorder.grants).toEqual([
         {
           tenant: TENANT,
           role: ROLE_AUDITOR.role,
-          permission: 'authz.tenant.role.manage',
+          permission: 'legacy.danger',
         },
       ]),
     )
@@ -1764,13 +1810,14 @@ describe('OrganizationRolesPage write attribution', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
+    )
+    await user.click(
       within(dialog).getByRole('button', {
         name: zhCN.permissions.roles.removeConfirm,
       }),
-    )
-    await waitForArmedConfirm()
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 

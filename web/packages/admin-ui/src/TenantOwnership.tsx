@@ -21,6 +21,7 @@ import {
   WriteFeedbackRegion,
 } from '@speed/ui-kit'
 import { identityLabel } from './internal/account-identity.js'
+import { DeleteOrganizationDialog } from './internal/delete-organization-dialog.js'
 import { OwnershipIcon } from './internal/icons.js'
 import { useSectionHeadingFocus, removedControlHeldFocus } from './internal/section-heading-focus.js'
 import { useAdminUiTranslation } from './internal/translation.js'
@@ -440,7 +441,7 @@ export function TenantOwnership({
       {deleteOpen && (
         <DeleteOrganizationDialog
           name={profile.name}
-          organizationName={displayName}
+          displayName={displayName}
           busy={feedback.pending}
           onCancel={() => setDeleteOpen(false)}
           onConfirm={() => {
@@ -479,8 +480,9 @@ function memberLabel(
 const MEMBER_SEARCH_LIMIT = 100
 
 /**
- * The request dialog: search one active member, choose one, confirm twice.
- * Mounted only while open; the list holds the first `MEMBER_SEARCH_LIMIT` matches.
+ * The request dialog: search one active member and choose one; the confirm
+ * button submits once. Mounted only while open; the list holds the first
+ * `MEMBER_SEARCH_LIMIT` matches.
  */
 function TransferOwnershipDialog({
   tenant,
@@ -519,8 +521,6 @@ function TransferOwnershipDialog({
   return (
     <ConfirmDialog
       open
-      variant="danger"
-      doubleConfirm
       title={t('tenantProfile.ownership.transfer.title', {
         name: organizationName,
       })}
@@ -582,56 +582,3 @@ function TransferOwnershipDialog({
   )
 }
 
-interface DeleteOrganizationDialogProps {
-  readonly name: string
-  readonly organizationName: string
-  readonly busy: boolean
-  readonly onCancel: () => void
-  readonly onConfirm: () => void
-}
-
-/**
- * The delete dialog: type the organization's name, then confirm twice. Deletion
- * is terminal, so both guards are required.
- */
-function DeleteOrganizationDialog({
-  name,
-  organizationName,
-  busy,
-  onCancel,
-  onConfirm,
-}: DeleteOrganizationDialogProps): ReactElement {
-  const { t } = useAdminUiTranslation()
-  const [typed, setTyped] = useState('')
-  return (
-    <ConfirmDialog
-      open
-      variant="danger"
-      doubleConfirm
-      title={t('tenantProfile.ownership.delete.title', {
-        name: organizationName,
-      })}
-      message={t('tenantProfile.ownership.delete.message')}
-      confirmLabel={t('tenantProfile.ownership.delete.confirmLabel')}
-      cancelLabel={t('common.cancel')}
-      confirmLoading={busy}
-      confirmDisabled={typed !== name}
-      confirmDisabledReason={t(
-        'tenantProfile.ownership.delete.nameMismatch',
-      )}
-      onCancel={onCancel}
-      onConfirm={onConfirm}
-    >
-      <TextField
-        size="small"
-        fullWidth
-        label={t('tenantProfile.ownership.delete.nameLabel')}
-        value={typed}
-        onChange={(event) => setTyped(event.target.value)}
-        helperText={t('tenantProfile.ownership.delete.nameHint', { name })}
-        autoComplete="off"
-        sx={{ mt: 2 }}
-      />
-    </ConfirmDialog>
-  )
-}

@@ -257,7 +257,7 @@ const FULL_TENANT_PERMISSIONS = [
 const uiKitZh = uiKitResources['zh-CN'] as unknown as {
   readonly confirmDialog: {
     readonly title: string
-    readonly confirmAgainLabel: string
+    readonly acknowledgeRequired: string
   }
 }
 
@@ -554,15 +554,12 @@ async function removeThroughPanel(
     within(panel).getByRole('button', { name: zhCN.members.remove }),
   )
   await user.click(
-    await screen.findByRole('button', { name: zhCN.common.confirm }),
-  )
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 700))
-  })
-  await user.click(
-    screen.getByRole('button', {
-      name: uiKitZh.confirmDialog.confirmAgainLabel,
+    await screen.findByRole('checkbox', {
+      name: zhCN.common.acknowledgeIrreversible,
     }),
+  )
+  await user.click(
+    screen.getByRole('button', { name: zhCN.members.removeConfirm }),
   )
 }
 
@@ -1192,15 +1189,12 @@ describe('the role filter', () => {
       within(panel).getByRole('button', { name: zhCN.members.remove }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
-    )
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 700))
-    })
-    await user.click(
-      screen.getByRole('button', {
-        name: uiKitZh.confirmDialog.confirmAgainLabel,
+      await screen.findByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
       }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.removeConfirm }),
     )
     const removedMessage = zhCN.members.removed.replace(
       '{{account}}',
@@ -1683,7 +1677,7 @@ describe('the member management panel', () => {
     ).toBeInTheDocument()
   })
 
-  it('removes a member behind the double confirmation', async () => {
+  it('removes a member once the acknowledgement is ticked', async () => {
     const user = userEvent.setup()
     const { backend, recorder } = scripted()
     renderPage(backend)
@@ -1692,18 +1686,23 @@ describe('the member management panel', () => {
     await user.click(
       within(panel).getByRole('button', { name: zhCN.members.remove }),
     )
-    await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
-    )
-    expect(recorder.removes).toHaveLength(0)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 700))
+    const confirm = await screen.findByRole('button', {
+      name: zhCN.members.removeConfirm,
     })
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).toHaveAccessibleDescription(
+      uiKitZh.confirmDialog.acknowledgeRequired,
+    )
+    await user.click(confirm)
+    expect(recorder.removes).toHaveLength(0)
+
     await user.click(
-      screen.getByRole('button', {
-        name: uiKitZh.confirmDialog.confirmAgainLabel,
+      screen.getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
       }),
     )
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
     await waitFor(() =>
       expect(recorder.removes).toEqual([
         { tenant: TENANT, account: BOB.account },
@@ -1727,15 +1726,12 @@ describe('the member management panel', () => {
       within(panel).getByRole('button', { name: zhCN.members.remove }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
-    )
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 700))
-    })
-    await user.click(
-      screen.getByRole('button', {
-        name: uiKitZh.confirmDialog.confirmAgainLabel,
+      await screen.findByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
       }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.removeConfirm }),
     )
     expect(
       await within(panel).findByText(zhCN.members.lastAdminConflict),
@@ -2021,17 +2017,12 @@ describe('the member management panel', () => {
       within(panel).getByRole('button', { name: zhCN.members.remove }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
-    )
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, 700),
-      )
-    })
-    await user.click(
-      screen.getByRole('button', {
-        name: uiKitZh.confirmDialog.confirmAgainLabel,
+      await screen.findByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
       }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.removeConfirm }),
     )
 
     const remove = within(panel).getByRole('button', {

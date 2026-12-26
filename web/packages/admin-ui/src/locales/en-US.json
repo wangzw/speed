@@ -156,7 +156,8 @@
       "saved": "Saved",
       "confirm": {
         "title": "Turn off {{title}}",
-        "message": "{{impact}} Turn it off?"
+        "message": "{{impact}} Turn it off?",
+        "confirmLabel": "Turn off"
       },
       "readOnly": {
         "protected": {
@@ -187,6 +188,7 @@
     "refreshed": "Data refreshed",
     "cancel": "Cancel",
     "confirm": "Confirm",
+    "acknowledgeIrreversible": "I understand the consequences above; this cannot be undone",
     "tenant": "Organization",
     "tenantNone": "None selected",
     "tenantLoading": "Loading organizations…",
@@ -368,7 +370,7 @@
     "deleteAria": "Delete organization {{name}}",
     "transfer": {
       "title": "Request an ownership transfer of organization \"{{name}}\"",
-      "description": "Choose the active member to ask. Ownership changes only after they confirm; until then the current owner keeps it.",
+      "description": "Choose the active member to ask. Ownership changes only after they confirm, and the current owner stays an active member with every role; until then the current owner keeps it.",
       "memberLabel": "New owner",
       "accountLabel": "New owner's account",
       "accountHint": "The account must already be an active member of this organization. If it is not, the request is refused.",
@@ -382,9 +384,6 @@
       "close": "Close",
       "submit": "Send request",
       "targetRequired": "Choose the new owner first.",
-      "confirmTitle": "Send an ownership transfer request for \"{{name}}\"?",
-      "confirmMessage": "\"{{target}}\" is asked to take ownership. Ownership changes only after they confirm; until then the current owner keeps it.",
-      "confirmLabel": "Send request",
       "failedNotFound": "This organization no longer exists.",
       "failedConflict": "The request was refused. The target must be an active member of this organization, and the organization may already have a pending request.",
       "success": "A transfer request was sent to {{target}} for organization \"{{name}}\". Ownership changes when they confirm.",
@@ -397,12 +396,6 @@
       "pendingCancelled": "Transfer request cancelled."
     },
     "deleteConfirm": {
-      "title": "Delete organization \"{{name}}\"?",
-      "message": "This permanently deletes the organization. Its members, roles, role assignments and permissions are removed, and its name can never be reused. This cannot be undone.",
-      "nameLabel": "Type the organization name to confirm",
-      "nameHint": "Type {{name}}.",
-      "nameMismatch": "The typed name does not match the organization's name.",
-      "confirmLabel": "Delete organization",
       "failedConflict": "This organization was already deleted. Deletion is final.",
       "failedNotFound": "This organization no longer exists.",
       "success": "Organization \"{{name}}\" deleted"
@@ -440,6 +433,15 @@
       "sso": "SSO providers",
       "impersonations": "Impersonation records"
     }
+  },
+  "organizationDelete": {
+    "title": "Delete organization \"{{name}}\"",
+    "message": "Deleting stops the organization at once: every membership, role, role binding and grant is removed, pending invitations are revoked and a pending ownership transfer is cancelled. Members' accounts are not affected. The organization's name and internal identifier can never be used again, and there is no way to restore it.",
+    "nameLabel": "Type the organization name to confirm",
+    "nameHint": "Type the organization name \"{{name}}\".",
+    "nameHintWithDisplayName": "Type the organization name \"{{name}}\", not its display name \"{{displayName}}\".",
+    "nameMismatch": "The typed name does not match the organization's name.",
+    "confirmLabel": "Delete organization"
   },
   "tenantProfile": {
     "loading": "Loading the organization profile",
@@ -512,12 +514,6 @@
       },
       "delete": {
         "button": "Delete organization",
-        "title": "Delete {{name}}",
-        "message": "Deleting marks the organization and its memberships as deleted and stops serving it. Its name can never be used again, and there is no way to restore it.",
-        "nameLabel": "Type the organization name to confirm",
-        "nameHint": "Type {{name}}.",
-        "confirmLabel": "Confirm deletion",
-        "nameMismatch": "The typed name does not match the organization's name.",
         "saved": "The organization {{name}} was deleted."
       },
       "error": {
@@ -778,7 +774,7 @@
       "removeAria": "Delete role {{role}}",
       "removeTitle": "Delete role",
       "removeMessage": "Deleting role \"{{role}}\" also revokes all of its grants and bindings; this cannot be undone.",
-      "removeConfirm": "Delete",
+      "removeConfirm": "Delete role",
       "saved": "Role \"{{role}}\" saved",
       "removed": "Role \"{{role}}\" deleted",
       "selectionCleared": "The selected role no longer exists; the selection has been cleared."
@@ -796,8 +792,9 @@
       "pickPermission": "Choose a permission first.",
       "noneGrantable": "The catalog carries no permission you may grant.",
       "dangerousTitle": "Grant a high-risk permission",
-      "dangerousMessage": "Permission {{permission}} is high-risk; granting it to role \"{{role}}\" widens that role's power. Click again to confirm.",
-      "dangerousConfirm": "Confirm grant",
+      "dangerousMessage": "Once \"{{label}}\" ({{permission}}) is granted, every holder of role \"{{role}}\" can do it. It widens the holder's power over other accounts or over this organization's policy.",
+      "dangerousMessageCode": "Once {{permission}} is granted, every holder of role \"{{role}}\" can use it. It widens the holder's power over other accounts or over this organization's policy.",
+      "dangerousConfirm": "Grant permission",
       "loading": "Loading grants",
       "empty": {
         "title": "No grants",
@@ -963,6 +960,7 @@
     "manageAria": "Manage account {{name}}",
     "deleteAria": "Delete account {{name}}",
     "deleteTitle": "Delete account",
+    "deleteConfirm": "Delete account",
     "deleteMessage": "Deleting the account \"{{name}}\" also removes its login identifiers, secrets and sessions.",
     "deleteMessageWithIdentifier": "Deleting the account \"{{name}}\" ({{identifier}}) also removes its login identifiers, secrets and sessions.",
     "deleteMessageByIdentifier": "Deleting the account \"{{identifier}}\" also removes its login identifiers, secrets and sessions.",
@@ -1564,6 +1562,7 @@
       "description": "This content didn't load. Try again shortly."
     },
     "retry": "Retry",
+    "removeConfirm": "Remove member",
     "column": {
       "displayName": "Display name",
       "username": "Username",

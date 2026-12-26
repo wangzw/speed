@@ -3,7 +3,6 @@ import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { chipClasses } from '@mui/material/Chip'
-import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import { AccountsPage } from './AccountsPage.js'
 import type { AdminAccount } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -24,8 +23,8 @@ import {
   search,
   openDetail,
   deleteRowThroughConfirm,
-  CONFIRM_AGAIN_LABEL,
-  CONFIRM_LABEL,
+  confirmDeleteDialog,
+  DELETE_CONFIRM_LABEL,
   confirmDialog,
   FORBIDDEN_TEXT,
   SESSION_ROW,
@@ -91,19 +90,13 @@ describe('AccountsPage', () => {
     await user.click(screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }))
     expect(deleted).toEqual([])
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
-    expect(deleted).toEqual([])
-    expect(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    ).toBeInTheDocument()
-    await act(async () => {
-      await new Promise((resolve) =>
-        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-      )
+    const confirm = within(dialog).getByRole('button', {
+      name: DELETE_CONFIRM_LABEL,
     })
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-    )
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
+    expect(deleted).toEqual([])
+    await confirmDeleteDialog(user, dialog)
     await waitForCondition(() => {
       expect(deleted).toEqual(['acc-1'])
     })
