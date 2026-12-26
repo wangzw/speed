@@ -5,6 +5,10 @@ import { attachSession } from '@speed/auth-core'
 import { buttonClasses } from '@mui/material/Button'
 import { TenantRosterPage } from './TenantRosterPage.js'
 import { TenantDetailPage } from './TenantDetailPage.js'
+import {
+  TenantLifecycleActions,
+  TenantLifecycleMenu,
+} from './internal/tenant-lifecycle.js'
 import type { AdminMember, AdminTenant } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
@@ -1086,21 +1090,24 @@ describe('platform tenant deletion', () => {
     )
   })
 
-  it('renders the tombstone refusal as the delete copy, not the registration conflict', async () => {
+  it('hands the tombstone refusal to the page as a named delete failure', async () => {
     const user = userEvent.setup()
+    const onFailure = vi.fn()
     const operations = createAdminOperations(
       makeAdminBackend({
-        listTenants: () =>
-          Promise.resolve([
-            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
-          ]),
         deleteTenant: () =>
           Promise.reject({ status: 409, code: 'tenant.conflict' }),
       }),
     )
     attachPermissions({ system: ['tenant.manage'] })
-    renderWithProviders(<TenantRosterPage />, { operations })
-    await screen.findByText('Acme')
+    renderWithProviders(
+      <TenantLifecycleActions
+        tenant={tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })}
+        onFailure={onFailure}
+        onSuccess={vi.fn()}
+      />,
+      { operations },
+    )
 
     await user.click(
       screen.getByRole('button', {
@@ -1109,29 +1116,34 @@ describe('platform tenant deletion', () => {
     )
     await confirmDelete(user, 'acme')
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(
-      zhCN.tenantLifecycle.deleteConfirm.failedConflict,
-    )
-    expect(alert).not.toHaveTextContent(zhCN.errors.tenant.conflict)
-    expect(screen.getByText('Acme')).toBeInTheDocument()
+    const reason = zhCN.tenantLifecycle.deleteConfirm.failedConflict
+    expect(reason).not.toBe(zhCN.errors.tenant.conflict)
+    await waitFor(() => {
+      expect(onFailure).toHaveBeenCalledWith(
+        text(zhCN.tenantLifecycle.failedNamed, { name: 'acme', reason }),
+      )
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('states a delete 404 as the organization no longer existing', async () => {
+  it('hands a delete 404 to the page as a named failure', async () => {
     const user = userEvent.setup()
+    const onFailure = vi.fn()
     const operations = createAdminOperations(
       makeAdminBackend({
-        listTenants: () =>
-          Promise.resolve([
-            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
-          ]),
         deleteTenant: () =>
           Promise.reject({ status: 404, code: 'client.http.404' }),
       }),
     )
     attachPermissions({ system: ['tenant.manage'] })
-    renderWithProviders(<TenantRosterPage />, { operations })
-    await screen.findByText('Acme')
+    renderWithProviders(
+      <TenantLifecycleActions
+        tenant={tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })}
+        onFailure={onFailure}
+        onSuccess={vi.fn()}
+      />,
+      { operations },
+    )
 
     await user.click(
       screen.getByRole('button', {
@@ -1140,27 +1152,35 @@ describe('platform tenant deletion', () => {
     )
     await confirmDelete(user, 'acme')
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      zhCN.tenantLifecycle.deleteConfirm.failedNotFound,
-    )
-    expect(screen.getByText('Acme')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(onFailure).toHaveBeenCalledWith(
+        text(zhCN.tenantLifecycle.failedNamed, {
+          name: 'acme',
+          reason: zhCN.tenantLifecycle.deleteConfirm.failedNotFound,
+        }),
+      )
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('renders a protected-tenant delete refusal as the protected copy', async () => {
+  it('hands a protected-tenant delete refusal to the page as a named failure', async () => {
     const user = userEvent.setup()
+    const onFailure = vi.fn()
     const operations = createAdminOperations(
       makeAdminBackend({
-        listTenants: () =>
-          Promise.resolve([
-            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
-          ]),
         deleteTenant: () =>
           Promise.reject({ status: 403, code: 'tenant.protected' }),
       }),
     )
     attachPermissions({ system: ['tenant.manage'] })
-    renderWithProviders(<TenantRosterPage />, { operations })
-    await screen.findByText('Acme')
+    renderWithProviders(
+      <TenantLifecycleActions
+        tenant={tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })}
+        onFailure={onFailure}
+        onSuccess={vi.fn()}
+      />,
+      { operations },
+    )
 
     await user.click(
       screen.getByRole('button', {
@@ -1169,9 +1189,266 @@ describe('platform tenant deletion', () => {
     )
     await confirmDelete(user, 'acme')
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(zhCN.errors.tenant.protected)
-    expect(screen.getByText('Acme')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(onFailure).toHaveBeenCalledWith(
+        text(zhCN.tenantLifecycle.failedNamed, {
+          name: 'acme',
+          reason: zhCN.errors.tenant.protected,
+        }),
+      )
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+const MENU_TENANT = tenantFixture({
+  name: 'acme',
+  display_name: 'Acme',
+  status: 'active',
+})
+
+async function openLifecycleMenu(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await user.click(
+    screen.getByRole('button', {
+      name: text(zhCN.tenants.actionsAria, { name: 'acme' }),
+    }),
+  )
+}
+
+describe('TenantLifecycleMenu', () => {
+  it('lists the transfer and delete entries with the delete entry marked danger', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(makeAdminBackend())
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(<TenantLifecycleMenu tenant={MENU_TENANT} onSuccess={vi.fn()} onFailure={vi.fn()} />, {
+      operations,
+    })
+
+    await openLifecycleMenu(user)
+    const transfer = await screen.findByRole('menuitem', {
+      name: zhCN.tenantLifecycle.transferLabel,
+    })
+    const remove = screen.getByRole('menuitem', {
+      name: zhCN.tenantLifecycle.deleteLabel,
+    })
+    expect(transfer.querySelector('svg')).toBeNull()
+    expect(remove.querySelector('svg')).not.toBeNull()
+  })
+
+  it('disables the transfer entry for a pending request, explains why and reports the read', async () => {
+    const user = userEvent.setup()
+    const onPendingChange = vi.fn()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getPendingTenantOwner: () =>
+          Promise.resolve(
+            transferFixture({
+              target_display_name: 'Ada Lovelace',
+              target_username: 'ada',
+            }),
+          ),
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(
+      <TenantLifecycleMenu
+        tenant={MENU_TENANT}
+        onPendingChange={onPendingChange}
+        onSuccess={vi.fn()}
+        onFailure={vi.fn()}
+      />,
+      { operations },
+    )
+
+    await waitFor(() => {
+      expect(onPendingChange).toHaveBeenCalledWith('acme', true)
+    })
+    const trigger = screen.getByRole('button', {
+      name: text(zhCN.tenants.actionsAria, { name: 'acme' }),
+    })
+    await waitFor(() => {
+      expect(trigger).toHaveAccessibleDescription(
+        zhCN.tenantLifecycle.transfer.pendingTitle,
+      )
+    })
+    await openLifecycleMenu(user)
+    expect(
+      await screen.findByRole('menuitem', {
+        name: zhCN.tenantLifecycle.transferLabel,
+      }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.queryByRole('button', {
+        name: zhCN.tenantLifecycle.transfer.pendingCancel,
+      }),
+    ).toBeNull()
+  })
+
+  it('hands a landed transfer confirmation to the host with the organization named', async () => {
+    const user = userEvent.setup()
+    const onSuccess = vi.fn()
+    const writes: Array<{ name: string; account: string }> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({
+            accounts: [accountFixture({ id: 'acc-9', display_name: 'Bob' })],
+            next_cursor: '',
+          }),
+        requestTenantOwner: (input) => {
+          writes.push(input)
+          return Promise.resolve(transferFixture())
+        },
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(
+      <TenantLifecycleMenu tenant={MENU_TENANT} onSuccess={onSuccess} onFailure={vi.fn()} />,
+      { operations },
+    )
+
+    await openLifecycleMenu(user)
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: zhCN.tenantLifecycle.transferLabel,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    await chooseAccount(
+      user,
+      zhCN.tenantLifecycle.transfer.accountLabel,
+      'Bob',
+      'Bob',
+    )
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.tenantLifecycle.transfer.submit,
+      }),
+    )
+    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
+
+    await waitFor(() => {
+      expect(writes).toEqual([{ name: 'acme', account: 'acc-9' }])
+    })
+    expect(onSuccess).toHaveBeenCalledWith(
+      text(zhCN.tenantLifecycle.transfer.success, {
+        name: 'acme',
+        target: 'Bob',
+      }),
+    )
+  })
+
+  it('hands a landed deletion to the host with the organization named and no result area', async () => {
+    const user = userEvent.setup()
+    const onSuccess = vi.fn()
+    const onDeleted = vi.fn()
+    const deletes: string[] = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        deleteTenant: (input) => {
+          deletes.push(input.name)
+          return Promise.resolve()
+        },
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(
+      <TenantLifecycleMenu
+        tenant={MENU_TENANT}
+        onSuccess={onSuccess}
+        onDeleted={onDeleted}
+        onFailure={vi.fn()}
+      />,
+      { operations },
+    )
+
+    await openLifecycleMenu(user)
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: zhCN.tenantLifecycle.deleteLabel,
+      }),
+    )
+    await confirmDelete(user, 'acme')
+
+    await waitFor(() => expect(deletes).toEqual(['acme']))
+    expect(onDeleted).toHaveBeenCalledWith('acme')
+    expect(onSuccess).toHaveBeenCalledWith(
+      text(zhCN.tenantLifecycle.deleteConfirm.success, { name: 'acme' }),
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('hands a refused deletion to the host as a named failure with no result area', async () => {
+    const user = userEvent.setup()
+    const onFailure = vi.fn()
+    const onSuccess = vi.fn()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        deleteTenant: () =>
+          Promise.reject({ status: 403, code: 'tenant.protected' }),
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(
+      <TenantLifecycleMenu
+        tenant={MENU_TENANT}
+        onSuccess={onSuccess}
+        onFailure={onFailure}
+      />,
+      { operations },
+    )
+
+    await openLifecycleMenu(user)
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: zhCN.tenantLifecycle.deleteLabel,
+      }),
+    )
+    await confirmDelete(user, 'acme')
+
+    await waitFor(() => {
+      expect(onFailure).toHaveBeenCalledWith(
+        text(zhCN.tenantLifecycle.failedNamed, {
+          name: 'acme',
+          reason: zhCN.errors.tenant.protected,
+        }),
+      )
+    })
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('renders no menu without tenant.manage, for a personal organization or a tombstone', () => {
+    const cases = [
+      {
+        permissions: [] as string[],
+        tenant: MENU_TENANT,
+      },
+      {
+        permissions: ['tenant.manage'],
+        tenant: tenantFixture({ name: 'alice', kind: 'personal' }),
+      },
+      {
+        permissions: ['tenant.manage'],
+        tenant: tenantFixture({ name: 'gone', status: 'deleted' }),
+      },
+      {
+        permissions: ['tenant.manage'],
+        tenant: tenantFixture({ name: 'system', system: true }),
+      },
+    ]
+    for (const entry of cases) {
+      attachPermissions({ system: entry.permissions })
+      const operations = createAdminOperations(makeAdminBackend())
+      const rendered = renderWithProviders(
+        <TenantLifecycleMenu tenant={entry.tenant} onSuccess={vi.fn()} onFailure={vi.fn()} />,
+        { operations },
+      )
+      expect(screen.queryByRole('button')).toBeNull()
+      rendered.unmount()
+    }
   })
 })
 
