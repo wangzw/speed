@@ -108,6 +108,7 @@ import {
   IdentityChangeProvider,
   ImpersonationBannerSlot,
   ImpersonationChip,
+  ImpersonationEndedNoticeSlot,
   useIdentityChange,
   useImpersonationNoticeState,
   useImpersonationStatus,
@@ -775,7 +776,7 @@ function TenantFrame({
           onEnd={notice.onEnd}
           pending={notice.pending}
           failureCode={notice.failureCode}
-          successMessage={notice.successMessage}
+          endedMessage={notice.endedMessage}
         >
           <TenantFrameShell
             presence={presence}
@@ -787,6 +788,7 @@ function TenantFrame({
             banner={
               <>
                 <ImpersonationBannerSlot />
+                <ImpersonationEndedNoticeSlot />
                 {callbackError === null ? null : (
                   <CallbackErrorAlert
                     code={callbackError}
