@@ -25,8 +25,7 @@ var settingsTextLocales = []string{"zh-CN", "en-US"}
 
 // TestEveryDeclaredSettingTextHasBothLocales holds the two rules of the platform settings text on
 // the demo assembly: a declared title, description or option label key has an entry in zh-CN and
-// en-US, and a namespace in which one item declares a title has a title and a description on
-// every item.
+// en-US, and every item of every declaring module declares a title and a description.
 func TestEveryDeclaredSettingTextHasBothLocales(t *testing.T) {
 	t.Parallel()
 	schemas := core.Resources[settings.Schema](core.ProcessRegistry)
@@ -144,6 +143,37 @@ func TestSettingsTextCheckCoversALeafWithoutAnItemsEntry(t *testing.T) {
 	}
 }
 
+// bareSettings carries the leaves of a namespace whose items declare no text.
+type bareSettings struct {
+	First  int    `config:"first"`
+	Second string `config:"second"`
+}
+
+// TestSettingsTextCheckRequiresTextOnEveryItem holds that every item of a declaring module
+// declares a title and a description, even when no item of the namespace declares a title.
+func TestSettingsTextCheckRequiresTextOnEveryItem(t *testing.T) {
+	t.Parallel()
+	schemas := []core.Resource[settings.Schema]{{Module: "demo.sample", Value: settings.Schema{
+		Namespace: "demo.sample",
+		Mounts:    []settings.Mount{{Value: &bareSettings{First: 1, Second: "a"}}},
+	}}}
+	entries := map[string]map[string]bool{}
+	for _, locale := range settingsTextLocales {
+		entries[locale] = map[string]bool{}
+	}
+	got := strings.Join(settingsTextProblems(declaredSettings(t, schemas), entries), "\n")
+	for _, want := range []string{
+		`demo.sample: item "demo.sample.first" has no TitleKey`,
+		`demo.sample: item "demo.sample.first" has no DescriptionKey`,
+		`demo.sample: item "demo.sample.second" has no TitleKey`,
+		`demo.sample: item "demo.sample.second" has no DescriptionKey`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the problems do not carry %q, got:\n%s", want, got)
+		}
+	}
+}
+
 // declaredSettings lists the items the schemas declare as the settings module's key table expands
 // them, a leaf without an Items entry included. The drive stops at New: the listing reads the key
 // table, so no table is migrated and nothing is loaded.
@@ -220,7 +250,8 @@ func catalogEntries(t *testing.T, catalogs []i18n.Catalog) map[string]map[string
 }
 
 // settingsTextProblems groups the items by the namespace the platform view reports, the declaring
-// module.
+// module, requires every item to declare a title and a description, and holds every declared key
+// to an entry in both locales.
 func settingsTextProblems(items []settings.DeclaredItem, entries map[string]map[string]bool) []string {
 	var problems []string
 	need := func(namespace, key string) {
@@ -233,20 +264,11 @@ func settingsTextProblems(items []settings.DeclaredItem, entries map[string]map[
 			}
 		}
 	}
-	titled := map[string]bool{}
-	for _, item := range items {
-		if item.TitleKey != "" {
-			titled[item.Module] = true
-		}
-	}
 	for _, item := range items {
 		need(item.Module, item.TitleKey)
 		need(item.Module, item.DescriptionKey)
 		for _, option := range item.Options {
 			need(item.Module, option.LabelKey)
-		}
-		if !titled[item.Module] {
-			continue
 		}
 		if item.TitleKey == "" {
 			problems = append(problems, item.Module+": item \""+item.Key+"\" has no TitleKey")
