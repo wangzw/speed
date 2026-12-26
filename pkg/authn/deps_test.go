@@ -38,11 +38,13 @@ const (
 )
 
 // identityWriters are the packages that may import the identity package in a
-// non-test file: the root package, the gateway, the login engine and authntest.
+// non-test file: the root package, the gateway, the login engine, the
+// impersonation module and authntest.
 var identityWriters = []string{
 	rootPath,
 	rootPath + "/gate",
 	rootPath + "/login",
+	rootPath + "/impersonation",
 	authntestPath,
 }
 
@@ -640,50 +642,51 @@ import (
 	_ "` + moduleImportPath + `/other"
 )
 `,
-		"authn/authn_windows.go":              "package authn\n\nimport _ \"example.com/windowsonly\"\n",
-		"authn/internal/model/model.go":       "package model\n\nimport _ \"" + internalPrefix + "identity\"\n",
-		"authn/internal/identity/identity.go": "package identity\n\nimport _ \"" + modelPath + "\"\n",
-		"authn/internal/identity/custom.go":   "//go:build prodfixtures\n\npackage identity\n\nimport _ \"example.com/tagged\"\n",
-		"authn/internal/verdict/verdict.go":   "package verdict\n\nimport _ \"" + modelPath + "\"\n",
-		"authn/internal/step/step.go":         "package step\n\nimport _ \"example.com/lib\"\n",
-		"authn/authntest/authntest.go":        "package authntest\n\nimport _ \"" + rootPath + "\"\n",
-		"authn/internal/mount/mounttest/m.go": "package mounttest\n\nimport _ \"" + authntestPath + "\"\n",
-		"authn/mfa/mfatest/mfatest.go":        "package mfatest\n\nimport _ \"" + rootPath + "\"\n",
-		"authn/mfa/mfa.go":                    "package mfa\n\nimport _ \"" + totpSeedPath + "\"\n",
-		"authn/mfa/totp/totp.go":              "package totp\n\nimport _ \"" + factorStorePath + "\"\n",
-		"authn/mfa/webauthn/webauthn.go":      "package webauthn\n\nimport _ \"" + factorStorePath + "\"\n",
-		"authn/mfa/sms/sms.go":                "package sms\n\nimport _ \"" + totpSeedPath + "\"\n",
-		"usesmfatest/usesmfatest.go":          "package usesmfatest\n\nimport _ \"" + mfatestPath + "\"\n",
-		"testsmfatest/testsmfatest.go":        "package testsmfatest\n",
-		"testsmfatest/testsmfatest_test.go":   "package testsmfatest\n\nimport _ \"" + mfatestPath + "\"\n",
-		"usesmounttest/usesmounttest.go":      "package usesmounttest\n\nimport _ \"" + mounttestPath + "\"\n",
-		"usesgranttest/usesgranttest.go":      "package usesgranttest\n\nimport _ \"" + granttestPath + "\"\n",
-		"mounttestonly/mounttestonly.go":      "package mounttestonly\n",
-		"mounttestonly/mounttestonly_test.go": "package mounttestonly\n\nimport _ \"" + mounttestPath + "\"\n",
-		"authn/static/inject.go":              "package static\n\nimport _ \"" + identityPath + "\"\n",
-		"authn/gate/gate.go":                  "package gate\n\nimport _ \"" + identityPath + "\"\n",
-		"authn/login/login.go":                "package login\n\nimport _ \"" + identityPath + "\"\n",
-		"authn/session/session.go":            "package session\n",
-		"authn/account/account.go":            "package account\n\nimport _ \"" + tenantPath + "\"\n",
-		"authn/sso/sso.go":                    "package sso\n",
-		"authn/sso/sso_custom.go":             "//go:build prodfixtures\n\npackage sso\n\nimport _ \"" + tenantPath + "/resolve\"\n",
-		"authn/token/token.go":                "package token\n\nimport _ \"" + moduleImportPath + "/audit\"\n",
-		"audit/audit.go":                      "package audit\n\nimport _ \"" + tenantPath + "\"\n",
-		"authn/authn_plan9.go":                "package authn\n\nimport _ \"" + tenantPath + "\"\n",
-		"tenant/tenant.go":                    "package tenant\n\nimport _ \"" + rootPath + "\"\n",
-		"tenant/resolve/resolve.go":           "package resolve\n",
-		"authn/session/session_test.go":       "package session\n\nimport _ \"" + identityPath + "\"\n",
-		"production/production.go":            "package production\n\nimport _ \"" + authntestPath + "\"\n",
-		"platform/platform.go":                "package platform\n",
-		"platform/platform_windows.go":        "package platform\n\nimport _ \"" + authntestPath + "\"\n",
-		"tagged/tagged.go":                    "package tagged\n",
-		"tagged/custom.go":                    "//go:build prodfixtures\n\npackage tagged\n\nimport _ \"" + authntestPath + "\"\n",
-		"onlytagged/onlytagged.go":            "//go:build prodfixtures\n\npackage onlytagged\n\nimport _ \"" + authntestPath + "\"\n",
-		"testonly/testonly.go":                "package testonly\n",
-		"testonly/testonly_test.go":           "package testonly\n\nimport _ \"" + authntestPath + "\"\n",
-		"testonly/testonly_windows_test.go":   "package testonly\n\nimport _ \"" + authntestPath + "\"\n",
-		"other/other.go":                      "package other\n",
-		"other/other_custom.go":               "//go:build prodfixtures\n\npackage other\n\nimport _ \"example.com/deep\"\n",
+		"authn/authn_windows.go":               "package authn\n\nimport _ \"example.com/windowsonly\"\n",
+		"authn/internal/model/model.go":        "package model\n\nimport _ \"" + internalPrefix + "identity\"\n",
+		"authn/internal/identity/identity.go":  "package identity\n\nimport _ \"" + modelPath + "\"\n",
+		"authn/internal/identity/custom.go":    "//go:build prodfixtures\n\npackage identity\n\nimport _ \"example.com/tagged\"\n",
+		"authn/internal/verdict/verdict.go":    "package verdict\n\nimport _ \"" + modelPath + "\"\n",
+		"authn/internal/step/step.go":          "package step\n\nimport _ \"example.com/lib\"\n",
+		"authn/authntest/authntest.go":         "package authntest\n\nimport _ \"" + rootPath + "\"\n",
+		"authn/internal/mount/mounttest/m.go":  "package mounttest\n\nimport _ \"" + authntestPath + "\"\n",
+		"authn/mfa/mfatest/mfatest.go":         "package mfatest\n\nimport _ \"" + rootPath + "\"\n",
+		"authn/mfa/mfa.go":                     "package mfa\n\nimport _ \"" + totpSeedPath + "\"\n",
+		"authn/mfa/totp/totp.go":               "package totp\n\nimport _ \"" + factorStorePath + "\"\n",
+		"authn/mfa/webauthn/webauthn.go":       "package webauthn\n\nimport _ \"" + factorStorePath + "\"\n",
+		"authn/mfa/sms/sms.go":                 "package sms\n\nimport _ \"" + totpSeedPath + "\"\n",
+		"usesmfatest/usesmfatest.go":           "package usesmfatest\n\nimport _ \"" + mfatestPath + "\"\n",
+		"testsmfatest/testsmfatest.go":         "package testsmfatest\n",
+		"testsmfatest/testsmfatest_test.go":    "package testsmfatest\n\nimport _ \"" + mfatestPath + "\"\n",
+		"usesmounttest/usesmounttest.go":       "package usesmounttest\n\nimport _ \"" + mounttestPath + "\"\n",
+		"usesgranttest/usesgranttest.go":       "package usesgranttest\n\nimport _ \"" + granttestPath + "\"\n",
+		"mounttestonly/mounttestonly.go":       "package mounttestonly\n",
+		"mounttestonly/mounttestonly_test.go":  "package mounttestonly\n\nimport _ \"" + mounttestPath + "\"\n",
+		"authn/static/inject.go":               "package static\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/gate/gate.go":                   "package gate\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/login/login.go":                 "package login\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/impersonation/impersonation.go": "package impersonation\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/session/session.go":             "package session\n",
+		"authn/account/account.go":             "package account\n\nimport _ \"" + tenantPath + "\"\n",
+		"authn/sso/sso.go":                     "package sso\n",
+		"authn/sso/sso_custom.go":              "//go:build prodfixtures\n\npackage sso\n\nimport _ \"" + tenantPath + "/resolve\"\n",
+		"authn/token/token.go":                 "package token\n\nimport _ \"" + moduleImportPath + "/audit\"\n",
+		"audit/audit.go":                       "package audit\n\nimport _ \"" + tenantPath + "\"\n",
+		"authn/authn_plan9.go":                 "package authn\n\nimport _ \"" + tenantPath + "\"\n",
+		"tenant/tenant.go":                     "package tenant\n\nimport _ \"" + rootPath + "\"\n",
+		"tenant/resolve/resolve.go":            "package resolve\n",
+		"authn/session/session_test.go":        "package session\n\nimport _ \"" + identityPath + "\"\n",
+		"production/production.go":             "package production\n\nimport _ \"" + authntestPath + "\"\n",
+		"platform/platform.go":                 "package platform\n",
+		"platform/platform_windows.go":         "package platform\n\nimport _ \"" + authntestPath + "\"\n",
+		"tagged/tagged.go":                     "package tagged\n",
+		"tagged/custom.go":                     "//go:build prodfixtures\n\npackage tagged\n\nimport _ \"" + authntestPath + "\"\n",
+		"onlytagged/onlytagged.go":             "//go:build prodfixtures\n\npackage onlytagged\n\nimport _ \"" + authntestPath + "\"\n",
+		"testonly/testonly.go":                 "package testonly\n",
+		"testonly/testonly_test.go":            "package testonly\n\nimport _ \"" + authntestPath + "\"\n",
+		"testonly/testonly_windows_test.go":    "package testonly\n\nimport _ \"" + authntestPath + "\"\n",
+		"other/other.go":                       "package other\n",
+		"other/other_custom.go":                "//go:build prodfixtures\n\npackage other\n\nimport _ \"example.com/deep\"\n",
 	})
 }
 
@@ -757,8 +760,9 @@ func TestTheDependencyRulesFailOnAViolatingTree(t *testing.T) {
 		}
 		want := []string{"authn/internal/model", "authn/static"}
 		if !slices.Equal(names, want) {
-			t.Errorf("violations name %q, want %q: the gateway, the login engine, authntest and the root package may "+
-				"import the identity package, a test file's import is allowed, and a package outside them is not", names, want)
+			t.Errorf("violations name %q, want %q: the gateway, the login engine, the impersonation module, "+
+				"authntest and the root package may import the identity package, a test file's import is allowed, "+
+				"and a package outside them is not", names, want)
 		}
 	})
 	t.Run("a package on the list of writers does not write", func(t *testing.T) {
@@ -770,7 +774,7 @@ func TestTheDependencyRulesFailOnAViolatingTree(t *testing.T) {
 		want := []string{"authn", "authn/authntest"}
 		if !slices.Equal(names, want) {
 			t.Errorf("violations name %q, want %q: the root package and authntest are on the list here and import "+
-				"no identity package, while the gateway and the login engine do", names, want)
+				"no identity package, while the gateway, the login engine and the impersonation module do", names, want)
 		}
 	})
 	t.Run("a package of the authn tree reaches the tenant module", func(t *testing.T) {
@@ -807,31 +811,32 @@ func TestTheDependencyRulesFailOnAViolatingTree(t *testing.T) {
 // no violation.
 func TestTheDependencyRulesPassOnACleanTree(t *testing.T) {
 	dir := writeTree(t, map[string]string{
-		"go.mod":                              "module " + moduleImportPath + "\n\ngo 1.26\n",
-		"authn/authn.go":                      "package authn\n\nimport (\n\t_ \"fmt\"\n\t_ \"" + modelPath + "\"\n\t_ \"" + identityPath + "\"\n)\n",
-		"authn/internal/model/model.go":       "package model\n\nimport _ \"errors\"\n",
-		"authn/internal/identity/identity.go": "package identity\n\nimport _ \"" + modelPath + "\"\n",
-		"authn/internal/verdict/verdict.go":   "package verdict\n\nimport _ \"" + modelPath + "\"\n",
-		"authn/internal/step/step.go":         "package step\n\nimport _ \"" + modelPath + "\"\n",
-		"authn/authntest/authntest.go":        "package authntest\n\nimport (\n\t_ \"" + rootPath + "\"\n\t_ \"" + identityPath + "\"\n)\n",
-		"authn/internal/mount/mounttest/m.go": "package mounttest\n\nimport _ \"" + authntestPath + "\"\n",
-		"authn/mfa/mfatest/mfatest.go":        "package mfatest\n\nimport _ \"" + rootPath + "\"\n",
-		"testonly/mfatestonly_test.go":        "package testonly\n\nimport _ \"" + mfatestPath + "\"\n",
-		"mounttestonly/mounttestonly.go":      "package mounttestonly\n",
-		"mounttestonly/mounttestonly_test.go": "package mounttestonly\n\nimport _ \"" + mounttestPath + "\"\n",
-		"granttestonly/granttestonly.go":      "package granttestonly\n",
-		"granttestonly/granttestonly_test.go": "package granttestonly\n\nimport _ \"" + granttestPath + "\"\n",
-		"authn/gate/gate.go":                  "package gate\n\nimport _ \"" + identityPath + "\"\n",
-		"authn/login/login.go":                "package login\n\nimport _ \"" + identityPath + "\"\n",
-		"authn/guard/guard.go":                "package guard\n\nimport (\n\t_ \"time\"\n\t_ \"" + rootPath + "\"\n\t_ \"" + speedHTTPPath + "\"\n\t_ \"" + ginPath + "\"\n)\n",
-		"authn/static/static.go":              "package static\n",
-		"authn/static/static_test.go":         "package static\n\nimport _ \"" + identityPath + "\"\n",
-		"authn/authn_windows.go":              "package authn\n\nimport _ \"os\"\n",
-		"testonly/testonly.go":                "package testonly\n",
-		"testonly/testonly_test.go":           "package testonly\n\nimport _ \"" + authntestPath + "\"\n",
-		"onlytagged/onlytagged.go":            "//go:build prodfixtures\n\npackage onlytagged\n\nimport _ \"fmt\"\n",
-		"tenant/tenant.go":                    "package tenant\n\nimport _ \"" + rootPath + "\"\n",
-		"tenant/resolve/resolve.go":           "package resolve\n\nimport _ \"" + tenantPath + "\"\n",
+		"go.mod":                               "module " + moduleImportPath + "\n\ngo 1.26\n",
+		"authn/authn.go":                       "package authn\n\nimport (\n\t_ \"fmt\"\n\t_ \"" + modelPath + "\"\n\t_ \"" + identityPath + "\"\n)\n",
+		"authn/internal/model/model.go":        "package model\n\nimport _ \"errors\"\n",
+		"authn/internal/identity/identity.go":  "package identity\n\nimport _ \"" + modelPath + "\"\n",
+		"authn/internal/verdict/verdict.go":    "package verdict\n\nimport _ \"" + modelPath + "\"\n",
+		"authn/internal/step/step.go":          "package step\n\nimport _ \"" + modelPath + "\"\n",
+		"authn/authntest/authntest.go":         "package authntest\n\nimport (\n\t_ \"" + rootPath + "\"\n\t_ \"" + identityPath + "\"\n)\n",
+		"authn/internal/mount/mounttest/m.go":  "package mounttest\n\nimport _ \"" + authntestPath + "\"\n",
+		"authn/mfa/mfatest/mfatest.go":         "package mfatest\n\nimport _ \"" + rootPath + "\"\n",
+		"testonly/mfatestonly_test.go":         "package testonly\n\nimport _ \"" + mfatestPath + "\"\n",
+		"mounttestonly/mounttestonly.go":       "package mounttestonly\n",
+		"mounttestonly/mounttestonly_test.go":  "package mounttestonly\n\nimport _ \"" + mounttestPath + "\"\n",
+		"granttestonly/granttestonly.go":       "package granttestonly\n",
+		"granttestonly/granttestonly_test.go":  "package granttestonly\n\nimport _ \"" + granttestPath + "\"\n",
+		"authn/gate/gate.go":                   "package gate\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/login/login.go":                 "package login\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/impersonation/impersonation.go": "package impersonation\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/guard/guard.go":                 "package guard\n\nimport (\n\t_ \"time\"\n\t_ \"" + rootPath + "\"\n\t_ \"" + speedHTTPPath + "\"\n\t_ \"" + ginPath + "\"\n)\n",
+		"authn/static/static.go":               "package static\n",
+		"authn/static/static_test.go":          "package static\n\nimport _ \"" + identityPath + "\"\n",
+		"authn/authn_windows.go":               "package authn\n\nimport _ \"os\"\n",
+		"testonly/testonly.go":                 "package testonly\n",
+		"testonly/testonly_test.go":            "package testonly\n\nimport _ \"" + authntestPath + "\"\n",
+		"onlytagged/onlytagged.go":             "//go:build prodfixtures\n\npackage onlytagged\n\nimport _ \"fmt\"\n",
+		"tenant/tenant.go":                     "package tenant\n\nimport _ \"" + rootPath + "\"\n",
+		"tenant/resolve/resolve.go":            "package resolve\n\nimport _ \"" + tenantPath + "\"\n",
 	})
 	pkgs := listModule(t, dir, isolated)
 	for name, got := range map[string][]string{

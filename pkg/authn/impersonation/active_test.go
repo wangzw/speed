@@ -36,7 +36,8 @@ func TestActiveHoldsForAHealthyRecord(t *testing.T) {
 }
 
 // TestActiveLapsesForEachReason checks that each lapse cause makes Active false,
-// writes its reason back with no initiator, and publishes the ended event except for an expiry.
+// writes its reason back with no initiator, writes an end audit row under the
+// record's initiator, and publishes the ended event except for an expiry.
 func TestActiveLapsesForEachReason(t *testing.T) {
 	for _, c := range []struct {
 		name        string
@@ -65,6 +66,7 @@ func TestActiveLapsesForEachReason(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Start: %v", err)
 				}
+				r.audit.reset()
 				c.mutate(r)
 
 				got, active, err := r.p.Active(ctx, g.ID)
@@ -84,6 +86,12 @@ func TestActiveLapsesForEachReason(t *testing.T) {
 				if endedBy != nil {
 					t.Errorf("a lapse wrote an initiator %q, want none", *endedBy)
 				}
+				rows := r.audit.entries()
+				actors := r.audit.recordedActors()
+				if len(rows) != 1 || len(actors) != 1 {
+					t.Fatalf("the lapse wrote %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
+				}
+				checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, c.want)
 				events := r.bus.ofType(authn.EventImpersonationEnded)
 				if c.wantEvent && len(events) != 1 {
 					t.Errorf("%d ended events were published, want 1", len(events))
@@ -513,7 +521,7 @@ func TestActiveJudgesThroughTheCheckTTLCache(t *testing.T) {
 }
 
 // TestActiveSettlesOnceWhenTwoReplicasJudgeTheSameLapsedRecord checks that two
-// replicas racing on one lapsed record settle it once: the loser counts and publishes nothing.
+// replicas racing on one lapsed record settle it once: the loser counts, publishes and audits nothing.
 func TestActiveSettlesOnceWhenTwoReplicasJudgeTheSameLapsedRecord(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {
 		ctx := context.Background()
@@ -521,6 +529,7 @@ func TestActiveSettlesOnceWhenTwoReplicasJudgeTheSameLapsedRecord(t *testing.T) 
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
+		r.audit.reset()
 		r.sessions.session.Active = false
 
 		var (
@@ -565,12 +574,95 @@ func TestActiveSettlesOnceWhenTwoReplicasJudgeTheSameLapsedRecord(t *testing.T) 
 		if _, _, reason := r.stored(g.ID); reason == nil || *reason != authn.EndSessionEnded {
 			t.Errorf("the stored end reason is %q, want session-ended", reasonText(reason))
 		}
+		rows := r.audit.entries()
+		actors := r.audit.recordedActors()
+		if len(rows) != 1 || len(actors) != 1 {
+			t.Fatalf("the race wrote %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
+		}
+		checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndSessionEnded)
 		if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != 1 {
 			t.Errorf("the race published %d ended events, want 1", got)
 		}
 		if got := r.counter(outcomeEnded); got != 1 {
 			t.Errorf("the ended counter reads %d, want 1", got)
 		}
+	})
+}
+
+// TestALapseToleratesAFailedEndAudit checks that an end audit row that fails to
+// write leaves the answer, write-back, event and count of Active and List unchanged.
+func TestALapseToleratesAFailedEndAudit(t *testing.T) {
+	t.Run("Active", func(t *testing.T) {
+		onEachDialect(t, func(t *testing.T, r *rig) {
+			ctx := context.Background()
+			g, err := r.p.Start(ctx, adminIdentity(t), request())
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			r.audit.reset()
+			r.audit.err = errFromStore
+			r.sessions.session.Active = false
+
+			_, active, err := r.p.Active(ctx, g.ID)
+			if err != nil {
+				t.Fatalf("Active with a failed audit = %v, want nil", err)
+			}
+			if active {
+				t.Error("Active read a lapsed record as active")
+			}
+			if _, _, reason := r.stored(g.ID); reason == nil || *reason != authn.EndSessionEnded {
+				t.Errorf("the stored end reason is %q, want session-ended", reasonText(reason))
+			}
+			rows := r.audit.entries()
+			actors := r.audit.recordedActors()
+			if len(rows) != 1 || len(actors) != 1 {
+				t.Fatalf("Active attempted %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
+			}
+			checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndSessionEnded)
+			if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != 1 {
+				t.Errorf("Active with a failed audit published %d ended events, want 1", got)
+			}
+			if got := r.counter(outcomeEnded); got != 1 {
+				t.Errorf("the ended counter reads %d, want 1", got)
+			}
+		})
+	})
+
+	t.Run("List", func(t *testing.T) {
+		onEachDialect(t, func(t *testing.T, r *rig) {
+			ctx := context.Background()
+			g, err := r.p.Start(ctx, adminIdentity(t), request())
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			r.audit.reset()
+			r.audit.err = errFromStore
+			r.sessions.session.Active = false
+			listingCtx := authntest.Context(t, context.Background(), adminOpts(authntest.WithAccount(otherAdminID))...)
+
+			page, _, err := r.p.List(listingCtx, authn.GrantQuery{})
+			if err != nil {
+				t.Fatalf("List with a failed audit = %v, want nil", err)
+			}
+			if len(page) != 1 || page[0].EndReason != authn.EndSessionEnded {
+				t.Errorf("the page is %+v, want the record ended as session-ended", page)
+			}
+			if _, _, reason := r.stored(g.ID); reason == nil || *reason != authn.EndSessionEnded {
+				t.Errorf("the stored end reason is %q, want session-ended", reasonText(reason))
+			}
+			rows := r.audit.entries()
+			actors := r.audit.recordedActors()
+			if len(rows) != 1 || len(actors) != 1 {
+				t.Fatalf("List attempted %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
+			}
+			checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndSessionEnded)
+			if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != 1 {
+				t.Errorf("List with a failed audit published %d ended events, want 1", got)
+			}
+			if got := r.counter(outcomeEnded); got != 1 {
+				t.Errorf("the ended counter reads %d, want 1", got)
+			}
+		})
 	})
 }
 
@@ -600,7 +692,7 @@ func TestASettleWriteBackFailureIsAnError(t *testing.T) {
 		if _, _, err := r.p.List(ctx, authn.GrantQuery{}); !errors.Is(err, authn.ErrUnavailable) {
 			t.Errorf("List = %v, want ErrUnavailable", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 		if err := r.p.Revoke(ctx, g.ID, adminIdentity(t), "abuse reported"); !errors.Is(err, authn.ErrUnavailable) {
 			t.Errorf("Revoke = %v, want ErrUnavailable", err)
 		}

@@ -394,6 +394,7 @@ func (m *product) record(ctx context.Context, actor authn.Identity, r authn.Impe
 	if settled != nil {
 		m.recordSession(ctx, outcomeEnded)
 		m.publishEnded(ctx, *settled)
+		m.endTrail(ctx, initiatorContext(ctx, settled.Actor), *settled, actionEnd, "", "")
 	}
 	return g, nil
 }

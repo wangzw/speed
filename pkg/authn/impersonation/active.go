@@ -58,6 +58,7 @@ func (m *product) settle(ctx context.Context, j *judge, g authn.ImpersonationGra
 		g.EndReason = reason
 		m.recordSession(ctx, outcomeEnded)
 		m.publishEnded(ctx, g)
+		m.endTrail(ctx, initiatorContext(ctx, g.Actor), g, actionEnd, "", "")
 		return g, true, nil
 	}
 

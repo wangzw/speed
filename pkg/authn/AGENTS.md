@@ -51,12 +51,14 @@ field comments before writing a backend.
   one writer on the request chain, which writes only an identity that has passed
   its exit check; `login`, the login engine, which derives a context with
   `identity.With` for the one audit record of a login and hands it to nothing
-  else; and `authntest`, whose builder is for tests. A backend, a login method or
-  any other package that imports `internal/identity` in a file that is not a test
-  fails that test. `Step`, a login method's answer to the login engine, is the
-  third type of that kind and holds to the same rules. `authn_test.go` records
-  the half of that property a test can observe and why the other half has no
-  case.
+  else; `impersonation`, which derives a context naming the record's initiator
+  as the actor of the one end row it writes when an evaluation settles a lapsed
+  record, and hands it to nothing else; and `authntest`, whose builder
+  is for tests. A backend, a login method or any other package that imports
+  `internal/identity` in a file that is not a test fails that test. `Step`, a
+  login method's answer to the login engine, is the third type of that kind and
+  holds to the same rules. `authn_test.go` records the half of that property
+  a test can observe and why the other half has no case.
 - **The readers of a verdict and of a step are functions, not methods.** A
   method would travel with the type through the alias and be callable from
   anywhere. Adding one to `internal/verdict.Verdict` or to `internal/step.Step`

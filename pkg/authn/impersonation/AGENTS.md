@@ -54,9 +54,18 @@ The API is the package's godoc.
   the record before it writes `revoked`, so a record that has already lapsed
   ends with its own reason and the revoke is a no-op. `Get` does not judge. A
   record that has lapsed is written back with a conditional update, and the
-  caller that changes the row publishes the ended event and counts the end;
-  `Start` does both only after its transaction commits, and a rolled-back
-  transaction neither publishes nor counts. An expiry publishes nothing.
+  caller that changes the row publishes the ended event, counts the end and
+  writes a best-effort `authn.impersonation.end` row whose `reason_class` is the
+  end reason; `Start` does all three only after its transaction commits, and a
+  rolled-back transaction does none. An expiry publishes nothing but is still
+  written to the audit trail. That row is attributed to the record's initiator
+  through a context derived with `internal/identity` for that one `Record`
+  call, because the request that happened to evaluate the record may belong to
+  someone else or to no one; the derived identity names only the initiator and
+  reaches nothing else. The row's tenant column follows the triggering
+  request's tenant scope, empty or the record's own tenant, while the record's
+  tenant is always written in the detail's `tenant` key. The package is on the
+  identity writers' list in `pkg/authn/deps_test.go` for this alone.
 - **The management paths read the session from the store.** `List` and `Revoke`
   judge the bound session with `Sessions.StatusFresh`, so an administrator sees
   and revokes against the store rather than against what a verifying backend

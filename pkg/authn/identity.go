@@ -47,12 +47,15 @@ import (
 // list, held by deps_test.go: this package, which re-exports the read side and
 // nothing else; the gateway, which writes the identity of the request chain;
 // the login engine, which derives a context for the one audit record of a login
-// and hands it to nothing else; and authntest, whose builder is for tests. A
-// backend or a login method that imported the writing package would be outside
-// the list and fails that test. What must happen once is the deciding, not the
-// looking. The zero Identity is no caller: it has no account, satisfies no
-// requirement and its key is empty, so whether a request has an identity is told
-// by FromContext's second result and never by the key being non-empty.
+// and hands it to nothing else; the impersonation module, which derives a
+// context naming a record's initiator for the one end row it writes when an
+// evaluation settles a lapsed record, and hands it to nothing else; and
+// authntest, whose builder is for tests. A backend or a login method that
+// imported the writing package would be outside the list and fails that test.
+// What must happen once is the deciding, not the looking. The zero Identity is
+// no caller: it has no account, satisfies no requirement and its key is empty,
+// so whether a request has an identity is told by FromContext's second result
+// and never by the key being non-empty.
 type Identity = identity.Identity
 
 // FromContext takes the identity out of a request's context.

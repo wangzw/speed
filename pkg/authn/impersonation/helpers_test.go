@@ -366,16 +366,29 @@ func (r *rig) replica() *product {
 	return p
 }
 
-type recordingAudit struct {
-	mu     sync.Mutex
-	rows   []audit.Entry
-	err    error
-	onCall func()
+type auditActor struct {
+	key           string
+	impersonating bool
 }
 
-func (a *recordingAudit) Record(_ context.Context, e audit.Entry) error {
+func identityOf(ctx context.Context) auditActor {
+	id, _ := authn.FromContext(ctx)
+	return auditActor{key: id.Key(), impersonating: id.Impersonating()}
+}
+
+type recordingAudit struct {
+	mu         sync.Mutex
+	rows       []audit.Entry
+	identities []auditActor
+	err        error
+	onCall     func()
+}
+
+func (a *recordingAudit) Record(ctx context.Context, e audit.Entry) error {
+	actor := identityOf(ctx)
 	a.mu.Lock()
 	a.rows = append(a.rows, e)
+	a.identities = append(a.identities, actor)
 	onCall := a.onCall
 	err := a.err
 	a.mu.Unlock()
@@ -389,6 +402,39 @@ func (a *recordingAudit) entries() []audit.Entry {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]audit.Entry(nil), a.rows...)
+}
+
+func (a *recordingAudit) recordedActors() []auditActor {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]auditActor(nil), a.identities...)
+}
+
+func (a *recordingAudit) reset() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.rows = nil
+	a.identities = nil
+}
+
+func checkEndAuditRow(t *testing.T, row audit.Entry, actor auditActor, initiator authn.AccountID, grantID string, target authn.AccountID, tenant, reason string) {
+	t.Helper()
+	if row.Action != actionEnd || row.Outcome != outcomeSuccess || row.Purpose != "" {
+		t.Errorf("the row is (%q, %q, %q), want an end row with outcome success and no purpose", row.Action, row.Outcome, row.Purpose)
+	}
+	if row.Object != "account:"+string(target) {
+		t.Errorf("the row's object is %q, want the target account %q", row.Object, target)
+	}
+	detail := row.Detail
+	if detail[detailGrantID] != grantID || detail[detailTenant] != tenant || detail[detailSID] != string(sessionID) || detail["reason_class"] != reason {
+		t.Errorf("the row's detail is %v, want grant_id %q tenant %q sid %q reason_class %q", detail, grantID, tenant, sessionID, reason)
+	}
+	if _, ok := detail[detailBy]; ok {
+		t.Errorf("the end row carries by: %v", detail)
+	}
+	if actor.key != string(initiator) || actor.impersonating {
+		t.Errorf("the row was written under actor %q impersonating %v, want the initiator %q not impersonating", actor.key, actor.impersonating, initiator)
+	}
 }
 
 type fakeDecider struct {
@@ -433,10 +479,11 @@ func (f *fakeTokens) Issue(_ context.Context, in authn.IssueToken) (authn.Access
 }
 
 type recordingBus struct {
-	mu        sync.Mutex
-	handlers  map[string][]event.Handler
-	published []event.Event
-	err       error
+	mu         sync.Mutex
+	handlers   map[string][]event.Handler
+	published  []event.Event
+	publishers []auditActor
+	err        error
 }
 
 func newBus() *recordingBus { return &recordingBus{handlers: map[string][]event.Handler{}} }
@@ -447,11 +494,19 @@ func (b *recordingBus) Subscribe(eventType string, _ string, h event.Handler) {
 	b.handlers[eventType] = append(b.handlers[eventType], h)
 }
 
-func (b *recordingBus) Publish(_ context.Context, evt event.Event) error {
+func (b *recordingBus) Publish(ctx context.Context, evt event.Event) error {
+	actor := identityOf(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.published = append(b.published, evt)
+	b.publishers = append(b.publishers, actor)
 	return b.err
+}
+
+func (b *recordingBus) publishedIdentities() []auditActor {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]auditActor(nil), b.publishers...)
 }
 
 func (b *recordingBus) ofType(typ string) []event.Event {
@@ -567,12 +622,13 @@ type rig struct {
 }
 
 const (
-	actorID   = authn.AccountID("acct-admin")
-	targetID  = authn.AccountID("acct-user")
-	target2ID = authn.AccountID("acct-user-2")
-	tenantA   = "tenant-a"
-	tenantB   = "tenant-b"
-	sessionID = authn.SessionID("0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0d")
+	actorID      = authn.AccountID("acct-admin")
+	otherAdminID = authn.AccountID("acct-other-admin")
+	targetID     = authn.AccountID("acct-user")
+	target2ID    = authn.AccountID("acct-user-2")
+	tenantA      = "tenant-a"
+	tenantB      = "tenant-b"
+	sessionID    = authn.SessionID("0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0d")
 )
 
 func newRig(t *testing.T, h *gorm.DB) *rig {
@@ -856,6 +912,27 @@ type identityNames struct{}
 
 func (identityNames) TenantNameOf(_ context.Context, id string) (string, error) {
 	return id, nil
+}
+
+// recordingNames answers as identityNames does and records the identity each
+// tenant-name query was asked under.
+type recordingNames struct {
+	mu    sync.Mutex
+	asked []auditActor
+}
+
+func (n *recordingNames) TenantNameOf(ctx context.Context, id string) (string, error) {
+	actor := identityOf(ctx)
+	n.mu.Lock()
+	n.asked = append(n.asked, actor)
+	n.mu.Unlock()
+	return id, nil
+}
+
+func (n *recordingNames) recordedIdentities() []auditActor {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]auditActor(nil), n.asked...)
 }
 
 type identityDirectory struct{}

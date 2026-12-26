@@ -6,6 +6,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/identity"
 )
 
 func (m *product) End(ctx context.Context, actor authn.Identity, reason string) error {
@@ -33,7 +34,7 @@ func (m *product) End(ctx context.Context, actor authn.Identity, reason string) 
 	g.EndedAt = now
 	g.EndedBy = endedBy
 	g.EndReason = authn.EndExplicit
-	m.endTrail(ctx, g, actionEnd, reason, "")
+	m.endTrail(ctx, ctx, g, actionEnd, reason, "")
 	m.recordSession(ctx, outcomeEnded)
 	m.publishEnded(ctx, g)
 	return nil
@@ -68,25 +69,40 @@ func (m *product) Revoke(ctx context.Context, id string, by authn.Identity, reas
 	g.EndedAt = now
 	g.EndedBy = endedBy
 	g.EndReason = authn.EndRevoked
-	m.endTrail(ctx, g, actionRevoke, reason, endedBy)
+	m.endTrail(ctx, ctx, g, actionRevoke, reason, endedBy)
 	m.recordSession(ctx, outcomeEnded)
 	m.publishEnded(ctx, g)
 	return nil
 }
 
-func (m *product) endTrail(ctx context.Context, g authn.ImpersonationGrant, action, reason, by string) {
+// endTrail writes one end or revoke row; auditCtx reaches only Record.
+func (m *product) endTrail(ctx, auditCtx context.Context, g authn.ImpersonationGrant, action, purpose, by string) {
 	tenantName, _ := m.nameOf(ctx, g.Tenant)
-	detail := map[string]string{detailGrantID: g.ID, detailTenant: tenantName, detailSID: string(g.SessionID)}
+	detail := map[string]string{
+		detailGrantID:     g.ID,
+		detailTenant:      tenantName,
+		detailSID:         string(g.SessionID),
+		detailReasonClass: g.EndReason,
+	}
 	if by != "" {
 		detail[detailBy] = by
 	}
-	m.writeAudit(ctx, audit.Entry{
+	m.writeAudit(auditCtx, audit.Entry{
 		Action:  action,
 		Object:  audit.AccountObject(string(g.Target)),
 		Outcome: outcomeSuccess,
-		Purpose: reason,
+		Purpose: purpose,
 		Detail:  detail,
 	})
+}
+
+// initiatorContext makes the record's initiator the actor of one end row and
+// hands the identity to that Record call alone. The row's tenant column follows
+// the triggering request's tenant scope, empty or the record's own tenant; the
+// record's tenant is always written in the detail's tenant key.
+func initiatorContext(ctx context.Context, initiator authn.AccountID) context.Context {
+	id := identity.New(authn.Principal{Account: initiator}, "", "")
+	return identity.With(context.WithoutCancel(ctx), id)
 }
 
 func (m *product) endStartFailed(ctx context.Context, id string) error {

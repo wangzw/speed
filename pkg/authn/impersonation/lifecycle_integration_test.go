@@ -11,7 +11,9 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 )
 
-// TestTheListAndRevokeLifecycleOnPostgres checks that a page settles a lapsed record and the following revoke is a no-op.
+// TestTheListAndRevokeLifecycleOnPostgres checks that a page settles a lapsed
+// record, writes its one end audit row, and the following revoke is a no-op
+// without another row.
 func TestTheListAndRevokeLifecycleOnPostgres(t *testing.T) {
 	h := openDialect(t, "postgres")
 	r := newRig(t, h)
@@ -21,7 +23,7 @@ func TestTheListAndRevokeLifecycleOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	r.audit.rows = nil
+	r.audit.reset()
 	r.clock.advance(31 * time.Minute)
 
 	page, _, err := r.p.List(ctx, authn.GrantQuery{})
@@ -31,6 +33,12 @@ func TestTheListAndRevokeLifecycleOnPostgres(t *testing.T) {
 	if len(page) != 1 || page[0].EndReason != authn.EndExpired || page[0].EndedAt.IsZero() {
 		t.Fatalf("the page is %+v, want the record ended as expired", page)
 	}
+	rows := r.audit.entries()
+	actors := r.audit.recordedActors()
+	if len(rows) != 1 || len(actors) != 1 {
+		t.Fatalf("List wrote %d audit rows under %d identities, want one end row: %+v", len(rows), len(actors), rows)
+	}
+	checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndExpired)
 
 	if err := r.p.Revoke(ctx, g.ID, adminIdentity(t), "abuse reported"); err != nil {
 		t.Fatalf("Revoke of a lapsed record = %v, want nil", err)
@@ -42,8 +50,8 @@ func TestTheListAndRevokeLifecycleOnPostgres(t *testing.T) {
 	if endedBy != nil {
 		t.Errorf("the revoke recorded an initiator %q, want none", *endedBy)
 	}
-	if rows := r.audit.entries(); len(rows) != 0 {
-		t.Errorf("the revoke of a lapsed record wrote audit rows: %+v", rows)
+	if rows := r.audit.entries(); len(rows) != 1 || rows[0].Action != actionEnd {
+		t.Errorf("the revoke of a lapsed record wrote audit rows: %+v, want the one end row alone", rows)
 	}
 	if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != 0 {
 		t.Errorf("%d ended events were published for an expiry, want none", got)
@@ -84,7 +92,7 @@ $$ LANGUAGE plpgsql`
 	if _, _, err := r.p.List(ctx, authn.GrantQuery{}); !errors.Is(err, authn.ErrUnavailable) {
 		t.Errorf("List = %v, want ErrUnavailable", err)
 	}
-	r.audit.rows = nil
+	r.audit.reset()
 	if err := r.p.Revoke(ctx, g.ID, adminIdentity(t), "abuse reported"); !errors.Is(err, authn.ErrUnavailable) {
 		t.Errorf("Revoke = %v, want ErrUnavailable", err)
 	}

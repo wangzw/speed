@@ -22,7 +22,7 @@ func TestEndEndsTheRecordOnTheSession(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 
 		if err := r.p.End(ctx, id, "the call is over"); err != nil {
 			t.Fatalf("End: %v", err)
@@ -37,6 +37,9 @@ func TestEndEndsTheRecordOnTheSession(t *testing.T) {
 		rows := r.audit.entries()
 		if len(rows) != 1 || rows[0].Action != actionEnd || rows[0].Outcome != outcomeSuccess || rows[0].Purpose != "the call is over" {
 			t.Errorf("the audit rows are %+v, want one end row carrying the reason", rows)
+		}
+		if rows[0].Detail["reason_class"] != authn.EndExplicit {
+			t.Errorf("the end row's reason_class is %q, want explicit", rows[0].Detail["reason_class"])
 		}
 		if got := r.counter(outcomeEnded); got != 1 {
 			t.Errorf("the ended counter reads %d, want 1", got)
@@ -113,7 +116,7 @@ func TestRevokeEndsByIdForceAndIsIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 		by := adminIdentity(t)
 
 		if err := r.p.Revoke(ctx, g.ID, by, "abuse reported"); err != nil {
@@ -129,6 +132,9 @@ func TestRevokeEndsByIdForceAndIsIdempotent(t *testing.T) {
 		rows := r.audit.entries()
 		if len(rows) != 1 || rows[0].Action != actionRevoke || rows[0].Object != "account:"+string(targetID) {
 			t.Errorf("the audit rows are %+v, want one revoke row naming the target as an account object", rows)
+		}
+		if rows[0].Detail["reason_class"] != authn.EndRevoked {
+			t.Errorf("the revoke row's reason_class is %q, want revoked", rows[0].Detail["reason_class"])
 		}
 		events := r.bus.ofType(authn.EventImpersonationEnded)
 		if len(events) != 1 {
@@ -154,7 +160,7 @@ func TestRevokeEndsByIdForceAndIsIdempotent(t *testing.T) {
 	})
 }
 
-// TestRevokeOfALapsedRecordEndsItByItsOwnReason checks that an expired record or one whose session is gone is ended by its own reason.
+// TestRevokeOfALapsedRecordEndsItByItsOwnReason checks that an expired record or one whose session is gone is ended by its own reason, leaving one end audit row and no revoke row.
 func TestRevokeOfALapsedRecordEndsItByItsOwnReason(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -172,7 +178,7 @@ func TestRevokeOfALapsedRecordEndsItByItsOwnReason(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Start: %v", err)
 				}
-				r.audit.rows = nil
+				r.audit.reset()
 				c.mutate(r)
 
 				if err := r.p.Revoke(ctx, g.ID, adminIdentity(t), "abuse reported"); err != nil {
@@ -185,9 +191,12 @@ func TestRevokeOfALapsedRecordEndsItByItsOwnReason(t *testing.T) {
 				if endedBy != nil {
 					t.Errorf("the revoke recorded an initiator %q, want none", *endedBy)
 				}
-				if rows := r.audit.entries(); len(rows) != 0 {
-					t.Errorf("a revoke of a lapsed record wrote audit rows: %+v", rows)
+				rows := r.audit.entries()
+				actors := r.audit.recordedActors()
+				if len(rows) != 1 || len(actors) != 1 {
+					t.Fatalf("the revoke of a lapsed record wrote %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
 				}
+				checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, c.want)
 				events := r.bus.ofType(authn.EventImpersonationEnded)
 				if c.wantEvent && len(events) != 1 {
 					t.Errorf("%d ended events were published, want the lapse's own one", len(events))
@@ -301,7 +310,9 @@ func TestListReturnsNoCursorWhenThePageIsExactlyFull(t *testing.T) {
 	})
 }
 
-// TestListSettlesTheLapsedRecordsOnItsPage checks that List writes each lapsed record on the page back with its own reason.
+// TestListSettlesTheLapsedRecordsOnItsPage checks that List writes each lapsed
+// record on the page back with its own reason and one end audit row under the
+// record's initiator, not the listing caller.
 func TestListSettlesTheLapsedRecordsOnItsPage(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -323,10 +334,11 @@ func TestListSettlesTheLapsedRecordsOnItsPage(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Start: %v", err)
 				}
-				r.audit.rows = nil
+				r.audit.reset()
 				c.mutate(r)
+				listingCtx := authntest.Context(t, context.Background(), adminOpts(authntest.WithAccount(otherAdminID))...)
 
-				page, _, err := r.p.List(ctx, authn.GrantQuery{})
+				page, _, err := r.p.List(listingCtx, authn.GrantQuery{})
 				if err != nil {
 					t.Fatalf("List: %v", err)
 				}
@@ -347,9 +359,12 @@ func TestListSettlesTheLapsedRecordsOnItsPage(t *testing.T) {
 				if endedBy != nil {
 					t.Errorf("a lapse wrote an initiator %q, want none", *endedBy)
 				}
-				if rows := r.audit.entries(); len(rows) != 0 {
-					t.Errorf("List wrote audit rows: %+v", rows)
+				rows := r.audit.entries()
+				actors := r.audit.recordedActors()
+				if len(rows) != 1 || len(actors) != 1 {
+					t.Fatalf("List wrote %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
 				}
+				checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, c.want)
 				events := r.bus.ofType(authn.EventImpersonationEnded)
 				if c.wantEvent && len(events) != 1 {
 					t.Errorf("%d ended events were published, want 1", len(events))
@@ -364,11 +379,14 @@ func TestListSettlesTheLapsedRecordsOnItsPage(t *testing.T) {
 					t.Errorf("the ended counter reads %d, want 1", got)
 				}
 
-				if _, _, err := r.p.List(ctx, authn.GrantQuery{}); err != nil {
+				if _, _, err := r.p.List(listingCtx, authn.GrantQuery{}); err != nil {
 					t.Fatalf("the second List: %v", err)
 				}
 				if got := r.counter(outcomeEnded); got != 1 {
 					t.Errorf("a second List counted the end again: %d", got)
+				}
+				if got := len(r.audit.entries()); got != 1 {
+					t.Errorf("a second List wrote another audit row: %d", got)
 				}
 				if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != len(events) {
 					t.Errorf("a second List published another ended event: %d then %d", len(events), got)
@@ -381,6 +399,55 @@ func TestListSettlesTheLapsedRecordsOnItsPage(t *testing.T) {
 	}
 }
 
+// TestTheListEndRowKeepsTheDerivedIdentityToItsRecord checks that a page
+// triggered by another administrator writes the end row under the record's
+// initiator and with the record's tenant in its detail, while the ended event
+// and the tenant-name query see the listing administrator's identity alone.
+func TestTheListEndRowKeepsTheDerivedIdentityToItsRecord(t *testing.T) {
+	onEachDialect(t, func(t *testing.T, r *rig) {
+		ctx := context.Background()
+		g, err := r.p.Start(ctx, adminIdentity(t), request())
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		r.audit.reset()
+		names := &recordingNames{}
+		r.p.tenantNames = names
+		r.sessions.session.Active = false
+
+		listingCtx := authntest.Context(t, context.Background(),
+			adminOpts(authntest.WithAccount(otherAdminID))...)
+		page, _, err := r.p.List(listingCtx, authn.GrantQuery{})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(page) != 1 || page[0].EndReason != authn.EndSessionEnded {
+			t.Fatalf("the page is %+v, want the record ended as session-ended", page)
+		}
+
+		rows := r.audit.entries()
+		actors := r.audit.recordedActors()
+		if len(rows) != 1 || len(actors) != 1 {
+			t.Fatalf("List wrote %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
+		}
+		checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndSessionEnded)
+
+		publishers := r.bus.publishedIdentities()
+		if len(publishers) != 1 || publishers[0].key != string(otherAdminID) || publishers[0].impersonating {
+			t.Errorf("the ended event was published under %+v, want the listing administrator %q", publishers, otherAdminID)
+		}
+		asked := names.recordedIdentities()
+		if len(asked) == 0 {
+			t.Fatal("the tenant name was not queried")
+		}
+		for _, actor := range asked {
+			if actor.key != string(otherAdminID) || actor.impersonating {
+				t.Errorf("the tenant name query saw identity %+v, want the listing administrator %q", actor, otherAdminID)
+			}
+		}
+	})
+}
+
 // TestListLeavesAValidRecordAlone checks that a record still in force is returned as stored, with nothing written, counted or published.
 func TestListLeavesAValidRecordAlone(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {
@@ -389,7 +456,7 @@ func TestListLeavesAValidRecordAlone(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 
 		page, _, err := r.p.List(ctx, authn.GrantQuery{})
 		if err != nil {
@@ -458,7 +525,8 @@ func TestListDoesNotJudgeThroughTheCheckTTLCache(t *testing.T) {
 }
 
 // TestListSettlesOnceWhenTwoReplicasJudgeTheSameRecord checks that two replicas
-// listing one lapsed record settle it once: only the winning update publishes and counts.
+// listing one lapsed record settle it once: only the winning update publishes,
+// counts and writes an end audit row.
 func TestListSettlesOnceWhenTwoReplicasJudgeTheSameRecord(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {
 		ctx := context.Background()
@@ -466,7 +534,7 @@ func TestListSettlesOnceWhenTwoReplicasJudgeTheSameRecord(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 		r.sessions.session.Active = false
 
 		var (
@@ -513,6 +581,12 @@ func TestListSettlesOnceWhenTwoReplicasJudgeTheSameRecord(t *testing.T) {
 		if _, _, reason := r.stored(g.ID); reason == nil || *reason != authn.EndSessionEnded {
 			t.Errorf("the stored end reason is %q, want session-ended", reasonText(reason))
 		}
+		rows := r.audit.entries()
+		actors := r.audit.recordedActors()
+		if len(rows) != 1 || len(actors) != 1 {
+			t.Fatalf("the race wrote %d audit rows under %d identities, want one of each: %+v", len(rows), len(actors), rows)
+		}
+		checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndSessionEnded)
 		if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != 1 {
 			t.Errorf("the race published %d ended events, want 1", got)
 		}
@@ -530,7 +604,7 @@ func TestEndIsWrittenOnceAndOnlyOnce(t *testing.T) {
 		if _, err := r.p.Start(ctx, id, request()); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 
 		var (
 			mu      sync.Mutex
@@ -737,7 +811,7 @@ func TestListLeavesEndedRecordsOutOfTheJudgement(t *testing.T) {
 				if err = r.p.End(ctx, id, "the call is over"); err != nil {
 					t.Fatalf("End: %v", err)
 				}
-				r.audit.rows = nil
+				r.audit.reset()
 				events := len(r.bus.ofType(authn.EventImpersonationEnded))
 
 				c.inject(r)
@@ -859,7 +933,7 @@ func TestListKeepsTheRowsItAlreadySettledWhenALaterRowFails(t *testing.T) {
 }
 
 // TestAPageReportsTheEndAnotherCallerWrote checks that a caller whose conditional
-// update lost reports the end that landed and counts and publishes nothing.
+// update lost reports the end that landed and counts, publishes and audits nothing.
 func TestAPageReportsTheEndAnotherCallerWrote(t *testing.T) {
 	overwrite := func(t *testing.T, r *rig, id string) {
 		t.Helper()
@@ -879,6 +953,7 @@ func TestAPageReportsTheEndAnotherCallerWrote(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
+			r.audit.reset()
 			r.sessions.session.Active = false
 			overwrite(t, r, g.ID)
 
@@ -892,6 +967,9 @@ func TestAPageReportsTheEndAnotherCallerWrote(t *testing.T) {
 			if page[0].EndReason != authn.EndRevoked || page[0].EndedBy != string(actorID) {
 				t.Errorf("the page reports (%q, %q), want the end that landed (%q, %q)",
 					page[0].EndReason, page[0].EndedBy, authn.EndRevoked, actorID)
+			}
+			if rows := r.audit.entries(); len(rows) != 0 {
+				t.Errorf("the losing caller wrote audit rows: %+v", rows)
 			}
 			if got := len(r.bus.ofType(authn.EventImpersonationEnded)); got != 0 {
 				t.Errorf("the losing caller published %d ended events, want none", got)
@@ -909,7 +987,7 @@ func TestAPageReportsTheEndAnotherCallerWrote(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
-			r.audit.rows = nil
+			r.audit.reset()
 			r.sessions.session.Active = false
 			overwrite(t, r, g.ID)
 
@@ -950,7 +1028,7 @@ func TestRevokeReturnsUnavailableWhenADependencyFails(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Start: %v", err)
 				}
-				r.audit.rows = nil
+				r.audit.reset()
 				c.inject(r)
 
 				if err := r.p.Revoke(ctx, g.ID, adminIdentity(t), "abuse reported"); !errors.Is(err, authn.ErrUnavailable) {
@@ -987,7 +1065,7 @@ func TestRevokeDoesNotJudgeThroughTheCheckTTLCache(t *testing.T) {
 		if _, active, err := r.p.Active(ctx, g.ID); err != nil || !active {
 			t.Fatalf("warming the cache: Active = (active %v, err %v), want the valid record", active, err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 		r.sessions.session.Active = false
 
 		if err := r.p.Revoke(ctx, g.ID, adminIdentity(t), "abuse reported"); err != nil {
@@ -1000,9 +1078,12 @@ func TestRevokeDoesNotJudgeThroughTheCheckTTLCache(t *testing.T) {
 		if endedBy != nil {
 			t.Errorf("a lapsed revoke wrote an initiator %q, want none", *endedBy)
 		}
-		if rows := r.audit.entries(); len(rows) != 0 {
-			t.Errorf("a lapsed revoke wrote audit rows: %+v", rows)
+		rows := r.audit.entries()
+		actors := r.audit.recordedActors()
+		if len(rows) != 1 || len(actors) != 1 {
+			t.Fatalf("the lapsed revoke wrote %d audit rows under %d identities, want one end row and no revoke row: %+v", len(rows), len(actors), rows)
 		}
+		checkEndAuditRow(t, rows[0], actors[0], actorID, g.ID, targetID, tenantA, authn.EndSessionEnded)
 		if got := r.endedPayload().EndedBy; got != "session-ended" {
 			t.Errorf("the ended event's cause is %q, want session-ended", got)
 		}
@@ -1020,7 +1101,7 @@ func TestRevokeIsWrittenOnceAndOnlyOnce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start: %v", err)
 		}
-		r.audit.rows = nil
+		r.audit.reset()
 		by := adminIdentity(t)
 
 		var (
