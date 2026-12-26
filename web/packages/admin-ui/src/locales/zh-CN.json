@@ -1256,7 +1256,7 @@
       "issue": "签发密钥",
       "issued": "服务账户「{{account}}」已签发服务密钥「{{label}}」",
       "issuedUnnamed": "服务账户「{{account}}」已签发一个服务密钥",
-      "handedOver": "服务密钥「{{label}}」（仅显示这一次）：",
+      "handedOver": "服务密钥“{{label}}”：",
       "copy": "复制服务密钥",
       "close": "关闭",
       "closeAria": "关闭服务账户「{{account}}」的服务密钥「{{label}}」显示",
@@ -1271,7 +1271,7 @@
       "revokeAriaUnnamed": "撤销在 {{created}} 创建的密钥",
       "revokeMessageUnnamed": "撤销在 {{created}} 创建的密钥。该密钥与它此前换得的访问令牌立即失效。",
       "revokedUnnamed": "在 {{created}} 创建的密钥已撤销",
-      "handedOverUnnamed": "新签发的服务密钥（仅显示这一次）：",
+      "handedOverUnnamed": "新签发的服务密钥：",
       "closeAriaUnnamed": "关闭服务账户「{{account}}」在 {{created}} 创建的服务密钥显示",
       "expiryOutOfRange": "这个时间超出可接受范围，请检查日期和时间。",
       "expiryTimeUnavailable": "这个时间在当前时区不存在，请换一个时间。",
@@ -1434,7 +1434,11 @@
     "section": {
       "title": "邀请"
     },
+    "records": {
+      "title": "邀请记录"
+    },
     "issue": {
+      "title": "发出邀请",
       "emailLabel": "邮箱地址",
       "emailRequired": "请输入要邀请的邮箱地址。",
       "quickLabel": "有效期",
@@ -1453,10 +1457,10 @@
     },
     "loading": "正在加载邀请",
     "empty": {
-      "title": "暂无邀请",
-      "description": "该组织尚无邀请。",
+      "title": "还没有发出过邀请",
+      "description": "在上方填写邮箱地址，发出第一封邀请。",
       "filteredTitle": "没有符合条件的邀请",
-      "filteredDescription": "当前筛选「{{status}}」下没有邀请。"
+      "filteredDescription": "当前筛选“{{status}}”下没有邀请。"
     },
     "error": {
       "title": "邀请加载失败",
@@ -1497,25 +1501,27 @@
     },
     "revoke": "撤销",
     "revokeTitle": "撤销邀请",
-    "revokeMessage": "撤销发给「{{email}}」的邀请；旧链接将立即失效。",
-    "revoked": "已撤销发给「{{email}}」的邀请",
+    "revokeMessage": "撤销发给“{{email}}”的邀请后，邀请链接立即失效。",
+    "revoked": "已撤销发给“{{email}}”的邀请",
     "actionsAria": "邀请“{{email}}”的更多操作",
     "resend": "重发",
     "resendTitle": "重发邀请",
-    "resendMessage": "重发会立即作废发给「{{email}}」的旧链接。有效期不变，邀请将于 {{time}} 到期。",
-    "resent": "已重发发给「{{email}}」的邀请",
+    "resendMessage": "重发会立即作废发给“{{email}}”的旧链接。有效期不变，邀请将于 {{time}} 到期。",
+    "resent": "已向“{{email}}”重发邀请",
     "copyLink": "复制链接",
     "issued": {
-      "confirm": "已向「{{email}}」发出邀请",
-      "link": "把这条接受链接交给「{{email}}」：",
-      "token": "「{{email}}」的接受令牌（链接由接入本平台的应用生成）：",
-      "emailed": "邀请邮件已发送至「{{email}}」，无需再转交链接。",
+      "title": "接受链接只显示这一次",
+      "titleToken": "接受令牌只显示这一次",
+      "confirm": "已向“{{email}}”发出邀请",
+      "link": "把这条接受链接交给“{{email}}”：",
+      "token": "“{{email}}”的接受令牌（链接由接入本平台的应用生成）：",
+      "emailed": "邀请邮件已发送至“{{email}}”，无需再转交链接。",
       "copy": "复制",
       "copyLink": "复制接受链接",
       "copyToken": "复制接受令牌",
       "copied": "已复制",
       "close": "关闭",
-      "closeAria": "关闭组织「{{tenant}}」发给「{{email}}」的接受链接面板",
+      "closeAria": "关闭组织“{{tenant}}”发给“{{email}}”的接受链接面板",
       "expiresAt": "链接有效期至 {{time}}",
       "risk": "任何获得此链接的人都能加入本组织。请只发给受邀人。",
       "closeTitle": "关闭一次性链接",
@@ -1570,8 +1576,8 @@
       "actions": "操作"
     },
     "status": {
-      "active": "在册",
-      "suspended": "已停用"
+      "active": "启用",
+      "suspended": "停用"
     },
     "roles": {
       "none": "无角色"
@@ -1579,7 +1585,6 @@
     "manage": "管理",
     "manageAria": "管理成员「{{name}}」",
     "panel": {
-      "title": "管理成员",
       "close": "关闭",
       "closeAria": "关闭「{{name}}」的管理面板",
       "summary": "成员概况",
@@ -1601,7 +1606,8 @@
       "bindNoRole": "请先选择一个角色再绑定。",
       "roleLabel": "角色",
       "roleNone": "选择角色",
-      "allRolesBound": "没有可绑定的角色",
+      "allRolesBound": "这名成员已持有本组织的全部角色，没有可以再绑定的。",
+      "rolesPageLink": "去角色与权限页",
       "bind": "绑定角色",
       "unbind": "解绑",
       "unbindTitle": "解绑角色",

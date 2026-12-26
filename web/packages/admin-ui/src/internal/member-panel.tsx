@@ -28,6 +28,8 @@ import { useOrganizationAdminProtectedRoles } from '../OrganizationAdminProvider
 import { identityLabel } from './account-identity.js'
 import { AdminAsyncSection } from './async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './confirm.js'
+import { AdminLink } from './navigation.js'
+import { adminRouteById, useAdminRouteTable } from './route-table.js'
 import { useAdminUiTranslation } from './translation.js'
 import {
   failureTextOf,
@@ -42,6 +44,8 @@ import {
 } from './focus-after-removal.js'
 
 type RoleTier = 'none' | 'read' | 'manage'
+
+const ROLES_ROUTE_ID = 'organization-roles'
 
 /** The texts that explain why the bind control cannot run. */
 const SUSPENDED_BIND_NOTE_ID = 'member-panel-suspended-bind-note'
@@ -103,6 +107,8 @@ export function MemberPanel({
   // The host names the role a caller may not take away from itself; the panel
   // disables it before the request instead of offering a write bound to fail.
   const protectedRoles = useOrganizationAdminProtectedRoles()
+  const routes = useAdminRouteTable()
+  const rolesRoute = adminRouteById(routes, ROLES_ROUTE_ID)
   const roleMenu = useInertSelectMenu()
 
   const [selectedRole, setSelectedRole] = useState('')
@@ -143,6 +149,9 @@ export function MemberPanel({
   const [pendingWrite, setPendingWrite] = useState<FailedWrite | null>(null)
   // The binding row a landed unbind removed, with the position it held.
   const unbindRemoval = useRef<{ role: string; index: number } | null>(null)
+  // The role a landed bind added; once the re-read shows it, the bind control
+  // may be gone and focus moves to the roles heading.
+  const bindFallback = useRef<string | null>(null)
   // Whether the unbind control held focus when its row left.
   const unbindFocus = useRowRemovalFocus()
   // The roles heading, the stable focus target when no binding row is adjacent.
@@ -180,6 +189,34 @@ export function MemberPanel({
     )
   }, [bindings.data, bindings.error, unbindFocus.takeHeldFocus])
 
+  useEffect(() => {
+    const role = bindFallback.current
+    if (role === null) {
+      return
+    }
+    if (bindings.error !== null || roles.isError) {
+      bindFallback.current = null
+      return
+    }
+    if (
+      bindings.data === undefined ||
+      roles.data === undefined ||
+      !bindings.data.some((binding) => binding.role === role)
+    ) {
+      return
+    }
+    bindFallback.current = null
+    if (allRolesBound) {
+      rolesHeadingRef.current?.focus()
+    }
+  }, [
+    bindings.data,
+    bindings.error,
+    roles.data,
+    roles.isError,
+    allRolesBound,
+  ])
+
   const bindRole = operations.useTenantBindRole()
   const unbindRole = operations.useTenantUnbindRole()
   const writeMember = operations.useWriteMember()
@@ -189,6 +226,9 @@ export function MemberPanel({
     member.display_name === '' ? undefined : member.display_name
   const composedName = identityLabel(displayName, member.username)
   const memberName = composedName ?? t('common.accountUnavailable')
+  const panelTitle =
+    displayName ??
+    (member.username === '' ? t('common.accountUnavailable') : member.username)
   const statusLabel = member.active
     ? t('members.status.active')
     : t('members.status.suspended')
@@ -241,6 +281,7 @@ export function MemberPanel({
             role,
           })
           setSelectedRole('')
+          bindFallback.current = role
           return displayName === undefined
             ? t('members.panel.bindSavedUnnamed', { role })
             : t('members.panel.bindSaved', {
@@ -458,8 +499,7 @@ export function MemberPanel({
   return (
     <SidePanel
       open={open}
-      title={t('members.panel.title')}
-      description={memberName}
+      title={panelTitle}
       busy={feedback.pending}
       closeLabel={
         composedName === undefined
@@ -481,24 +521,12 @@ export function MemberPanel({
             })}
           </Typography>
         )}
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            columnGap: 1,
-            mt: 0.5,
-          }}
-        >
-          <Typography variant="body2">
-            {t('members.panel.status')}
-          </Typography>
-          <Chip
-            size="small"
-            variant="outlined"
-            color={member.active ? 'success' : 'default'}
-            label={statusLabel}
-          />
-        </Box>
+        <Typography variant="body2" sx={{ mt: 0.5 }}>
+          {t('members.panel.field', {
+            label: t('members.panel.status'),
+            value: statusLabel,
+          })}
+        </Typography>
         <Typography variant="body2" sx={{ mt: 0.5 }}>
           {t('members.panel.field', {
             label: t('members.panel.joinedAt'),
@@ -555,153 +583,164 @@ export function MemberPanel({
           )}
           {tier === 'manage' && (
             <Box sx={{ mt: 2 }}>
-              {roles.isError && (
-                <Box sx={{ mb: 1 }}>
-                  <Typography variant="body2" color="error">
-                    {t('members.panel.rolesListError')}
-                  </Typography>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="outlined"
-                    onClick={() => void roles.refetch()}
-                  >
-                    {t('members.panel.rolesRetry')}
-                  </Button>
-                </Box>
-              )}
-              <Box
-                sx={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'flex-end',
-                  columnGap: 2,
-                  rowGap: 1,
-                }}
-              >
-                <TextField
-                  select
-                  size="small"
-                  value={selectedRole}
-                  onChange={(event) => {
-                    startWrite(null)
-                    setSelectedRole(event.target.value)
-                  }}
-                  label={t('members.panel.roleLabel')}
-                  // A write in flight makes the choice read-only: it stays
-                  // focusable and the bind button beside it holds the focus.
-                  slotProps={{
-                    input: { readOnly: feedback.pending },
-                    select: roleMenu,
-                  }}
-                  // The roles read and the all-roles-bound state keep the native
-                  // `disabled`; neither is caused by an action on this control.
-                  disabled={roles.isPending || allRolesBound}
-                  sx={{ minWidth: 200 }}
-                >
-                  <MenuItem value="">{t('members.panel.roleNone')}</MenuItem>
-                  {availableRoles.map((role) => (
-                    <MenuItem key={role.role} value={role.role}>
-                      {role.role}
-                    </MenuItem>
-                  ))}
-                </TextField>
-                <ActionButton
-                  type="button"
-                  emphasis="primary"
-                  aria-invalid={failed?.kind === 'bind'}
-                  aria-describedby={
-                    failed?.kind === 'bind' ? 'member-bind-error' : undefined
-                  }
-                  busy={pendingWrite?.kind === 'bind'}
-                  unavailable={
-                    bindExplanation !== undefined ||
-                    (pendingWrite !== null && pendingWrite.kind !== 'bind')
-                  }
-                  {...(bindExplanation ?? {})}
-                  onClick={bind}
-                >
-                  {t('members.panel.bind')}
-                </ActionButton>
-              </Box>
-              {allRolesBound && (
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mt: 1 }}
-                >
+              {allRolesBound ? (
+                <Typography variant="body2" color="text.secondary">
                   {t('members.panel.allRolesBound')}
-                </Typography>
-              )}
-              {!member.active && (
-                <Typography
-                  id={SUSPENDED_BIND_NOTE_ID}
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mt: 1 }}
-                >
-                  {t('members.panel.suspendedBindNote')}
-                </Typography>
-              )}
-              {grantsPending && (
-                <Typography
-                  id={ROLE_CHECKING_ID}
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mt: 1 }}
-                >
-                  {t('members.panel.escalationChecking')}
-                </Typography>
-              )}
-              {grantsFailed && (
-                <Box sx={{ mt: 1 }}>
-                  <Typography
-                    id={ROLE_FAILED_ID}
-                    variant="body2"
-                    color="error"
-                  >
-                    {t('members.panel.escalationFailed')}
-                  </Typography>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="outlined"
-                    onClick={() => void grants.refetch()}
-                  >
-                    {t('members.panel.escalationRetry')}
-                  </Button>
-                </Box>
-              )}
-              {grantPermissionUnconfirmed ? (
-                <Typography
-                  id={ROLE_UNCONFIRMED_ID}
-                  variant="body2"
-                  color="error"
-                  sx={{ mt: 1 }}
-                >
-                  {t('members.panel.escalationUnconfirmed')}
+                  {rolesRoute !== undefined && (
+                    <>
+                      {' '}
+                      <AdminLink href={rolesRoute.path}>
+                        {t('members.panel.rolesPageLink')}
+                      </AdminLink>
+                    </>
+                  )}
                 </Typography>
               ) : (
-                escalationBlocked && (
-                  <Typography
-                    id={ROLE_BLOCKED_ID}
-                    variant="body2"
-                    color="error"
-                    sx={{ mt: 1 }}
+                <>
+                  {roles.isError && (
+                    <Box sx={{ mb: 1 }}>
+                      <Typography variant="body2" color="error">
+                        {t('members.panel.rolesListError')}
+                      </Typography>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        onClick={() => void roles.refetch()}
+                      >
+                        {t('members.panel.rolesRetry')}
+                      </Button>
+                    </Box>
+                  )}
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'flex-end',
+                      columnGap: 2,
+                      rowGap: 1,
+                    }}
                   >
-                    {t('members.panel.escalationBlocked')}
-                  </Typography>
-                )
-              )}
-              {bindFailure !== null && (
-                <Typography
-                  id="member-bind-error"
-                  variant="caption"
-                  color="error"
-                  sx={{ display: 'block', mt: 0.5 }}
-                >
-                  {bindFailure}
-                </Typography>
+                    <TextField
+                      select
+                      size="small"
+                      value={selectedRole}
+                      onChange={(event) => {
+                        startWrite(null)
+                        setSelectedRole(event.target.value)
+                      }}
+                      label={t('members.panel.roleLabel')}
+                      // A write in flight makes the choice read-only: it stays
+                      // focusable and the bind button beside it holds the focus.
+                      slotProps={{
+                        input: { readOnly: feedback.pending },
+                        select: roleMenu,
+                      }}
+                      // The roles read keeps the native `disabled`; it is not
+                      // caused by an action on this control.
+                      disabled={roles.isPending}
+                      sx={{ minWidth: 200 }}
+                    >
+                      <MenuItem value="">
+                        {t('members.panel.roleNone')}
+                      </MenuItem>
+                      {availableRoles.map((role) => (
+                        <MenuItem key={role.role} value={role.role}>
+                          {role.role}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    <ActionButton
+                      type="button"
+                      emphasis="primary"
+                      aria-invalid={failed?.kind === 'bind'}
+                      aria-describedby={
+                        failed?.kind === 'bind'
+                          ? 'member-bind-error'
+                          : undefined
+                      }
+                      busy={pendingWrite?.kind === 'bind'}
+                      unavailable={
+                        bindExplanation !== undefined ||
+                        (pendingWrite !== null && pendingWrite.kind !== 'bind')
+                      }
+                      {...(bindExplanation ?? {})}
+                      onClick={bind}
+                    >
+                      {t('members.panel.bind')}
+                    </ActionButton>
+                  </Box>
+                  {!member.active && (
+                    <Typography
+                      id={SUSPENDED_BIND_NOTE_ID}
+                      variant="body2"
+                      color="text.secondary"
+                      sx={{ mt: 1 }}
+                    >
+                      {t('members.panel.suspendedBindNote')}
+                    </Typography>
+                  )}
+                  {grantsPending && (
+                    <Typography
+                      id={ROLE_CHECKING_ID}
+                      variant="body2"
+                      color="text.secondary"
+                      sx={{ mt: 1 }}
+                    >
+                      {t('members.panel.escalationChecking')}
+                    </Typography>
+                  )}
+                  {grantsFailed && (
+                    <Box sx={{ mt: 1 }}>
+                      <Typography
+                        id={ROLE_FAILED_ID}
+                        variant="body2"
+                        color="error"
+                      >
+                        {t('members.panel.escalationFailed')}
+                      </Typography>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        onClick={() => void grants.refetch()}
+                      >
+                        {t('members.panel.escalationRetry')}
+                      </Button>
+                    </Box>
+                  )}
+                  {grantPermissionUnconfirmed ? (
+                    <Typography
+                      id={ROLE_UNCONFIRMED_ID}
+                      variant="body2"
+                      color="error"
+                      sx={{ mt: 1 }}
+                    >
+                      {t('members.panel.escalationUnconfirmed')}
+                    </Typography>
+                  ) : (
+                    escalationBlocked && (
+                      <Typography
+                        id={ROLE_BLOCKED_ID}
+                        variant="body2"
+                        color="error"
+                        sx={{ mt: 1 }}
+                      >
+                        {t('members.panel.escalationBlocked')}
+                      </Typography>
+                    )
+                  )}
+                  {bindFailure !== null && (
+                    <Typography
+                      id="member-bind-error"
+                      variant="caption"
+                      color="error"
+                      sx={{ display: 'block', mt: 0.5 }}
+                    >
+                      {bindFailure}
+                    </Typography>
+                  )}
+                </>
               )}
             </Box>
           )}

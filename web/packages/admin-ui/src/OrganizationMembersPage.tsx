@@ -5,9 +5,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
+import IconButton from '@mui/material/IconButton'
+import InputAdornment from '@mui/material/InputAdornment'
 import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
@@ -20,7 +23,6 @@ import {
   errorCodeOf,
   ListSkeleton,
   LONG_TEXT_COLUMN_MAX_WIDTH,
-  OneTimeValuePanel,
   PRIMARY_COLUMN_MAX_WIDTH,
   SectionCard,
   useFormatInstant,
@@ -30,15 +32,24 @@ import {
 import type {
   ActionButtonUnavailableExplanation,
   DataTableColumn,
+  WriteOutcome,
 } from '@speed/ui-kit'
 import { AdminPageHeader } from './internal/page-header.js'
 import { AdminAsyncSection } from './internal/async-section.js'
-import { AccountsIcon, InvitationsIcon } from './internal/icons.js'
+import {
+  AccountsIcon,
+  ClearIcon,
+  InvitationsIcon,
+} from './internal/icons.js'
 import { identityLabel } from './internal/account-identity.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { CursorPager } from './internal/cursor-pager.js'
 import { INVITATION_IDENTITY_MAX_WIDTH } from './internal/invitation-columns.js'
 import { useAdminInvitationLink } from './internal/invitation-link.js'
+import {
+  InvitationLinkPanel,
+  type InvitationLinkPanelProps,
+} from './internal/invitation-link-panel.js'
 import {
   INVITATION_STATUS_FILTERS,
   remainingText,
@@ -63,6 +74,7 @@ import {
   WriteFeedbackRegion,
 } from './internal/write-feedback.js'
 import { useOrganizationAdminOperations } from './organization-operations.js'
+import type { AdminTenantRole } from './organization-operations.js'
 import { INVITATION_TERMINAL_CODE } from './operations.js'
 import type {
   AdminInvitation,
@@ -99,6 +111,14 @@ const MEMBER_IDENTITY_MAX_WIDTH = {
 
 const MEMBER_SOURCES = new Set<string>(['admin', 'initial', 'invite'])
 const JIT_SOURCE_PREFIX = 'jit:'
+
+const ADDRESS_CONFLICT_CODES = new Set<string>([
+  'authn.invitation_pending',
+  'authn.invitation_member',
+  'authn.invitation_target_invalid',
+])
+
+const PROBE_PARAMS = { limit: 1 } as const
 
 interface IssuedNotice {
   readonly answer: AdminIssuedInvitation
@@ -168,6 +188,363 @@ function acceptanceUrl(link: string): string {
   }
 }
 
+interface IssueRoleCheckState {
+  readonly selected: boolean
+  readonly pending: boolean
+  readonly failed: boolean
+  readonly unconfirmed: boolean
+  readonly blocked: boolean
+  readonly retry: () => void
+}
+
+interface IssueInvitationSectionProps {
+  readonly email: string
+  readonly emailError: string | null
+  readonly emailInputRef: RefObject<HTMLInputElement | null>
+  readonly onEmailChange: (value: string) => void
+  readonly expiryDays: number
+  readonly onExpiryDaysChange: (days: number) => void
+  readonly canManageRoles: boolean
+  readonly roleOptions: readonly AdminTenantRole[]
+  readonly issueRole: string
+  readonly onIssueRoleChange: (role: string) => void
+  readonly issueExplanation: ActionButtonUnavailableExplanation | undefined
+  readonly issueBusy: boolean
+  readonly issueOtherWritePending: boolean
+  readonly roleCheck: IssueRoleCheckState
+  readonly onSubmit: () => void
+  readonly outcome: WriteOutcome | null
+  readonly issued: InvitationLinkPanelProps | null
+  readonly ssoRelogin?: () => void
+  readonly mfaRelogin?: () => void
+}
+
+function IssueInvitationSection({
+  email,
+  emailError,
+  emailInputRef,
+  onEmailChange,
+  expiryDays,
+  onExpiryDaysChange,
+  canManageRoles,
+  roleOptions,
+  issueRole,
+  onIssueRoleChange,
+  issueExplanation,
+  issueBusy,
+  issueOtherWritePending,
+  roleCheck,
+  onSubmit,
+  outcome,
+  issued,
+  ssoRelogin,
+  mfaRelogin,
+}: IssueInvitationSectionProps) {
+  const { t } = useAdminUiTranslation()
+  const expiryMenu = useInertSelectMenu()
+  const issueRoleMenu = useInertSelectMenu()
+  const regionRef = useFailureScroll(outcome)
+
+  return (
+    <Box sx={{ mb: 3 }}>
+      <Typography component="h3" variant="subtitle1" sx={{ mb: 2 }}>
+        {t('invitations.issue.title')}
+      </Typography>
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'flex-start',
+          columnGap: 2,
+          rowGap: 1,
+          mb: 2,
+        }}
+      >
+        <TextField
+          size="small"
+          value={email}
+          inputRef={emailInputRef}
+          onChange={(event) => onEmailChange(event.target.value)}
+          label={t('invitations.issue.emailLabel')}
+          error={emailError !== null}
+          helperText={emailError ?? undefined}
+          sx={{ minWidth: 260 }}
+        />
+        <TextField
+          select
+          slotProps={{ select: expiryMenu }}
+          size="small"
+          value={String(expiryDays)}
+          onChange={(event) => onExpiryDaysChange(Number(event.target.value))}
+          label={t('invitations.issue.quickLabel')}
+          sx={{ minWidth: 140 }}
+        >
+          {EXPIRY_CHOICES.map((days) => (
+            <MenuItem key={days} value={String(days)}>
+              {days === 1
+                ? t('invitations.issue.oneDay')
+                : days === 7
+                  ? t('invitations.issue.sevenDays')
+                  : t('invitations.issue.thirtyDays')}
+            </MenuItem>
+          ))}
+        </TextField>
+        {/* Without the role-management permission the choice is absent. */}
+        {canManageRoles && (
+          <TextField
+            select
+            slotProps={{
+              select: {
+                ...issueRoleMenu,
+                displayEmpty: true,
+                renderValue: (value: unknown) =>
+                  value === ''
+                    ? t('invitations.issue.roleNone')
+                    : String(value),
+              },
+              inputLabel: { shrink: true },
+            }}
+            size="small"
+            value={issueRole}
+            onChange={(event) => onIssueRoleChange(event.target.value)}
+            label={t('invitations.issue.roleLabel')}
+            sx={{ minWidth: 160 }}
+          >
+            <MenuItem value="">{t('invitations.issue.roleNone')}</MenuItem>
+            {roleOptions.map((role) => (
+              <MenuItem key={role.role} value={role.role}>
+                {role.role}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
+        <ActionButton
+          type="button"
+          emphasis="primary"
+          busy={issueBusy}
+          unavailable={
+            issueExplanation !== undefined || issueOtherWritePending
+          }
+          {...(issueExplanation ?? {})}
+          onClick={onSubmit}
+        >
+          {t('invitations.issue.submit')}
+        </ActionButton>
+      </Box>
+      {canManageRoles && roleCheck.selected && (
+        <Box sx={{ mb: 2 }}>
+          {roleCheck.pending && (
+            <Typography
+              id={ISSUE_ROLE_CHECKING_ID}
+              variant="body2"
+              color="text.secondary"
+            >
+              {t('invitations.issue.roleChecking')}
+            </Typography>
+          )}
+          {roleCheck.failed && (
+            <>
+              <Typography
+                id={ISSUE_ROLE_FAILED_ID}
+                variant="body2"
+                color="error"
+              >
+                {t('invitations.issue.roleFailed')}
+              </Typography>
+              <Button
+                type="button"
+                size="small"
+                variant="outlined"
+                onClick={roleCheck.retry}
+              >
+                {t('invitations.issue.roleRetry')}
+              </Button>
+            </>
+          )}
+          {roleCheck.unconfirmed ? (
+            <Typography
+              id={ISSUE_ROLE_UNCONFIRMED_ID}
+              variant="body2"
+              color="error"
+            >
+              {t('invitations.issue.roleUnconfirmed')}
+            </Typography>
+          ) : (
+            roleCheck.blocked && (
+              <Typography
+                id={ISSUE_ROLE_BLOCKED_ID}
+                variant="body2"
+                color="error"
+              >
+                {t('invitations.issue.roleBlocked')}
+              </Typography>
+            )
+          )}
+        </Box>
+      )}
+      <Box ref={regionRef} sx={{ mt: outcome === null ? 0 : 2 }}>
+        <WriteFeedbackRegion
+          outcome={outcome}
+          ssoRelogin={ssoRelogin}
+          mfaRelogin={mfaRelogin}
+        />
+      </Box>
+      {issued !== null && <InvitationLinkPanel {...issued} />}
+    </Box>
+  )
+}
+
+interface InvitationPagerState {
+  readonly page: number
+  readonly hasNext: boolean
+  readonly busy: boolean
+  readonly reading: boolean
+  readonly onPrevious: () => void
+  readonly onNext: () => void
+}
+
+interface InvitationRecordsSectionProps {
+  readonly statusFilter: InvitationStatusFilter
+  readonly onStatusFilterChange: (next: InvitationStatusFilter) => void
+  readonly pending: boolean
+  readonly payload: readonly AdminInvitation[] | undefined
+  readonly error: unknown
+  readonly refreshing: boolean
+  readonly noInvitations: boolean
+  readonly onRetry: () => void
+  readonly columns: readonly DataTableColumn<AdminInvitation>[]
+  readonly pagerKey: string
+  readonly pager: InvitationPagerState
+  readonly outcome: WriteOutcome | null
+  readonly ssoRelogin?: () => void
+  readonly mfaRelogin?: () => void
+}
+
+function InvitationRecordsSection({
+  statusFilter,
+  onStatusFilterChange,
+  pending,
+  payload,
+  error,
+  refreshing,
+  noInvitations,
+  onRetry,
+  columns,
+  pagerKey,
+  pager,
+  outcome,
+  ssoRelogin,
+  mfaRelogin,
+}: InvitationRecordsSectionProps) {
+  const { t } = useAdminUiTranslation()
+  const statusMenu = useInertSelectMenu()
+  const regionRef = useFailureScroll(outcome)
+  const empty = payload !== undefined && payload.length === 0
+
+  return (
+    <Box>
+      <Typography component="h3" variant="subtitle1" sx={{ mb: 2 }}>
+        {t('invitations.records.title')}
+      </Typography>
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'flex-end',
+          columnGap: 2,
+          rowGap: 1,
+          mb: 2,
+        }}
+      >
+        <TextField
+          select
+          slotProps={{ select: statusMenu }}
+          size="small"
+          value={statusFilter}
+          onChange={(event) =>
+            onStatusFilterChange(
+              event.target.value as InvitationStatusFilter,
+            )
+          }
+          label={t('invitations.filter.label')}
+          sx={{ minWidth: 160 }}
+        >
+          {INVITATION_STATUS_FILTERS.map((filter) => (
+            <MenuItem key={filter} value={filter}>
+              {filter === 'all'
+                ? t('invitations.filter.all')
+                : statusLabel(filter, t)}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Box>
+      <AdminAsyncSection
+        pending={pending}
+        payload={payload}
+        error={error}
+        refreshing={refreshing}
+        empty={empty}
+        headingLevel="h3"
+        loading={
+          <ListSkeleton
+            label={t('invitations.loading')}
+            rows={[<Skeleton key="a" variant="text" width="54%" />]}
+          />
+        }
+        errorState={{
+          title: t('invitations.error.title'),
+          description: t('invitations.error.description'),
+          retryLabel: t('invitations.retry'),
+          onRetry,
+        }}
+        emptyState={
+          statusFilter === 'all' || noInvitations
+            ? {
+                title: t('invitations.empty.title'),
+                description: t('invitations.empty.description'),
+              }
+            : {
+                title: t('invitations.empty.filteredTitle'),
+                description: t('invitations.empty.filteredDescription', {
+                  status: statusLabel(statusFilter, t),
+                }),
+              }
+        }
+        ssoRelogin={ssoRelogin}
+        mfaRelogin={mfaRelogin}
+      >
+        {(settled) => (
+          <DataTable
+            rows={settled}
+            columns={columns}
+            rowKey={(invitation) => invitation.id}
+            pinLastColumn
+            sx={COMPACT_TABLE_SX}
+          />
+        )}
+      </AdminAsyncSection>
+      {payload !== undefined && (
+        <CursorPager
+          key={pagerKey}
+          page={pager.page}
+          hasNext={pager.hasNext}
+          busy={pager.busy}
+          reading={pager.reading}
+          onPrevious={pager.onPrevious}
+          onNext={pager.onNext}
+        />
+      )}
+      <Box ref={regionRef} sx={{ mt: outcome === null ? 0 : 2 }}>
+        <WriteFeedbackRegion
+          outcome={outcome}
+          ssoRelogin={ssoRelogin}
+          mfaRelogin={mfaRelogin}
+        />
+      </Box>
+    </Box>
+  )
+}
+
 export function OrganizationMembersPage({
   tenant,
 }: OrganizationMembersPageProps) {
@@ -183,9 +560,6 @@ export function OrganizationMembersPage({
     void session?.logout({ signInAgain: true }).catch(() => undefined)
   }, [session])
   const roleFilterMenu = useInertSelectMenu()
-  const expiryMenu = useInertSelectMenu()
-  const issueRoleMenu = useInertSelectMenu()
-  const invitationStatusFilterMenu = useInertSelectMenu()
 
   const [memberSearch, setMemberSearch] = useState('')
   const debouncedMemberSearch = useDebouncedValue(memberSearch)
@@ -225,6 +599,9 @@ export function OrganizationMembersPage({
   const [panelMember, setPanelMember] = useState<AdminMember | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
   const memberListRef = useRef<HTMLDivElement | null>(null)
+  const memberSearchInputRef = useRef<HTMLInputElement | null>(null)
+  const roleFilterRef = useRef<HTMLDivElement | null>(null)
+  const issueEmailInputRef = useRef<HTMLInputElement | null>(null)
   const removalFocus = useRef<{
     readonly account: string
     readonly index: number
@@ -257,6 +634,17 @@ export function OrganizationMembersPage({
     setMemberCursorState(firstCursorPage(tenant))
     membersFeedback.reset()
     rememberRoleInLocation(next)
+  }
+  const clearMemberSearch = () => {
+    setMemberSearch('')
+    setMemberCursorState(firstCursorPage(tenant))
+    memberSearchInputRef.current?.focus()
+  }
+  const clearRoleFilter = () => {
+    changeRoleFilter('')
+    roleFilterRef.current
+      ?.querySelector<HTMLElement>('[role="combobox"]')
+      ?.focus()
   }
 
   const openPanel = (member: AdminMember) => {
@@ -362,6 +750,7 @@ export function OrganizationMembersPage({
   }
 
   const [email, setEmail] = useState('')
+  const [issueEmailError, setIssueEmailError] = useState<string | null>(null)
   const [expiryDays, setExpiryDays] = useState<number>(DEFAULT_EXPIRY_DAYS)
   // The choice is tagged with its tenant, so no role name reaches a tenant whose
   // roles read has not answered.
@@ -418,6 +807,22 @@ export function OrganizationMembersPage({
   const invitations = operations.useInvitations(tenant, invitationParams)
   const invitationRows = invitations.data?.invitations
   const invitationNextCursor = invitations.data?.next_cursor ?? ''
+  const recordsSettledEmpty =
+    invitationRows !== undefined && invitationRows.length === 0
+  const probeNeeded =
+    recordsSettledEmpty && statusFilter !== 'all' && invitationPage === 0
+  const probe = operations.useInvitations(
+    probeNeeded ? tenant : '',
+    PROBE_PARAMS,
+  )
+  const probePending = probeNeeded && probe.isPending
+  const probeFoundNone =
+    probeNeeded &&
+    probe.data !== undefined &&
+    probe.data.invitations.length === 0
+  const noInvitations = statusFilter === 'all' || probeFoundNone
+  const recordsPending =
+    (invitations.isPending && invitationRows === undefined) || probePending
 
   useEffect(() => {
     setInvitationCursorState(firstCursorPage(tenant))
@@ -436,13 +841,15 @@ export function OrganizationMembersPage({
   const revokeInvitation = operations.useRevokeInvitation()
   const resendInvitation = operations.useResendInvitation()
 
-  const invitationFeedback = useWriteFeedback()
-  const invitationRegionRef = useFailureScroll(invitationFeedback.outcome)
+  const issueFeedback = useWriteFeedback()
+  const recordsFeedback = useWriteFeedback()
   const [failedInvitation, setFailedInvitation] = useState<string | null>(null)
   const invitationFailureText = failureTextOf(
-    invitationFeedback.outcome,
+    recordsFeedback.outcome,
     resolveErrorText,
   )
+  const invitationWritesPending =
+    issueFeedback.pending || recordsFeedback.pending
   // Each role state has its own paragraph the control points at; an empty
   // address has none, so the control carries that reason.
   const issueExplanation: ActionButtonUnavailableExplanation | undefined =
@@ -461,9 +868,15 @@ export function OrganizationMembersPage({
 
   const resetPageFeedback = useCallback(() => {
     membersFeedback.reset()
-    invitationFeedback.reset()
+    issueFeedback.reset()
+    recordsFeedback.reset()
     setFailedInvitation(null)
-  }, [membersFeedback.reset, invitationFeedback.reset])
+    setIssueEmailError(null)
+  }, [
+    membersFeedback.reset,
+    issueFeedback.reset,
+    recordsFeedback.reset,
+  ])
 
   useEffect(() => {
     resetPageFeedback()
@@ -478,6 +891,33 @@ export function OrganizationMembersPage({
         ? issuedToken
         : acceptanceUrl(invitationLink(issuedToken))
   const issuedHasBuilder = invitationLink !== undefined
+  const issuedPanel: InvitationLinkPanelProps | null =
+    issued === null
+      ? null
+      : {
+          email: issued.answer.invitation.email,
+          tenant: issued.tenant,
+          valueKind: issuedHasBuilder ? 'link' : 'token',
+          ...(issued.answer.token === undefined
+            ? {}
+            : { value: issuedValue }),
+          expiresAt: issued.answer.invitation.expires_at,
+          delivery: issued.answer.email_delivery,
+          onClose: () => {
+            if (issuedHasValue) {
+              setCloseIssuedOpen(true)
+            } else {
+              setIssued(null)
+            }
+          },
+        }
+
+  const changeIssueEmail = (value: string) => {
+    setEmail(value)
+    if (issueEmailError !== null) {
+      setIssueEmailError(null)
+    }
+  }
 
   const issue = () => {
     const address = email.trim()
@@ -485,21 +925,32 @@ export function OrganizationMembersPage({
       return
     }
     setFailedInvitation(null)
+    setIssueEmailError(null)
     setPendingInvitationWrite({ kind: 'issue' })
-    void invitationFeedback
+    void issueFeedback
       .run(async () => {
-        const answer = await issueInvitation.mutateAsync({
-          tenant,
-          email: address,
-          expiresAt: expiryInstant(expiryDays),
-          ...(canManageRoles && issueRole !== '' ? { role: issueRole } : {}),
-        })
-        setEmail('')
-        setIssueRole('')
-        setIssued({ answer, tenant })
-        return t('invitations.issued.confirm', {
-          email: answer.invitation.email,
-        })
+        try {
+          const answer = await issueInvitation.mutateAsync({
+            tenant,
+            email: address,
+            expiresAt: expiryInstant(expiryDays),
+            ...(canManageRoles && issueRole !== '' ? { role: issueRole } : {}),
+          })
+          setEmail('')
+          setIssueRole('')
+          setIssued({ answer, tenant })
+          return t('invitations.issued.confirm', {
+            email: answer.invitation.email,
+          })
+        } catch (error) {
+          const code = errorCodeOf(error)
+          if (ADDRESS_CONFLICT_CODES.has(code)) {
+            setIssueEmailError(resolveErrorText(code))
+            issueEmailInputRef.current?.focus()
+            return null
+          }
+          throw error
+        }
       })
       .finally(() => setPendingInvitationWrite(null))
   }
@@ -515,7 +966,7 @@ export function OrganizationMembersPage({
       run: () => {
         setFailedInvitation(null)
         setPendingInvitationWrite({ kind: 'resend', id: invitation.id })
-        void invitationFeedback
+        void recordsFeedback
           .run(async () => {
             try {
               // Resend replaces the token; it neither extends the deadline nor
@@ -546,7 +997,7 @@ export function OrganizationMembersPage({
       run: () => {
         setFailedInvitation(null)
         setPendingInvitationWrite({ kind: 'revoke', id: invitation.id })
-        void invitationFeedback
+        void recordsFeedback
           .run(async () => {
             try {
               await revokeInvitation.mutateAsync({
@@ -576,7 +1027,7 @@ export function OrganizationMembersPage({
   const nextInvitationPage = () => {
     if (
       invitationNextCursor === '' ||
-      invitationFeedback.pending ||
+      invitationWritesPending ||
       invitations.isFetching
     ) {
       return
@@ -593,7 +1044,7 @@ export function OrganizationMembersPage({
   const previousInvitationPage = () => {
     if (
       invitationPage === 0 ||
-      invitationFeedback.pending ||
+      invitationWritesPending ||
       invitations.isFetching
     ) {
       return
@@ -610,7 +1061,7 @@ export function OrganizationMembersPage({
   const changeInvitationStatusFilter = (next: InvitationStatusFilter) => {
     setStatusFilter(next)
     setInvitationCursorState(firstCursorPage(tenant))
-    invitationFeedback.reset()
+    recordsFeedback.reset()
     setFailedInvitation(null)
   }
 
@@ -707,8 +1158,9 @@ export function OrganizationMembersPage({
     {
       id: 'source',
       header: t('members.column.source'),
-      priority: 'low',
-      cellWrap: 'nowrap',
+      priority: 'medium',
+      cellWrap: 'wrap',
+      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
       cell: (member) => memberSourceLabel(member.source),
     },
     {
@@ -779,7 +1231,11 @@ export function OrganizationMembersPage({
       cellWrap: 'nowrap',
       contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
       cell: (invitation) =>
-        invitation.role === undefined || invitation.role === '' ? null : (
+        invitation.role === undefined || invitation.role === '' ? (
+          <Typography variant="body2" color="text.secondary">
+            {t('common.emptyValue')}
+          </Typography>
+        ) : (
           <Chip size="small" variant="outlined" label={invitation.role} />
         ),
     },
@@ -794,7 +1250,11 @@ export function OrganizationMembersPage({
       cell: (invitation) => {
         const name = invitation.invited_by_name
         if (name === undefined || name === '') {
-          return null
+          return (
+            <Typography variant="body2" color="text.secondary">
+              {t('common.emptyValue')}
+            </Typography>
+          )
         }
         const full =
           invitation.invited_by_username === undefined ||
@@ -815,7 +1275,11 @@ export function OrganizationMembersPage({
       cellWrap: 'wrap',
       cell: (invitation) => {
         if (invitation.state !== 'pending') {
-          return null
+          return (
+            <Typography variant="body2" color="text.secondary">
+              {t('common.emptyValue')}
+            </Typography>
+          )
         }
         const remaining = remainingText(invitation.expires_at, t)
         return (
@@ -871,7 +1335,7 @@ export function OrganizationMembersPage({
         }
         const failed = failedInvitation === invitation.id
         const errorId = `invitation-error-${encodeURIComponent(invitation.id)}`
-        const pending = invitationFeedback.pending
+        const pending = invitationWritesPending
         const current =
           issued !== null && issued.answer.invitation.id === invitation.id
         return (
@@ -933,8 +1397,6 @@ export function OrganizationMembersPage({
 
   const memberSearchActive = debouncedMemberSearch !== ''
   const memberEmpty = memberRows !== undefined && memberRows.length === 0
-  const invitationsEmpty =
-    invitationRows !== undefined && invitationRows.length === 0
 
   return (
     <Box>
@@ -968,31 +1430,61 @@ export function OrganizationMembersPage({
           <TextField
             size="small"
             value={memberSearch}
+            inputRef={memberSearchInputRef}
             onChange={(event) => {
               setMemberSearch(event.target.value)
               setMemberCursorState(firstCursorPage(tenant))
             }}
             label={t('members.search.label')}
             placeholder={t('members.search.placeholder')}
-            sx={{ minWidth: 260 }}
+            slotProps={{
+              input: {
+                endAdornment:
+                  memberSearch === '' ? undefined : (
+                    <InputAdornment position="end">
+                      <IconButton
+                        type="button"
+                        size="small"
+                        aria-label={t('members.search.clear')}
+                        onClick={clearMemberSearch}
+                      >
+                        <ClearIcon size={18} />
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+              },
+            }}
+            sx={{ minWidth: 260, width: 260 }}
           />
-          {memberSearch !== '' && (
-            <Button
-              type="button"
-              size="small"
-              variant="outlined"
-              onClick={() => {
-                setMemberSearch('')
-                setMemberCursorState(firstCursorPage(tenant))
-              }}
-            >
-              {t('members.search.clear')}
-            </Button>
-          )}
           {/* A failed role read keeps the selection addressable and offers a retry. */}
           <TextField
+            ref={roleFilterRef}
             select
-            slotProps={{ select: roleFilterMenu }}
+            slotProps={{
+              select: {
+                ...roleFilterMenu,
+                displayEmpty: true,
+                renderValue: (value: unknown) =>
+                  value === ''
+                    ? t('members.filter.anyRole')
+                    : String(value),
+              },
+              inputLabel: { shrink: true },
+              input: {
+                endAdornment: roleFilterActive ? (
+                  <InputAdornment position="end">
+                    <IconButton
+                      type="button"
+                      size="small"
+                      aria-label={t('members.filter.clear')}
+                      onClick={clearRoleFilter}
+                    >
+                      <ClearIcon size={18} />
+                    </IconButton>
+                  </InputAdornment>
+                ) : undefined,
+              },
+            }}
             size="small"
             value={roleFilter}
             onChange={(event) => changeRoleFilter(event.target.value)}
@@ -1012,7 +1504,7 @@ export function OrganizationMembersPage({
                 </Box>
               ) : undefined
             }
-            sx={{ minWidth: 240 }}
+            sx={{ minWidth: 240, width: 240 }}
           >
             <MenuItem value="">{t('members.filter.anyRole')}</MenuItem>
             {roleFilterActive && !roleListed && (
@@ -1024,16 +1516,6 @@ export function OrganizationMembersPage({
               </MenuItem>
             ))}
           </TextField>
-          {roleFilterActive && (
-            <Button
-              type="button"
-              size="small"
-              variant="outlined"
-              onClick={() => changeRoleFilter('')}
-            >
-              {t('members.filter.clear')}
-            </Button>
-          )}
         </Box>
         {/* The fallback focus target after a removal; it stays mounted through
             the empty and failed branches. */}
@@ -1121,297 +1603,60 @@ export function OrganizationMembersPage({
         contentAligned={false}
         sx={{ mb: 3 }}
       >
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-            mb: 2,
+        <IssueInvitationSection
+          email={email}
+          emailError={issueEmailError}
+          emailInputRef={issueEmailInputRef}
+          onEmailChange={changeIssueEmail}
+          expiryDays={expiryDays}
+          onExpiryDaysChange={setExpiryDays}
+          canManageRoles={canManageRoles}
+          roleOptions={roleOptions}
+          issueRole={issueRole}
+          onIssueRoleChange={setIssueRole}
+          issueExplanation={issueExplanation}
+          issueBusy={pendingInvitationWrite?.kind === 'issue'}
+          issueOtherWritePending={
+            pendingInvitationWrite !== null &&
+            pendingInvitationWrite.kind !== 'issue'
+          }
+          roleCheck={{
+            selected: issueRoleSelected,
+            pending: issueGrantsPending,
+            failed: issueGrantsFailed,
+            unconfirmed: issueGrantUnconfirmed,
+            blocked: issueEscalationBlocked,
+            retry: () => void issueGrants.refetch(),
           }}
-        >
-          <TextField
-            size="small"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            label={t('invitations.issue.emailLabel')}
-            sx={{ minWidth: 260 }}
-          />
-          <TextField
-            select
-            slotProps={{ select: expiryMenu }}
-            size="small"
-            value={String(expiryDays)}
-            onChange={(event) => setExpiryDays(Number(event.target.value))}
-            label={t('invitations.issue.quickLabel')}
-            sx={{ minWidth: 140 }}
-          >
-            {EXPIRY_CHOICES.map((days) => (
-              <MenuItem key={days} value={String(days)}>
-                {days === 1
-                  ? t('invitations.issue.oneDay')
-                  : days === 7
-                    ? t('invitations.issue.sevenDays')
-                    : t('invitations.issue.thirtyDays')}
-              </MenuItem>
-            ))}
-          </TextField>
-          {/* Without the role-management permission the choice is absent. */}
-          {canManageRoles && (
-            <TextField
-              select
-              slotProps={{ select: issueRoleMenu }}
-              size="small"
-              value={issueRole}
-              onChange={(event) => setIssueRole(event.target.value)}
-              label={t('invitations.issue.roleLabel')}
-              sx={{ minWidth: 160 }}
-            >
-              <MenuItem value="">{t('invitations.issue.roleNone')}</MenuItem>
-              {roleOptions.map((role) => (
-                <MenuItem key={role.role} value={role.role}>
-                  {role.role}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
-          <ActionButton
-            type="button"
-            emphasis="primary"
-            busy={pendingInvitationWrite?.kind === 'issue'}
-            unavailable={
-              issueExplanation !== undefined ||
-              (pendingInvitationWrite !== null &&
-                pendingInvitationWrite.kind !== 'issue')
-            }
-            {...(issueExplanation ?? {})}
-            onClick={issue}
-          >
-            {t('invitations.issue.submit')}
-          </ActionButton>
-        </Box>
-        {canManageRoles && issueRoleSelected && (
-          <Box sx={{ mb: 2 }}>
-            {issueGrantsPending && (
-              <Typography
-                id={ISSUE_ROLE_CHECKING_ID}
-                variant="body2"
-                color="text.secondary"
-              >
-                {t('invitations.issue.roleChecking')}
-              </Typography>
-            )}
-            {issueGrantsFailed && (
-              <>
-                <Typography
-                  id={ISSUE_ROLE_FAILED_ID}
-                  variant="body2"
-                  color="error"
-                >
-                  {t('invitations.issue.roleFailed')}
-                </Typography>
-                <Button
-                  type="button"
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void issueGrants.refetch()}
-                >
-                  {t('invitations.issue.roleRetry')}
-                </Button>
-              </>
-            )}
-            {issueGrantUnconfirmed ? (
-              <Typography
-                id={ISSUE_ROLE_UNCONFIRMED_ID}
-                variant="body2"
-                color="error"
-              >
-                {t('invitations.issue.roleUnconfirmed')}
-              </Typography>
-            ) : (
-              issueEscalationBlocked && (
-                <Typography
-                  id={ISSUE_ROLE_BLOCKED_ID}
-                  variant="body2"
-                  color="error"
-                >
-                  {t('invitations.issue.roleBlocked')}
-                </Typography>
-              )
-            )}
-          </Box>
-        )}
-
-        {issued !== null && (
-          <OneTimeValuePanel
-            message={
-              issued.answer.token === undefined ? (
-                t('invitations.issued.emailed', {
-                  email: issued.answer.invitation.email,
-                })
-              ) : (
-                <>
-                  {issuedHasBuilder
-                    ? t('invitations.issued.link', {
-                        email: issued.answer.invitation.email,
-                      })
-                    : t('invitations.issued.token', {
-                        email: issued.answer.invitation.email,
-                      })}
-                  <Typography
-                    component="span"
-                    variant="body2"
-                    color="text.secondary"
-                    sx={{ display: 'block', mt: 0.5 }}
-                  >
-                    {t('invitations.issued.expiresAt', {
-                      time: formatTime(issued.answer.invitation.expires_at),
-                    })}
-                  </Typography>
-                  <Typography
-                    component="span"
-                    variant="body2"
-                    color="text.secondary"
-                    sx={{ display: 'block', mt: 0.5 }}
-                  >
-                    {t('invitations.issued.risk')}
-                  </Typography>
-                  <Typography
-                    component="span"
-                    variant="body2"
-                    color={
-                      issued.answer.email_delivery === 'failed'
-                        ? 'error'
-                        : 'text.secondary'
-                    }
-                    sx={{ display: 'block', mt: 0.5 }}
-                  >
-                    {t(
-                      `invitations.issued.delivery.${issued.answer.email_delivery}`,
-                    )}
-                  </Typography>
-                </>
-              )
-            }
-            {...(issued.answer.token === undefined
-              ? {}
-              : {
-                  value: issuedValue,
-                  copyLabel: issuedHasBuilder
-                    ? t('invitations.issued.copyLink')
-                    : t('invitations.issued.copyToken'),
-                })}
-            closeLabel={t('invitations.issued.close')}
-            closeAriaLabel={t('invitations.issued.closeAria', {
-              tenant: issued.tenant,
-              email: issued.answer.invitation.email,
-            })}
-            onClose={() => {
-              if (issuedHasValue) {
-                setCloseIssuedOpen(true)
-              } else {
-                setIssued(null)
-              }
-            }}
-          />
-        )}
-
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-            mb: 2,
-          }}
-        >
-          <TextField
-            select
-            slotProps={{ select: invitationStatusFilterMenu }}
-            size="small"
-            value={statusFilter}
-            onChange={(event) =>
-              changeInvitationStatusFilter(
-                event.target.value as InvitationStatusFilter,
-              )
-            }
-            label={t('invitations.filter.label')}
-            sx={{ minWidth: 160 }}
-          >
-            {INVITATION_STATUS_FILTERS.map((filter) => (
-              <MenuItem key={filter} value={filter}>
-                {filter === 'all'
-                  ? t('invitations.filter.all')
-                  : statusLabel(filter, t)}
-              </MenuItem>
-            ))}
-          </TextField>
-        </Box>
-
-        <AdminAsyncSection
-          pending={invitations.isPending && invitationRows === undefined}
+          onSubmit={issue}
+          outcome={issueFeedback.outcome}
+          issued={issuedPanel}
+          ssoRelogin={session === null ? undefined : relogin}
+          mfaRelogin={session === null ? undefined : relogin}
+        />
+        <InvitationRecordsSection
+          statusFilter={statusFilter}
+          onStatusFilterChange={changeInvitationStatusFilter}
+          pending={recordsPending}
           payload={invitationRows}
           error={invitations.error}
           refreshing={invitations.isFetching}
-          empty={invitationsEmpty}
-          headingLevel="h3"
-          loading={
-            <ListSkeleton
-              label={t('invitations.loading')}
-              rows={[<Skeleton key="a" variant="text" width="54%" />]}
-            />
-          }
-          errorState={{
-            title: t('invitations.error.title'),
-            description: t('invitations.error.description'),
-            retryLabel: t('invitations.retry'),
-            onRetry: () => void invitations.refetch(),
+          noInvitations={noInvitations}
+          onRetry={() => void invitations.refetch()}
+          columns={invitationColumns}
+          pagerKey={JSON.stringify([tenant, statusFilter])}
+          pager={{
+            page: invitationPage,
+            hasNext: invitationNextCursor !== '',
+            busy: invitationWritesPending,
+            reading: invitations.isFetching,
+            onPrevious: previousInvitationPage,
+            onNext: nextInvitationPage,
           }}
-          emptyState={{
-            title:
-              statusFilter === 'all'
-                ? t('invitations.empty.title')
-                : t('invitations.empty.filteredTitle'),
-            description:
-              statusFilter === 'all'
-                ? t('invitations.empty.description')
-                : t('invitations.empty.filteredDescription', {
-                    status: statusLabel(statusFilter, t),
-                  }),
-          }}
+          outcome={recordsFeedback.outcome}
           ssoRelogin={session === null ? undefined : relogin}
           mfaRelogin={session === null ? undefined : relogin}
-        >
-          {(settled) => (
-            <DataTable
-              rows={settled}
-              columns={invitationColumns}
-              rowKey={(invitation) => invitation.id}
-              pinLastColumn
-              sx={COMPACT_TABLE_SX}
-            />
-          )}
-        </AdminAsyncSection>
-        {invitationRows !== undefined && (
-          <CursorPager
-            key={JSON.stringify([tenant, statusFilter])}
-            page={invitationPage}
-            hasNext={invitationNextCursor !== ''}
-            busy={invitationFeedback.pending}
-            reading={invitations.isFetching}
-            onPrevious={previousInvitationPage}
-            onNext={nextInvitationPage}
-          />
-        )}
-        <Box ref={invitationRegionRef} sx={{ mt: 2 }}>
-          <WriteFeedbackRegion
-            outcome={invitationFeedback.outcome}
-            ssoRelogin={session === null ? undefined : relogin}
-            mfaRelogin={session === null ? undefined : relogin}
-          />
-        </Box>
+        />
       </SectionCard>
 
       {livePanelMember !== null && (

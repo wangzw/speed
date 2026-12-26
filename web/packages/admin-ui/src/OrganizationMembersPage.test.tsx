@@ -11,6 +11,7 @@ import { uiKitResources } from '@speed/ui-kit'
 import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
 import { organizationAdminOperations } from './organization-operations.js'
 import { organizationAdminRoutes } from './organization-routes.js'
+import type { AdminRoute } from './route.js'
 import { bindAdminRequest } from '../test-utils/request-rig.js'
 import { OrganizationMembersPage } from './OrganizationMembersPage.js'
 import { SEARCH_DEBOUNCE_MS } from './internal/use-debounced-value.js'
@@ -420,6 +421,7 @@ function renderPage(
     readonly defaultMode?: 'light' | 'dark' | 'system'
     readonly timeZone?: string
     readonly session?: ReturnType<typeof createStepUpSession>
+    readonly routes?: readonly AdminRoute[]
   } = {},
 ) {
   return renderWithProviders(
@@ -428,6 +430,7 @@ function renderPage(
       operations={createAdminOperations(backend)}
       hasFeature={() => true}
       session={options.session}
+      routes={options.routes}
       breadcrumbs={[
         { label: 'Acme' },
         { label: zhCN.invitations.title },
@@ -498,6 +501,15 @@ function composedName(member: AdminMember): string {
     : `${member.display_name} (${member.username})`
 }
 
+function panelName(member: AdminMember): string {
+  if (member.display_name !== '') {
+    return member.display_name
+  }
+  return member.username === ''
+    ? zhCN.common.accountUnavailable
+    : member.username
+}
+
 function manageAria(member: AdminMember): string {
   return zhCN.members.manageAria.replace('{{name}}', composedName(member))
 }
@@ -530,7 +542,7 @@ async function openPanel(
 ): Promise<HTMLElement> {
   await screen.findAllByText(member.display_name)
   await user.click(manageButton(member))
-  return screen.getByRole('dialog', { name: zhCN.members.panel.title })
+  return screen.getByRole('dialog', { name: panelName(member) })
 }
 
 async function removeThroughPanel(
@@ -607,6 +619,24 @@ describe('the page structure', () => {
     const roleCell = within(row).getByText('tenant-operator').closest('td')
     expect(displayCell?.querySelector('button')).toBeNull()
     expect(roleCell?.querySelector('button')).toBeNull()
+  })
+
+  it('shows member states as 启用 and 停用 and names each source', async () => {
+    const { backend } = scripted()
+    renderPage(backend)
+
+    const activeRow = rowOf((await screen.findAllByText(ADA.display_name))[0]!)
+    const suspendedRow = rowOf(screen.getByText(BOB.display_name))
+    expect(
+      within(activeRow).getByText(zhCN.members.status.active),
+    ).toBeInTheDocument()
+    expect(
+      within(suspendedRow).getByText(zhCN.members.status.suspended),
+    ).toBeInTheDocument()
+    expect(within(activeRow).getByText(zhCN.members.source.admin)).toBeInTheDocument()
+    expect(
+      within(suspendedRow).getByText(zhCN.members.source.invite),
+    ).toBeInTheDocument()
   })
 
   it('shows the joined-at time in the display zone, not the browser zone', async () => {
@@ -700,6 +730,27 @@ describe('the member search and paging', () => {
         query: 'ada',
       }),
     )
+  })
+
+  it('clears the search from inside the field and returns focus to it', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findAllByText(ADA.display_name)
+
+    const input = screen.getByLabelText(zhCN.members.search.label)
+    await user.type(input, 'zzq')
+    const clear = screen.getByRole('button', {
+      name: zhCN.members.search.clear,
+    })
+    expect(clear.closest('.MuiInputAdornment-root')).not.toBeNull()
+    await user.click(clear)
+
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+    expect(
+      screen.queryByRole('button', { name: zhCN.members.search.clear }),
+    ).toBeNull()
   })
 
   it('pages the member list by the server cursor', async () => {
@@ -849,7 +900,7 @@ describe('the member search and paging', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('dialog', { name: zhCN.members.panel.title }),
+        screen.queryByRole('dialog', { name: panelName(ADA) }),
       ).toBeNull(),
     )
   })
@@ -977,6 +1028,52 @@ describe('the role filter', () => {
       (await screen.findAllByText(ADA.display_name)).length,
     ).toBeGreaterThan(0)
     expect(window.location.search).toBe('')
+  })
+
+  it('shows 全部角色 in the box while no role is chosen', async () => {
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findAllByText(ADA.display_name)
+
+    const select = screen.getByRole('combobox', {
+      name: zhCN.members.filter.roleLabel,
+    })
+    expect(select).toHaveTextContent(zhCN.members.filter.anyRole)
+  })
+
+  it('clears the role filter from inside the field and returns focus to the select', async () => {
+    const user = userEvent.setup()
+    const { backend, recorder } = scripted()
+    renderPage(backend)
+    await screen.findAllByText(ADA.display_name)
+
+    const select = screen.getByRole('combobox', {
+      name: zhCN.members.filter.roleLabel,
+    })
+    await user.click(select)
+    await user.click(
+      screen.getByRole('option', { name: ROLE_OPERATOR.role }),
+    )
+    await waitFor(() =>
+      expect(recorder.memberParams).toContainEqual({
+        limit: 100,
+        role: ROLE_OPERATOR.role,
+      }),
+    )
+    const clear = screen.getByRole('button', {
+      name: zhCN.members.filter.clear,
+    })
+    expect(clear.closest('.MuiInputAdornment-root')).not.toBeNull()
+    await user.click(clear)
+
+    await waitFor(() =>
+      expect(recorder.memberParams).toContainEqual({ limit: 100 }),
+    )
+    expect(select).toHaveTextContent(zhCN.members.filter.anyRole)
+    expect(select).toHaveFocus()
+    expect(
+      screen.queryByRole('button', { name: zhCN.members.filter.clear }),
+    ).toBeNull()
   })
 
   it('marks the page behind an open role menu inert', async () => {
@@ -1214,6 +1311,51 @@ describe('the role filter', () => {
 })
 
 describe('the member management panel', () => {
+  it('titles the panel with the member name and writes the summary rows as label: value', async () => {
+    const user = userEvent.setup()
+    const sameName: AdminMember = {
+      ...ADA,
+      display_name: 'g2visitor',
+      username: 'g2visitor',
+      roles: ['tenant-operator'],
+    }
+    const { backend } = scripted({
+      listMembers: () =>
+        Promise.resolve({ members: [sameName], next_cursor: '' }),
+      listTenantRoles: () => Promise.resolve([ROLE_OPERATOR]),
+    })
+    renderPage(backend)
+    const panel = await openPanel(user, sameName)
+
+    expect(within(panel).getAllByText('g2visitor')).toHaveLength(1)
+    expect(
+      within(panel).getByText(
+        fill(zhCN.members.panel.field, {
+          label: zhCN.members.panel.username,
+          value: 'g2visitor',
+        }),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(
+        fill(zhCN.members.panel.field, {
+          label: zhCN.members.panel.status,
+          value: zhCN.members.status.active,
+        }),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(
+        fill(zhCN.members.panel.field, {
+          label: zhCN.members.panel.joinedAt,
+          value: formatInstant(sameName.joined_at, 'zh-CN', {
+            timeZone: TEST_TIME_ZONE,
+          }),
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('marks the member panel behind its open role menu inert', async () => {
     const user = userEvent.setup()
     const { backend } = scripted({
@@ -1323,7 +1465,33 @@ describe('the member management panel', () => {
     )
   })
 
-  it('offers only unbound roles and says when every role is bound', async () => {
+  it('says every role is bound and links to the roles page instead of rendering the role controls', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted({
+      listTenantRoles: () => Promise.resolve([ROLE_OPERATOR]),
+    })
+    renderPage(backend, { routes: organizationAdminRoutes })
+    const panel = await openPanel(user, ADA)
+
+    expect(
+      await within(panel).findByText(zhCN.members.panel.allRolesBound),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByRole('combobox', {
+        name: zhCN.members.panel.roleLabel,
+      }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.members.panel.bind }),
+    ).toBeNull()
+    expect(
+      within(panel).getByRole('link', {
+        name: zhCN.members.panel.rolesPageLink,
+      }),
+    ).toHaveAttribute('href', '/roles')
+  })
+
+  it('says every role is bound without a link when the route table has no roles page', async () => {
     const user = userEvent.setup()
     const { backend } = scripted({
       listTenantRoles: () => Promise.resolve([ROLE_OPERATOR]),
@@ -1335,10 +1503,15 @@ describe('the member management panel', () => {
       await within(panel).findByText(zhCN.members.panel.allRolesBound),
     ).toBeInTheDocument()
     expect(
-      within(panel).getByRole('combobox', {
+      within(panel).queryByRole('link', {
+        name: zhCN.members.panel.rolesPageLink,
+      }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('combobox', {
         name: zhCN.members.panel.roleLabel,
       }),
-    ).toHaveAttribute('aria-disabled', 'true')
+    ).toBeNull()
   })
 
   it('disables unbinding its own protected binding and says why', async () => {
@@ -1409,7 +1582,7 @@ describe('the member management panel', () => {
     )
     await waitFor(() =>
       expect(
-        screen.queryByRole('dialog', { name: zhCN.members.panel.title }),
+        screen.queryByRole('dialog', { name: panelName(ADA) }),
       ).toBeNull(),
     )
 
@@ -1473,7 +1646,12 @@ describe('the member management panel', () => {
       }),
     ).toBeInTheDocument()
     expect(
-      within(panel).getByText(zhCN.members.status.suspended),
+      within(panel).getByText(
+        fill(zhCN.members.panel.field, {
+          label: zhCN.members.panel.status,
+          value: zhCN.members.status.suspended,
+        }),
+      ),
     ).toBeInTheDocument()
     expect(
       within(panel).getByText(zhCN.members.panel.suspendedBindNote),
@@ -2184,6 +2362,170 @@ describe('the bind escalation check', () => {
 })
 
 describe('the invitation section', () => {
+  function recordsSection(): HTMLElement {
+    const heading = screen.getByRole('heading', {
+      level: 3,
+      name: zhCN.invitations.records.title,
+    })
+    const section = heading.parentElement
+    if (section === null) {
+      throw new Error('the records heading has no section container')
+    }
+    return section
+  }
+
+  it('splits issuing from the record, with the filters inside the record section', async () => {
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findAllByText(ADA.display_name)
+
+    const issueHeading = screen.getByRole('heading', {
+      level: 3,
+      name: zhCN.invitations.issue.title,
+    })
+    const recordsHeading = screen.getByRole('heading', {
+      level: 3,
+      name: zhCN.invitations.records.title,
+    })
+    const email = screen.getByLabelText(zhCN.invitations.issue.emailLabel)
+    const submit = screen.getByRole('button', {
+      name: zhCN.invitations.issue.submit,
+    })
+    const status = screen.getByRole('combobox', {
+      name: zhCN.invitations.filter.label,
+    })
+    expect(
+      issueHeading.compareDocumentPosition(email) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      email.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      submit.compareDocumentPosition(recordsHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      recordsHeading.compareDocumentPosition(status) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      recordsSection().contains(status),
+    ).toBe(true)
+    expect(
+      screen.getByRole('combobox', {
+        name: zhCN.invitations.issue.roleLabel,
+      }),
+    ).toHaveTextContent(zhCN.invitations.issue.roleNone)
+  })
+
+  it('shows no invitations for an organization that never sent one', async () => {
+    const { backend, recorder } = scripted({
+      listInvitations: (_tenant, params) => {
+        recorder.invitationParams.push(params)
+        return Promise.resolve({ invitations: [], next_cursor: '' })
+      },
+    })
+    renderPage(backend)
+
+    expect(
+      await screen.findByText(zhCN.invitations.empty.title),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.invitations.empty.description),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.invitations.empty.filteredTitle),
+    ).toBeNull()
+    expect(recorder.invitationParams).toContainEqual({
+      limit: 50,
+      status: 'pending',
+    })
+    expect(recorder.invitationParams).toContainEqual({ limit: 1 })
+  })
+
+  it('blames the filter when the organization has invitations but none match', async () => {
+    const { backend } = scripted({
+      listInvitations: (_tenant, params) =>
+        Promise.resolve({
+          invitations:
+            params?.status === undefined ? [REVOKED_INVITATION] : [],
+          next_cursor: '',
+        }),
+    })
+    renderPage(backend)
+
+    expect(
+      await screen.findByText(zhCN.invitations.empty.filteredTitle),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        fill(zhCN.invitations.empty.filteredDescription, {
+          status: zhCN.invitations.status.pending,
+        }),
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.invitations.empty.title)).toBeNull()
+  })
+
+  it('shows the loading placeholder while the empty probe is in flight', async () => {
+    const probe = deferred<AdminInvitationPage>()
+    const { backend } = scripted({
+      listInvitations: (_tenant, params) =>
+        params?.limit === 1
+          ? probe.promise
+          : Promise.resolve({ invitations: [], next_cursor: '' }),
+    })
+    renderPage(backend)
+
+    expect(
+      await screen.findByRole('status', { name: zhCN.invitations.loading }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.invitations.empty.title)).toBeNull()
+    expect(
+      screen.queryByText(zhCN.invitations.empty.filteredTitle),
+    ).toBeNull()
+
+    await act(async () => {
+      probe.resolve({ invitations: [], next_cursor: '' })
+    })
+    expect(
+      await screen.findByText(zhCN.invitations.empty.title),
+    ).toBeInTheDocument()
+  })
+
+  it('does not probe when the all filter is empty', async () => {
+    const user = userEvent.setup()
+    const { backend, recorder } = scripted({
+      listInvitations: (_tenant, params) => {
+        recorder.invitationParams.push(params)
+        return Promise.resolve({
+          invitations:
+            params?.status === 'pending' ? [PENDING_INVITATION] : [],
+          next_cursor: '',
+        })
+      },
+    })
+    renderPage(backend)
+    await screen.findByText(PENDING_INVITATION.email)
+    expect(
+      recorder.invitationParams.some((params) => params?.limit === 1),
+    ).toBe(false)
+
+    await user.click(
+      screen.getByRole('combobox', { name: zhCN.invitations.filter.label }),
+    )
+    await user.click(
+      screen.getByRole('option', { name: zhCN.invitations.filter.all }),
+    )
+    expect(
+      await screen.findByText(zhCN.invitations.empty.title),
+    ).toBeInTheDocument()
+    expect(
+      recorder.invitationParams.some((params) => params?.limit === 1),
+    ).toBe(false)
+  })
+
   it('opens on pending, reads the server state, and filters the server read', async () => {
     const user = userEvent.setup()
     const { backend, recorder } = scripted()
@@ -2279,7 +2621,7 @@ describe('the invitation section', () => {
       expect(
         cellOf(rowOf(invitation.email), zhCN.invitations.column.expires)
           .textContent?.trim(),
-      ).toBe('')
+      ).toBe(zhCN.common.emptyValue)
     }
 
     await user.click(
@@ -2751,7 +3093,7 @@ describe('the invitation section', () => {
     ).toBeInTheDocument()
   })
 
-  it('leaves a missing inviter and a null terminal instant blank', async () => {
+  it('writes the empty-value placeholder in empty role, inviter and terminal expiry cells', async () => {
     const user = userEvent.setup()
     const nameless: AdminInvitation = {
       ...PENDING_INVITATION,
@@ -2759,6 +3101,7 @@ describe('the invitation section', () => {
       email: 'nameless@example.com',
       status: 'accepted',
       state: 'accepted',
+      role: undefined,
       invited_by_name: undefined,
       invited_by_username: undefined,
       accepted_at: null,
@@ -2781,6 +3124,113 @@ describe('the invitation section', () => {
       zhCN.invitations.status.accepted,
     )
     expect(within(row).queryByText(ADA.display_name)).toBeNull()
+    for (const column of [
+      zhCN.invitations.column.role,
+      zhCN.invitations.column.invitedBy,
+      zhCN.invitations.column.expires,
+    ]) {
+      expect(
+        cellOf(row, column).textContent?.trim(),
+        `the ${column} cell is not the empty-value placeholder`,
+      ).toBe(zhCN.common.emptyValue)
+      expect(
+        cellOf(row, column).querySelector('.MuiTypography-root'),
+      ).toHaveClass('MuiTypography-body2')
+    }
+  })
+
+  it('lands the issue result under the form and above the one-time panel, not in the records section', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findAllByText(ADA.display_name)
+
+    const email = screen.getByLabelText(zhCN.invitations.issue.emailLabel)
+    await user.type(email, 'placed@example.com')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.invitations.issue.submit }),
+    )
+    const confirm = await screen.findByText(
+      fill(zhCN.invitations.issued.confirm, { email: 'placed@example.com' }),
+    )
+    const link = await screen.findByText(
+      fill(zhCN.invitations.issued.link, { email: 'placed@example.com' }),
+    )
+    const formField = email.closest('.MuiFormControl-root')
+    expect(formField).not.toBeNull()
+    expect(
+      (formField as HTMLElement).compareDocumentPosition(confirm) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      confirm.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(recordsSection().contains(confirm)).toBe(false)
+    expect(
+      within(recordsSection()).queryByRole('alert'),
+    ).toBeNull()
+  })
+
+  it('marks the email field and returns focus when an address conflict refuses the issue', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted({
+      issueInvitation: () =>
+        Promise.reject({ status: 409, code: 'authn.invitation_pending' }),
+    })
+    renderPage(backend)
+    await screen.findAllByText(ADA.display_name)
+
+    const input = screen.getByLabelText(zhCN.invitations.issue.emailLabel)
+    await user.type(input, 'pending@example.com')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.invitations.issue.submit }),
+    )
+
+    await waitFor(() =>
+      expect(input).toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(input).toHaveAccessibleDescription(
+      zhCN.errors.authn.invitation_pending,
+    )
+    expect(input).toHaveFocus()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(
+      screen.getAllByText(zhCN.errors.authn.invitation_pending),
+    ).toHaveLength(1)
+
+    await user.type(input, 'x')
+    await waitFor(() =>
+      expect(input).not.toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(
+      screen.queryByText(zhCN.errors.authn.invitation_pending),
+    ).toBeNull()
+  })
+
+  it('reports a resend in the records section under the table', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findByText(PENDING_INVITATION.email)
+    await chooseInvitationAction(
+      user,
+      PENDING_INVITATION.email,
+      zhCN.invitations.resend,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.common.confirm }),
+    )
+    const records = recordsSection()
+    const message = await within(records).findByText(
+      fill(zhCN.invitations.resent, {
+        email: PENDING_INVITATION.email,
+      }),
+    )
+    const table = within(records).getByRole('table')
+    expect(
+      table.compareDocumentPosition(message) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('resends the same invitation and exposes the new one-time link', async () => {
@@ -2959,6 +3409,11 @@ describe('the invitation section', () => {
         )
         .closest('[role="status"]'),
     ).not.toBeNull()
+    expect(
+      within(recordsSection()).getByText(
+        fill(zhCN.invitations.revoked, { email: PENDING_INVITATION.email }),
+      ),
+    ).toBeInTheDocument()
   })
 
   it('re-reads the list when a revoke answers invitation-terminal', async () => {
@@ -3460,6 +3915,89 @@ describe('the invitation issue control write attribution', () => {
       await Promise.resolve()
     })
     expect(recorder.issues).toEqual([])
+
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
+  })
+
+  it('keeps row actions and paging unavailable while the issue is in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const { backend, recorder } = scripted({
+      issueInvitation: () =>
+        pending.promise.then(() => issuedFixture('new@example.com')),
+      listInvitations: (_tenant, params) => {
+        recorder.invitationParams.push(params)
+        return Promise.resolve({
+          invitations: [PENDING_INVITATION],
+          next_cursor: params?.after === undefined ? 'page-2' : 'page-3',
+        })
+      },
+    })
+    renderPage(backend)
+    await screen.findByText(PENDING_INVITATION.email)
+    const invitationSection = section(zhCN.invitations.section.title)
+    const pagerButton = (name: string): HTMLElement =>
+      within(invitationSection).getByRole('button', { name })
+    await user.click(pagerButton(zhCN.common.pager.next))
+    await waitFor(() =>
+      expect(recorder.invitationParams).toContainEqual({
+        limit: 50,
+        status: 'pending',
+        after: 'page-2',
+      }),
+    )
+    await waitForCondition(() =>
+      expect(pagerButton(zhCN.common.pager.previous)).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    await waitForCondition(() =>
+      expect(pagerButton(zhCN.common.pager.next)).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+
+    await user.type(
+      screen.getByLabelText(zhCN.invitations.issue.emailLabel),
+      'new@example.com',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.invitations.issue.submit }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: zhCN.invitations.issue.submit }),
+      ).toHaveAttribute('aria-busy', 'true'),
+    )
+    for (const name of [
+      zhCN.common.pager.previous,
+      zhCN.common.pager.next,
+    ]) {
+      expect(
+        pagerButton(name),
+        `the ${name} pager control is still available while an issue is in flight`,
+      ).toHaveAttribute('aria-disabled', 'true')
+    }
+
+    const row = rowOf(PENDING_INVITATION.email)
+    await user.click(
+      within(row).getByRole('button', {
+        name: fill(zhCN.invitations.actionsAria, {
+          email: PENDING_INVITATION.email,
+        }),
+      }),
+    )
+    expect(
+      await screen.findByRole('menuitem', { name: zhCN.invitations.resend }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByRole('menuitem', { name: zhCN.invitations.revoke }),
+    ).toHaveAttribute('aria-disabled', 'true')
 
     await act(async () => {
       pending.resolve()
