@@ -595,27 +595,19 @@ func rejectIdentifiersInWarn(t *testing.T, rec slog.Record, ids ...authn.Account
 func TestTheDeclineNoticeLeavesTheOrganizationAndResponderOutWhenAReadFails(t *testing.T) {
 	t.Run("the roster read fails", func(t *testing.T) {
 		withAssembly(t, func(t *testing.T, a *assembly) {
-			owner := a.namedUser(t, "alice", "Alice Owner")
-			target := a.namedUser(t, "bob", "Bob Member")
-			a.organization(t, "acme", "acme-org", owner)
-			a.join(t, "acme", target)
-			request := receiveOnDeclineUnready(t, a, target)
-			if err := a.handle.Exec("ALTER TABLE tenants RENAME TO tenants_gone").Error; err != nil {
-				t.Fatalf("making the roster table unreadable: %v", err)
+			checkDeclineWithUnreadableRoster(t, a, nil)
+		})
+	})
+
+	t.Run("the roster read fails beside an unrelated warning", func(t *testing.T) {
+		withAssembly(t, func(t *testing.T, a *assembly) {
+			checkDeclineWithUnreadableRoster(t, a, func(a *assembly) {
+				slog.New(a.logs).Warn("pkg/db: a statement crossed the slow-statement threshold",
+					"table", "tenants")
+			})
+			if got := warnRecords(a, "slow-statement threshold"); len(got) != 1 {
+				t.Fatalf("the unrelated warning reached the logger %d time(s), want one", len(got))
 			}
-			if err := a.target.DeclineTransfer(t.Context(), request.ID, target.ID.String()); err != nil {
-				t.Fatalf("declining the transfer: %v", err)
-			}
-			notices := a.dispatcher.all()
-			if len(notices) != 1 || notices[0].TypeKey != "tenant.owner.transfer_declined" ||
-				notices[0].Params["organization"] != "" {
-				t.Errorf("the decline notice is %+v, want one notice with an empty organization", notices)
-			}
-			warns := a.logs.atLevel(slog.LevelWarn)
-			if len(warns) != 1 {
-				t.Fatalf("the failed roster read wrote %d warning(s), want exactly one", len(warns))
-			}
-			rejectIdentifiersInWarn(t, warns[0], owner.ID, target.ID)
 		})
 	})
 
@@ -645,6 +637,34 @@ func TestTheDeclineNoticeLeavesTheOrganizationAndResponderOutWhenAReadFails(t *t
 			rejectIdentifiersInWarn(t, warns[0], owner.ID, target.ID)
 		})
 	})
+}
+
+func checkDeclineWithUnreadableRoster(t *testing.T, a *assembly, writeNoise func(*assembly)) {
+	t.Helper()
+	owner := a.namedUser(t, "alice", "Alice Owner")
+	target := a.namedUser(t, "bob", "Bob Member")
+	a.organization(t, "acme", "acme-org", owner)
+	a.join(t, "acme", target)
+	request := receiveOnDeclineUnready(t, a, target)
+	if writeNoise != nil {
+		writeNoise(a)
+	}
+	if err := a.handle.Exec("ALTER TABLE tenants RENAME TO tenants_gone").Error; err != nil {
+		t.Fatalf("making the roster table unreadable: %v", err)
+	}
+	if err := a.target.DeclineTransfer(t.Context(), request.ID, target.ID.String()); err != nil {
+		t.Fatalf("declining the transfer: %v", err)
+	}
+	notices := a.dispatcher.all()
+	if len(notices) != 1 || notices[0].TypeKey != "tenant.owner.transfer_declined" ||
+		notices[0].Params["organization"] != "" {
+		t.Errorf("the decline notice is %+v, want one notice with an empty organization", notices)
+	}
+	warns := warnRecords(a, "organization could not be read for a notice")
+	if len(warns) != 1 {
+		t.Fatalf("the failed roster read wrote %d warning(s), want exactly one", len(warns))
+	}
+	rejectIdentifiersInWarn(t, warns[0], owner.ID, target.ID)
 }
 
 // receiveOnDeclineUnready requests the transfer and leaves the decline to the
