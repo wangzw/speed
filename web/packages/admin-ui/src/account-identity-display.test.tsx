@@ -250,7 +250,8 @@ describe('OrganizationMembersPage', () => {
 })
 
 describe('InvitationsPage', () => {
-  it('leaves an unresolved inviter blank and offers no id copy', async () => {
+  // Checks that an invitation with an unresolved inviter writes the empty-value placeholder and offers no account id copy.
+  it('writes the empty-value placeholder for an unresolved inviter and offers no id copy', async () => {
     window.history.replaceState({}, '', '/admin/invitations?tenant=acme')
     try {
       const operations = createAdminOperations(
@@ -303,7 +304,7 @@ describe('InvitationsPage', () => {
       })
       const invitedByCell =
         row!.children[(invitedByHeader as HTMLTableCellElement).cellIndex]!
-      expect(invitedByCell.textContent?.trim()).toBe('')
+      expect(invitedByCell.textContent?.trim()).toBe(zhCN.common.emptyValue)
       expect(screen.queryByText('ghost-1')).toBeNull()
       expect(
         screen.queryByRole('button', {
