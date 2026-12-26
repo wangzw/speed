@@ -589,7 +589,7 @@
   "settings": {
     "title": "Settings",
     "column": {
-      "key": "Key",
+      "key": "Setting",
       "value": "Current value",
       "state": "State",
       "source": "Source",
@@ -622,6 +622,10 @@
       "decimal": "Decimal",
       "switch": "Switch (true or false)",
       "duration": "Duration (e.g. 90s, 5m, 1h30m)"
+    },
+    "switch": {
+      "on": "Enabled",
+      "off": "Not enabled"
     },
     "saveBar": {
       "save": "Save changes",

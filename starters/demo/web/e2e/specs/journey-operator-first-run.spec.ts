@@ -19,6 +19,7 @@ import {
 } from '../helpers/account-menu'
 import { autocompleteRoot } from '../helpers/autocomplete'
 import { copy, copyKey, copyPattern } from '../helpers/i18n'
+import { settingControlName } from '../helpers/settings'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the key, type and current value this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -91,12 +92,12 @@ function settingRow(page: Page): Locator {
   return settingsTable(page)
     .getByRole('row')
     .filter({
-      has: page.getByRole('textbox', { name: SETTING_KEY, exact: true }),
+      has: page.getByRole('textbox', { name: settingControlName(SETTING_KEY) }),
     })
 }
 
 function valueField(page: Page): Locator {
-  return page.getByRole('textbox', { name: SETTING_KEY, exact: true })
+  return page.getByRole('textbox', { name: settingControlName(SETTING_KEY) })
 }
 
 function escapeRegExp(text: string): string {
@@ -286,15 +287,14 @@ test('operator-first-run: the operator proves the email and lands the first sett
     await expect(valueField(page)).toBeVisible()
     for (const key of [SETTING_KEY, ...SIBLING_KEYS]) {
       await expect(
-        page.getByRole('textbox', { name: key, exact: true }),
+        page.getByRole('textbox', { name: settingControlName(key) }),
       ).toBeVisible()
     }
-    await expect(
-      page.getByRole('textbox', { name: FOREIGN_KEY, exact: true }),
-    ).toHaveCount(0)
+    await expect(page.getByRole('table').getByText(FOREIGN_KEY)).toHaveCount(0)
 
     const row = settingRow(page)
-    await expect(row.getByText(SETTING_KEY, { exact: true })).toBeVisible()
+    await expect(row.locator('[data-setting-key-text]')).toBeVisible()
+    await expect(row.locator('[data-setting-key-text]')).toHaveText(SETTING_KEY)
     await expect(
       row.getByText(copy('adminUi', SETTING_TYPE_KEY), { exact: true }),
     ).toBeVisible()

@@ -1,5 +1,5 @@
 // @journey journey-operator-configuration.md
-// @covers REQ-platform-admin-001, REQ-platform-admin-029, REQ-platform-admin-031, REQ-platform-config-001, REQ-platform-config-003, REQ-platform-config-007, REQ-signup-002, REQ-signup-003, REQ-presentation-027
+// @covers REQ-platform-admin-001, REQ-platform-admin-029, REQ-platform-admin-031, REQ-platform-config-001, REQ-platform-config-003, REQ-platform-config-007, REQ-platform-config-032, REQ-platform-config-052, REQ-signup-002, REQ-signup-003, REQ-presentation-027
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
 import { platformOrganization } from '../fixtures/config'
@@ -10,9 +10,11 @@ import {
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
+import { chooseSelectOption } from '../helpers/select-option'
 import { copy, copyKey } from '../helpers/i18n'
+import { settingControlName } from '../helpers/settings'
 
-// The settings table renders its type column only from `lg`; keep the viewport wide enough for the key, type and current value this spec reads.
+// Keep the viewport wide enough that the settings table is not stacked.
 test.use({ viewport: { width: 1920, height: 1080 } })
 
 const OPERATOR = {
@@ -29,7 +31,6 @@ async function enterSystemOrganization(page: Page): Promise<void> {
 
 const SETTING_KEY = 'authn.account.password-signup'
 const SETTING_NAMESPACE = 'authn.account'
-const SETTING_TYPE_KEY = 'settings.type.text'
 
 const SETTINGS_SET = 'settings.set'
 const SETTINGS_SET_TITLE = copyKey('settingsAdmin', 'settings.set.title')
@@ -37,6 +38,10 @@ const SUCCESS_TITLE = copyKey('auditAdmin', 'audit.admin.outcome.success')
 
 const OPEN = 'open'
 const CLOSED = 'closed'
+
+function optionLabel(value: string): string {
+  return copyKey('authnAccount', `${SETTING_KEY}.option.${value}`)
+}
 
 const FOREIGN_KEY = 'ratelimit.limit'
 
@@ -82,12 +87,12 @@ function settingRow(page: Page): Locator {
   return settingsTable(page)
     .getByRole('row')
     .filter({
-      has: page.getByRole('textbox', { name: SETTING_KEY, exact: true }),
+      has: page.getByRole('combobox', { name: settingControlName(SETTING_KEY) }),
     })
 }
 
 function valueField(page: Page): Locator {
-  return page.getByRole('textbox', { name: SETTING_KEY, exact: true })
+  return page.getByRole('combobox', { name: settingControlName(SETTING_KEY) })
 }
 
 function escapeRegExp(text: string): string {
@@ -281,18 +286,26 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
         .click()
       await expect(valueField(page)).toBeVisible()
       await expect(
-        page.getByRole('textbox', { name: SIBLING_KEY, exact: true }),
+        page.getByRole('combobox', { name: settingControlName(SIBLING_KEY) }),
       ).toBeVisible()
-      await expect(
-        page.getByRole('textbox', { name: FOREIGN_KEY, exact: true }),
-      ).toHaveCount(0)
+      await expect(settingsTable(page).getByText(FOREIGN_KEY)).toHaveCount(0)
 
       const row = settingRow(page)
-      await expect(row.getByText(SETTING_KEY, { exact: true })).toBeVisible()
+      await expect(row.locator('[data-setting-key-text]')).toBeVisible()
+      await expect(row.locator('[data-setting-key-text]')).toHaveText(
+        SETTING_KEY,
+      )
       await expect(
-        row.getByText(copy('adminUi', SETTING_TYPE_KEY), { exact: true }),
+        row.getByText(copyKey('authnAccount', `${SETTING_KEY}.title`), {
+          exact: true,
+        }),
       ).toBeVisible()
-      await expect(valueField(page)).toHaveValue(OPEN)
+      await expect(
+        row.getByText(copyKey('authnAccount', `${SETTING_KEY}.description`), {
+          exact: true,
+        }),
+      ).toBeVisible()
+      await expect(valueField(page)).toHaveText(optionLabel(OPEN))
       await expect(
         row.getByText(copy('adminUi', 'settings.state.overridden'), {
           exact: true,
@@ -303,7 +316,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
     await test.step('step 2: the switch is saved as closed and the row re-reads it', async () => {
       const row = settingRow(page)
 
-      await valueField(page).fill(CLOSED)
+      await chooseSelectOption(
+        valueField(page),
+        page.getByRole('option', { name: optionLabel(CLOSED), exact: true }),
+      )
       firstSaveAt = new Date()
       await saveButton(page).click()
 
@@ -318,11 +334,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
           exact: true,
         }),
       ).toBeVisible()
-      await expect
-        .poll(() => valueField(page).inputValue(), {
-          message: 'the row did not re-read the written value',
-        })
-        .toBe(CLOSED)
+      await expect(
+        valueField(page),
+        'the row did not re-read the written value',
+      ).toHaveText(optionLabel(CLOSED))
 
       await page
         .getByRole('button', {
@@ -330,11 +345,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
           exact: true,
         })
         .click()
-      await expect
-        .poll(() => valueField(page).inputValue(), {
-          message: 'the refreshed row lost the written value',
-        })
-        .toBe(CLOSED)
+      await expect(
+        valueField(page),
+        'the refreshed row lost the written value',
+      ).toHaveText(optionLabel(CLOSED))
       await expect(
         row.getByText(copy('adminUi', 'settings.state.overridden'), {
           exact: true,
@@ -377,7 +391,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
     await test.step('step 4: the switch is saved as open again', async () => {
       const row = settingRow(page)
 
-      await valueField(page).fill(OPEN)
+      await chooseSelectOption(
+        valueField(page),
+        page.getByRole('option', { name: optionLabel(OPEN), exact: true }),
+      )
       await saveButton(page).click()
 
       await expect(
@@ -391,11 +408,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
           exact: true,
         }),
       ).toBeVisible()
-      await expect
-        .poll(() => valueField(page).inputValue(), {
-          message: 'the row did not re-read the rewritten value',
-        })
-        .toBe(OPEN)
+      await expect(
+        valueField(page),
+        'the row did not re-read the rewritten value',
+      ).toHaveText(optionLabel(OPEN))
     })
 
     await test.step('step 5: the reloaded anonymous surface offers the password form again', async () => {

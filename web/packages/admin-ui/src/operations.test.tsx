@@ -200,6 +200,92 @@ describe('adminOperations', () => {
     })
   })
 
+  describe.each([
+    { label: 'the unfiltered settings read', namespace: undefined, path: '/api/v1/system/settings' },
+    { label: 'the namespace settings read', namespace: 'mail', path: '/api/v1/system/settings/mail' },
+  ])('re-reads $label when the interface language changes', ({ namespace, path }) => {
+    it('fetches again and renders the second answer', async () => {
+      let answers = 0
+      const calls = bindAdminRequest((call) => {
+        if (call.path === path) {
+          answers += 1
+          return [settingFixture(`mail.answer-${answers}`)]
+        }
+        throw new Error(`unexpected request: ${call.path}`)
+      })
+      function Settings() {
+        const { data } = adminOperations.useSettings(namespace)
+        return <p>{data ? data.map((s) => s.key).join(',') : 'loading'}</p>
+      }
+      const { i18n } = renderWithProviders(<Settings />, {
+        operations: adminOperations,
+      })
+      const reads = () => calls.filter((call) => call.path === path).length
+      expect(await screen.findByText('mail.answer-1')).toBeInTheDocument()
+      expect(reads()).toBe(1)
+
+      await act(async () => {
+        await switchLanguage(i18n, 'en-US')
+      })
+
+      expect(await screen.findByText('mail.answer-2')).toBeInTheDocument()
+      expect(reads()).toBe(2)
+    })
+  })
+
+  it('refreshes both settings reads after a write or a removal in the current language', async () => {
+    const user = userEvent.setup()
+    const calls = bindAdminRequest((call) => {
+      if (call.method === 'GET') {
+        return [settingFixture('mail.retry')]
+      }
+      return undefined
+    })
+    function Settings() {
+      const all = adminOperations.useSettings(undefined)
+      const one = adminOperations.useSettings('mail')
+      const set = adminOperations.useSetSetting()
+      const remove = adminOperations.useRemoveSetting()
+      return (
+        <>
+          <p>{all.data && one.data ? 'ready' : 'loading'}</p>
+          <button
+            onClick={() =>
+              set.mutate({ namespace: 'mail', key: 'mail.retry', value: '5' })
+            }
+          >
+            setSetting
+          </button>
+          <button
+            onClick={() =>
+              remove.mutate({ namespace: 'mail', key: 'mail.retry' })
+            }
+          >
+            removeSetting
+          </button>
+        </>
+      )
+    }
+    renderWithProviders(<Settings />, { operations: adminOperations })
+    await screen.findByText('ready')
+    const reads = (path: string): number =>
+      calls.filter((call) => call.method === 'GET' && call.path === path).length
+    expect(reads('/api/v1/system/settings')).toBe(1)
+    expect(reads('/api/v1/system/settings/mail')).toBe(1)
+
+    await user.click(screen.getByRole('button', { name: 'setSetting' }))
+    await waitFor(() => {
+      expect(reads('/api/v1/system/settings')).toBe(2)
+      expect(reads('/api/v1/system/settings/mail')).toBe(2)
+    })
+
+    await user.click(screen.getByRole('button', { name: 'removeSetting' }))
+    await waitFor(() => {
+      expect(reads('/api/v1/system/settings')).toBe(3)
+      expect(reads('/api/v1/system/settings/mail')).toBe(3)
+    })
+  })
+
   it('reads the audit journal from the generated records endpoint', async () => {
     const calls = bindAdminRequest((call) => {
       if (call.path === '/api/v1/system/audit/records') {
@@ -594,6 +680,24 @@ describe('settingKeyRest', () => {
     expect(settingKeyRest('retry', 'mail')).toBe('retry')
   })
 })
+
+function settingFixture(key: string) {
+  return {
+    key,
+    namespace: 'mail',
+    type: 'int',
+    title: '',
+    description: '',
+    control: '',
+    options: [],
+    domain: '',
+    sensitive: false,
+    default: '3',
+    written: '',
+    has_row: false,
+    value: '3',
+  }
+}
 
 function answer(): unknown {
   return {}

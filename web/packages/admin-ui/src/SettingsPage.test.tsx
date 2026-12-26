@@ -4,6 +4,7 @@ import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { zhCN as muiZhCN } from '@mui/material/locale'
+import { useTheme } from '@mui/material/styles'
 import { SettingsPage } from './SettingsPage.js'
 import type { AdminSetting } from './operations.js'
 import { escapeRegExp } from '../test-utils/escape-regexp.js'
@@ -40,6 +41,16 @@ function text(
 ): string {
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) =>
     values[key] ?? match,
+  )
+}
+
+function MonoFontProbe() {
+  const theme = useTheme()
+  return (
+    <span
+      data-testid="mono-font-probe"
+      style={{ fontFamily: theme.typography.fontFamilyMono }}
+    />
   )
 }
 
@@ -384,16 +395,89 @@ describe('SettingsPage', () => {
     const copy = within(cell).getByRole('button', {
       name: copyLabel('mail.delivery.retry'),
     })
+    const label = cell.querySelector('label') as HTMLElement
+    expect(label).not.toBeNull()
+    expect(label.textContent).toBe('retry')
+    expect(label.querySelector('button')).toBeNull()
     const glue = copy.parentElement as HTMLElement
     expect(glue).not.toBe(key)
     expect(key).toContainElement(glue)
+    expect(copy.previousSibling).toBe(label)
     expect(glue).toHaveStyle({ whiteSpace: 'nowrap' })
     expect(glue.textContent).toBe('retry')
-    expect(copy.previousSibling?.textContent).toBe('retry')
     expect(cell).not.toHaveAttribute('title')
 
     await user.click(copy)
     expect(written).toEqual(['mail.delivery.retry'])
+  })
+
+  it('leads a titled row with its title and sets the key below in the secondary monospace style', async () => {
+    const user = userEvent.setup()
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (value: string) => {
+          written.push(value)
+          return Promise.resolve()
+        },
+      },
+    })
+    const titled: AdminSetting = { ...item, title: 'Retry attempts' }
+    const operations = createAdminOperations(
+      makeAdminBackend({ listSettings: () => Promise.resolve([titled]) }),
+    )
+    renderWithProviders(
+      <>
+        <MonoFontProbe />
+        <SettingsPage />
+      </>,
+      { operations },
+    )
+    const key = await screen.findByText(settingKeyText('mail.retry'))
+    const title = screen.getByText('Retry attempts')
+    const box = key.closest('[data-setting-key]') as HTMLElement
+    expect(box.firstElementChild).toBe(title)
+    expect(
+      title.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(key.className).toContain('MuiTypography-caption')
+    expect(getComputedStyle(key).fontFamily).toBe(
+      getComputedStyle(screen.getByTestId('mono-font-probe')).fontFamily,
+    )
+    expect(box.querySelectorAll('[data-setting-key-text]')).toHaveLength(1)
+
+    await user.click(
+      within(box).getByRole('button', { name: copyLabel('mail.retry') }),
+    )
+    expect(written).toEqual(['mail.retry'])
+  })
+
+  it('leads an untitled row with its key and writes the key line once', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listSettings: () => Promise.resolve([item]) }),
+    )
+    renderWithProviders(<SettingsPage />, { operations })
+    const key = await screen.findByText(settingKeyText('mail.retry'))
+    const box = key.closest('[data-setting-key]') as HTMLElement
+    expect(box.querySelector('[data-setting-key-text]')).toBe(key)
+    expect(box.firstElementChild).toBe(key)
+    expect(key.className).toContain('MuiTypography-body2')
+    expect(document.querySelectorAll('[data-setting-key-text]')).toHaveLength(1)
+  })
+
+  it('names the first column from the language resources, on the header and the stacked label', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listSettings: () => Promise.resolve([item]) }),
+    )
+    renderWithProviders(<SettingsPage />, { operations })
+    const key = await screen.findByText(settingKeyText('mail.retry'))
+    expect(
+      screen.getByRole('columnheader', { name: zhCN.settings.column.key }),
+    ).toBeInTheDocument()
+    expect(
+      key.closest('[data-setting-key]')?.getAttribute('data-label'),
+    ).toBe(zhCN.settings.column.key)
   })
 
   it('has no type column and writes the type and the allowed values under the value box', async () => {
@@ -1555,6 +1639,356 @@ describe('SettingsPage', () => {
       )
     })
     expect(screen.queryByDisplayValue('0')).toBeNull()
+  })
+
+  describe('declared value controls', () => {
+    const SIGNUP_KEY = 'authn.account.password-signup'
+    const SSO_KEY = 'tenant.admission.require-sso'
+
+    const selectItem: AdminSetting = {
+      ...item,
+      key: SIGNUP_KEY,
+      namespace: 'authn.account',
+      type: 'string',
+      title: 'Self-service sign-up',
+      description: 'Who may register.',
+      control: 'select',
+      options: [
+        { value: 'closed', label: 'Closed to everyone' },
+        { value: 'open', label: 'Open to everyone' },
+      ],
+      domain: 'closed or open',
+      default: 'open',
+      written: '',
+      has_row: false,
+      value: 'open',
+    }
+    const switchItem: AdminSetting = {
+      ...item,
+      key: SSO_KEY,
+      namespace: 'tenant.admission',
+      type: 'bool',
+      title: '',
+      description: 'Require SSO.',
+      control: 'switch',
+      options: [],
+      domain: '',
+      default: 'false',
+      written: '',
+      has_row: false,
+      value: 'false',
+    }
+
+    function setup(
+      items: readonly AdminSetting[],
+      overrides: Parameters<typeof makeAdminBackend>[0] = {},
+    ) {
+      const writes: string[] = []
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve(items),
+          setSetting: (input) => {
+            writes.push(`${input.namespace}.${input.key}=${input.value}`)
+            return Promise.resolve()
+          },
+          removeSetting: () => Promise.resolve(),
+          ...overrides,
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations })
+      return writes
+    }
+
+    const keyPattern = (key: string) => new RegExp(escapeRegExp(key))
+
+    it('renders a declared select as a combobox that lists the option labels and writes the chosen value', async () => {
+      const user = userEvent.setup()
+      const writes = setup([selectItem])
+      const combobox = await screen.findByRole('combobox', {
+        name: keyPattern(SIGNUP_KEY),
+      })
+      expect(
+        screen.getAllByRole('combobox', { name: keyPattern(SIGNUP_KEY) }),
+      ).toHaveLength(1)
+      expect(screen.queryByRole('textbox', { name: keyPattern(SIGNUP_KEY) })).toBeNull()
+      expect(combobox).toHaveTextContent('Open to everyone')
+
+      await user.click(combobox)
+      const listbox = await screen.findByRole('listbox')
+      expect(
+        within(listbox)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(['Closed to everyone', 'Open to everyone'])
+      await user.click(within(listbox).getByRole('option', { name: 'Closed to everyone' }))
+
+      const row = combobox.closest('tr') as HTMLElement
+      expect(within(row).getByText(zhCN.settings.state.unsaved)).toBeInTheDocument()
+      expect(row.querySelector('[data-setting-key][data-unsaved="true"]')).not.toBeNull()
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await waitFor(() => expect(writes).toEqual([`${SIGNUP_KEY}=closed`]))
+    })
+
+    it('lists a current value outside the options first, shows it as is and lets it be chosen back', async () => {
+      const user = userEvent.setup()
+      const writes = setup([{ ...selectItem, value: 'paused' }])
+      const combobox = await screen.findByRole('combobox', {
+        name: keyPattern(SIGNUP_KEY),
+      })
+      expect(combobox).toHaveTextContent('paused')
+      await user.click(combobox)
+      const listbox = await screen.findByRole('listbox')
+      expect(
+        within(listbox)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(['paused', 'Closed to everyone', 'Open to everyone'])
+      await user.click(within(listbox).getByRole('option', { name: 'Open to everyone' }))
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await waitFor(() => expect(writes).toEqual([`${SIGNUP_KEY}=open`]))
+    })
+
+    it('renders a declared switch whose state text follows it, marks it unsaved and writes true then false', async () => {
+      const user = userEvent.setup()
+      const writes = setup([switchItem])
+      const toggle = await screen.findByRole('switch', { name: keyPattern(SSO_KEY) })
+      expect(screen.getAllByRole('switch')).toHaveLength(1)
+      expect(toggle.closest('.MuiSwitch-root')).toHaveClass('MuiSwitch-edgeStart')
+      expect(toggle).not.toBeChecked()
+      expect(screen.getByText(zhCN.settings.switch.off)).toBeInTheDocument()
+
+      await user.click(toggle)
+      expect(toggle).toBeChecked()
+      expect(screen.getByText(zhCN.settings.switch.on)).toBeInTheDocument()
+      expect(screen.queryByText(zhCN.settings.switch.off)).toBeNull()
+      const row = toggle.closest('tr') as HTMLElement
+      expect(within(row).getByText(zhCN.settings.state.unsaved)).toBeInTheDocument()
+
+      await user.click(toggle)
+      expect(toggle).not.toBeChecked()
+      expect(within(row).queryByText(zhCN.settings.state.unsaved)).toBeNull()
+
+      await user.click(toggle)
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await waitFor(() => expect(writes).toEqual([`${SSO_KEY}=true`]))
+    })
+
+    it('falls back to a text box for a sensitive item, a non-boolean switch and a select without options', async () => {
+      setup([
+        { ...selectItem, key: 'a.sensitive', sensitive: true, value: '******' },
+        { ...switchItem, key: 'a.maybe', value: 'maybe' },
+        { ...selectItem, key: 'a.empty', options: [] },
+      ])
+      for (const key of ['a.sensitive', 'a.maybe', 'a.empty']) {
+        expect(
+          await screen.findByRole('textbox', { name: keyPattern(key) }),
+        ).toBeInTheDocument()
+      }
+      expect(screen.queryByRole('combobox', { name: /^a\./ })).toBeNull()
+      expect(screen.queryByRole('switch')).toBeNull()
+    })
+
+    it('writes no type and rule line under a select or a switch and leaves no dangling description', async () => {
+      setup([selectItem, switchItem, item])
+      const combobox = await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      const toggle = screen.getByRole('switch', { name: keyPattern(SSO_KEY) })
+      const input = screen.getByRole('textbox', { name: keyPattern('mail.retry') })
+      expect(screen.queryByText(text(zhCN.settings.field.allowedValues, { rule: 'closed or open' }))).toBeNull()
+      expect(screen.queryByText(zhCN.settings.type.switch)).toBeNull()
+      expect(combobox).not.toHaveAttribute('aria-describedby')
+      expect(toggle).not.toHaveAttribute('aria-describedby')
+      expect(input.getAttribute('aria-describedby')).toMatch(/^settings-hint-/)
+      expect(
+        document.getElementById(input.getAttribute('aria-describedby') as string),
+      ).not.toBeNull()
+    })
+
+    it('names a titled row control by its title and key and an untitled row control by its key alone', async () => {
+      setup([selectItem, switchItem, item])
+      const combobox = await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      expect(combobox).toHaveAccessibleName(`Self-service sign-up ${SIGNUP_KEY}`)
+      expect(screen.getByRole('switch', { name: keyPattern(SSO_KEY) })).toHaveAccessibleName(SSO_KEY)
+      expect(screen.getByRole('textbox', { name: keyPattern('mail.retry') })).toHaveAccessibleName(
+        'mail.retry',
+      )
+    })
+
+    it('takes the control name from the title and a hidden key element, without a label attribute', async () => {
+      setup([selectItem, switchItem, item])
+      const controls = [
+        {
+          control: await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) }),
+          key: SIGNUP_KEY,
+          name: `Self-service sign-up ${SIGNUP_KEY}`,
+        },
+        {
+          control: screen.getByRole('switch', { name: keyPattern(SSO_KEY) }),
+          key: SSO_KEY,
+          name: SSO_KEY,
+        },
+        {
+          control: screen.getByRole('textbox', { name: keyPattern('mail.retry') }),
+          key: 'mail.retry',
+          name: 'mail.retry',
+        },
+      ]
+      for (const { control, key, name } of controls) {
+        expect(control).not.toHaveAttribute('aria-label')
+        expect(control).toHaveAccessibleName(name)
+        const refs = (control.getAttribute('aria-labelledby') ?? '').split(' ')
+        const keyRef = document.getElementById(refs[refs.length - 1] ?? '')
+        expect(keyRef?.textContent).toBe(key)
+        expect(keyRef).toHaveAttribute('hidden')
+        expect(keyRef?.querySelector('button')).toBeNull()
+        expect(keyRef?.closest('[data-setting-key-text]')).toBeNull()
+        expect(document.querySelectorAll(`[id="${keyRef?.id ?? ''}"]`)).toHaveLength(1)
+        expect(screen.getAllByText(settingKeyText(key))).toHaveLength(1)
+        const label = control.closest('tr')?.querySelector('label') ?? null
+        if (key === 'mail.retry') {
+          expect(label).not.toBeNull()
+          expect(label?.querySelector('button')).toBeNull()
+        } else {
+          expect(label).toBeNull()
+        }
+      }
+    })
+
+    it('writes only the invalid-value error under a rejected select, without a type and rule line', async () => {
+      const user = userEvent.setup()
+      setup([selectItem], {
+        setSetting: () => Promise.reject({ code: 'settings.invalid_value' }),
+      })
+      const combobox = await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      await user.click(combobox)
+      await user.click(await screen.findByRole('option', { name: 'Closed to everyone' }))
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await screen.findByRole('alert')
+
+      expect(combobox).toHaveAttribute('aria-invalid', 'true')
+      expect(combobox).toHaveAttribute('aria-describedby', `settings-error-${SIGNUP_KEY}`)
+      const error = document.getElementById(`settings-error-${SIGNUP_KEY}`)
+      expect(error).not.toBeNull()
+      expect(error?.textContent).toBe(zhCN.errors.settings.invalid_value)
+      expect(
+        screen.queryByText(text(zhCN.settings.field.allowedValues, { rule: 'closed or open' })),
+      ).toBeNull()
+    })
+
+    it('writes only the invalid-value error under a rejected switch, without a type and rule line', async () => {
+      const user = userEvent.setup()
+      setup([switchItem], {
+        setSetting: () => Promise.reject({ code: 'settings.invalid_value' }),
+      })
+      const toggle = await screen.findByRole('switch', { name: keyPattern(SSO_KEY) })
+      await user.click(toggle)
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await waitFor(() => expect(toggle).toHaveAttribute('aria-invalid', 'true'))
+
+      expect(toggle).toHaveAttribute('aria-describedby', `settings-error-${SSO_KEY}`)
+      const error = document.getElementById(`settings-error-${SSO_KEY}`)
+      expect(error).not.toBeNull()
+      expect(error?.textContent).toBe(zhCN.errors.settings.invalid_value)
+      expect(screen.queryByText(zhCN.settings.type.switch)).toBeNull()
+    })
+
+    it('marks a rejected select and switch invalid, points them at the save bar and clears on a change', async () => {
+      const user = userEvent.setup()
+      setup([selectItem, switchItem], {
+        setSetting: () => Promise.reject({ code: 'authn.contact_required' }),
+      })
+      const combobox = await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      await user.click(combobox)
+      await user.click(await screen.findByRole('option', { name: 'Closed to everyone' }))
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await screen.findByRole('alert')
+      expect(combobox).toHaveAttribute('aria-invalid', 'true')
+      expect(combobox).toHaveAccessibleDescription(zhCN.errors.authn.contact_required)
+      await user.click(combobox)
+      await user.click(await screen.findByRole('option', { name: 'Open to everyone' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(combobox).not.toHaveAttribute('aria-invalid', 'true')
+
+      const toggle = screen.getByRole('switch', { name: keyPattern(SSO_KEY) })
+      await user.click(toggle)
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await screen.findByRole('alert')
+      expect(toggle).toHaveAttribute('aria-invalid', 'true')
+      expect(toggle).toHaveAccessibleDescription(zhCN.errors.authn.contact_required)
+      await user.click(toggle)
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(toggle).not.toHaveAttribute('aria-invalid', 'true')
+    })
+
+    it('writes the option label and the state text for the declared default, the restore dialog and the result', async () => {
+      const user = userEvent.setup()
+      setup([
+        { ...selectItem, has_row: true, written: 'closed', value: 'closed' },
+        { ...switchItem, has_row: true, written: 'true', value: 'true' },
+      ])
+      await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      expect(
+        screen.getByText(text(zhCN.settings.field.defaultValue, { value: 'Open to everyone' })),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(text(zhCN.settings.field.defaultValue, { value: zhCN.settings.switch.off })),
+      ).toBeInTheDocument()
+
+      await user.click(
+        screen.getByRole('button', { name: text(zhCN.settings.restoreAria, { key: SIGNUP_KEY }) }),
+      )
+      const dialog = await screen.findByRole('dialog')
+      expect(
+        within(dialog).getByText(
+          text(zhCN.settings.restoreMessage, { key: SIGNUP_KEY, default: 'Open to everyone' }),
+        ),
+      ).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: zhCN.settings.restoreConfirm }))
+      expect(
+        await screen.findByText(
+          text(zhCN.settings.restored, { key: SIGNUP_KEY, default: 'Open to everyone' }),
+        ),
+      ).toBeInTheDocument()
+    })
+
+    it('holds the text box and the select read-only and the switch aria-disabled while a batch save is in flight', async () => {
+      const user = userEvent.setup()
+      let release: (() => void) | undefined
+      setup([selectItem, switchItem, item], {
+        setSetting: () =>
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+      })
+      const combobox = await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      const toggle = screen.getByRole('switch', { name: keyPattern(SSO_KEY) })
+      const input = screen.getByRole('textbox', { name: keyPattern('mail.retry') })
+      await user.clear(input)
+      await user.type(input, '9')
+      await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+      await waitFor(() => expect(input).toHaveAttribute('readonly'))
+
+      await user.click(combobox)
+      expect(screen.queryByRole('listbox')).toBeNull()
+      expect(toggle).toHaveAttribute('aria-disabled', 'true')
+      await user.click(toggle)
+      expect(toggle).not.toBeChecked()
+      expect(screen.getByText(zhCN.settings.switch.off)).toBeInTheDocument()
+
+      await act(async () => {
+        release?.()
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(input).not.toHaveAttribute('readonly'))
+      expect(toggle).not.toHaveAttribute('aria-disabled', 'true')
+      await user.click(toggle)
+      expect(toggle).toBeChecked()
+    })
+
+    it('has no axe violations with a select row, a switch row and a titled text row', async () => {
+      setup([selectItem, switchItem, { ...item, title: 'Retry attempts' }])
+      await screen.findByRole('combobox', { name: keyPattern(SIGNUP_KEY) })
+      await expectNoAxeViolations()
+    })
   })
 
   it('has no axe violations', async () => {

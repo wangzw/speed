@@ -31,27 +31,35 @@
 
 ### REQ-platform-config-001
 
-系统必须在管理后台的设置页按命名空间分组列出全局层已声明的设置项，每项显示键、类型与当前有效值。全局层的读取需要 `settings.read`。
+系统必须在管理后台的设置页按命名空间分组列出全局层已声明的设置项，每项显示键、类型与当前有效值；声明为下拉或开关的项由控件本身表明类型，不另写类型。全局层的读取需要 `settings.read`。
 
-- **验收**：打开设置页后全局层的每个已声明项都出现，且分组与它所属的命名空间一致；重新加载后列表仍完整；任一项缺键、类型或当前值即不通过。
+- **验收**：打开设置页后全局层的每个已声明项都出现，且分组与它所属的命名空间一致；重新加载后列表仍完整；任一项缺键或当前值，或文本输入的项缺类型，即不通过。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-configuration.spec.ts` `operator-configuration: a switch is closed and reopened, and the audit trail carries both writes`
 
 ### REQ-platform-config-045
 
-系统必须在管理后台的设置页按命名空间分组列出所选租户的租户层已声明的设置项，每项显示键、类型与当前有效值。租户层的读取需要 `settings.tenant.read`，且调用方须在所选租户持有该权限，通常经该租户的 `tenant-admin` 取得。
+系统必须在管理后台的设置页按命名空间分组列出所选租户的租户层已声明的设置项，每项显示键、类型与当前有效值；声明为下拉或开关的项由控件本身表明类型，不另写类型。租户层的读取需要 `settings.tenant.read`，且调用方须在所选租户持有该权限，通常经该租户的 `tenant-admin` 取得。
 
-- **验收**：选定一个租户后，该租户的每个已声明项都出现，且分组与它所属的命名空间一致；切换所选租户后列表按新租户重读；只有全局层权限的调用方不能读取租户层，只有某租户层权限的调用方不能读取另一个租户层；任一项缺键、类型或当前值即不通过。
+- **验收**：选定一个租户后，该租户的每个已声明项都出现，且分组与它所属的命名空间一致；切换所选租户后列表按新租户重读；只有全局层权限的调用方不能读取租户层，只有某租户层权限的调用方不能读取另一个租户层；任一项缺键或当前值，或文本输入的项缺类型，即不通过。
 - **状态**：未实现
 - **端到端测试**：未实现
 
 ### REQ-platform-config-032
 
-系统必须在设置页为每一项显示它的说明与声明默认值。
+系统必须在设置页为每一项按界面语言显示它的标题、说明与声明默认值；声明方没有给出标题时以键代替标题，该语言缺少说明文案时显示声明的英文说明。
 
-- **验收**：每项设置的行内显示该项自己的说明与声明默认值；某一项没有显示说明或默认值，或显示了另一项的值即不通过。
+- **验收**：每项设置的行内显示该项自己的标题（或键）、说明与声明默认值，切换界面语言后标题与说明换成新语言的文案；某一项没有显示说明或默认值，显示了另一项的值，或切换语言后仍是旧语言的文案，即不通过。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-configuration.spec.ts` `operator-configuration: a switch is closed and reopened, and the audit trail carries both writes`
+
+### REQ-platform-config-052
+
+系统必须在设置页把声明为下拉的项呈现为下拉，列出声明的选项并以界面语言的标签显示；把声明为开关的项呈现为开关；其余项呈现为文本输入。在下拉或开关上改值与文本输入一样只改草稿，保存后才写入。
+
+- **验收**：取一个声明为下拉的项与一个声明为开关的项：前者呈现为下拉，选项以界面语言的标签显示，后者呈现为开关；在下拉里选另一项或拨动开关后保存，该项状态为“已覆盖”、当前值为所选的值；声明了下拉或开关的项呈现为文本输入，或改值之后未保存即已写入，即不通过。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-configuration.spec.ts` `operator-configuration: a switch is closed and reopened, and the audit trail carries both writes`；`starters/demo/web/e2e/specs/journey-tenant-sso-required.spec.ts` `tenant-sso-required: a member re-invites a colleague through the tenant's enterprise SSO after the tenant demands it`
 
 ### REQ-platform-config-002
 

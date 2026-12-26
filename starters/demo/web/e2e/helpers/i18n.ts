@@ -18,6 +18,7 @@ export type CopyBundle =
   | 'authzPermissions'
   | 'settingsAdmin'
   | 'auditAdmin'
+  | 'authnAccount'
 
 export type CopyLocale = 'en-US' | 'zh-CN'
 
@@ -38,6 +39,7 @@ const BUNDLES: Record<CopyBundle, string> = {
   authzPermissions: '../../../../../pkg/authz/policy/locales',
   settingsAdmin: '../../../../../pkg/settings/admin/locales',
   auditAdmin: '../../../../../pkg/audit/admin/locales',
+  authnAccount: '../../../../../pkg/authn/account/locales',
 }
 
 const loaded = new Map<string, unknown>()

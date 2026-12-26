@@ -558,7 +558,10 @@ request body.
 - **The pages read and write only through the operations bundle.** No
   page constructs a `QueryClient`, and none writes a query key. A query
   key is whatever a generated hook carries; a read's parameter is the
-  argument the generated key factory takes.
+  argument the generated key factory takes. The exception is a read whose
+  answer the server renders in the request's language (the permission
+  catalog, the settings reads): it appends the interface language to the
+  generated key.
 - **No second masking and no client-side authorization.** A sensitive
   setting's value arrives masked from the server and renders as-is; the
   permission a declaration carries is never a gate this package applies.

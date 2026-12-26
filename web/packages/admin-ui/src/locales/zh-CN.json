@@ -589,7 +589,7 @@
   "settings": {
     "title": "设置",
     "column": {
-      "key": "键",
+      "key": "设置项",
       "value": "当前值",
       "state": "状态",
       "source": "来源",
@@ -622,6 +622,10 @@
       "decimal": "小数",
       "switch": "开关（true 或 false）",
       "duration": "时长（如 90s、5m、1h30m）"
+    },
+    "switch": {
+      "on": "已启用",
+      "off": "未启用"
     },
     "saveBar": {
       "save": "保存改动",

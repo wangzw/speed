@@ -49,6 +49,7 @@ flowchart TD
 
 - 组织与成员：`REQ-tenancy-008`、`REQ-tenancy-011`、`REQ-tenancy-013`、`REQ-tenancy-015`、`REQ-tenancy-016`、`REQ-tenancy-017`、`REQ-tenancy-018`、`REQ-tenancy-019`、`REQ-tenancy-020`、`REQ-tenancy-021`、`REQ-tenancy-035`、`REQ-tenancy-043`
 - 账户安全：`REQ-security-038`
+- 平台配置：`REQ-platform-config-052`
 - 登录：`REQ-signin-020`、`REQ-signin-021`、`REQ-signin-022`、`REQ-signin-023`
 
 ## 端到端测试

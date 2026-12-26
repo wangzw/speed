@@ -15,6 +15,7 @@ import {
 } from '../helpers/account-menu'
 import { autocompleteRoot } from '../helpers/autocomplete'
 import { copy, copyKey, paginationLabel } from '../helpers/i18n'
+import { settingControlName } from '../helpers/settings'
 import { expectNoAccountIds } from '../helpers/organization-admin'
 
 // The settings and audit tables render their low-priority columns only at desktop widths; keep the viewport wide enough for the columns this spec reads.
@@ -30,13 +31,13 @@ const OPERATOR = {
   displayName: 'Demo Operator',
 } as const
 
-const SETTING_KEY = 'authn.account.password-signup'
+const SETTING_KEY = 'authn.account.signup-global-hourly'
 const SETTING_NAMESPACE = 'authn.account'
-const OPEN = 'open'
-const CLOSED = 'closed'
+const DEFAULT_LIMIT = '100'
+const RAISED_LIMIT = '200'
 
-const INVALID_VALUE = 'sometimes'
-const SETTING_RULE = 'closed or open'
+const INVALID_VALUE = '0'
+const SETTING_RULE = 'whole numbers from 1 to 1000000'
 
 const OTHER_NAMESPACE = 'ratelimit'
 const OTHER_SETTING_KEY = 'ratelimit.limit'
@@ -117,7 +118,7 @@ function settingsTable(page: Page): Locator {
 }
 
 function valueField(page: Page): Locator {
-  return page.getByRole('textbox', { name: SETTING_KEY, exact: true })
+  return page.getByRole('textbox', { name: settingControlName(SETTING_KEY) })
 }
 
 function saveButton(page: Page): Locator {
@@ -657,10 +658,10 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
 
     firstSaveAt = new Date()
     let value = await valueField(page).inputValue()
-    expect([OPEN, CLOSED]).toContain(value)
+    expect([DEFAULT_LIMIT, RAISED_LIMIT]).toContain(value)
 
     for (let index = 0; index < FIRST_PHASE_SAVES; index += 1) {
-      value = value === OPEN ? CLOSED : OPEN
+      value = value === DEFAULT_LIMIT ? RAISED_LIMIT : DEFAULT_LIMIT
       await saveValue(value)
     }
 
@@ -672,7 +673,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
       index < pageSize + 1;
       index += 1
     ) {
-      value = value === OPEN ? CLOSED : OPEN
+      value = value === DEFAULT_LIMIT ? RAISED_LIMIT : DEFAULT_LIMIT
       await saveValue(value)
     }
     lastSavedValue = value
@@ -719,7 +720,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     const row = settingsTable(page)
       .getByRole('row')
       .filter({
-        has: page.getByRole('textbox', { name: SETTING_KEY, exact: true }),
+        has: valueField(page),
       })
     await expect(row.getByText(invalidCopy, { exact: true })).toBeVisible()
     // The rule is written under the value box and again under the error.
@@ -727,7 +728,9 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     await expect(valueField(page)).toHaveAttribute('aria-invalid', 'true')
 
     // Any edit of the refused row clears its error, even to a legal value.
-    await valueField(page).fill(lastSavedValue === OPEN ? CLOSED : OPEN)
+    await valueField(page).fill(
+      lastSavedValue === DEFAULT_LIMIT ? RAISED_LIMIT : DEFAULT_LIMIT,
+    )
     await expect(valueField(page)).not.toHaveAttribute('aria-invalid', 'true')
     await expect(row.getByText(invalidCopy, { exact: true })).toHaveCount(0)
     await expect(row.getByText(allowedValues, { exact: true })).toHaveCount(1)
@@ -737,7 +740,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
       .getByRole('button', { name: OTHER_NAMESPACE, exact: true })
       .click()
     await expect(
-      page.getByRole('textbox', { name: OTHER_SETTING_KEY, exact: true }),
+      page.getByRole('textbox', { name: settingControlName(OTHER_SETTING_KEY) }),
     ).toBeVisible()
     await namespaceNav(page)
       .getByRole('button', { name: SETTING_NAMESPACE, exact: true })

@@ -1222,14 +1222,38 @@ export const adminOperations: AdminOperations = {
   // Both queries are declared every render and exactly one is enabled, so no
   // hook is called conditionally and an unfiltered read fires no request.
   useSettings: (namespace) => {
+    // Titles, descriptions and option labels are rendered in the request's
+    // language, so the language is part of the answer and part of the key.
+    const { i18n } = useAdminUiTranslation()
     const all = useQuery({
-      ...getSettingsAdminSettingsListQueryOptions({ ...GLOBAL_LAYER }),
+      ...getSettingsAdminSettingsListQueryOptions(
+        { ...GLOBAL_LAYER },
+        {
+          query: {
+            queryKey: [
+              ...getSettingsAdminSettingsListQueryKey({ ...GLOBAL_LAYER }),
+              i18n.language,
+            ],
+          },
+        },
+      ),
       enabled: namespace === undefined,
     })
     const one = useQuery({
-      ...getSettingsAdminSettingsListNamespaceQueryOptions(namespace ?? '', {
-        ...GLOBAL_LAYER,
-      }),
+      ...getSettingsAdminSettingsListNamespaceQueryOptions(
+        namespace ?? '',
+        { ...GLOBAL_LAYER },
+        {
+          query: {
+            queryKey: [
+              ...getSettingsAdminSettingsListNamespaceQueryKey(namespace ?? '', {
+                ...GLOBAL_LAYER,
+              }),
+              i18n.language,
+            ],
+          },
+        },
+      ),
       enabled: namespace !== undefined,
     })
     return namespace === undefined ? all : one

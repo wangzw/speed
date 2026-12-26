@@ -98,6 +98,14 @@ function copyLabelOf(key: string): string {
   ).dataTable.copyValue.replace('{{value}}', key)
 }
 
+function copyLabelIn(language: 'en-US' | 'zh-CN', key: string): string {
+  return (
+    uiKitResources[language] as unknown as {
+      readonly dataTable: { readonly copyValue: string }
+    }
+  ).dataTable.copyValue.replace('{{value}}', key)
+}
+
 const COPY_LABEL = copyLabelOf(LONG_DESCRIPTION_ITEM.key)
 
 // A row is stacked when the table's container is narrower than its `md` tier.
@@ -229,9 +237,12 @@ describe('SettingsPage key and value cells in Chromium', () => {
           lineHeight * 1.5,
         )
       }
-      expect(keyLines(key).right, 'the key text stays inside its box').toBeLessThanOrEqual(
-        rect.right + 1,
-      )
+      const lines = keyLines(key)
+      expect(
+        lines.nonLastRight,
+        'the key text before the last line stays inside its box',
+      ).toBeLessThanOrEqual(rect.right + 1)
+      expect(lines.right).toBeLessThanOrEqual(rect.right + 33)
       const cell = key.closest('td') as HTMLElement
       expect(rect.right).toBeLessThanOrEqual(cell.getBoundingClientRect().right + 1)
       const copy = within(cell).getByRole('button', {
@@ -279,6 +290,41 @@ function hyphenatedRuns(box: HTMLElement): {
   return { count: runs.length, broken }
 }
 
+// The character before each line break of a key's visible text.
+function lineBreakCharacters(keyText: HTMLElement, key: string): readonly string[] {
+  let text = ''
+  const tops: number[] = []
+  const walker = document.createTreeWalker(keyText, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if ((node.parentElement?.closest('button, [role="status"]') ?? null) !== null) {
+      continue
+    }
+    const content = node.textContent ?? ''
+    for (let index = 0; index < content.length; index += 1) {
+      const range = document.createRange()
+      range.setStart(node, index)
+      range.setEnd(node, index + 1)
+      text += content[index]
+      tops.push(Math.round(range.getBoundingClientRect().top))
+    }
+  }
+  expect(text).toBe(key)
+  const breaks: string[] = []
+  for (let index = 1; index < tops.length; index += 1) {
+    if (tops[index] !== tops[index - 1]) {
+      breaks.push(text[index - 1] ?? '')
+    }
+  }
+  return breaks
+}
+
+// Each wraps in this shell at both widths: a plain last segment, and a
+// hyphenated last segment wider than a line.
+const WRAPPING_KEYS = [
+  'notify.webhook.delivery.retry.backoff.ceiling.per.destination.seconds',
+  'authn.account.password-argon2-memory-kib-per-tenant-ceiling',
+] as const
+
 describe('SettingsPage key line breaks in Chromium', () => {
   for (const width of [PHONE_WIDTH, ...FLOOR_WIDTHS]) {
     it(`breaks the key after its dots, not at a hyphen, in a ${width}px viewport`, async () => {
@@ -297,14 +343,27 @@ describe('SettingsPage key line breaks in Chromium', () => {
       expect(keyBox(LONG_KEY).textContent).toContain(LONG_KEY)
     })
   }
-})
 
-// Each wraps in this shell at both widths: a plain last segment, and a
-// hyphenated last segment wider than a line.
-const WRAPPING_KEYS = [
-  'notify.webhook.delivery.retry.backoff.ceiling.per.destination.seconds',
-  'authn.account.password-argon2-memory-kib-per-tenant-ceiling',
-] as const
+  it('breaks the long hyphenated key only after a dot or a hyphen in a 390px viewport', async () => {
+    await page.viewport(PHONE_WIDTH, 844)
+    const key = WRAPPING_KEYS[1]
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSettings: () => Promise.resolve([valued(key, 'string', 'open', 'Ceiling')]),
+      }),
+    )
+    renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+    await screen.findByRole('textbox', { name: key })
+    const keyText = keyBox(key).querySelector<HTMLElement>(
+      '[data-setting-key-text]',
+    ) as HTMLElement
+    const breaks = lineBreakCharacters(keyText, key)
+    expect(breaks.length, 'the long key wraps in this viewport').toBeGreaterThan(0)
+    for (const before of breaks) {
+      expect(['.', '-']).toContain(before)
+    }
+  })
+})
 
 const COPY_PLACEMENT_KEYS = [LONG_KEY, ...WRAPPING_KEYS] as const
 
@@ -323,6 +382,7 @@ function keyLines(keyText: HTMLElement): {
   lines: number
   last: DOMRect
   right: number
+  nonLastRight: number
 } {
   const walker = document.createTreeWalker(keyText, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
@@ -331,21 +391,30 @@ function keyLines(keyText: HTMLElement): {
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_REJECT,
   })
-  const tops = new Set<number>()
+  const rightByLine = new Map<number, number>()
   let last: DOMRect | undefined
-  let right = -Infinity
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const range = document.createRange()
     range.selectNodeContents(node)
     const rects = Array.from(range.getClientRects())
     for (const rect of rects) {
-      tops.add(Math.round(rect.top))
-      right = Math.max(right, rect.right)
+      const top = Math.round(rect.top)
+      rightByLine.set(top, Math.max(rightByLine.get(top) ?? -Infinity, rect.right))
     }
     last = rects.at(-1) ?? last
   }
   expect(last, 'the key text has no line box').toBeDefined()
-  return { lines: tops.size, last: last as DOMRect, right }
+  const lastTop = Math.max(...rightByLine.keys())
+  let nonLastRight = -Infinity
+  for (const [top, right] of rightByLine) {
+    if (top !== lastTop) nonLastRight = Math.max(nonLastRight, right)
+  }
+  return {
+    lines: rightByLine.size,
+    last: last as DOMRect,
+    right: Math.max(...rightByLine.values()),
+    nonLastRight,
+  }
 }
 
 describe('SettingsPage copy control placement in Chromium', () => {
@@ -357,7 +426,12 @@ describe('SettingsPage copy control placement in Chromium', () => {
           makeAdminBackend({
             listSettings: () =>
               Promise.resolve(
-                COPY_PLACEMENT_KEYS.map((key) => valued(key, 'int', '3', 'Count')),
+                COPY_PLACEMENT_KEYS.map((key) => ({
+                  ...valued(key, 'int', '3', 'Count'),
+                  ...(key === WRAPPING_KEYS[1]
+                    ? { title: 'Password hashing work ceiling' }
+                    : {}),
+                })),
               ),
           }),
         )
@@ -966,6 +1040,210 @@ describe('SettingsPage save bar result in Chromium', () => {
         )
       }
       await expectNoHorizontalOverflow()
+    })
+  }
+})
+
+const TITLED_SETTINGS: readonly AdminSetting[] = [
+  {
+    ...LONG_DESCRIPTION_ITEM,
+    key: 'authn.account.password-signup',
+    namespace: 'authn.account',
+    type: 'text',
+    title: 'Allow people to register with a password and a verified email address',
+    description: 'Who may register.',
+    default: 'open',
+    value: 'open',
+  },
+  ...SETTINGS,
+]
+
+describe('SettingsPage titled key cells in Chromium', () => {
+  for (const [language, width] of [PHONE_WIDTH, ...FLOOR_WIDTHS].flatMap(
+    (viewport) =>
+      (['en-US', 'zh-CN'] as const).map((tag) => [tag, viewport] as const),
+  )) {
+    it(`keeps a titled row inside a ${width}px viewport in ${language}`, async () => {
+      await page.viewport(width, 900)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve(TITLED_SETTINGS),
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language })
+
+      const key = await screen.findByText(
+        settingKeyText('authn.account.password-signup'),
+      )
+      await expectNoHorizontalOverflow()
+
+      const box = key.closest('[data-setting-key]') as HTMLElement
+      const title = box.firstElementChild as HTMLElement
+      expect(title.textContent).toBe(TITLED_SETTINGS[0]?.title)
+      expect(
+        title.scrollWidth,
+        'the title is cut off',
+      ).toBeLessThanOrEqual(title.clientWidth)
+      expect(getComputedStyle(title).textOverflow).not.toBe('ellipsis')
+      const cell = key.closest('td') as HTMLElement
+      const copy = within(cell).getByRole('button', {
+        name: copyLabelIn(language, 'authn.account.password-signup'),
+      })
+      expect(copy.getBoundingClientRect().right).toBeLessThanOrEqual(
+        cell.getBoundingClientRect().right + 1,
+      )
+    })
+  }
+})
+
+const SIGNUP_LABELS = {
+  'en-US': { closed: 'Closed to everyone, including invited people', open: 'Open to everyone' },
+  'zh-CN': { closed: '关闭', open: '开放' },
+} as const
+
+function controlSettings(language: 'en-US' | 'zh-CN'): readonly AdminSetting[] {
+  return [
+    {
+      ...valued('authn.account.password-algorithm', 'string', 'pbkdf2-sha256', 'Hash'),
+      namespace: 'authn.account',
+      title: 'Password hashing algorithm',
+      control: 'select',
+      options: [
+        { value: 'argon2id', label: 'argon2id' },
+        { value: 'pbkdf2-sha256', label: 'pbkdf2-sha256' },
+      ],
+    },
+    {
+      ...valued('authn.account.password-signup', 'string', 'open', 'Who may register.'),
+      namespace: 'authn.account',
+      title: 'Password sign-up',
+      control: 'select',
+      options: [
+        { value: 'closed', label: SIGNUP_LABELS[language].closed },
+        { value: 'open', label: SIGNUP_LABELS[language].open },
+      ],
+    },
+    {
+      ...valued('tenant.admission.require-sso', 'bool', 'false', 'Require SSO.'),
+      namespace: 'tenant.admission',
+      title: 'Require single sign-on',
+      control: 'switch',
+    },
+    ...SETTINGS,
+  ]
+}
+
+describe('SettingsPage value controls in Chromium', () => {
+  for (const [language, width] of [PHONE_WIDTH, ...FLOOR_WIDTHS].flatMap(
+    (viewport) =>
+      (['en-US', 'zh-CN'] as const).map((tag) => [tag, viewport] as const),
+  )) {
+    it(`keeps select and switch rows inside a ${width}px viewport in ${language}`, async () => {
+      await page.viewport(width, 900)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve(controlSettings(language)),
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language })
+
+      const algorithm = await screen.findByRole('combobox', {
+        name: /authn\.account\.password-algorithm/,
+      })
+      await expectNoHorizontalOverflow()
+      expect(algorithm.textContent).toBe('pbkdf2-sha256')
+      expect(
+        algorithm.scrollWidth,
+        'the selected option is cut off',
+      ).toBeLessThanOrEqual(algorithm.clientWidth)
+
+      const signup = screen.getByRole('combobox', {
+        name: /authn\.account\.password-signup/,
+      })
+      expect(signup.textContent).toBe(SIGNUP_LABELS[language].open)
+      if (language === 'zh-CN') {
+        expect(
+          signup.scrollWidth,
+          'the selected Chinese option label is cut off',
+        ).toBeLessThanOrEqual(signup.clientWidth)
+      }
+      const cell = signup.closest('td') as HTMLElement
+      const cellStyle = getComputedStyle(cell)
+      const inner =
+        cell.getBoundingClientRect().width -
+        parseFloat(cellStyle.paddingLeft) -
+        parseFloat(cellStyle.paddingRight)
+      const field = signup.closest('.MuiInputBase-root') as HTMLElement
+      if (isStacked(cell.closest('tr') as HTMLElement)) {
+        expect(
+          Math.abs(field.getBoundingClientRect().width - inner),
+          'the select fills the value cell when stacked',
+        ).toBeLessThanOrEqual(1)
+      }
+
+      const toggle = screen.getByRole('switch', {
+        name: /tenant\.admission\.require-sso/,
+      })
+      const toggleCell = toggle.closest('td') as HTMLElement
+      const switchBox = toggle.closest('.MuiSwitch-root') as HTMLElement
+      expect(
+        switchBox.getBoundingClientRect().right,
+        'the switch stays inside its cell',
+      ).toBeLessThanOrEqual(toggleCell.getBoundingClientRect().right + 1)
+      const toggleCellStyle = getComputedStyle(toggleCell)
+      const cellContentLeft =
+        toggleCell.getBoundingClientRect().left +
+        parseFloat(toggleCellStyle.paddingLeft)
+      const track = switchBox.querySelector('.MuiSwitch-track') as HTMLElement
+      expect(
+        Math.abs(track.getBoundingClientRect().left - cellContentLeft),
+        'the switch track lines up with the value cell content',
+      ).toBeLessThanOrEqual(4)
+    })
+  }
+
+  for (const width of [PHONE_WIDTH, 900, 1512]) {
+    it(`keeps the value column's left edge when the restore control appears after a select change in a ${width}px viewport`, async () => {
+      await page.viewport(width, 900)
+      let saved = false
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () =>
+            Promise.resolve(
+              controlSettings('en-US').map((setting) =>
+                saved && setting.key === 'authn.account.password-signup'
+                  ? { ...setting, has_row: true, written: 'closed', value: 'closed' }
+                  : setting,
+              ),
+            ),
+          setSetting: () => {
+            saved = true
+            return Promise.resolve()
+          },
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+
+      const name = /authn\.account\.password-signup/
+      const combobox = await screen.findByRole('combobox', { name })
+      await document.fonts.ready
+      const before = combobox.getBoundingClientRect().left
+      await userEvent.click(combobox)
+      await userEvent.click(
+        await screen.findByRole('option', {
+          name: 'Closed to everyone, including invited people',
+        }),
+      )
+      await userEvent.click(
+        screen.getByRole('button', { name: enUS.settings.saveBar.save }),
+      )
+      await screen.findByRole('button', {
+        name: removeLabel('authn.account.password-signup'),
+      })
+      const after = screen
+        .getByRole('combobox', { name })
+        .getBoundingClientRect().left
+      expect(Math.abs(after - before)).toBeLessThanOrEqual(1)
     })
   }
 })

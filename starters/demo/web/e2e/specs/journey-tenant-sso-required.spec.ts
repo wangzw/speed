@@ -1,5 +1,5 @@
 // @journey journey-tenant-sso-required.md
-// @covers REQ-security-038, REQ-signin-020, REQ-signin-021, REQ-tenancy-008, REQ-tenancy-011, REQ-tenancy-015
+// @covers REQ-platform-config-052, REQ-security-038, REQ-signin-020, REQ-signin-021, REQ-tenancy-008, REQ-tenancy-011, REQ-tenancy-015
 import type { Locator, Page } from '@playwright/test'
 
 import {
@@ -26,6 +26,7 @@ import {
   openOrganizationMenu,
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
+import { settingControlName } from '../helpers/settings'
 import { chooseSelectOption } from '../helpers/select-option'
 import { sessionEndedHeading } from '../helpers/session-ended'
 import { approveEnterpriseSignIn } from '../helpers/social'
@@ -133,12 +134,11 @@ async function enableTenantSSORequirement(page: Page): Promise<void> {
     .getByRole('button', { name: 'tenant.admission', exact: true })
     .click()
 
-  const field = page.getByRole('textbox', {
-    name: REQUIRE_SSO_KEY,
-    exact: true,
+  const field = page.getByRole('switch', {
+    name: settingControlName(REQUIRE_SSO_KEY),
   })
   await expect(field).toBeVisible()
-  await field.fill('true')
+  await field.check()
   await page
     .getByRole('button', {
       name: copy('adminUi', 'settings.saveBar.save'),

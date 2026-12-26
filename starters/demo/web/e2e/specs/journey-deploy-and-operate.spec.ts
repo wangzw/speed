@@ -14,6 +14,7 @@ import {
   openAccountMenu,
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
+import { settingControlName } from '../helpers/settings'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the item the refusal step names.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -109,12 +110,12 @@ function settingRow(page: Page): Locator {
   return settingsTable(page)
     .getByRole('row')
     .filter({
-      has: page.getByRole('textbox', { name: SETTING_KEY, exact: true }),
+      has: page.getByRole('textbox', { name: settingControlName(SETTING_KEY) }),
     })
 }
 
 function valueField(page: Page): Locator {
-  return page.getByRole('textbox', { name: SETTING_KEY, exact: true })
+  return page.getByRole('textbox', { name: settingControlName(SETTING_KEY) })
 }
 
 function kpiValue(page: Page, label: string): Locator {

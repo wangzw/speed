@@ -5,13 +5,15 @@
  */
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ChangeEvent, ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemButton from '@mui/material/ListItemButton'
 import ListItemText from '@mui/material/ListItemText'
+import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
+import Switch from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import {
@@ -22,6 +24,7 @@ import {
   SectionCard,
   primaryColumnMaxWidthSx,
   useActivationGuard,
+  useInertSelectMenu,
   useWriteFeedback,
   visuallyHiddenSx,
 } from '@speed/ui-kit'
@@ -59,6 +62,134 @@ const VALUE_COLUMN_WIDTH = '12rem'
 const STATE_COLUMN_WIDTH = '8rem'
 
 const ACTIONS_COLUMN_WIDTH = '10rem'
+
+function settingTitleId(key: string): string {
+  return `settings-title-${key}`
+}
+
+function settingKeyId(key: string): string {
+  return `settings-key-${key}`
+}
+
+type ValueControl = 'select' | 'switch' | 'text'
+
+function valueControl(setting: AdminSetting): ValueControl {
+  if (setting.sensitive) {
+    return 'text'
+  }
+  if (setting.control === 'select' && setting.options.length > 0) {
+    return 'select'
+  }
+  if (
+    setting.control === 'switch' &&
+    (setting.value === 'true' || setting.value === 'false')
+  ) {
+    return 'switch'
+  }
+  return 'text'
+}
+
+type SettingOption = AdminSetting['options'][number]
+
+function selectOptions(
+  setting: AdminSetting,
+  current: string,
+): readonly SettingOption[] {
+  return setting.options.some((option) => option.value === current)
+    ? setting.options
+    : [{ value: current, label: current }, ...setting.options]
+}
+
+type ValueControlProps = {
+  readonly setting: AdminSetting
+  readonly value: string
+  readonly labelledBy: string
+  readonly describedBy: string | undefined
+  readonly failed: boolean
+  readonly readOnly: boolean
+  readonly onChange: (value: string) => void
+}
+
+function SettingSelect({
+  setting,
+  value,
+  labelledBy,
+  describedBy,
+  failed,
+  readOnly,
+  onChange,
+}: ValueControlProps) {
+  const menu = useInertSelectMenu()
+  return (
+    <TextField
+      select
+      size="small"
+      value={value}
+      // A zero basis with a full-width minimum keeps the selected label out of
+      // the table's intrinsic column width, so a long label cannot move the
+      // fixed value column.
+      sx={{ width: 0, minWidth: '100%' }}
+      onChange={(event) => onChange(event.target.value)}
+      error={failed}
+      slotProps={{
+        select: {
+          ...menu,
+          readOnly,
+          SelectDisplayProps: {
+            'aria-labelledby': labelledBy,
+            'aria-describedby': describedBy,
+            'aria-invalid': failed ? true : undefined,
+          },
+        },
+      }}
+    >
+      {selectOptions(setting, value).map((option) => (
+        <MenuItem key={option.value} value={option.value}>
+          {option.label}
+        </MenuItem>
+      ))}
+    </TextField>
+  )
+}
+
+function SettingSwitch({
+  value,
+  labelledBy,
+  describedBy,
+  failed,
+  readOnly,
+  onChange,
+}: ValueControlProps) {
+  const { t } = useAdminUiTranslation()
+  const checked = value === 'true'
+  // Focusable while a write is in flight: a natively disabled switch would
+  // drop the focus its activation gave it.
+  const toggle = useActivationGuard(
+    (event: ChangeEvent<HTMLInputElement>) =>
+      onChange(event.target.checked ? 'true' : 'false'),
+    { busy: false, unavailable: readOnly },
+  )
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 1 }}>
+      <Switch
+        edge="start"
+        checked={checked}
+        onChange={toggle}
+        slotProps={{
+          input: {
+            'aria-labelledby': labelledBy,
+            'aria-describedby': describedBy,
+            'aria-disabled': readOnly ? 'true' : undefined,
+            'aria-invalid': failed ? true : undefined,
+          },
+        }}
+      />
+      <Typography variant="body2">
+        {checked ? t('settings.switch.on') : t('settings.switch.off')}
+      </Typography>
+    </Box>
+  )
+}
 
 const INVALID_VALUE_CODE = 'settings.invalid_value'
 
@@ -117,9 +248,16 @@ function HyphenatedRun({
   )
 }
 
-// Browsers offer no break after a dot, and only the last text and the copy
-// control are nowrap: WebKit ignores `<wbr>` inside nowrap.
-function keyLine(key: string, copy: ReactNode): ReactNode {
+// The label wraps only the last segment's key text: a label may not hold
+// another labelable descendant, so the copy control sits beside it in the same
+// segment.
+function keyText(part: string, labelFor: string | undefined): ReactNode {
+  return labelFor === undefined ? part : <label htmlFor={labelFor}>{part}</label>
+}
+
+// WebKit ignores `<wbr>` inside nowrap, so the last segment and the copy
+// control are nowrap.
+function keyLine(key: string, copy: ReactNode, labelFor?: string): ReactNode {
   const parts = key.split('.')
   const lastIndex = parts.length - 1
   return parts.map((part, index) => {
@@ -136,18 +274,25 @@ function keyLine(key: string, copy: ReactNode): ReactNode {
     if (cut === 0) {
       return (
         <NoBreak key={index}>
-          {part}
+          {keyText(part, labelFor)}
           {copy}
         </NoBreak>
       )
     }
     return (
       <HyphenatedRun key={index} carriesCopy>
-        {part.slice(0, cut)}
-        <NoBreak>
-          {part.slice(cut)}
-          {copy}
-        </NoBreak>
+        {labelFor === undefined ? (
+          <>
+            {part.slice(0, cut)}
+            <NoBreak>{part.slice(cut)}</NoBreak>
+          </>
+        ) : (
+          <label htmlFor={labelFor}>
+            {part.slice(0, cut)}
+            <NoBreak>{part.slice(cut)}</NoBreak>
+          </label>
+        )}
+        {copy}
       </HyphenatedRun>
     )
   })
@@ -468,12 +613,34 @@ function SettingsPageBody({
     })
   }
 
+  const displayDefault = (setting: SettingsRow): string => {
+    const control = valueControl(setting)
+    if (control === 'select') {
+      return (
+        setting.options.find((option) => option.value === setting.default)
+          ?.label ?? setting.default
+      )
+    }
+    if (
+      control === 'switch' &&
+      (setting.default === 'true' || setting.default === 'false')
+    ) {
+      return setting.default === 'true'
+        ? t('settings.switch.on')
+        : t('settings.switch.off')
+    }
+    return setting.default
+  }
+
   const restoreDefault = (setting: SettingsRow) => {
     const hasDefault = setting.default !== '' && !setting.sensitive
     confirm.ask({
       title: t('settings.restoreTitle'),
       message: hasDefault
-        ? t('settings.restoreMessage', { key: setting.key, default: setting.default })
+        ? t('settings.restoreMessage', {
+            key: setting.key,
+            default: displayDefault(setting),
+          })
         : t('settings.restoreMessageNoDefault', { key: setting.key }),
       confirmLabel: t('settings.restoreConfirm'),
       variant: 'default',
@@ -497,7 +664,10 @@ function SettingsPageBody({
             setRemovingKey(null)
           }
           return hasDefault
-            ? t('settings.restored', { key: setting.key, default: setting.default })
+            ? t('settings.restored', {
+                key: setting.key,
+                default: displayDefault(setting),
+              })
             : t('settings.restoredNoDefault', { key: setting.key })
         })
       },
@@ -550,21 +720,49 @@ function SettingsPageBody({
               stackedLabelSx,
             ]}
           >
+            {setting.title !== '' && (
+              <Typography
+                id={settingTitleId(setting.key)}
+                variant="body2"
+                sx={(theme) => ({
+                  ...primaryColumnMaxWidthSx,
+                  minWidth: 0,
+                  whiteSpace: 'normal',
+                  overflowWrap: 'break-word',
+                  [narrowContainer(theme)]: { '&&': { maxWidth: 'none' } },
+                })}
+              >
+                {setting.title}
+              </Typography>
+            )}
             <Typography
-              variant="body2"
+              variant={setting.title === '' ? 'body2' : 'caption'}
+              color={setting.title === '' ? undefined : 'text.secondary'}
               data-setting-key-text=""
               sx={(theme) => ({
                 ...primaryColumnMaxWidthSx,
                 minWidth: 0,
                 whiteSpace: 'normal',
+                ...(setting.title === ''
+                  ? {}
+                  : { fontFamily: theme.typography.fontFamilyMono }),
                 [narrowContainer(theme)]: { '&&': { maxWidth: 'none' } },
               })}
             >
               {keyLine(
                 setting.key,
-                <CopyButton value={setting.key} sx={{ marginLeft: 0.5, marginBlock: -0.5 }} />,
+                <CopyButton
+                  value={setting.key}
+                  sx={{ marginLeft: 0.5, marginBlock: -0.5 }}
+                />,
+                valueControl(setting) === 'text'
+                  ? `settings-value-${setting.key}`
+                  : undefined,
               )}
             </Typography>
+            <Box component="span" id={settingKeyId(setting.key)} hidden>
+              {setting.key}
+            </Box>
             {setting.sensitive && (
               <Typography variant="caption" color="text.secondary">
                 {t('settings.field.sensitive')}
@@ -585,7 +783,7 @@ function SettingsPageBody({
                 color="text.secondary"
                 sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
               >
-                {t('settings.field.defaultValue', { value: setting.default })}
+                {t('settings.field.defaultValue', { value: displayDefault(setting) })}
               </Typography>
             )}
             {inlineError(setting) && (
@@ -596,13 +794,15 @@ function SettingsPageBody({
                 <Typography variant="caption" color="error">
                   {failureText}
                 </Typography>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1 }}
-                >
-                  {typeAndRule(setting)}
-                </Typography>
+                {valueControl(setting) === 'text' && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1 }}
+                  >
+                    {typeAndRule(setting)}
+                  </Typography>
+                )}
               </Box>
             )}
           </Box>
@@ -615,13 +815,37 @@ function SettingsPageBody({
       width: VALUE_COLUMN_WIDTH,
       cell: (setting) => {
         const failed = failedKey !== null && setting.key === failedKey
-        const inputId = `settings-value-${setting.key}`
+        const control = valueControl(setting)
         const hintId = `settings-hint-${setting.key}`
-        const describedBy = !failed
-          ? hintId
-          : inlineError(setting)
-            ? `settings-error-${setting.key}`
-            : FEEDBACK_ID
+        const failureTarget = inlineError(setting)
+          ? `settings-error-${setting.key}`
+          : FEEDBACK_ID
+        const describedBy = failed
+          ? failureTarget
+          : control === 'text'
+            ? hintId
+            : undefined
+        const labelledBy =
+          setting.title === ''
+            ? settingKeyId(setting.key)
+            : `${settingTitleId(setting.key)} ${settingKeyId(setting.key)}`
+        const value = drafts[setting.key] ?? setting.value
+        const change = (next: string) => {
+          if (failed) {
+            setFailedKey(null)
+            feedback.reset()
+          }
+          setDrafts((previous) => ({ ...previous, [setting.key]: next }))
+        }
+        const controlProps: ValueControlProps = {
+          setting,
+          value,
+          labelledBy,
+          describedBy,
+          failed,
+          readOnly: feedback.pending,
+          onChange: change,
+        }
         return (
           <Box
             data-label={t('settings.column.value')}
@@ -630,42 +854,42 @@ function SettingsPageBody({
               stackedLabelSx,
             ]}
           >
-            <TextField
-              id={inputId}
-              size="small"
-              fullWidth
-              value={drafts[setting.key] ?? setting.value}
-              onChange={(event) => {
-                if (failed) {
-                  setFailedKey(null)
-                  feedback.reset()
-                }
-                setDrafts((previous) => ({
-                  ...previous,
-                  [setting.key]: event.target.value,
-                }))
-              }}
-              error={failed}
-              slotProps={{
-                htmlInput: {
-                  'aria-label': setting.key,
-                  'aria-describedby': describedBy,
-                },
-              }}
-            />
-            <Typography
-              id={hintId}
-              variant="caption"
-              color="text.secondary"
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                columnGap: 1,
-                overflowWrap: 'anywhere',
-              }}
-            >
-              {typeAndRule(setting)}
-            </Typography>
+            {control === 'select' ? (
+              <SettingSelect {...controlProps} />
+            ) : control === 'switch' ? (
+              <SettingSwitch {...controlProps} />
+            ) : (
+              <>
+                <TextField
+                  id={`settings-value-${setting.key}`}
+                  size="small"
+                  fullWidth
+                  value={value}
+                  onChange={(event) => change(event.target.value)}
+                  error={failed}
+                  slotProps={{
+                    input: { readOnly: feedback.pending },
+                    htmlInput: {
+                      'aria-labelledby': labelledBy,
+                      'aria-describedby': describedBy,
+                    },
+                  }}
+                />
+                <Typography
+                  id={hintId}
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    columnGap: 1,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {typeAndRule(setting)}
+                </Typography>
+              </>
+            )}
           </Box>
         )
       },

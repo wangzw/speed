@@ -30,6 +30,7 @@ import {
   openOrganizationPage,
 } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
+import { settingControlName } from '../helpers/settings'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { approveSocialSignIn } from '../helpers/social'
 import { totpCode } from '../helpers/totp'
@@ -410,7 +411,7 @@ async function setPlatformSetting(
     })
     .getByRole('button', { name: namespace, exact: true })
     .click()
-  const field = page.getByRole('textbox', { name: key, exact: true })
+  const field = page.getByRole('textbox', { name: settingControlName(key) })
   await expect(field).toBeVisible()
   await field.fill(value)
   await page
