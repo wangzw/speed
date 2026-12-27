@@ -250,7 +250,7 @@ describe('the account menu across theme presets', () => {
         const label = `${preset.id} / ${mode}`
         const theme = createAppTheme(preset.tokens, undefined, mode).theme
         const dividerColor = normalizedColor(
-          mode === 'dark'
+          mode === 'dark' && preset.tokens.color?.dividerDark === undefined
             ? alpha(theme.palette.text.primary, DARK_RULE_ALPHA)
             : theme.palette.divider,
         )

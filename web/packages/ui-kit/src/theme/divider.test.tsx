@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { ThemeProvider, alpha } from '@mui/material/styles'
 import Divider from '@mui/material/Divider'
+import Table from '@mui/material/Table'
+import TableBody from '@mui/material/TableBody'
+import TableCell from '@mui/material/TableCell'
+import TableRow from '@mui/material/TableRow'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
 
@@ -141,5 +145,68 @@ describe('theme divider', () => {
     const declarations = declarationsOf(rule).replace(/\s+/g, '')
     expect(declarations).toContain('border-right-width:1px')
     expect(declarations).toContain('border-bottom-width:0')
+  })
+
+  it('draws a declared dark divider colour on rules and table cell rules in dark mode', () => {
+    const dividerDark = 'rgba(248, 250, 252, 0.28)'
+    const { theme } = createAppTheme(
+      { color: { dividerDark } },
+      undefined,
+      'dark',
+    )
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <Divider />
+        <Table>
+          <TableBody>
+            <TableRow>
+              <TableCell>row</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </ThemeProvider>,
+    )
+    const rule = container.querySelector('hr') as HTMLElement
+    const cell = container.querySelector('td') as HTMLElement
+    expect(getComputedStyle(rule).borderBottomColor).toBe(
+      normalizedColor(theme.palette.divider),
+    )
+    expect(getComputedStyle(cell).borderBottomColor).toBe(
+      normalizedColor(theme.palette.divider),
+    )
+  })
+
+  it('keeps table cell rules on the divider rule colour instead of MUI’s tint', () => {
+    const light = createAppTheme()
+    const lightCell = render(
+      <ThemeProvider theme={light.theme}>
+        <Table>
+          <TableBody>
+            <TableRow>
+              <TableCell>row</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </ThemeProvider>,
+    ).container.querySelector('td') as HTMLElement
+    expect(getComputedStyle(lightCell).borderBottomColor).toBe(
+      normalizedColor(light.theme.palette.divider),
+    )
+
+    const dark = createAppTheme(undefined, undefined, 'dark')
+    const darkCell = render(
+      <ThemeProvider theme={dark.theme}>
+        <Table>
+          <TableBody>
+            <TableRow>
+              <TableCell>row</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </ThemeProvider>,
+    ).container.querySelector('td') as HTMLElement
+    expect(getComputedStyle(darkCell).borderBottomColor).toBe(
+      normalizedColor(alpha(dark.theme.palette.text.primary, DARK_RULE_ALPHA)),
+    )
   })
 })

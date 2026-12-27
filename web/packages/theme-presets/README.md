@@ -78,6 +78,10 @@ Glass and ASCII are expressed through the surface system from
   `surface.page.fill`, so the glass preset uses the canvas as the page
   and sets no page fill; a page fill would be invisible beneath an
   opaque gradient.
+- `color.divider` and the optional `color.dividerDark` supply the light
+  and dark divider and table-row ink. When `dividerDark` is absent, dark
+  `palette.divider` falls back to neutral 700 while the divider and
+  table-row rules fall back to `alpha(text.primary, 0.16)`.
 - `typography.textGlow` becomes the body text shadow.
 
 Presets do not introduce a second effects mechanism; they only fill those

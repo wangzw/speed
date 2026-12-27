@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { ThemeProvider } from '@mui/material/styles'
 import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
 import { switchClasses } from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
 import { alpha } from '@mui/material/styles'
@@ -217,6 +218,39 @@ describe('theme control boundaries', () => {
       expect(borderColors[borderColors.length - 1]).toBe('currentColor')
       expect(outlinedOverride(theme).borderColor).toBe('currentColor')
     })
+  }
+
+  for (const mode of ['light', 'dark'] as const) {
+    for (const color of [
+      'default',
+      'primary',
+      'success',
+      'error',
+      'info',
+    ] as const) {
+      it(`paints an outlined chip's border in its own text colour (${mode}, ${color})`, () => {
+        const { theme } = createAppTheme(
+          undefined,
+          undefined,
+          mode as AppThemeMode,
+        )
+        const { container } = render(
+          <ThemeProvider theme={theme}>
+            <Chip
+              size="small"
+              variant="outlined"
+              color={color}
+              label="status"
+            />
+          </ThemeProvider>,
+        )
+        const chip = container.querySelector('.MuiChip-root') as HTMLElement
+        const computed = getComputedStyle(chip)
+        expect(normalizedColor(computed.borderTopColor)).toBe(
+          normalizedColor(computed.color),
+        )
+      })
+    }
   }
 
   for (const preset of themePresets) {

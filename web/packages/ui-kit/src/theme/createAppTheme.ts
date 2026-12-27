@@ -241,7 +241,7 @@ function surfacePalette(
       default: neutral[900],
       paper: neutral[800],
     },
-    divider: neutral[700],
+    divider: tokens.color.dividerDark ?? neutral[700],
   }
 }
 
@@ -310,7 +310,7 @@ function tokensToThemeOptions(
       surfaceComponents,
       focusRingComponents,
       controlBorderComponents,
-      dividerComponents,
+      dividerComponents(tokens.color.dividerDark !== undefined),
       reducedMotionComponents,
       unavailableComponents,
       baselineComponents(tokens, mode),

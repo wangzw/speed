@@ -310,7 +310,7 @@ sequenceDiagram
 |---|---|---|
 | `color.semantic.<角色>` | `palette.<角色>` | 浅色模式逐键：`main`/`light`/`dark`/`contrastText` 取 token 值；深色模式 `main` 与 `light` 取该角色的 `light` 色调、`contrastText` 取中性色阶 900、`dark` 取该色调向白色混入 20%（MUI 的悬停填充） |
 | `color.neutral` | `palette.grey` | 数值步按号映射；A 系列别名复用同号步；无 MUI 槽的色阶只在 token 里 |
-| `color.text`/`background`/`divider` | 同名槽 | 直接 |
+| `color.text`/`background`/`divider`/`dividerDark` | `palette.text`/`background`/`divider` | `text` 与 `background` 同名槽直接映射；MUI 没有 `dividerDark` 槽，浅色的 `palette.divider` 取 `divider`，深色的 `palette.divider` 取 `dividerDark`，缺席时取中性色阶 700；分隔线与表格行线的规则色另见分隔线一节 |
 | `typography.fontFamily.sans` | `typography.fontFamily` | 直接 |
 | `typography.fontFamily.mono` | `typography.fontFamilyMono` | MUI 主题没有等宽槽，经 `@mui/material/styles` 的模块扩充新增；工厂总会填入，主题选项里可选，取值方式与 `fontFamily` 相同（含 `sx` 回调） |
 | `typography` 字号/字重 | `typography` 排版角色 | 标题角色取大字号、紧行高、半粗；副标题与正文角色取相应字号、常规行高、中/常规字重；按钮、说明文字、上划线各自成角色；字号换算为以 16px 为基的 rem；**大写变换按变体区分**：实心与描边按钮保留组件库的缺省大写变换（它们是按钮外观），文本按钮按语言包原样大小写呈现（它们是链接式动作，如“创建账户”“忘记口令”） |
@@ -347,7 +347,7 @@ sequenceDiagram
 
 ### 分隔线与菜单表面
 
-**分隔线在两种模式下都由主题画实。** MUI 的 `Divider` 根把每条边归零、再用 CSS 的 `thin` 关键字抬起一条边，背景保持透明，线条的宽度因此交给引擎的默认值。主题的 `MuiDivider` 覆写把可见的那条边显式给出：水平分隔线画 1px 实线的下边，垂直分隔线画 1px 实线的右边，明暗两种模式一致；方向不用的那条边归零，使一条分隔线不带出第二条淡线。颜色按模式取。浅色模式取 `palette.divider`。深色模式下该 token（中性色阶 700）与纸面（中性色阶 800）只差一档，1px 画出来如同没有线，故取 `alpha(palette.text.primary, 0.16)` 的墨色薄层：它相对深色纸面的对比度不低于 1.5:1，同时保持半透明，预设的半透明表面（玻璃预设一类）因此透得出来，不会被一条不透明的线压平。颜色读 palette 而非写死，宿主覆写 `text.primary` 时这条线随之移动。带子节点的分隔线由 MUI 的 with-children 变体经 `::before`／`::after` 画线、根边框本身归零，故该变体只取同一 `borderColor`，几何留给 MUI。实现见 `divider.ts` 的 `dividerComponents` 与 `DARK_RULE_ALPHA`，与其他主题覆写一起经 `mergeThemeComponents` 按槽深合并。
+**分隔线在两种模式下都由主题画实。** MUI 的 `Divider` 根把每条边归零、再用 CSS 的 `thin` 关键字抬起一条边，背景保持透明，线条的宽度因此交给引擎的默认值。主题的 `MuiDivider` 覆写把可见的那条边显式给出：水平分隔线画 1px 实线的下边，垂直分隔线画 1px 实线的右边，明暗两种模式一致；方向不用的那条边归零，使一条分隔线不带出第二条淡线。颜色按模式取。浅色模式取 `palette.divider`。深色模式下若预设声明了 `dividerDark`，则取 `palette.divider`（即该值）；未声明时，中性色阶 700 与纸面（中性色阶 800）只差一档，1px 画出来如同没有线，故取 `alpha(palette.text.primary, 0.16)` 的墨色薄层：它相对深色纸面的对比度不低于 1.5:1，同时保持半透明，预设的半透明表面（玻璃预设一类）因此透得出来，不会被一条不透明的线压平。颜色读 palette 而非写死，宿主覆写 `text.primary` 时这条线随之移动。带子节点的分隔线由 MUI 的 with-children 变体经 `::before`／`::after` 画线、根边框本身归零，故该变体只取同一 `borderColor`，几何留给 MUI。`MuiTableCell` 的根边框下缘取同一条规则色，绕过 MUI 默认对 `palette.divider` 先提亮（浅色 88%）或压暗（深色 68%）的处理；表头与表体的行线因此与分隔线一致，在画布渐变与半透明卡片上保持同一强度。实现见 `divider.ts` 的 `dividerComponents` 与 `DARK_RULE_ALPHA`，与其他主题覆写一起经 `mergeThemeComponents` 按槽深合并。
 
 **菜单保留预设给出的填充，只添一条描边与一层阴影。** 菜单的纸面取 `overlay` 表面，填充由活动预设给出，半透明预设因此仍是半透明。需要可见边界的宿主在纸面上只添一条 `palette.divider` 色的 1px 描边与一层更深的阴影（取 `theme.shadows`），不改 `background`：用写死的底色覆盖纸面会让预设失效，也把菜单从主题的表面体系里切出去。
 
@@ -397,6 +397,8 @@ sequenceDiagram
 **输入框的静止描边取 `palette.text.secondary`。** MUI 默认以 23% 的前景色画描边，在本主题的表面上约为 2:1，低于 WCAG 1.4.11（[REF-wcag21](../../../references.md)）对“标识控件的边界”要求的 3:1。静止态因此改取 `palette.text.secondary`，在两种模式的每个表面角色上都超过 3:1；悬停与聚焦态分别由 MUI 改取 `text.primary` 与 `primary.main`，不受影响。项目覆写文字色时描边随之移动。
 
 **关闭态开关的边界同样取 `palette.text.secondary`。** MUI 的关闭态开关是浅色圆钮压在半透明的轨道上，浅色模式下白色圆钮落在白色卡片上，轨道约 2.7:1，`ascii` 这类没有投影的预设更低，达不到 WCAG 1.4.11 对“标识控件的边界”要求的 3:1。未选中且可用的开关因此在圆钮与轨道上各加一圈 1px 的边界，颜色取 `palette.text.secondary`，用 `box-shadow` 画，不改尺寸；轨道的透明度折进填色，边界不随透明度变淡，填色看起来不变。轨道的 `outline` 仍留给统一焦点环。选中态、不可用态不加这圈边界，外观不变。
+
+**描边 Chip 的边界取 `currentColor`。** MUI 的描边 Chip 根以 `grey[400]`（浅色）或 `grey[700]`（深色）画 1px 边框，彩色角色改用主色的 70% 透明度；前者在预设的表面上低于 WCAG 1.4.11 对边界要求的 3:1。主题的 `MuiChip` 描边槽把 `borderColor` 设为 `currentColor`，描边与标签同色；标签色取 `palette.text.primary` 或语义角色的 `main`／`light`，预设的对比度测试保证它在每个表面角色上不低于 4.5:1，描边因此同时保持 3:1 以上的边界并随角色保留色相。
 
 **降级动效。** 主题设 `motion.reducedMotion: 'system'`，MUI 自己的过渡（Collapse、Fade、Grow、Slide、Zoom 与菜单、抽屉等）按操作系统的减少动态偏好关闭或缩短。以写死关键帧实现的动画不在该设置的作用范围内（`Skeleton` 的 pulse 与 wave），它们在同样的媒体查询条件下停止动画。既有的 JS 滚动位置判断保持不变：它们读的是滚动位置而不是动画时长。
 
@@ -573,7 +575,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 |---|---|---|
 | 主题工厂与分层合并（含颜色模式） | 已实现 | `web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme`、`AppTheme`、`AppThemeMode` |
 | 表面解析与主题组件映射 | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`surfaceComponents`、`mergeThemeComponents`、`SurfaceTheme`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
-| 分隔线在明暗两种模式下画实 | 已实现 | `web/packages/ui-kit/src/theme/divider.ts` `dividerComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
+| 分隔线与表格行线在明暗两种模式下画实，深色可接预设的 `dividerDark` | 已实现 | `web/packages/ui-kit/src/theme/divider.ts` `dividerComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 浅色模式 warning、info、success 的 700 调 `main` 与白色标签 | 已实现 | `web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme`；`web/packages/tokens/src/color.ts` `colorTokens.semantic` |
 | 内容节表面 `SectionCard` | 已实现 | `web/packages/ui-kit/src/components/SectionCard.tsx` `SectionCard`、`SectionCardProps` |
 | 操作行 `ActionRow` 与按钮档位 `ActionButton` | 已实现 | `web/packages/ui-kit/src/components/ActionRow.tsx` `ActionRow`、`ActionButton`、`ActionRowSize`、`ActionEmphasis`、`ActionTone` |
@@ -583,6 +585,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 统一焦点环 | 已实现 | `web/packages/ui-kit/src/theme/focus-ring.ts` `focusRingComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 输入框静止描边取 `text.secondary`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 关闭态开关的圆钮与轨道边界取 `text.secondary`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents` |
+| 描边 Chip 的边界取 `currentColor`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents` |
 | 降级动效 | 已实现 | `web/packages/ui-kit/src/theme/reduced-motion.ts` `reducedMotionComponents`、`REDUCED_MOTION_QUERY`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 主题provider、本地化联动与颜色模式 | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`useAppThemeMode`、`AppThemeModeControl` |
 | 三态颜色模式偏好与系统偏好解析 | 已实现 | `web/packages/ui-kit/src/theme/createAppTheme.ts` `AppThemeModePreference`；`web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`AppThemeModeControl`；`web/packages/ui-kit/src/theme/system-color-mode.ts` `useSystemColorMode` |

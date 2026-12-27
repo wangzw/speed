@@ -126,7 +126,7 @@ classDiagram
 
 | 段 | 结构 |
 |---|---|
-| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText`：`main` 是浅色表面上的色调、`light` 是给深色表面的色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶；`text`/`background`/`divider`；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}` |
+| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText`：`main` 是浅色表面上的色调、`light` 是给深色表面的色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}` |
 | `typography` | `fontFamily.sans`/`mono`（拉丁优先、附 CJK 回退）、`fontSize` 命名步、`fontWeight` 命名权重、`lineHeight`、`letterSpacing`；可选 `textGlow`（正文 `text-shadow` 值） |
 | `spacing` | `unit`，布局间隙为它的整数倍 |
 | `shape` | `borderRadius` 单一半径 |
@@ -151,7 +151,7 @@ classDiagram
 - **绘制次序：背景图在背景色之上。** 不透明的画布会盖住 `surface.page.fill`；需要页填充参与合成时，画布止色要自带透明度。以画布作为页面底色的预设不设 `surface.page` 填充。
 - **`textGlow` 是正文的 `text-shadow` 值。** 它放在排版段，因为它是文字的取值而不是表面的取值；沿用 `surface.backdropFilter` 允许一个 CSS 值的先例，它是设计取值而非组件覆盖。缺席即无辉光。
 
-`opacity`、`textGlow` 与 `canvas` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标，不接受任意 CSS 背景。
+`color.dividerDark`、`opacity`、`textGlow` 与 `canvas` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标，不接受任意 CSS 背景。
 
 **颜色字面量按段各置一处**：`defaultTokens` 从各段模块装配，同一段里的十六进制值只在该段模块里拼写一次。
 

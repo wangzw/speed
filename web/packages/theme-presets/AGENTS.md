@@ -65,7 +65,8 @@ translucent and blurred roles with a two-mode canvas, ascii's
 monospace-with-CJK stack, zero radius, near-black ruled surfaces, legal
 text shadow and all-`none` shadows, and the contrast contract: body text
 and semantic text roles at least 4.5:1 on every surface role in both
-modes, plus the 3:1 focus-ring floor, with a translucent fill composited
+modes, glass's light and dark divider inks at least 1.5:1 on every glass
+surface, plus the 3:1 focus-ring floor, with a translucent fill composited
 over both canvas stops and the page slot, the worse result counted.
 
 The package cannot import the ui-kit adapter (that would pull React and

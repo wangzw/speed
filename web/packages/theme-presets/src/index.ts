@@ -156,10 +156,12 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
     text: {
       secondary: '#1E293B',
     },
+    divider: 'rgba(15, 23, 42, 0.28)',
+    dividerDark: 'rgba(248, 250, 252, 0.28)',
     semantic: {
       primary: {
         main: '#1E1B4B',
-        light: '#C7D2FE',
+        light: '#A3CEFF',
         dark: '#0F0A2E',
         contrastText: '#FFFFFF',
       },
@@ -171,25 +173,25 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       },
       error: {
         main: '#450A0A',
-        light: '#FECACA',
+        light: '#FFB8B8',
         dark: '#2A0606',
         contrastText: '#FFFFFF',
       },
       info: {
         main: '#041C2C',
-        light: '#BAE6FD',
+        light: '#7DD3FC',
         dark: '#02121C',
         contrastText: '#FFFFFF',
       },
       success: {
         main: '#052E16',
-        light: '#BBF7D0',
+        light: '#86EFAC',
         dark: '#022C22',
         contrastText: '#FFFFFF',
       },
       warning: {
         main: '#451A03',
-        light: '#FDE68A',
+        light: '#FCD34D',
         dark: '#2A1002',
         contrastText: '#FFFFFF',
       },

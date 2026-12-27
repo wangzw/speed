@@ -92,7 +92,7 @@ export function ContactVerificationBanner(): ReactElement | null {
     return (
       <BannerFrame message={t('verificationBanner.noEmail')}>
         {here === ADD_EMAIL_LANDING ? null : (
-          <Link href={addLink.href} onClick={addLink.onClick} underline="hover">
+          <Link href={addLink.href} onClick={addLink.onClick}>
             {t('verificationBanner.add')}
           </Link>
         )}
@@ -113,22 +113,14 @@ export function ContactVerificationBanner(): ReactElement | null {
   return (
     <BannerFrame message={message}>
       {here === VERIFY_LANDING ? null : (
-        <Link
-          href={verifyLink.href}
-          onClick={verifyLink.onClick}
-          underline="hover"
-        >
+        <Link href={verifyLink.href} onClick={verifyLink.onClick}>
           {email === ''
             ? t('verificationBanner.add')
             : t('verificationBanner.verify')}
         </Link>
       )}
       {email === '' || here === CHANGE_EMAIL_LANDING ? null : (
-        <Link
-          href={changeLink.href}
-          onClick={changeLink.onClick}
-          underline="hover"
-        >
+        <Link href={changeLink.href} onClick={changeLink.onClick}>
           {t('verificationBanner.change')}
         </Link>
       )}

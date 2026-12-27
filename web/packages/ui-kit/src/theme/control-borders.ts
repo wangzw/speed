@@ -42,6 +42,13 @@ export const controlBorderComponents: ThemeOptions['components'] = {
       }),
     },
   },
+  MuiChip: {
+    styleOverrides: {
+      outlined: {
+        borderColor: 'currentColor',
+      },
+    },
+  },
   MuiSwitch: {
     styleOverrides: {
       root: switchBoundaryStyle,

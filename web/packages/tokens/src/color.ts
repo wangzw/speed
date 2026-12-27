@@ -57,6 +57,11 @@ export interface ColorTokens {
     readonly canvas?: CanvasTokens
   }
   readonly divider: string
+  /**
+   * The dark-mode divider colour; absent, dark `palette.divider` falls back to
+   * neutral 700 and the divider and table-row rules to a text-ink alpha.
+   */
+  readonly dividerDark?: string
 }
 
 export const colorTokens: ColorTokens = {

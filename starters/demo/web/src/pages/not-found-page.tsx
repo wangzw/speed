@@ -63,11 +63,7 @@ export function NotFoundPage({
         {t('notFound.heading')}
       </Typography>
       <Typography variant="body1">{t('notFound.body')}</Typography>
-      <Link
-        href={homeLink.href}
-        onClick={homeLink.onClick}
-        underline="hover"
-      >
+      <Link href={homeLink.href} onClick={homeLink.onClick}>
         {t(home.labelKey)}
       </Link>
       <Typography

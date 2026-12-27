@@ -189,6 +189,18 @@ describe('createAppTheme color modes', () => {
     }
     expect(theme.palette.grey[100]).toBe(neutral[100])
   })
+
+  it('reads a declared dark divider in dark mode and leaves light mode on divider', () => {
+    const divider = 'rgba(15, 23, 42, 0.28)'
+    const dividerDark = 'rgba(248, 250, 252, 0.28)'
+    const override = { color: { divider, dividerDark } }
+    expect(createAppTheme(override, undefined, 'dark').theme.palette.divider).toBe(
+      dividerDark,
+    )
+    expect(createAppTheme(override, undefined, 'light').theme.palette.divider).toBe(
+      divider,
+    )
+  })
 })
 
 function relativeLuminance(hex: string): number {

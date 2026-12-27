@@ -53,7 +53,7 @@ export const themePresets: readonly ThemePreset[]
 | `classic` | 圆角 4；行高 1.15 / 1.4 / 1.6；主色更深（`#1D4ED8`）；分隔线与阴影更硬 |
 | `modern` | 圆角 14；行高 1.35 / 1.65 / 1.9；主色更亮（`#4F46E5`）；阴影更柔更大 |
 | `compact` | 字号阶整体缩小；行高 1.15 / 1.35 / 1.5；间距基数 `spacing.unit` 为 6 |
-| `glass` | 圆角 24；`container`/`overlay` 半透明（不写填充，按模式继承纸色）加背景模糊与饱和；`header` 填充透明且不加模糊，表头随卡片本身呈玻璃效果、由分隔线区分；画布渐变的明暗两套止色；raised 表面的描边也分两套（浅色深描边、深色白描边）；浅色 error 主色加深以保证文字对比度 |
+| `glass` | 圆角 24；`container`/`overlay` 半透明（不写填充，按模式继承纸色）加背景模糊与饱和；`header` 填充透明且不加模糊，表头随卡片本身呈玻璃效果、由分隔线区分；画布渐变的明暗两套止色；`color.divider` 与 `color.dividerDark` 各给浅色、深色的分隔线与表格行线墨色；raised 表面的描边也分两套（浅色深描边、深色白描边）；浅色 error 主色加深以保证文字对比度；深色语义角色的 `light` 色调保持可辨彩度，主色取饱和的蓝，供链接与焦点环使用 |
 | `ascii` | 全站等宽字体栈（末尾补 CJK 回退）；圆角 0；近黑表面配硬绿描边；绿/琥珀语义色；阴影全为 `none`；正文辉光 |
 
 **对外接口。** `ThemePreset`、`ThemePresetTokens`、`defaultThemePreset`、`classicThemePreset`、`modernThemePreset`、`compactThemePreset`、`glassThemePreset`、`asciiThemePreset` 与 `themePresets` 的类型与结构，是宿主与 [ui-kit](design-web-ui-kit.md) 据以编写的接口。新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名是不兼容变更。随包预设的 `id` 是宿主的语言资源键与设备存储值，改名同样是不兼容变更。
@@ -118,6 +118,8 @@ classDiagram
 ### 半透明与画布的合成
 
 `glass` 一类预设经 `surface.*.opacity` 与 `color.background.canvas` 表达半透明。预设不写 `fill`：主题适配器先按活动模式解析出继承的纸色（浅色为白、深色为深色纸面），再乘 alpha，因此同一份 `opacity` 在明暗两种模式下都与该模式的文字色保持对比度；写死白色填充会在深色画布上合成出中灰，令深色模式的浅色文字跌破 4.5:1。画布按模式取对应的止色，绘制在页填充之上。三个字段的结构与绘制次序见 [tokens](design-web-tokens.md)；映射归 [ui-kit](design-web-ui-kit.md)。
+
+**玻璃预设为两种模式各声明一条分隔线墨色，并让深色语义色保持可辨彩度。** `color.divider` 与 `color.dividerDark` 是两份半透明墨色：浅色用深墨、深色用浅墨，合成到该模式的画布止色与 `container`／`overlay` 半透明填充上，最差值都不低于 1.5:1，且保持半透明以透出玻璃表面。深色模式下的语义角色取各自的 `light` 色调，`glass` 给主色、error、success、info 与 warning 选带彩度的中间调而非近白：状态标签的描边与标签同色、链接取主色，因而在玻璃深色底上仍可按色相区分，并各自在表面角色上守住语义文字的 4.5:1 下限。
 
 ## 错误与失败语义
 

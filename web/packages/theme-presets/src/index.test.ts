@@ -46,6 +46,35 @@ function parseHex(hex: string): Rgb {
   }
 }
 
+interface Rgba extends Rgb {
+  readonly a: number
+}
+
+function parseColor(value: string): Rgba {
+  if (value.startsWith('#')) {
+    return { ...parseHex(value), a: 1 }
+  }
+  const match = /^rgba?\(([^)]+)\)$/.exec(value)
+  if (match === null) {
+    throw new Error(`expected a #RRGGBB or rgb()/rgba() color, got ${value}`)
+  }
+  const [r = 0, g = 0, b = 0, a = 1] = (match[1] ?? '')
+    .split(/[,\s/]+/)
+    .filter(Boolean)
+    .map(Number)
+  return { r, g, b, a }
+}
+
+function compositeRgba(foreground: Rgba, background: Rgb): Rgb {
+  const mix = (front: number, back: number): number =>
+    Math.round(front * foreground.a + back * (1 - foreground.a))
+  return {
+    r: mix(foreground.r, background.r),
+    g: mix(foreground.g, background.g),
+    b: mix(foreground.b, background.b),
+  }
+}
+
 function composite(fill: Rgb, opacity: number, backdrop: Rgb): Rgb {
   const blend = (front: number, back: number): number =>
     Math.round(opacity * front + (1 - opacity) * back)
@@ -278,6 +307,25 @@ describe('glass', () => {
     for (const mode of ['light', 'dark'] as const) {
       expect(canvas?.[mode]?.from, mode).toMatch(/^#[0-9a-fA-F]{6}$/)
       expect(canvas?.[mode]?.to, mode).toMatch(/^#[0-9a-fA-F]{6}$/)
+    }
+  })
+
+  it('declares a divider for both modes that reads on every glass surface', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    for (const mode of ['light', 'dark'] as const) {
+      const declared =
+        mode === 'light' ? tokens.color.divider : tokens.color.dividerDark
+      expect(declared, mode).toBeDefined()
+      const divider = parseColor(declared ?? '')
+      for (const role of ROLES) {
+        for (const body of surfaceBodies(tokens, mode, role)) {
+          const drawn = compositeRgba(divider, body)
+          expect(
+            contrastRatio(drawn, body),
+            `glass: ${mode} mode divider on ${role}`,
+          ).toBeGreaterThanOrEqual(1.5)
+        }
+      }
     }
   })
 })
