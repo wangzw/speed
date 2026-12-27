@@ -8,18 +8,18 @@ require (
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.7
 	github.com/alibabacloud-go/dysmsapi-20170525/v5 v5.6.0
 	github.com/alibabacloud-go/tea v1.5.4
-	github.com/aws/aws-sdk-go-v2 v1.51.0
-	github.com/aws/aws-sdk-go-v2/config v1.34.1
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.1
+	github.com/aws/aws-sdk-go-v2 v1.51.2
+	github.com/aws/aws-sdk-go-v2/config v1.34.3
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2 v1.45.0
 	github.com/beevik/etree v1.8.1
 	github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c
 	github.com/casbin/casbin/v3 v3.12.0
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/gin-contrib/cors v1.7.11
+	github.com/gin-contrib/cors v1.7.12
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
@@ -38,7 +38,7 @@ require (
 	github.com/spf13/viper v1.21.0
 	github.com/swaggest/jsonschema-go v0.3.79
 	github.com/swaggest/openapi-go v0.2.61
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.234
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.239
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms v1.3.232
 	github.com/twilio/twilio-go v1.34.1
 	github.com/wneessen/go-mail v0.8.2
@@ -65,7 +65,7 @@ require (
 	google.golang.org/grpc v1.86.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
-	modernc.org/libc v1.80.1
+	modernc.org/libc v1.83.5
 	modernc.org/sqlite v1.64.0
 )
 
@@ -74,17 +74,17 @@ require (
 	github.com/alibabacloud-go/debug v1.0.1 // indirect
 	github.com/alibabacloud-go/tea-utils/v2 v2.0.10 // indirect
 	github.com/aliyun/credentials-go v1.4.15 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.18 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.18 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.30 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.18 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1 // indirect
-	github.com/aws/smithy-go v1.31.0 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.20 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.20 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.20 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3 // indirect
+	github.com/aws/smithy-go v1.32.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bmatcuk/doublestar/v4 v4.6.1 // indirect
 	github.com/boombuler/barcode v1.0.1 // indirect
@@ -181,5 +181,5 @@ require (
 	gopkg.in/ini.v1 v1.67.3 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.12.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 )
