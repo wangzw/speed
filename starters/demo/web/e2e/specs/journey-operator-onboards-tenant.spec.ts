@@ -12,11 +12,9 @@ import { waitForVerificationCode } from '../fixtures/log'
 import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
 import {
-  adminEntry,
   backToApp,
   closeOrganizationMenu,
-  currentOrganization,
-  openAccountMenu,
+  expectCurrentOrganization,
   openOrganizationMenu,
   organizationRow,
   switchOrganization,
@@ -29,6 +27,8 @@ import { columnIndex } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
 import {
   enterAdmin,
+  expectAdminEntryAbsent,
+  goHome,
   openPendingTransferRequests,
 } from '../helpers/sidebar-destinations'
 
@@ -269,9 +269,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
     })
 
     await test.step('step 1: the operator enters the admin from the header entry and sees the grouped navigation', async () => {
-      await page
-        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-        .click()
+      await goHome(page)
       await expect(
         page.getByRole('heading', {
           level: 1,
@@ -1136,20 +1134,16 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         }),
       ).toBeVisible()
 
-      await expect(currentOrganization(invitee)).toHaveAccessibleName(
-        TENANT_DISPLAY_NAME,
-      )
+      await expectCurrentOrganization(invitee, TENANT_DISPLAY_NAME)
     })
 
-    await test.step('step 10: the sidebar names the current organization and its menu offers only the others', async () => {
+    await test.step('step 10: the account menu names the current organization and its organization submenu offers only the others', async () => {
       if (inviteePage === undefined) {
         throw new Error('the invitee page was never opened')
       }
       const invitee = inviteePage
 
-      await expect(currentOrganization(invitee)).toHaveAccessibleName(
-        TENANT_DISPLAY_NAME,
-      )
+      await expectCurrentOrganization(invitee, TENANT_DISPLAY_NAME)
       await openOrganizationMenu(invitee)
       await expect(organizationRow(invitee, TENANT_DISPLAY_NAME)).toHaveCount(0)
       await expect(
@@ -1204,7 +1198,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
           exact: true,
         }),
       ).toHaveCount(0)
-      await expect(adminEntry(invitee)).toHaveCount(0)
+      await expectAdminEntryAbsent(invitee)
     })
 
     await test.step('step 11: the operator refreshes and sees the invitation accepted and the member listed', async () => {
@@ -1308,9 +1302,7 @@ async function signInAndVerifyOperator(
 }
 
 async function enterAdminFromHome(page: Page): Promise<void> {
-  await page
-    .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-    .click()
+  await goHome(page)
   await expect(
     page.getByRole('heading', {
       level: 1,
@@ -1563,7 +1555,6 @@ test.describe('the platform lifecycle controls', () => {
     await signInAndVerifyOperator(page, server, accounts)
     await enterAdminFromHome(page)
 
-    await openAccountMenu(page)
     await backToApp(page).click()
     await expect(
       page.getByRole('heading', {

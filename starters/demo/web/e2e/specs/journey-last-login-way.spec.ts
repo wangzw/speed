@@ -24,7 +24,10 @@ import {
 } from '../helpers/account-sections'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  goHome,
+} from '../helpers/sidebar-destinations'
 import { approveEnterpriseSignIn } from '../helpers/social'
 import { switchToTenant } from '../helpers/switch-tenant'
 import {
@@ -495,9 +498,7 @@ test('last-login-way: removing the last way that is not a passkey is refused', a
         operatorAccounts,
       )
 
-      await operatorPage
-        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-        .click()
+      await goHome(operatorPage)
       await expect(homeHeading(operatorPage)).toBeVisible()
 
       await openConsole(operatorPage)

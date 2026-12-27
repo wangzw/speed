@@ -5,10 +5,7 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { e2eInvitee, platformOrganization } from '../fixtures/config'
 import { expect, test, type DemoTarget } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
-import {
-  adminEntry,
-  expectOrganizationOnlyAsCurrent,
-} from '../helpers/account-menu'
+import { expectOrganizationOnlyAsCurrent } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
 import {
   expiryChoices,
@@ -19,7 +16,11 @@ import {
   expectNoAccountIds,
 } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  expectAdminEntryAbsent,
+  goHome,
+} from '../helpers/sidebar-destinations'
 import { switchToTenant } from '../helpers/switch-tenant'
 
 // The admin invitation table renders its expiry column only at desktop widths, and the sidebar takes part of the width; keep the viewport wide enough for every column this spec reads.
@@ -191,9 +192,7 @@ async function proveOperatorEmail(demo: DemoTarget): Promise<void> {
 }
 
 async function openTenantInvitations(page: Page): Promise<void> {
-  await page
-    .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-    .click()
+  await goHome(page)
   await expect(
     page.getByRole('heading', {
       level: 1,
@@ -707,7 +706,7 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
           .getByRole('banner')
           .getByRole('link', { name: copy('demo', 'nav.admin'), exact: true }),
       ).toHaveCount(0)
-      await expect(adminEntry(invitee)).toHaveCount(0)
+      await expectAdminEntryAbsent(invitee)
       await expect(
         invitee.getByRole('heading', {
           level: 2,

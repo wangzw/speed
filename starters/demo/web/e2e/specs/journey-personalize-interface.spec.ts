@@ -308,7 +308,7 @@ test('personalize-interface: the chosen language and time zone take effect and s
 
     await expect(
       page.getByRole('link', {
-        name: copy('demo', 'nav.home', {}, CHOSEN_LOCALE),
+        name: copy('demo', 'admin.backToApp', {}, CHOSEN_LOCALE),
         exact: true,
       }),
     ).toBeVisible()
@@ -406,7 +406,7 @@ test('personalize-interface: the chosen language and time zone take effect and s
     await expect(page.locator('html')).toHaveAttribute('lang', CHOSEN_LOCALE)
     await expect(
       page.getByRole('link', {
-        name: copy('demo', 'nav.home', {}, CHOSEN_LOCALE),
+        name: copy('demo', 'admin.backToApp', {}, CHOSEN_LOCALE),
         exact: true,
       }),
     ).toBeVisible()

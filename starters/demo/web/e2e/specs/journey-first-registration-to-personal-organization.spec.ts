@@ -5,8 +5,11 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { Accounts } from '../helpers/accounts'
-import { currentOrganization } from '../helpers/account-menu'
+import {
+  expectCurrentOrganization,
+} from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
+import { goHome } from '../helpers/sidebar-destinations'
 
 const ORGANIZATION_DISPLAY_NAME = 'E2E Team'
 
@@ -203,9 +206,7 @@ test('first-registration: a new visitor reaches a personal organization, and occ
   })
 
   await test.step('the tenant home opens with the personal organization as the current organization', async () => {
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(
       page.getByRole('heading', {
         level: 1,
@@ -214,9 +215,7 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       }),
     ).toBeVisible()
 
-    await expect(currentOrganization(page)).toHaveAccessibleName(
-      copy('demo', 'organization.personalMarked', { name: account.username }),
-    )
+    await expectCurrentOrganization(page, copy('demo', 'organization.personalMarked', { name: account.username }))
   })
 
   await test.step('a verified account creates a business organization and lands in it', async () => {
@@ -270,9 +269,7 @@ test('first-registration: a new visitor reaches a personal organization, and occ
     await expect(page.getByRole('main')).toContainText(
       copy('demo', 'organization.created', { name: ORGANIZATION_DISPLAY_NAME }),
     )
-    await expect(currentOrganization(page)).toHaveAccessibleName(
-      ORGANIZATION_DISPLAY_NAME,
-    )
+    await expectCurrentOrganization(page, ORGANIZATION_DISPLAY_NAME)
   })
 
   await test.step('the new credentials sign in through the password form', async () => {

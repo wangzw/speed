@@ -5,11 +5,19 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
-import { adminEntry, switchOrganization } from '../helpers/account-menu'
+import {
+  adminEntry,
+  closeAccountMenu,
+  openAccountMenu,
+  switchOrganization,
+} from '../helpers/account-menu'
 import { chooseSelectOption } from '../helpers/select-option'
 import { copy, copyKey } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  goHome,
+} from '../helpers/sidebar-destinations'
 
 // Keep the viewport wide enough that the settings table is not stacked.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -226,9 +234,7 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
     })
 
     await test.step('step 1: the admin settings page lists the declared items grouped by namespace', async () => {
-      await page
-        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-        .click()
+      await goHome(page)
       await expect(
         page.getByRole('heading', {
           level: 1,
@@ -249,11 +255,13 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       const cardHref = await adminCard.getAttribute('href')
       expect(cardHref).not.toBeNull()
 
+      await openAccountMenu(page)
       const entry = adminEntry(page)
       await expect(entry).toBeVisible()
       const entryHref = await entry.getAttribute('href')
       expect(entryHref).not.toBeNull()
       expect(entryHref).toBe(cardHref)
+      await closeAccountMenu(page)
 
       await enterAdmin(page)
 

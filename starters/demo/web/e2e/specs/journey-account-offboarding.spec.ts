@@ -23,7 +23,10 @@ import {
   expectSessionEnded,
   sessionEndedHeading,
 } from '../helpers/session-ended'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  goHome,
+} from '../helpers/sidebar-destinations'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { nextTotpCode, newTotpWindowTracker, totpCode } from '../helpers/totp'
 
@@ -487,9 +490,7 @@ test('account-offboarding: an operator disables a member and the member returns 
         throw new Error('the member page was never opened')
       }
       const memberB = memberBPage
-      await memberB
-        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-        .click()
+      await goHome(memberB)
       await expect(sessionEndedHeading(memberB)).toBeVisible()
       await expectSessionEnded(memberB)
       await expect(
@@ -628,7 +629,7 @@ test('account-offboarding: an operator disables a member and the member returns 
       expect(new URL(memberB.url()).pathname).toBe('/')
     })
 
-    await test.step('alternate path: the session list holds only the new device, and the sidebar names the current organization', async () => {
+    await test.step('alternate path: the session list holds only the new device, and the account menu names the current organization', async () => {
       if (memberBPage === undefined) {
         throw new Error('the member page was never opened')
       }

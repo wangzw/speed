@@ -12,7 +12,8 @@ import {
 import {
   adminEntry,
   backToApp,
-  currentOrganization,
+  closeAccountMenu,
+  expectCurrentOrganization,
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
@@ -218,9 +219,7 @@ test('operator-first-run: the operator proves the email and lands the first sett
   })
 
   await test.step('the admin opens from the account menu entry, and the settings page lists the declared items', async () => {
-    await expect(currentOrganization(page)).toHaveAccessibleName(
-      OPERATOR.organization,
-    )
+    await expectCurrentOrganization(page, OPERATOR.organization)
     const adminCard = page
       .getByRole('heading', {
         level: 2,
@@ -232,21 +231,23 @@ test('operator-first-run: the operator proves the email and lands the first sett
     const cardHref = await adminCard.getAttribute('href')
     expect(cardHref).not.toBeNull()
 
+    await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
     expect(await adminEntry(page).getAttribute('href')).toBe(cardHref)
+    await closeAccountMenu(page)
 
     await switchOrganization(page, platformOrganization.displayName)
     await page.reload()
-    await expect(currentOrganization(page)).toHaveAccessibleName(
-      platformOrganization.displayName,
-    )
+    await expectCurrentOrganization(page, platformOrganization.displayName)
     await expect(adminCard).toBeVisible()
 
+    await openAccountMenu(page)
     const entry = adminEntry(page)
     await expect(entry).toBeVisible()
     const entryHref = await entry.getAttribute('href')
     expect(entryHref).not.toBeNull()
     expect(entryHref).toBe(cardHref)
+    await closeAccountMenu(page)
 
     await enterAdmin(page)
 
@@ -347,11 +348,8 @@ test('operator-first-run: the operator proves the email and lands the first sett
   })
 
   await test.step('the verify entry sends a code and holds the resend control', async () => {
-    await openAccountMenu(page)
     await backToApp(page).click()
-    await expect(currentOrganization(page)).toHaveAccessibleName(
-      platformOrganization.displayName,
-    )
+    await expectCurrentOrganization(page, platformOrganization.displayName)
     const banner = verificationBanner(page, OPERATOR.identifier)
     await expect(banner).toBeVisible()
 

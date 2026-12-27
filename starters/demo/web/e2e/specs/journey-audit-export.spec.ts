@@ -13,7 +13,10 @@ import { autocompleteRoot } from '../helpers/autocomplete'
 import { copy, copyKey, paginationLabel } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
 import { expectNoAccountIds } from '../helpers/organization-admin'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  goHome,
+} from '../helpers/sidebar-destinations'
 
 // The settings and audit tables render their low-priority columns only at desktop widths; keep the viewport wide enough for the columns this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -573,9 +576,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     ).toBeVisible()
     await expect(verificationBanner(page, OPERATOR.identifier)).toHaveCount(0)
 
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
     await switchOrganization(page, platformOrganization.displayName)
     await enterAdmin(page)

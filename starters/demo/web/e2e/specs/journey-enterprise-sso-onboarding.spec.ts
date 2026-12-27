@@ -10,10 +10,12 @@ import {
   enterpriseIdentityProviderUser,
 } from '../fixtures/identity-provider'
 import type { EnterpriseIdentityProvider } from '../fixtures/identity-provider'
-import { expectAccountMenuName } from '../helpers/account-menu'
+import {
+  expectAccountMenuName,
+  expectCurrentOrganization,
+} from '../helpers/account-menu'
 import {
   closeOrganizationMenu,
-  currentOrganization,
   openOrganizationMenu,
   organizationRow,
 } from '../helpers/account-menu'
@@ -41,6 +43,7 @@ import { chooseSelectOption } from '../helpers/select-option'
 import { approveEnterpriseSignIn } from '../helpers/social'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { expectClippedAnnouncement } from '../helpers/tenant-switch'
+import { goHome } from '../helpers/sidebar-destinations'
 
 const PROVIDER_NAME = 'Globex Workforce'
 
@@ -192,9 +195,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
     proveOperatorAddress(demo))
 
   await test.step('step 1: the operator opens the admin SSO page and selects the target tenant', async () => {
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
 
     await openConsole(page)
@@ -416,18 +417,14 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
       }),
     ).toHaveValue(EMPLOYEE_DISPLAY_NAME)
 
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
   })
 
   await test.step('step 7: the employee switches from the current organization into the tenant', async () => {
     await switchToTenant(page, EXISTING_TENANT)
 
-    await expect(currentOrganization(page)).toHaveAccessibleName(
-      EXISTING_TENANT,
-    )
+    await expectCurrentOrganization(page, EXISTING_TENANT)
     await openOrganizationMenu(page)
     await expect(organizationRow(page, EXISTING_TENANT)).toHaveCount(0)
     await expect(organizationRow(page, TARGET_TENANT)).toBeVisible()
@@ -441,7 +438,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
     )
 
     await expect(page.getByRole('menu')).toHaveCount(0)
-    await expect(currentOrganization(page)).toHaveAccessibleName(TARGET_TENANT)
+    await expectCurrentOrganization(page, TARGET_TENANT)
   })
 })
 
@@ -466,9 +463,7 @@ test('enterprise-sso-onboarding: a just-in-time provider asks for a username bef
     proveOperatorAddress(demo))
 
   await test.step('step 1: the operator opens the admin SSO page and selects the target tenant', async () => {
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
 
     await openConsole(page)
@@ -581,15 +576,13 @@ test('enterprise-sso-onboarding: a just-in-time provider asks for a username bef
       ),
     ).toBeVisible()
 
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
   })
 
   await test.step('step 6: the account belongs to the tenant the provider serves', async () => {
     await switchToTenant(page, TARGET_TENANT)
-    await expect(currentOrganization(page)).toHaveAccessibleName(TARGET_TENANT)
+    await expectCurrentOrganization(page, TARGET_TENANT)
   })
 })
 
@@ -614,9 +607,7 @@ test('enterprise-sso-onboarding: a claim-strategy provider opens the account wit
     proveOperatorAddress(demo))
 
   await test.step('step 1: the operator registers a claim-strategy provider and claims the domain', async () => {
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
 
     await openConsole(page)
@@ -722,7 +713,7 @@ test('enterprise-sso-onboarding: a claim-strategy provider opens the account wit
     const userMenu = page.getByTestId('account-entry-trigger')
     await expectAccountMenuName(userMenu, CLAIM_DISPLAY_NAME)
 
-    await expect(currentOrganization(page)).toHaveAccessibleName(TARGET_TENANT)
+    await expectCurrentOrganization(page, TARGET_TENANT)
     await openOrganizationMenu(page)
     await expect(
       organizationRow(

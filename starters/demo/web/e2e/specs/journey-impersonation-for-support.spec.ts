@@ -16,6 +16,7 @@ import {
   closeAccountMenu,
   closeOrganizationMenu,
   currentOrganization,
+  openAccountMenu,
   openOrganizationMenu,
   organizationRow,
   organizationTrigger,
@@ -23,7 +24,11 @@ import {
 import { autocompleteRoot } from '../helpers/autocomplete'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
-import { enterAdmin, openNotifications } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  expectAdminEntryPresent,
+  openNotifications,
+} from '../helpers/sidebar-destinations'
 import { totpCode } from '../helpers/totp'
 
 // The admin tables render their low-priority columns only at desktop widths; keep the viewport wide enough for every column this spec reads.
@@ -397,7 +402,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(homeHeading(page)).toBeVisible()
 
     await expect(adminCard(page)).toBeVisible()
-    await expect(adminEntry(page)).toBeVisible()
+    await expectAdminEntryPresent(page)
   })
 
   await test.step('step 1: the operator opens the impersonation page and it reports no impersonation', async () => {
@@ -669,10 +674,10 @@ test('impersonation-for-support: the operator acts as a member and the record an
       }),
     ).toBeVisible()
 
-    await closeAccountMenu(page, 'sidebar')
     await expect(adminEntry(page)).toHaveCount(0)
     await expect(currentOrganization(page)).toHaveAccessibleName(TENANT)
     await expect(organizationTrigger(page)).toHaveCount(0)
+    await closeAccountMenu(page, 'sidebar')
     await expect(adminCard(page)).toHaveCount(0)
 
     const collapse = notice.getByRole('button', {
@@ -851,6 +856,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
 
     await page.goto(`${server.url}/`)
     await expect(homeHeading(page)).toBeVisible()
+    await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
     const trigger = organizationTrigger(page)
     await expect(trigger).toBeVisible()

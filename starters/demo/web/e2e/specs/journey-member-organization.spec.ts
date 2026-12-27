@@ -16,17 +16,18 @@ import {
 } from '../helpers/organization-admin'
 import { requestOwnerTransfer } from '../helpers/ownership-transfer'
 import {
+  accountEntryTrigger,
+  closeAccountMenu,
   notificationsLink,
+  openAccountMenu,
   openNotifications,
+  unreadCount,
+  unreadPhrase,
 } from '../helpers/sidebar-destinations'
 
 test.use({ seedMember: true })
 
 const TENANT_NAME = e2eMember.tenant
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 async function switchToTenant(page: Page): Promise<void> {
   await switchOrganization(page, TENANT_NAME)
@@ -46,19 +47,6 @@ const NOTICE_BODY = copyKey(
   'demo.notice.in_app.body',
   NOTICE_LOCALE,
 )
-
-function countPhrase(): RegExp {
-  const template = copy('demo', 'nav.notificationsWithCount', {
-    n: '\u0000',
-  })
-  return new RegExp(template.split('\u0000').map(escapeRegExp).join('(\\d+)'))
-}
-
-async function unreadCount(page: Page): Promise<number> {
-  const label = await notificationsLink(page).getAttribute('aria-label')
-  const match = label === null ? null : countPhrase().exec(label)
-  return match?.[1] === undefined ? 0 : Number(match[1])
-}
 
 function inbox(page: Page): Locator {
   return page.getByRole('list', {
@@ -154,7 +142,13 @@ test('member-organization: a member receives, reads and configures notifications
         exact: true,
       }),
     ).toBeVisible()
-    await expect(notificationsLink(page)).toHaveAccessibleName(countPhrase())
+    await expect(accountEntryTrigger(page)).toHaveAccessibleName(unreadPhrase())
+    const unread = await unreadCount(page)
+    await openAccountMenu(page)
+    await expect(notificationsLink(page)).toHaveAccessibleName(
+      copy('demo', 'userMenu.messagesWithCount', { n: String(unread) }),
+    )
+    await closeAccountMenu(page)
   })
 
   await test.step('marking the message read clears its mark and decrements the bell', async () => {
@@ -228,7 +222,7 @@ test('member-organization: a member receives, reads and configures notifications
       })
       .toBeGreaterThanOrEqual(rowsBefore)
 
-    await expect(notificationsLink(page)).not.toHaveAccessibleName(countPhrase())
+    await expect(accountEntryTrigger(page)).not.toHaveAccessibleName(unreadPhrase())
   })
 
   await test.step('the preference matrix shows the type with its default channels', async () => {
@@ -375,8 +369,8 @@ test.describe('a message written while the connection is down', () => {
           }),
         ).toBeVisible()
         await expect(inbox(proxiedPage).getByRole('listitem')).toHaveCount(0)
-        await expect(notificationsLink(proxiedPage)).not.toHaveAccessibleName(
-          countPhrase(),
+        await expect(accountEntryTrigger(proxiedPage)).not.toHaveAccessibleName(
+          unreadPhrase(),
         )
       })
 
@@ -402,8 +396,8 @@ test.describe('a message written while the connection is down', () => {
             message: 'the first page did not count the transfer request',
           })
           .toBe(1)
-        await expect(notificationsLink(proxiedPage)).not.toHaveAccessibleName(
-          countPhrase(),
+        await expect(accountEntryTrigger(proxiedPage)).not.toHaveAccessibleName(
+          unreadPhrase(),
         )
       })
 

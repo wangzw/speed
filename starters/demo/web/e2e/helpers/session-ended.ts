@@ -44,7 +44,7 @@ export async function expectSessionEnded(page: Page): Promise<void> {
       await trigger.click({ timeout: scaledTimeout(1_000) }).catch(() => undefined)
       await page
         .getByRole('menuitem', {
-          name: copy('demo', 'account.sections.profile'),
+          name: copy('demo', 'nav.account'),
           exact: true,
         })
         .click({ timeout: scaledTimeout(1_000) })

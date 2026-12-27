@@ -10,7 +10,7 @@ import {
   enterpriseIdentityProviderUser,
 } from '../fixtures/identity-provider'
 import { waitForVerificationCode } from '../fixtures/log'
-import { backToApp, openAccountMenu } from './account-menu'
+import { backToApp } from './account-menu'
 import { copy } from './i18n'
 import { chooseSelectOption } from './select-option'
 import { enterAdmin } from './sidebar-destinations'
@@ -109,7 +109,6 @@ export async function openConsole(page: Page): Promise<void> {
 }
 
 export async function leaveConsole(page: Page): Promise<void> {
-  await openAccountMenu(page)
   await backToApp(page).click()
   await expect(homeHeading(page)).toBeVisible()
 }

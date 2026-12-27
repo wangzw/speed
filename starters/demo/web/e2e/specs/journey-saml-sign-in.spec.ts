@@ -25,6 +25,7 @@ import {
   startEnterpriseSignIn,
 } from '../helpers/enterprise-sso'
 import { copy } from '../helpers/i18n'
+import { goHome } from '../helpers/sidebar-destinations'
 
 const PROVIDER_NAME = 'Globex SAML'
 
@@ -62,9 +63,7 @@ async function onboardSAMLProvider(demo: DemoTarget): Promise<void> {
     proveOperatorAddress(demo))
 
   await test.step('step 1: the operator registers a SAML provider for the target tenant and verifies its domain', async () => {
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
     await openConsole(page)
     await adminLink(page, copy('adminUi', 'sso.title')).click()

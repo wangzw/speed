@@ -11,11 +11,15 @@ import {
 import {
   adminEntry,
   backToApp,
+  closeAccountMenu,
   openAccountMenu,
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  goHome,
+} from '../helpers/sidebar-destinations'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the item the refusal step names.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -240,9 +244,7 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
     await expandAccountRows(page)
     await expect(profileHeading(page)).toBeVisible()
 
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(
       page.getByRole('heading', {
         level: 1,
@@ -255,11 +257,13 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
     const cardHref = await card.getAttribute('href')
     expect(cardHref).not.toBeNull()
 
+    await openAccountMenu(page)
     const entry = adminEntry(page)
     await expect(entry).toBeVisible()
     const entryHref = await entry.getAttribute('href')
     expect(entryHref).not.toBeNull()
     expect(entryHref).toBe(cardHref)
+    await closeAccountMenu(page)
   })
 
   await test.step('step 8: the account page shows the profile and identifiers, and an unproved write is refused', async () => {
@@ -370,7 +374,6 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
   })
 
   await test.step('step 9: the admin shows its grouped navigation and the roster-derived overview', async () => {
-    await openAccountMenu(page)
     await backToApp(page).click()
     await expect(
       page.getByRole('heading', {

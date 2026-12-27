@@ -21,14 +21,17 @@ import type { E2EServer } from '../fixtures/server'
 import {
   backToApp,
   closeOrganizationMenu,
-  openAccountMenu,
   openOrganizationMenu,
+  organizationRow,
 } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
 import { chooseSelectOption } from '../helpers/select-option'
 import { sessionEndedHeading } from '../helpers/session-ended'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  goHome,
+} from '../helpers/sidebar-destinations'
 import { approveEnterpriseSignIn } from '../helpers/social'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { expectClippedAnnouncement } from '../helpers/tenant-switch'
@@ -227,15 +230,12 @@ async function proveEmail(
 }
 
 async function leaveConsole(page: Page): Promise<void> {
-  await openAccountMenu(page)
   await backToApp(page).click()
   await expect(homeHeading(page)).toBeVisible()
 }
 
 async function openInvitations(page: Page): Promise<void> {
-  await page
-    .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-    .click()
+  await goHome(page)
   await expect(homeHeading(page)).toBeVisible()
   await openConsole(page)
   await adminLink(page, copy('adminUi', 'invitations.title')).click()
@@ -419,9 +419,7 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
     })
     await proveEmail(page, server, OPERATOR.identifier)
 
-    await page
-      .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-      .click()
+    await goHome(page)
     await expect(homeHeading(page)).toBeVisible()
     await openConsole(page)
     await adminLink(page, copy('adminUi', 'sso.title')).click()
@@ -633,7 +631,7 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
   })
 })
 
-test('tenant-sso-required: the sidebar switches from a business organization to the platform one', async ({
+test('tenant-sso-required: the account menu switches from a business organization to the platform one', async ({
   demo,
 }) => {
   const { page, accounts } = demo
@@ -641,20 +639,13 @@ test('tenant-sso-required: the sidebar switches from a business organization to 
     identifier: OPERATOR.username,
     password: OPERATOR.password,
   })
-  await page
-    .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-    .click()
+  await goHome(page)
   await expect(homeHeading(page)).toBeVisible()
 
   await switchToTenant(page, BUSINESS_TENANT)
 
-  const menu = await openOrganizationMenu(page)
-  await expect(
-    menu.getByRole('group', {
-      name: copy('demo', 'userMenu.organizations'),
-      exact: true,
-    }),
-  ).toBeVisible()
+  await openOrganizationMenu(page)
+  await expect(organizationRow(page, PLATFORM_TENANT)).toBeVisible()
   await closeOrganizationMenu(page)
 
   await switchToTenant(page, PLATFORM_TENANT)

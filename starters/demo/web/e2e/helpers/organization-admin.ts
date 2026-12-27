@@ -1,7 +1,13 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { copy, copyPattern } from './i18n'
-import { sidebarNavigation } from './sidebar-destinations'
+import {
+  accountMenu,
+  backToApp,
+  closeAccountMenu,
+  openAccountMenu,
+  sidebarNavigation,
+} from './sidebar-destinations'
 
 export function homeHeading(page: Page): Locator {
   return page.getByRole('heading', {
@@ -9,52 +15,6 @@ export function homeHeading(page: Page): Locator {
     name: copy('demo', 'home.heading'),
     exact: true,
   })
-}
-
-export function mainNavigation(page: Page): Locator {
-  return page.getByRole('navigation', {
-    name: copy('layoutKit', 'appShell.navLabel'),
-    exact: true,
-  })
-}
-
-export type AccountMenuSurface = 'header' | 'sidebar'
-
-function accountMenuTrigger(
-  page: Page,
-  surface: AccountMenuSurface,
-): Locator {
-  return page.getByTestId(
-    surface === 'header' ? 'user-menu-trigger' : 'account-entry-trigger',
-  )
-}
-
-// aria-expanded decides whether to click, so an already-open menu is not toggled closed.
-export async function openAccountMenu(
-  page: Page,
-  surface: AccountMenuSurface = 'sidebar',
-): Promise<Locator> {
-  const trigger = accountMenuTrigger(page, surface)
-  await expect(trigger).toBeVisible()
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
-    await trigger.click()
-  }
-  const menu = page.getByRole('menu')
-  await expect(menu).toBeVisible()
-  return menu
-}
-
-// MUI's Grow keeps role=menu in the DOM after aria-expanded=false; wait for it to leave so the next open matches exactly one menu.
-export async function closeAccountMenu(
-  page: Page,
-  surface: AccountMenuSurface = 'sidebar',
-): Promise<void> {
-  const trigger = accountMenuTrigger(page, surface)
-  if ((await trigger.getAttribute('aria-expanded')) === 'true') {
-    await page.keyboard.press('Escape')
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-  }
-  await expect(page.getByRole('menu')).toHaveCount(0)
 }
 
 export function organizationHomeCard(page: Page): Locator {
@@ -106,12 +66,15 @@ const ORGANIZATION_PAGES: Record<
   },
 }
 
-export function organizationGroup(page: Page): Locator {
-  return sidebarNavigation(page).getByRole('button', {
-    name: copyPattern('demo', 'nav.organizationGroup', { name: '.+' }),
+/** The account menu's organization admin row, offered while the current organization is one the caller can manage. */
+function organizationAdminEntry(page: Page): Locator {
+  return accountMenu(page).getByRole('menuitem', {
+    name: copy('demo', 'nav.organizationAdmin'),
+    exact: true,
   })
 }
 
+/** A page link of the organization admin area's sidebar, which lists the pages flat after the back link. */
 export function organizationMenuItem(
   page: Page,
   key: OrganizationPageKey,
@@ -122,11 +85,19 @@ export function organizationMenuItem(
   })
 }
 
-// The group heading is the disclosure button; its items are the links in the enclosing list item.
-export function organizationEntry(page: Page): Locator {
-  return organizationGroup(page)
-    .locator('xpath=ancestor::li[1]')
-    .getByRole('link')
+function inOrganizationArea(page: Page): boolean {
+  return new URL(page.url()).pathname.startsWith(organizationPath(''))
+}
+
+/** Enters the organization admin area from the account menu; it opens on its first page. */
+export async function enterOrganizationAdmin(page: Page): Promise<void> {
+  if (inOrganizationArea(page)) {
+    return
+  }
+  await openAccountMenu(page)
+  await organizationAdminEntry(page).click()
+  await expect(backToApp(page)).toBeVisible()
+  await expect(page.getByRole('menu')).toHaveCount(0)
 }
 
 export async function openOrganizationPage(
@@ -134,6 +105,7 @@ export async function openOrganizationPage(
   key: OrganizationPageKey,
 ): Promise<void> {
   const target = ORGANIZATION_PAGES[key]
+  await enterOrganizationAdmin(page)
   await organizationMenuItem(page, key).click()
   await expect(
     page.getByRole('heading', {
@@ -370,53 +342,31 @@ export async function expectNoAccountIds(
   }
 }
 
-export function tenantSwitcher(page: Page, name: string): Locator {
-  return page
-    .getByRole('banner')
-    .getByRole('button', { name, exact: true })
-}
-
-// Wait for the target row: the caller tenant list may still be settling when the switcher opens.
-export async function switchTenant(
-  page: Page,
-  current: string,
-  target: string,
-): Promise<void> {
-  const trigger = tenantSwitcher(page, current)
-  await expect(trigger).toBeVisible()
-  await trigger.click()
-  const row = page.getByRole('menuitem', { name: target, exact: true })
-  await expect(row).toBeVisible()
-  await row.click()
-}
-
 export async function expectOrganizationEntryAbsent(page: Page): Promise<void> {
   await expect(organizationHomeCard(page)).toHaveCount(0)
-  const navigation = sidebarNavigation(page)
-  for (const role of ['button', 'link'] as const) {
-    await expect(
-      navigation.getByRole(role, {
-        name: copy('demo', 'nav.organizationAdmin'),
-        exact: true,
-      }),
-    ).toHaveCount(0)
-  }
-  await expect(organizationGroup(page)).toHaveCount(0)
-  await expect(organizationEntry(page)).toHaveCount(0)
+  await openAccountMenu(page)
+  await expect(organizationAdminEntry(page)).toHaveCount(0)
+  await closeAccountMenu(page)
   for (const key of ORGANIZATION_PAGE_KEYS) {
     await expect(organizationMenuItem(page, key)).toHaveCount(0)
   }
 }
 
+// The entry is the menu row; the pages it opens are listed flat in the area's own sidebar, so the check walks in and back out.
 export async function expectOrganizationEntryPresent(page: Page): Promise<void> {
   await expect(organizationHomeCard(page)).toBeVisible()
-  await expect(organizationGroup(page)).toBeVisible()
-  await expect(organizationEntry(page)).toHaveCount(
-    ORGANIZATION_PAGE_KEYS.length,
+  await openAccountMenu(page)
+  await expect(organizationAdminEntry(page)).toBeVisible()
+  await closeAccountMenu(page)
+  await enterOrganizationAdmin(page)
+  await expect(sidebarNavigation(page).getByRole('link')).toHaveCount(
+    ORGANIZATION_PAGE_KEYS.length + 1,
   )
   for (const key of ORGANIZATION_PAGE_KEYS) {
     await expect(organizationMenuItem(page, key)).toBeVisible()
   }
+  await backToApp(page).click()
+  await expect(homeHeading(page)).toBeVisible()
 }
 
 export function verificationBanner(page: Page, email: string): Locator {

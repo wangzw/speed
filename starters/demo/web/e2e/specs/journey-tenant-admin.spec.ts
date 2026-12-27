@@ -29,7 +29,7 @@ import {
   selectAccountSection,
 } from '../helpers/account-sections'
 import {
-  currentOrganization,
+  expectCurrentOrganization,
   openOrganizationMenu,
   organizationRow,
   switchOrganization,
@@ -47,11 +47,11 @@ import {
   expectOrganizationEntryPresent,
   expandCatalogSection,
   grantsSection,
+  enterOrganizationAdmin,
   homeHeading,
   invitationRow,
   invitationStatusFilter,
   invitationsSection,
-  mainNavigation,
   manageMemberButton,
   memberPanel,
   memberRoleFilter,
@@ -78,6 +78,7 @@ import {
 } from '../helpers/select-option'
 import {
   enterAdmin,
+  goHome,
   openNotifications,
   openPendingTransferRequests,
 } from '../helpers/sidebar-destinations'
@@ -423,11 +424,16 @@ test.describe('the tenant administrator manages the organization', () => {
         ).toBeVisible()
         expect(new URL(page.url()).pathname).toBe(organizationPath('/profile'))
 
-        await mainNavigation(page)
-          .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-          .click()
+        await goHome(page)
         await expect(homeHeading(page)).toBeVisible()
-        await openOrganizationPage(page, 'profile')
+        await enterOrganizationAdmin(page)
+        await expect(
+          page.getByRole('heading', {
+            level: 1,
+            name: copy('adminUi', 'organization.nav.profile'),
+            exact: true,
+          }),
+        ).toBeVisible()
         expect(new URL(page.url()).pathname).toBe(organizationPath('/profile'))
 
         await openOrganizationPage(page, 'invitations')
@@ -807,7 +813,7 @@ test.describe('the tenant administrator manages the organization', () => {
             exact: true,
           }),
         ).toBeVisible()
-        await expect(currentOrganization(invitee)).toHaveAccessibleName(TENANT)
+        await expectCurrentOrganization(invitee, TENANT)
       })
 
       await test.step('step 8: the colleague is an ordinary member and sees no organization entry', async () => {
@@ -2532,9 +2538,7 @@ test.describe('an unproved email is refused until it is proved', () => {
     })
 
     await test.step('step 3: the same write lands once the address is proved', async () => {
-      await mainNavigation(page)
-        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-        .click()
+      await goHome(page)
       await expect(homeHeading(page)).toBeVisible()
       await openOrganizationPage(page, 'roles')
 
@@ -2988,9 +2992,7 @@ async function issueInvitation(
   expect(link).toMatch(
     new RegExp(`^${escapeRegExp(server.url)}/invitations/\\S+$`),
   )
-  await mainNavigation(page)
-    .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-    .click()
+  await goHome(page)
   await expect(homeHeading(page)).toBeVisible()
   return link
 }
@@ -3321,7 +3323,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       ),
     ).toBeVisible()
 
-    await expect(currentOrganization(page)).toHaveAccessibleName(RENAMED_ORG)
+    await expectCurrentOrganization(page, RENAMED_ORG)
 
     await page.reload()
     await expect(
@@ -3693,7 +3695,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       ),
     ).toBeVisible()
 
-    await expect(currentOrganization(page)).toHaveAccessibleName(OWNED_NAME)
+    await expectCurrentOrganization(page, OWNED_NAME)
     await switchOrganization(page, 'acme')
     await expect(homeHeading(page)).toBeVisible()
 
@@ -3881,9 +3883,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       const operator = await operatorContext.newPage()
       const operatorAccounts = createAccounts({ page: operator, server })
       await signInAndVerifyOperator(operator, server, operatorAccounts)
-      await operator
-        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
-        .click()
+      await goHome(operator)
       await expect(
         operator.getByRole('heading', {
           level: 1,

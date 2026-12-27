@@ -36,8 +36,9 @@ const ACCOUNT_SECTION_MENU_KEYS: Readonly<Record<AccountSection, string>> = {
 }
 
 /**
- * Opens an account pane: from the sidebar's account group in the tenant area, and from the
- * account menu under `/admin`, where the menu lists the four panes.
+ * Opens an account pane. The account menu's account settings row enters the account area on its
+ * first page, and the area's own sidebar lists the four panes, so every other pane is one more
+ * click; from inside the area the sidebar alone is used.
  */
 export async function selectAccountSection(
   page: Page,
@@ -49,19 +50,27 @@ export async function selectAccountSection(
     exact: true,
   })
   const label = copy('demo', ACCOUNT_SECTION_MENU_KEYS[section], {}, locale)
-  if (new URL(page.url()).pathname.startsWith('/admin')) {
+  const inArea = new URL(page.url()).pathname.startsWith('/account')
+  if (!inArea) {
     await column.getByTestId('account-entry-trigger').click()
-    await page.getByRole('menuitem', { name: label, exact: true }).click()
-  } else {
-    const link = column
-      .getByRole('navigation', {
-        name: copy('layoutKit', 'appShell.navLabel', {}, locale),
+    await page
+      .getByRole('menuitem', {
+        name: copy('demo', 'nav.account', {}, locale),
         exact: true,
       })
-      .getByRole('link', { name: label, exact: true })
-    await link.click()
-    await expect(link).toHaveAttribute('aria-current', 'page')
+      .click()
+    await expect(page.getByRole('menu')).toHaveCount(0)
   }
+  const link = column
+    .getByRole('navigation', {
+      name: copy('layoutKit', 'appShell.navLabel', {}, locale),
+      exact: true,
+    })
+    .getByRole('link', { name: label, exact: true })
+  if (inArea || section !== 'profile') {
+    await link.click()
+  }
+  await expect(link).toHaveAttribute('aria-current', 'page')
   await expect(paneHeading(page, section, locale)).toBeVisible()
 }
 
