@@ -71,7 +71,7 @@ program beside this directory embeds with `go:embed` and serves through
   `X-Tenant` header (the header extractor the platform defaults select, whose
   header name is the module's own default) and looks the name up in the
   roster's name column, so the value announced is the current tenant's
-  **name**, never its id. The host holds one name for it: the switcher keys on
+  **name**, never its id. The host holds one name for it: the organization menu keys on
   the name (`getCurrentTenant` in `src/chrome.tsx`, whose `TenantOption.id`
   this host fills with the name; a switch goes through the same file's
   `useTenantSelection`, which writes it, and `DemoApp` clears it when a session
@@ -140,21 +140,50 @@ program beside this directory embeds with `go:embed` and serves through
   directly is turned away there.
 - **The admin routes in place and offers an exit.** The admin frame hands
   its navigation entries to the app's router through admin-ui's `onNavigate`
-  seam (`src/admin/admin-area.tsx`), and its frame chrome carries an exit back to
-  the tenant area beside the sign-out action. Both push a history entry instead
-  of reloading the page, so neither the admin pages nor the exit are a
-  navigation dead end.
+  seam (`src/admin/admin-area.tsx`), and the exit back to the tenant area is
+  the first entry of the admin sidebar ("Back to app", given through
+  `leadingNavItems`). Both push a history entry instead of reloading the page,
+  so neither the admin pages nor the exit are a navigation dead end.
 - **The app composes its own chrome.** `src/chrome.tsx` holds the shared top-bar
   pieces the tenant frame and the admin frame render: the brand and the avatar
-  account menu (in the tenant area, only identity, ending impersonation and sign
-  out; in the admin area, the notification centre, the four account panes, the way
-  back to the app and sign out). Neither frame carries a
-  color-mode toggle: the choice is the account page's
-  `ColorModeSection`.
-  The tenant frame renders the organization switcher, `OrganizationSwitcher`
-  in `src/organization-switcher.tsx`, in AppShell's `navHeader` slot at the
-  top of the navigation column; a switch is announced through the status
-  region (`TenantSwitchAnnouncement`) but never painted beside the trigger.
+  account menu. In the tenant area the menu lists, top to bottom, ending
+  impersonation (while it lasts), the current organization, notifications (with
+  the unread count), account settings, organization admin, the admin console
+  and sign out; organization admin stays in the menu when the organization's
+  admission refuses the session (two-step verification or enterprise sign-in)
+  and opens the area's page that says why; the notifications row is rendered only while the
+  `notification.inbox` feature is present, and transfer requests have no entry:
+  pending ownership transfer requests are a section above the inbox on the
+  notifications page (`src/pages/notifications-page.tsx` puts account-ui's
+  `PendingOwnerTransferRequests` in notification-ui's `lead` slot, shown only
+  while a request is pending), and the request detail route
+  `/transfer-requests/:request` links back to the notifications page. In
+  the admin area the menu lists notifications (same rule), account settings and
+  sign out, and the way back to the app is the first entry of the admin
+  sidebar. Neither frame carries a color-mode
+  toggle: the choice is the account page's `ColorModeSection`.
+  The current organization is the first row of the tenant account menu,
+  `OrganizationMenuEntry` in `src/chrome.tsx`. With other organizations it
+  opens a submenu on its right (`ArrowRight` opens it, `ArrowLeft` and `Escape`
+  close it, picking an organization or the create entry closes both menus and
+  the narrow viewport's drawer) holding the other
+  organizations and the create entry; with one organization, and while
+  impersonating, it is a plain context row (an impersonation states only the
+  granted organization, by its tenant identifier when the roster does not
+  carry it). The row is not rendered while the identity is settling, while an
+  impersonation has not yet settled its granted organization, or while the
+  organization lists and the feature read have not settled and no tenant is
+  named; once they settle, an account without organizations gets the row as
+  the "Organizations" placeholder when the host serves the create entry (its
+  submenu then holds only "Create organization") and no row otherwise. A personal
+  organization reads "name (personal)" in the row and the submenu: the name and
+  the marker are two segments, a long name is truncated on the name alone with
+  a tooltip carrying the full label, and the marker is never cut or wrapped.
+  The submenu's organization rows are rendered by the host's own
+  `OrganizationOptionItem`, not the shared `TenantMenuItems`, because that
+  component takes the name as a plain string and cannot split name and marker.
+  A switch is announced through the
+  status region (`TenantSwitchAnnouncement`) but never painted.
   The tenant frame puts the actions in `headerActions`. The account entry is
   placed by the literal constant `ACCOUNT_ENTRY` in `src/account-entry.ts`:
   `'sidebar'` renders `AccountEntry` at the bottom of the navigation column
@@ -164,7 +193,7 @@ program beside this directory embeds with `go:embed` and serves through
   The admin frame follows the same `ACCOUNT_ENTRY` constant (`'both'` at
   present: a row at the bottom of the column and the header avatar menu),
   and it renders the
-  actions but not the switcher (the admin resolves no tenant). Entry-point actions in that chrome are always outlined; plain text
+  actions but no organization row (the admin resolves no tenant). Entry-point actions in that chrome are always outlined; plain text
   is reserved for labels that are not clickable. The slot composition is identical in both `shellLayout` forms:
   AppShell moves the same slots into its drawer paper in the sidebar form, so
   `src/chrome.tsx` never branches on the layout. `src/paths.ts` holds the
@@ -181,30 +210,23 @@ program beside this directory embeds with `go:embed` and serves through
   cell, MUI's `ListItemIcon` reserve of `theme.spacing(4.5)` (36px at the
   default 8px spacing base). The cell scales with the spacing base exactly as
   the navigation's does, so in every preset an entry's icon cell and label
-  start where a navigation item's do: sign out and, in the admin area, the
-  notification centre, the four account panes and the way
-  back to the app; ending impersonation adds its end entry at the top of the
-  tenant menu.
+  start where a navigation item's do: every entry of the menus listed above;
+  ending impersonation adds its end entry at the top of the tenant menu.
   The menu paper keeps the preset's fill and gains only a 1px divider-coloured
   border and the theme's elevation-12 shadow; it is 238px wide and sits 9px in
-  from the column's edge. In the tenant area the navigation column lists, in
-  order, the home entry, notifications (with an unread count badge), an Account
-  group, the organization admin group and the admin
-  entry. The Account group holds the four account panes in order: profile,
-  security, sessions and preferences. Their route declarations carry a label
-  and an icon, route-kit's `useNavItems` derives the items, and the selection
-  falls on the open pane by longest match; the group is layout-kit's
-  `AppShellNavGroup`, titled by the host text `nav.accountGroup`. The
-  `/account` declaration keeps its label but stays out of the navigation. The
-  tenant account menu therefore holds only identity, ending impersonation and
-  sign out. The admin area's column carries the admin navigation alone, so the
-  notification centre, the four account panes and the way
-  back to the app stay in its account menu. Pending ownership transfer requests
-  have no navigation entry and no list page: `src/pages/notifications-page.tsx`
-  puts account-ui's `PendingOwnerTransferRequests` above the inbox through
-  notification-ui's `lead` slot (shown only while a request is pending), and the
-  request detail route `/transfer-requests/:request` links back to the
-  notifications page.
+  from the column's edge. A menu item's keyboard focus ring is inset by 2px
+  (`outlineOffset: -2px` in `accountMenuPaperSx`) so the paper does not clip it.
+  The application sidebar lists the host's business routes only, starting with
+  home. Account settings, organization admin and the admin console are areas
+  of their own, each with a sidebar of its own whose first entry is the way
+  back to the app: under `/account` the four account panes in order (profile,
+  security, sessions and preferences), under `/organization/admin` the
+  organization admin pages laid flat, the organization named by the first
+  breadcrumb step, and in the admin area the admin navigation after its
+  leading entry (`leadingNavItems`). The panes' route declarations carry a
+  label and an icon, route-kit's `useNavItems` derives the items, and the
+  selection falls on the open pane by longest match. The `/account`
+  declaration keeps its label but stays out of the navigation.
 - **The account settings is one pane per route.** `src/pages/account-page.tsx`
   composes `@speed/account-ui`'s sections into four panes, one route each:
   `/account/profile` (profile, identifiers and the registration contact's
@@ -223,7 +245,7 @@ program beside this directory embeds with `go:embed` and serves through
   plain text -- the panes are the user's own pages, and there is no account
   home page above them to link to -- and every block inside a pane is its
   own outlined card. The pane's frame fills the content area like the other
-  page types, and a form inside a card stays within `FORM_MAX_WIDTH`. The four panes are entries of the account entry's menu, each with its
+  page types, and a form inside a card stays within `FORM_MAX_WIDTH`. The four panes are the entries of the account area's sidebar, each with its
   own glyph. The appearance section is `account-ui`'s controlled
   `AppearanceSection`: the page maps the shipped preset shelf to this
   bundle's names and passes the provider's active preset and setter
