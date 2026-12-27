@@ -215,7 +215,7 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       }),
     ).toBeVisible()
 
-    await expectCurrentOrganization(page, copy('demo', 'organization.personalMarked', { name: account.username }))
+    await expectCurrentOrganization(page, account.username)
   })
 
   await test.step('a verified account creates a business organization and lands in it', async () => {

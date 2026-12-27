@@ -187,7 +187,6 @@
   },
   "organization": {
     "personal": "Personal organization",
-    "personalMarked": "{{name}} (Personal)",
     "create": "Create an organization",
     "created": "Organization \"{{name}}\" was created and is now your current organization.",
     "accessPending": "Checking organization access",

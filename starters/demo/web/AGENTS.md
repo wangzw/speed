@@ -176,12 +176,11 @@ program beside this directory embeds with `go:embed` and serves through
   named; once they settle, an account without organizations gets the row as
   the "Organizations" placeholder when the host serves the create entry (its
   submenu then holds only "Create organization") and no row otherwise. A personal
-  organization reads "name (personal)" in the row and the submenu: the name and
-  the marker are two segments, a long name is truncated on the name alone with
-  a tooltip carrying the full label, and the marker is never cut or wrapped.
-  The submenu's organization rows are rendered by the host's own
-  `OrganizationOptionItem`, not the shared `TenantMenuItems`, because that
-  component takes the name as a plain string and cannot split name and marker.
+  organization reads as the account's display name alone, with no marker (the
+  "Personal organization" copy when the account has no display name): a long
+  name is truncated in the row, with a tooltip carrying the full name. The
+  submenu's organization rows are rendered by the shared `TenantMenuItems`,
+  with `leading` placing the organization tile.
   A switch is announced through the
   status region (`TenantSwitchAnnouncement`) but never painted.
   The tenant frame puts the actions in `headerActions`. The account entry is

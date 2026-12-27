@@ -271,12 +271,7 @@ test('sms-signup: a phone-code first sign-in becomes a username-and-password log
       SIGNUP_DISPLAY_NAME,
     )
 
-    await expectSoleOrganization(
-      page,
-      copy('demo', 'organization.personalMarked', {
-        name: SIGNUP_DISPLAY_NAME,
-      }),
-    )
+    await expectSoleOrganization(page, SIGNUP_DISPLAY_NAME)
   })
 
   await test.step('the account lists the phone as a contact and both the phone and the username as sign-in ways', async () => {
@@ -295,12 +290,7 @@ test('sms-signup: a phone-code first sign-in becomes a username-and-password log
     await expect(homeHeading(page)).toBeVisible()
     await expect(homeHeading(page)).toBeFocused()
 
-    await expectSoleOrganization(
-      page,
-      copy('demo', 'organization.personalMarked', {
-        name: SIGNUP_DISPLAY_NAME,
-      }),
-    )
+    await expectSoleOrganization(page, SIGNUP_DISPLAY_NAME)
   })
 })
 

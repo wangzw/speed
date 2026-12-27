@@ -25,7 +25,6 @@ import type {
   AccountMenuDestination,
   AccountMenuOrganizations,
 } from './chrome.js'
-import demoZhCN from './locales/zh-CN.json' with { type: 'json' }
 import { DEMO_NAMESPACE, demoResources } from './resources.js'
 import { clearSelfTenants } from './tenant-self.js'
 import { createHarnessClient, renderDemoApp } from './test-utils/render.js'
@@ -950,7 +949,7 @@ describe('the organization row and its submenu', () => {
     expect(row).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('keeps the marker whole when a long personal name is cut, and gives the full name in a tooltip', async () => {
+  it('cuts a long personal name with an ellipsis, shows no marker, and gives the full name in a tooltip', async () => {
     await page.viewport(390, 844)
     const longName = 'Alexandria Montgomery-Featherstonehaugh Holdings International'
     renderAccountEntry({
@@ -964,25 +963,17 @@ describe('the organization row and its submenu', () => {
     const trigger = await screen.findByTestId('account-entry-trigger')
     const menu = await openSettledAccountMenu(trigger)
 
-    const marker = tDemo('organization.personalMarked', { name: '' })
-    const row = within(menu).getByRole('group', {
-      name: tDemo('organization.personalMarked', { name: longName }),
-    })
+    const row = within(menu).getByRole('group', { name: longName })
     const name = within(row).getByText(longName)
-    const markerText = within(row).getByText(marker.trim())
+    expect(row.textContent).toBe(longName)
     expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
-    expect(markerText.scrollWidth).toBeLessThanOrEqual(
-      markerText.clientWidth + TOLERANCE,
-    )
-    expect(markerText.getBoundingClientRect().right).toBeLessThanOrEqual(
+    expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
       row.getBoundingClientRect().right + TOLERANCE,
     )
 
     await userEvent.setup().hover(name)
     const tooltip = await screen.findByRole('tooltip')
-    expect(tooltip).toHaveTextContent(
-      tDemo('organization.personalMarked', { name: longName }),
-    )
+    expect(tooltip.textContent).toBe(longName)
   })
 
   it('keeps a long organization name on one line, cut with an ellipsis inside the row', async () => {
@@ -1006,84 +997,6 @@ describe('the organization row and its submenu', () => {
     expect(name.getBoundingClientRect().height).toBeLessThan(
       2 * Number.parseFloat(getComputedStyle(name).lineHeight),
     )
-  })
-})
-
-const ZH_PERSONAL_MARKER = demoZhCN.organization.personalMarked.replace(
-  '{{name}}',
-  '',
-)
-
-function textRange(root: Element, needle: string): Range {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  const nodes: Text[] = []
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    nodes.push(node as Text)
-  }
-  const text = nodes.map((node) => node.data).join('')
-  const start = text.indexOf(needle)
-  if (start < 0) {
-    throw new Error(`"${needle}" is not in "${text}"`)
-  }
-  const end = start + needle.length
-  const range = document.createRange()
-  let offset = 0
-  for (const node of nodes) {
-    const next = offset + node.data.length
-    if (start >= offset && start < next) {
-      range.setStart(node, start - offset)
-    }
-    if (end > offset && end <= next) {
-      range.setEnd(node, end - offset)
-    }
-    offset = next
-  }
-  return range
-}
-
-describe('the personal marker in the tooltip of the organization row', () => {
-  it('stays on one line at any tooltip width', async () => {
-    await page.viewport(390, 844)
-    const longName = 'Alexandria Montgomery-Featherstonehaugh Holdings International'
-    await textI18n.changeLanguage('zh-CN')
-    try {
-      renderAccountEntry({
-        displayName: longName,
-        organizations: {
-          tenants: [{ id: 'me', name: 'me', kind: 'personal' }],
-          tenantName: 'me',
-          onSelect: () => undefined,
-        },
-      })
-      const trigger = await screen.findByTestId('account-entry-trigger')
-      const menu = await openSettledAccountMenu(trigger)
-      await document.fonts.ready
-      const row = within(menu).getByRole('group')
-      const name = within(row).getByText(longName)
-      expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
-
-      await userEvent.setup().hover(name)
-      const popper = await screen.findByRole('tooltip')
-      const tooltip = popper.querySelector<HTMLElement>('.MuiTooltip-tooltip')
-      if (tooltip === null) {
-        throw new Error('the tooltip has no content element')
-      }
-      const marker = textRange(tooltip, ZH_PERSONAL_MARKER)
-      expect(marker.getClientRects()).toHaveLength(1)
-
-      // The natural wrap point depends on the fonts at hand; sweeping the width puts it at every place in the text.
-      const split: number[] = []
-      tooltip.style.maxWidth = 'none'
-      for (let width = 40; width <= 400; width += 1) {
-        tooltip.style.width = `${width}px`
-        if (marker.getClientRects().length !== 1) {
-          split.push(width)
-        }
-      }
-      expect(split, 'tooltip widths at which the marker breaks').toEqual([])
-    } finally {
-      await textI18n.changeLanguage('en-US')
-    }
   })
 })
 

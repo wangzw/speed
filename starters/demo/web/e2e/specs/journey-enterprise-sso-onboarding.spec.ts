@@ -716,12 +716,7 @@ test('enterprise-sso-onboarding: a claim-strategy provider opens the account wit
     await expectCurrentOrganization(page, TARGET_TENANT)
     await openOrganizationMenu(page)
     await expect(
-      organizationRow(
-        page,
-        copy('demo', 'organization.personalMarked', {
-          name: CLAIM_DISPLAY_NAME,
-        }),
-      ),
+      organizationRow(page, CLAIM_DISPLAY_NAME),
     ).toBeVisible()
     await closeOrganizationMenu(page)
   })

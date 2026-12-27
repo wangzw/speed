@@ -382,7 +382,7 @@ const ACCOUNT_MENU_SURFACES = [
   { name: 'sidebar', trigger: 'account-entry-trigger' },
 ] as const
 
-const ENGLISH_PERSONAL = 'Test User (Personal)'
+const ENGLISH_PERSONAL = 'Test User'
 
 const TENANTS: readonly DemoTenant[] = [
   { id: 'acme', name: 'Acme Inc.', displayName: 'Acme Inc.', kind: 'business' },
@@ -1180,20 +1180,19 @@ describe('the organization row while impersonating', () => {
   })
 })
 
-describe('the personal organization marker', () => {
-  it('shows the account display name followed by the marker, named as a whole', async () => {
+describe('the personal organization name', () => {
+  it('shows the account display name alone, with no marker', async () => {
     const user = userEvent.setup()
     renderUserMenu({ tenants: TENANTS, initial: 'my-space' })
 
     const menu = await openUserMenu(user)
 
     const row = within(menu).getAllByRole('menuitem')[0] as HTMLElement
-    expect(row).toHaveTextContent('Test User')
-    expect(row).toHaveTextContent('(Personal)')
+    expect(row.textContent).toBe('Test User')
     expect(row).toHaveAccessibleName(ENGLISH_PERSONAL)
   })
 
-  it('writes the zh-CN marker as a full-width parenthesis after the name', async () => {
+  it('shows the zh-CN display name alone, with no marker', async () => {
     const user = userEvent.setup()
     const { i18n } = renderUserMenu({
       tenants: TENANTS,
@@ -1205,35 +1204,19 @@ describe('the personal organization marker', () => {
     const menu = await openUserMenu(user)
 
     expect(within(menu).getAllByRole('menuitem')[0]).toHaveAccessibleName(
-      'g2visitor（个人）',
+      'g2visitor',
     )
   })
 
-  it('marks the personal row in the submenu when a business organization is current', async () => {
+  it('lists the personal row in the submenu by name alone when a business organization is current', async () => {
     const user = userEvent.setup()
     renderUserMenu({ tenants: TENANTS, initial: 'acme' })
     const menu = await openUserMenu(user)
 
-    await user.click(within(menu).getByRole('menuitem', { name: 'Acme Inc.' }))
-
-    expect(
-      await screen.findByRole('menuitem', { name: ENGLISH_PERSONAL }),
-    ).toBeInTheDocument()
-  })
-
-  it('keeps the marker of the personal row in the submenu apart from the name and unbroken', async () => {
-    const user = userEvent.setup()
-    renderUserMenu({ tenants: TENANTS, initial: 'acme' })
-    const menu = await openUserMenu(user)
     await user.click(within(menu).getByRole('menuitem', { name: 'Acme Inc.' }))
 
     const row = await screen.findByRole('menuitem', { name: ENGLISH_PERSONAL })
-
-    const name = within(row).getByText('Test User')
-    const marker = within(row).getByText('(Personal)')
-    expect(name).not.toBe(marker)
-    expect(name.parentElement).toBe(marker.parentElement)
-    expect(getComputedStyle(marker).whiteSpace).toMatch(/^(nowrap|pre)$/)
+    expect(row.textContent).toBe('Test User')
   })
 
   it('points the open organization row at its submenu and marks the parent menu inert behind it', async () => {
@@ -1270,12 +1253,12 @@ describe('the personal organization marker', () => {
     expect(demoZhCN.organization.personal).toBe('个人组织')
   })
 
-  it('marks neither a business nor the platform organization', async () => {
+  it('names a business and the platform organization as they are', async () => {
     const user = userEvent.setup()
     const { unmount } = renderUserMenu({ tenants: TENANTS, initial: 'acme' })
     let menu = await openUserMenu(user)
-    expect(within(menu).getAllByRole('menuitem')[0]).not.toHaveTextContent(
-      'Personal',
+    expect(within(menu).getAllByRole('menuitem')[0]).toHaveAccessibleName(
+      'Acme Inc.',
     )
     unmount()
 
@@ -1286,7 +1269,7 @@ describe('the personal organization marker', () => {
     )
   })
 
-  it('announces a switch to the personal organization with the marker', async () => {
+  it('announces a switch to the personal organization by its name', async () => {
     const user = userEvent.setup()
     renderUserMenu({ tenants: TENANTS, initial: 'acme' })
     const menu = await openUserMenu(user)
@@ -1296,12 +1279,12 @@ describe('the personal organization marker', () => {
       await screen.findByRole('menuitem', { name: ENGLISH_PERSONAL }),
     )
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      `Switched to ${ENGLISH_PERSONAL}`,
+    expect(screen.getByRole('status').textContent?.trim()).toBe(
+      `Switched to ${ENGLISH_PERSONAL}.`,
     )
   })
 
-  it('states a lone personal organization in the context row with the marker', async () => {
+  it('states a lone personal organization in the context row by its name', async () => {
     const user = userEvent.setup()
     renderUserMenu({
       tenants: [{ id: 'my-space', name: 'my-space', kind: 'personal' }],

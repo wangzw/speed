@@ -863,12 +863,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(trigger).toHaveAccessibleName(OPERATOR_TENANT)
     await openOrganizationMenu(page)
     await expect(
-      organizationRow(
-        page,
-        copy('demo', 'organization.personalMarked', {
-          name: OPERATOR.displayName,
-        }),
-      ),
+      organizationRow(page, OPERATOR.displayName),
     ).toBeVisible()
     await closeOrganizationMenu(page)
 

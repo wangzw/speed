@@ -17,7 +17,7 @@ import type { NotificationUnread } from '@speed/notification-ui'
 import { Avatar, avatarInitials } from '@speed/layout-kit'
 import type { AppShellNavItem } from '@speed/layout-kit'
 import { useNavigate, useRouteLinkProps } from '@speed/route-kit'
-import { TenantSwitchAnnouncement } from '@speed/tenancy-ui'
+import { TenantMenuItems, TenantSwitchAnnouncement } from '@speed/tenancy-ui'
 import type { TenantOption } from '@speed/tenancy-ui'
 import { themePresets } from '@speed/theme-presets'
 import { useInertBackground } from '@speed/ui-kit'
@@ -195,28 +195,16 @@ export function tenantDisplayName(
   return displayName === '' ? tenant.id : displayName
 }
 
-interface PersonalOrganizationLabel {
-  readonly name: string
-  readonly marker: string
-  readonly full: string
-}
-
-function usePersonalOrganization(): PersonalOrganizationLabel {
+function usePersonalOrganization(): string {
   const { t } = useTranslation(DEMO_NAMESPACE)
   const snapshot = useAuthState()
   const displayName =
     snapshot.state === 'authenticated'
       ? snapshot.principal?.display_name.trim()
       : undefined
-  if (displayName === undefined || displayName === '') {
-    const name = t('organization.personal')
-    return { name, marker: '', full: name }
-  }
-  return {
-    name: displayName,
-    marker: t('organization.personalMarked', { name: '' }),
-    full: t('organization.personalMarked', { name: displayName }),
-  }
+  return displayName === undefined || displayName === ''
+    ? t('organization.personal')
+    : displayName
 }
 
 export interface AccountMenuDestination {
@@ -354,7 +342,7 @@ export function UserMenu({
     setSwitchedTenant(
       picked === undefined
         ? null
-        : tenantDisplayName(picked, personalOrganization.full),
+        : tenantDisplayName(picked, personalOrganization),
     )
   }
 
@@ -736,36 +724,26 @@ function CreateOrganizationMenuItem({
 }
 
 function OrganizationRowName({
-  label,
+  name,
 }: {
-  readonly label: PersonalOrganizationLabel
+  readonly name: string
 }): ReactElement {
   const nameRef = useRef<HTMLSpanElement>(null)
   const [truncated, setTruncated] = useState(false)
-  // The marker is one unbreakable run, so a wrapping tooltip never splits it across lines.
-  const title: ReactNode =
-    label.marker === '' ? (
-      label.full
-    ) : (
-      <>
-        {label.name}
-        <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
-          {label.marker}
-        </Box>
-      </>
-    )
   return (
     <Box
       component="span"
       sx={{ display: 'flex', flex: '1 1 auto', minWidth: 0 }}
     >
-      <Tooltip title={truncated ? title : ''} placement="bottom-start" describeChild>
+      <Tooltip title={truncated ? name : ''} placement="bottom-start" describeChild>
         <Box
           component="span"
           ref={nameRef}
           onMouseOver={() => {
-            const name = nameRef.current
-            setTruncated(name !== null && name.scrollWidth > name.clientWidth)
+            const element = nameRef.current
+            setTruncated(
+              element !== null && element.scrollWidth > element.clientWidth,
+            )
           }}
           sx={{
             minWidth: 0,
@@ -775,68 +753,10 @@ function OrganizationRowName({
             fontWeight: 600,
           }}
         >
-          {label.name}
+          {name}
         </Box>
       </Tooltip>
-      {label.marker === '' ? null : (
-        <Box
-          component="span"
-          sx={{ flex: '0 0 auto', whiteSpace: 'pre', color: 'text.secondary' }}
-        >
-          {label.marker}
-        </Box>
-      )}
     </Box>
-  )
-}
-
-function OrganizationOptionItem({
-  label,
-  onPick,
-  itemSx,
-}: {
-  readonly label: PersonalOrganizationLabel
-  readonly onPick: () => void
-  readonly itemSx?: typeof accountMenuItemSx
-}): ReactElement {
-  return (
-    <MenuItem aria-label={label.full} sx={itemSx} onClick={onPick}>
-      <Box
-        component="span"
-        sx={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          flex: '1 1 auto',
-          minWidth: 0,
-          gap: 'inherit',
-        }}
-      >
-        <Box
-          component="span"
-          sx={{ display: 'flex', alignItems: 'center', flex: '0 0 auto', height: '1lh' }}
-        >
-          <Box component="span" sx={accountMenuItemIconSx}>
-            <OrganizationTile name={label.name} />
-          </Box>
-        </Box>
-        <Box
-          component="span"
-          sx={{
-            flex: '1 1 auto',
-            minWidth: 0,
-            whiteSpace: 'normal',
-            overflowWrap: 'anywhere',
-          }}
-        >
-          <span>{label.name}</span>
-          {label.marker === '' ? null : (
-            <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
-              {label.marker}
-            </Box>
-          )}
-        </Box>
-      </Box>
-    </MenuItem>
   )
 }
 
@@ -856,35 +776,24 @@ function OrganizationMenuEntry({
   const submenuId = useId()
   useInertBackground(expanded, submenuRef)
   const personalOrganization = usePersonalOrganization()
-  const options: readonly (TenantOption & {
-    readonly label: PersonalOrganizationLabel
-  })[] = organizations.tenants.map((tenant) => {
-    const name = tenantDisplayName(tenant, personalOrganization.full)
-    return {
+  const options: readonly TenantOption[] = organizations.tenants.map(
+    (tenant) => ({
       id: tenant.id,
-      name,
-      label:
-        tenant.kind === 'personal'
-          ? personalOrganization
-          : { name, marker: '', full: name },
-    }
-  })
+      name: tenantDisplayName(tenant, personalOrganization),
+    }),
+  )
   const current =
     options.find((tenant) => tenant.id === organizations.tenantName) ?? null
   const others = options.filter(
     (tenant) => tenant.id !== organizations.tenantName,
   )
-  const rowLabel: PersonalOrganizationLabel = current?.label ?? {
-    name: t('userMenu.organizations'),
-    marker: '',
-    full: t('userMenu.organizations'),
-  }
+  const rowName = current?.name ?? t('userMenu.organizations')
   const rowContent = (
     <>
       <Box component="span" sx={accountMenuItemIconSx}>
-        <OrganizationTile name={current?.label.name ?? ''} />
+        <OrganizationTile name={current?.name ?? ''} />
       </Box>
-      <OrganizationRowName label={rowLabel} />
+      <OrganizationRowName name={rowName} />
     </>
   )
   if (options.length === 0 && organizations.createHref === undefined) {
@@ -895,7 +804,7 @@ function OrganizationMenuEntry({
       <>
         <Box
           role="group"
-          aria-label={rowLabel.full}
+          aria-label={rowName}
           sx={[nonInteractiveRowSx, itemSx ?? {}] as SxProps<Theme>}
         >
           {rowContent}
@@ -912,7 +821,7 @@ function OrganizationMenuEntry({
     <>
       <MenuItem
         ref={rowRef}
-        aria-label={rowLabel.full}
+        aria-label={rowName}
         aria-haspopup="menu"
         aria-expanded={expanded}
         aria-controls={expanded ? submenuId : undefined}
@@ -962,21 +871,18 @@ function OrganizationMenuEntry({
           }
         }}
       >
-        {others.map((tenant) => (
-          <OrganizationOptionItem
-            key={tenant.id}
-            label={tenant.label}
-            itemSx={itemSx}
-            onPick={() => {
-              dismissAll()
-              try {
-                organizations.onSelect(tenant.id)
-              } catch {
-                // Contained: the host's failure, not this menu's to report.
-              }
-            }}
-          />
-        ))}
+        <TenantMenuItems
+          tenants={others}
+          currentTenantId={null}
+          itemSx={itemSx}
+          leading={(tenant) => (
+            <Box component="span" sx={accountMenuItemIconSx}>
+              <OrganizationTile name={tenant.name} />
+            </Box>
+          )}
+          onDismiss={dismissAll}
+          onSelect={organizations.onSelect}
+        />
         {organizations.createHref === undefined ? null : (
           <CreateOrganizationMenuItem
             href={organizations.createHref}
@@ -1057,7 +963,7 @@ export function AccountEntry({
     setSwitchedTenant(
       picked === undefined
         ? null
-        : tenantDisplayName(picked, personalOrganization.full),
+        : tenantDisplayName(picked, personalOrganization),
     )
   }
 

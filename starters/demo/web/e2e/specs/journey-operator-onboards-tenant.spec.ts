@@ -1147,12 +1147,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       await openOrganizationMenu(invitee)
       await expect(organizationRow(invitee, TENANT_DISPLAY_NAME)).toHaveCount(0)
       await expect(
-        organizationRow(
-          invitee,
-          copy('demo', 'organization.personalMarked', {
-            name: e2eInvitee.displayName,
-          }),
-        ),
+        organizationRow(invitee, e2eInvitee.displayName),
       ).toBeVisible()
       await closeOrganizationMenu(invitee)
 
@@ -1563,12 +1558,7 @@ test.describe('the platform lifecycle controls', () => {
         exact: true,
       }),
     ).toBeVisible()
-    await switchOrganization(
-      page,
-      copy('demo', 'organization.personalMarked', {
-        name: OPERATOR.displayName,
-      }),
-    )
+    await switchOrganization(page, OPERATOR.displayName)
     await page.goBack()
     await expect(adminNav(page)).toBeVisible()
 

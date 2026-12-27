@@ -1869,9 +1869,7 @@ test.describe('the tenant administrator manages the organization', () => {
       })
 
       await test.step('step 18: a personal-tenant switch retracts the entry and a direct visit returns home', async () => {
-        const personal = copy('demo', 'organization.personalMarked', {
-          name: e2eTenantAdmin.displayName,
-        })
+        const personal = e2eTenantAdmin.displayName
 
         await switchOrganization(page, personal)
         await expect(homeHeading(page)).toBeVisible()
