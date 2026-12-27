@@ -198,7 +198,7 @@ type ScopeGuard interface {
 
 **提供方视图携带邮箱域。** `GET Bt/:tenant/sso/providers` 的每一行、`GET Bt/:tenant/sso/providers/:id`，以及创建、更新与元数据刷新应答里的提供方视图都带 `domains`：一个数组，没有声明时为空数组、永不为 null；每个元素只有 `domain`（规范化后的邮箱域）与 `verified`（该域是否已验证），按 `domain` 升序。只有已验证的域参与按邮箱域的登录发现，未验证的声明也列出来，供运营者看到自己声明过什么。列表读经扩展接口的 `DomainsMany` 一次取回整页的域，不是每行一次；单条读取与写入应答经 `Domains` 读该提供方。这一组依赖交付的 `SSOProviders` 另答域读扩展接口，断不上时整组不挂，`authn.admin.sso` 也随之不报告，与代为操作记录组同一条规则。
 
-**账户行携带标识。** `GET B/accounts` 的每一行、`GET B/accounts/:id`，以及创建、改名与状态切换应答里的账户视图都带 `identifiers`：一个数组，没有标识时为空数组、永不为 null；每个元素有四个字段，即 `id`（标识行自身的标识，与自助面报告的一致）、`kind`（`username`、`email`、`phone`）、`value`（模块存储的规范化值）与 `proven`（该标识的归属是否被证明）。视图只报标识与归属，不报登录方式的选择；一条邮箱或手机被选作登录方式与成为默认联系地址是账户自己的事实，读自账户的联系方式与登录方式（[ADR-authn-contact-and-login-ways](../../../adr/adr-authn-contact-and-login-ways.md)）。`proven` 取自标识的已验证方式：`sms-code`、`email-code` 与 `idp:<provider>` 是证明，视为真；`invite`、`admin`、`import-unverified` 与 `self` 只是断言，视为假。视图不暴露验证时刻与验证方式。顺序固定：按 `kind` 以 `username`、`email`、`phone` 排列，同一 `kind` 内按 `value` 升序，因此首元素就是用来称呼该账户的标识。列表读为一页账户一次取回全部标识（`Accounts.IdentifiersMany`），整页因此只有一次标识读，不是每行一次；单条读取仍用 `Accounts.Identifiers`。墓碑不读：删除会抹除账户的标识，`Accounts.IdentifiersMany` 对墓碑不给条目（单条读对它答 `authn.ErrAccountNotFound`），故账户状态为已删除时视图直接给出空数组。列表是一页快照：某行在页读与标识读之间被删除时，批量读不给该账户条目，该行仍以空数组呈现，整页不因此答 503；单条读取点名一个账户，同样情形答 404。账户视图另带 `tenant`：只对 `service` 种账户非空，是它唯一的成员关系所指租户的名称，经可选的 `TenantNameResolver` 解析，解析不到时为空串，内部标识不进视图（REQ-service-account-013）。
+**账户行携带标识。** `GET B/accounts` 的每一行、`GET B/accounts/:id`，以及创建、改名与状态切换应答里的账户视图都带 `identifiers`：一个数组，没有标识时为空数组、永不为 null；每个元素有七个字段，即 `id`（标识行自身的标识，与自助面报告的一致）、`kind`（`username`、`email`、`phone`）、`value`（模块存储的规范化值）、`proven`（该标识的归属是否被证明）、`sign_in`（该标识是否用于登录：用户名恒为真；邮箱或手机只有在其归属被证明并被选作登录方式后才为真；按旧行为写下的标识沿用旧行为的取值）、`contact`（该标识是否为该账户的联系方式：用户名恒为假；邮箱或手机由账户选定者为真，按旧行为写下的邮箱为真）与 `default_contact`（该邮箱是否为通知发往的已证明默认联系地址，一个账户至多一个标识为真）。登录方式与默认联系地址读自账户的联系方式与登录方式（[ADR-authn-contact-and-login-ways](../../../adr/adr-authn-contact-and-login-ways.md)）。`proven` 取自标识的已验证方式：`sms-code`、`email-code` 与 `idp:<provider>` 是证明，视为真；`invite`、`admin`、`import-unverified` 与 `self` 只是断言，视为假。视图不暴露验证时刻与验证方式。顺序固定：按 `kind` 以 `username`、`email`、`phone` 排列，同一 `kind` 内按 `value` 升序，因此首元素就是用来称呼该账户的标识。列表读为一页账户一次取回全部标识（`Accounts.IdentifiersMany`），整页因此只有一次标识读，不是每行一次；单条读取仍用 `Accounts.Identifiers`。墓碑不读：删除会抹除账户的标识，`Accounts.IdentifiersMany` 对墓碑不给条目（单条读对它答 `authn.ErrAccountNotFound`），故账户状态为已删除时视图直接给出空数组。列表是一页快照：某行在页读与标识读之间被删除时，批量读不给该账户条目，该行仍以空数组呈现，整页不因此答 503；单条读取点名一个账户，同样情形答 404。账户视图另带 `tenant`：只对 `service` 种账户非空，是它唯一的成员关系所指租户的名称，经可选的 `TenantNameResolver` 解析，解析不到时为空串，内部标识不进视图（REQ-service-account-013）。
 
 ### 自助范围
 
@@ -307,7 +307,7 @@ classDiagram
 | 字段 | 含义 | 填写者与约束 |
 |---|---|---|
 | `Action` | 询问的动作，取上文常量 | 取用方。 |
-| `Actor` | 发起者的身份 | 取用方取请求上下文里的身份。平台域的管理动作与发起代为操作要求发起者不是代为操作身份，这两类调用里 `Actor.Impersonating()` 为假；判定域为该租户的管理动作允许代为操作身份，其中效果能在代为操作结束之后授予登录或成员资格的六条写在读取任何对象之前对代为操作身份答 403，不构造 `Decision`（见“处理器的判定顺序”）；其余这类动作里 `Actor` 的实际操作者是发起者，判定主体仍是生效账户。 |
+| `Actor` | 发起者的身份 | 取用方取请求上下文里的身份。平台域的管理动作与发起代为操作要求发起者不是代为操作身份，这两类调用里 `Actor.Impersonating()` 为假；判定域为该租户的管理动作允许代为操作身份，其中效果能在代为操作结束之后授予登录或成员资格的租户写在读取任何对象之前对代为操作身份答 403，不构造 `Decision`（见“处理器的判定顺序”）；其余这类动作里 `Actor` 的实际操作者是发起者，判定主体仍是生效账户。 |
 | `Tenant` | 动作的租户范围 | 租户级动作由 `authn.admin` 或 `authn.serviceaccount` 解析后填，必为非空；账户级动作为空，表示平台范围。服务账户属于一个租户，`authn.serviceaccount` 的平台组填 `system` 租户。 |
 | `Target` | 动作的对象：账户标识、会话标识、IdP 标识或代为操作记录标识 | 取用方；没有单一对象的动作（列表、创建）为空。 |
 | `TargetAccount` | 对象所属的账户 | 会话、因素、代为操作记录的路由由 `authn.admin` 解析后填；账户级对象即 `Target` 本身。 |
@@ -431,7 +431,7 @@ flowchart TD
 
 | 情形 | 应答 | 方向 |
 |---|---|---|
-| 发起者在代为操作中，且这条路由的判定域为平台域，或是授予登录或成员资格的六条租户写 | 403 `impersonation-restricted`（`ErrImpersonationRestricted`），不读对象、不询问 `Decider`、不写审计 | 拒 |
+| 发起者在代为操作中，且这条路由的判定域为平台域，或是授予登录或成员资格的租户写 | 403 `impersonation-restricted`（`ErrImpersonationRestricted`），不读对象、不询问 `Decider`、不写审计 | 拒 |
 | `Decider` 缺席，或 `Decide` 返回 `false` | 403 `forbidden`（`ErrForbidden`） | 拒 |
 | `Decide` 返回 error 或 panic | 503 `urn:speed:authn:unavailable`（`ErrUnavailable`），成因只进日志，动作不执行 | 拒 |
 | 租户在路径、请求体与已存记录之间不一致 | 400，不询问 `Decider` | 拒 |
@@ -486,7 +486,7 @@ flowchart TD
 | 账户删除的审计档随账户种类 | 目标是用户账户时，审计接口返回 `ErrWriteFailed`，`DELETE B/accounts/:id` 仍删除成功并返回 204，只记 Error；能力接口的删除事务失败时回 503，并补一条 `outcome=failed` 的补偿行；成功行在删除返回之后写。目标是 `service` 种账户时，审计接口返回 `ErrWriteFailed` 即回 503，能力接口的删除调用计数为零，账户仍读得到；审计行先于删除写出。 |
 | 撤销代为操作记录的审计档 | 审计接口返回 `ErrWriteFailed` 时，`DELETE B/tenants/:tenant/impersonations/:id` 仍撤销成功，只记 Error；已结束的记录再撤销得到相同应答；记录不存在回 404；`GET B/tenants/:tenant/impersonations` 缺 `tenant` 回 400，`Decider` 的调用计数为零。 |
 | 强制审计不在调用方事务里 | 处理器全程不开事务，`audit.Record` 在能力接口的写之前调用；SQLite 文件库（单写者）上管理写操作成功且审计行存在：处理器若把审计与写包进一条事务，该库上会因写锁自等而失败。 |
-| 平台域管理面与授予登录或成员资格的租户写在代为操作中拒绝 | 代为操作身份直达平台域管理路由或那六条租户写的处理器时回 403 `impersonation-restricted`，`Decider` 的调用计数为零，没有读成员关系与提供方、没有审计行、没有写与事件；判定域为该租户的其余管理路由按其权限判定。 |
+| 平台域管理面与授予登录或成员资格的租户写在代为操作中拒绝 | 代为操作身份直达平台域管理路由或授予登录或成员资格的租户写的处理器时回 403 `impersonation-restricted`，`Decider` 的调用计数为零，没有读成员关系与提供方、没有审计行、没有写与事件；判定域为该租户的其余管理路由按其权限判定。 |
 | 注册验证状态的门控 | 表驱动：发起者视为 `SignupPending` 时，每条管理写路由与发起代为操作回 403 `contact-required`，`Decider` 与强度询问的调用计数为零，能力接口的写调用计数为零，审计写入计数为零；同一发起者的读路由照常成功；服务账户与视为 `SignupNone`（没有任何邮箱）的发起者不受影响，视为 `SignupVerified` 的发起者也不受影响；管理员预置的账户（`signup_state=0`）带着未证明邮箱时同样被拦；状态读取返回错误时回 503 且动作不执行。 |
 | 路由组随能力挂 | 逐个去掉 `Sessions`、`MFA`、`SSOProviders`、`SSOMetadataRefresher`、`Impersonation`，对应组的路由是路由引擎的未命中，其余组不受影响；启动诊断列出实际挂出的组。 |
 | SSO 提供方组随配置项挂 | `SSOProviders` 与 `SSOMetadataRefresher` 都在场时，`authn.admin.sso.enabled` 为假或配置缺席时不登记该组路由、不报告两个特性、启动诊断不列该组；为真时三者都成立。 |

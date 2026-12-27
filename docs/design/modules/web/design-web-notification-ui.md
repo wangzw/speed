@@ -128,7 +128,7 @@ function useNotificationUnread(enabled?: boolean): NotificationUnread
 
 三件各回答一个问题：`count` 是数字本身，`badgeText` 是徽标印的文本，`phrase` 是同一个事实给可及名用的说法。计数为零时 `badgeText` 与 `phrase` 都是 `null`，宿主因此不渲染徽标：一个隐藏起来的“0”仍是可及名没有携带的可见文本（WCAG 2.5.3）。计数超过 `NOTIFICATION_BADGE_MAX` 时 `badgeText` 印“99+”，`phrase` 用同一段文本，可见徽标因此落在可及名之内。`enabled` 缺省为真；宿主在部署不服务收件箱时传假，这条读不发。
 
-**徽标用 `error.light` 填充、`grey.900` 字色。** 预设把语义色按自己的画布加深过：玻璃预设的 `error.main` 读起来接近黑色，`error.dark` 用在浅色填充上又只在那种预设里够对比。中性字色在浅色与深色两种模式下、每个预设里都够，铃铛与宿主自己的徽标同用这一对颜色。
+**徽标用 `error.light` 填充、`grey.900` 字色。** 预设把语义色按自己的画布加深过：玻璃预设的 `error.main` 读起来接近黑色，`error.dark` 用在浅色填充上又只在那种预设里够对比。中性字色在浅色与深色两种模式下、每个预设里都够，铃铛与宿主在账户行及菜单上画的未读徽标同用这一对颜色；侧栏导航项的计数徽标由 layout-kit 的导航项徽标画，取主色与对比色。
 
 ### 特性在场的入参
 
