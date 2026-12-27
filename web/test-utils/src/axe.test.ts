@@ -299,7 +299,7 @@ describe('BROWSER_DETERMINATIONS', () => {
     const withoutScan = {
       file: 'packages/admin-ui/src/AccountsPage.browser.test.tsx',
       testName:
-        'AccountsPage row actions at 375 in Chromium > pins the account row actions to the table edge while the main columns scroll',
+        'AccountsPage row actions at 320 in Chromium > pins the account row actions to the table edge while the main columns scroll',
     }
     const source = readFileSync(join(WEB_ROOT, withoutScan.file), 'utf8')
     expect(() => assertCaseRunsAxe(source, withoutScan.testName)).toThrow(
