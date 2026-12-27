@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import type { RequestFn, SpeedClient } from '@speed/api-client'
@@ -102,6 +103,7 @@ function cardLink(title: string): HTMLElement {
 
 describe('a served document narrows the tenant area', () => {
   it('keeps the surfaces it names and hides the ones it omits', async () => {
+    const user = userEvent.setup()
     renderDemoApp({ session: sessionWith(readyFeatures('notification.inbox')) })
 
     expect(
@@ -113,11 +115,22 @@ describe('a served document narrows the tenant area', () => {
     expect(
       cardLink(demoEnUS.home.cards.notifications.title),
     ).toHaveAttribute('href', '/notifications')
-    expect(
-      within(screen.getByRole('navigation')).getByRole('link', {
-        name: tNotifications('inbox.title'),
+    await user.click(await screen.findByTestId('user-menu-trigger'))
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', {
+        name: /^Messages/,
       }),
-    ).toHaveAttribute('href', '/notifications')
+    )
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/notifications'),
+    )
+    await user.click(
+      await screen.findByRole('link', { name: demoEnUS.nav.home }),
+    )
+    await screen.findByRole('heading', {
+      level: 2,
+      name: demoEnUS.home.cards.notifications.title,
+    })
     expect(
       screen.queryByRole('button', { name: BELL_NAME }),
     ).not.toBeInTheDocument()
@@ -365,6 +378,7 @@ describe('an admin page whose feature is absent is not reachable', () => {
 
 describe('the admin entry and home card follow the served declarations', () => {
   it('targets the first served admin page whose permission the principal holds', async () => {
+    const user = userEvent.setup()
     setCurrentTenant('system')
     setTenantNames(new Map([['system', 'system']]))
     renderDemoApp({
@@ -377,12 +391,16 @@ describe('the admin entry and home card follow the served declarations', () => {
       'href',
       '/admin/settings',
     )
+    await user.click(await screen.findByTestId('user-menu-trigger'))
     expect(
-      await screen.findByRole('link', { name: demoEnUS.nav.admin }),
+      await within(await screen.findByRole('menu')).findByRole('menuitem', {
+        name: demoEnUS.nav.admin,
+      }),
     ).toHaveAttribute('href', '/admin/settings')
   })
 
   it('hides both when the document serves no admin page', async () => {
+    const user = userEvent.setup()
     setCurrentTenant('system')
     setTenantNames(new Map([['system', 'system']]))
     renderDemoApp({
@@ -398,8 +416,13 @@ describe('the admin entry and home card follow the served declarations', () => {
       }),
     ).toBeInTheDocument()
     expect(cardHeading(demoEnUS.home.cards.admin.title)).not.toBeInTheDocument()
+    await user.click(await screen.findByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
     expect(
-      screen.queryByRole('link', { name: demoEnUS.nav.admin }),
+      within(menu).getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    ).toBeInTheDocument()
+    expect(
+      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
     ).not.toBeInTheDocument()
   })
 })

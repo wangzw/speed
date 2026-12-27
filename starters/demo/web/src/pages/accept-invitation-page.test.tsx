@@ -653,9 +653,10 @@ describe('the invitation landing', () => {
       screen.queryByText(JOINED),
     ).not.toBeInTheDocument()
 
+    await user.click(screen.getByTestId('user-menu-trigger'))
     await user.click(
-      screen.getByRole('link', {
-        name: demoEnUS.account.sections.profile,
+      within(await screen.findByRole('menu')).getByRole('menuitem', {
+        name: demoEnUS.nav.account,
       }),
     )
     expect(
@@ -664,7 +665,9 @@ describe('the invitation landing', () => {
         name: demoEnUS.account.sections.profile,
       }),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
+    await user.click(
+      screen.getByRole('link', { name: demoEnUS.admin.backToApp }),
+    )
     expect(
       await screen.findByRole('heading', {
         level: 1,

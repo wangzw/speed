@@ -168,7 +168,7 @@ describe('the creation confirmation on the organization profile', () => {
     await createOrganization(user)
     await within(screen.getByRole('main')).findByText(confirmationText)
 
-    await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
+    await user.click(screen.getByRole('link', { name: demoEnUS.admin.backToApp }))
     expect(
       await screen.findByRole('heading', {
         level: 1,
