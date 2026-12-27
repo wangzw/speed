@@ -187,7 +187,13 @@ const GROUP_CHEVRON_SIZE = 20
 
 const railIconSx = { minWidth: 0, mr: 0, justifyContent: 'center' } as const
 
-const expandedRowSx = { py: 0.25 } as const
+// Inset rows with a rounded fill: the 8px margin plus the 8px padding keeps the icon on the 16px column of an edge-to-edge row.
+const expandedRowSx = {
+  py: 1,
+  px: 1,
+  mx: 1,
+  borderRadius: 1,
+} as const
 
 const expandedTextSx = { my: 0.5 } as const
 
@@ -333,7 +339,7 @@ function NavItemRow({
   const [expanded, setExpanded] = useState(true)
   const indentLevel = (indented ? 1 : 0) + (inGroup ? 1 : 0)
   const indentSx =
-    indentLevel > 0 && !narrow ? { pl: 2 + 2 * indentLevel } : undefined
+    indentLevel > 0 && !narrow ? { pl: 1 + 2 * indentLevel } : undefined
   const hasIcon = item.icon !== undefined
   const badge = item.badge
   const badgeInIcon = narrow && hasIcon && badge !== undefined
@@ -566,15 +572,13 @@ function NavList({
   entries,
   onNavigate,
   narrow = false,
-  flushTop = false,
 }: {
   readonly entries: readonly AppShellNavEntry[]
   readonly onNavigate?: () => void
   readonly narrow?: boolean
-  readonly flushTop?: boolean
 }) {
   return (
-    <List sx={flushTop ? { pt: 0 } : undefined}>
+    <List>
       {entries.map((entry, index) => {
         if (!isNavGroup(entry)) {
           return (
@@ -743,11 +747,7 @@ export function AppShell({
     mainContentRef.current?.focus()
   }
 
-  const navContent = (
-    onNavigate?: () => void,
-    narrow = false,
-    flushTop = false,
-  ) => (
+  const navContent = (onNavigate?: () => void, narrow = false) => (
     <Box
       component="nav"
       aria-label={resolvedNavLabel}
@@ -773,7 +773,6 @@ export function AppShell({
         entries={navItems}
         onNavigate={onNavigate}
         narrow={narrow}
-        flushTop={flushTop}
       />
     </Box>
   )
@@ -1068,7 +1067,7 @@ export function AppShell({
                 {sidebarLayout && sidebarTopRow}
                 {sidebarLayout && sidebarTopRow !== null ? <Divider /> : null}
                 {renderNavSlot(navHeader, permanentSlotState)}
-                {navContent(undefined, sidebarCollapsed, sidebarLayout)}
+                {navContent(undefined, sidebarCollapsed)}
                 {renderNavSlot(navFooter, permanentSlotState)}
                 {sidebarLayout && sidebarBottomRow(permanentSlotState)}
               </>,
