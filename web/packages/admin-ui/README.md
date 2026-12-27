@@ -275,6 +275,13 @@ to `AppShellNavGroup.icon` and which replaces the clipped heading in the
 collapsed sidebar's icon rail. Omit `navGroups` and the flat column is
 unchanged.
 
+To put the host's own entries, such as the way back to the app, at the top
+of the sidebar, pass `leadingNavItems` (`AppShellNavEntry[]` from
+`@speed/layout-kit`). They render before the derived entries in the order
+given, in the expanded sidebar and the collapsed icon rail alike, and each
+entry's `onClick` is the host's own. Omit it and the navigation is the
+derived one alone.
+
 The package's own labelled declarations carry a decorative `icon`, which
 the shell passes to the frame's `AppShellNavItem.icon`; a host's own
 declaration may carry one too. Collapsing the sidebar therefore gives the

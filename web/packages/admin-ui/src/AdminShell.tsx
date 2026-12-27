@@ -50,6 +50,8 @@ export interface AdminShellProps extends AppShellPassthroughProps {
    * renders ungrouped above the groups.
    */
   readonly navGroups?: readonly AdminNavGroup[]
+  /** Host entries placed before the derived navigation, such as the way back to the app. */
+  readonly leadingNavItems?: readonly AppShellNavEntry[]
   /**
    * The host's synchronous feature answer, published to the routed pages.
    * Required; the shell itself does not filter `routes` by it.
@@ -166,6 +168,7 @@ function buildNavEntries(
 export function AdminShell({
   routes,
   navGroups,
+  leadingNavItems,
   hasFeature,
   children,
   title,
@@ -193,11 +196,12 @@ export function AdminShell({
 }: AdminShellProps) {
   const { t } = useAdminUiTranslation()
 
-  // The labelled declarations form the navigation; selection is the host's
-  // answer, and a plain click goes to onNavigate while the href stays.
   const navEntries = useMemo(
-    () => buildNavEntries(routes, navGroups, onNavigate, isSelected),
-    [routes, navGroups, onNavigate, isSelected],
+    () => [
+      ...(leadingNavItems ?? []),
+      ...buildNavEntries(routes, navGroups, onNavigate, isSelected),
+    ],
+    [leadingNavItems, routes, navGroups, onNavigate, isSelected],
   )
 
   return (

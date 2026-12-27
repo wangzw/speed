@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
-import type { ReactElement } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
+import type { AppShellNavEntry } from '@speed/layout-kit'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -173,6 +174,111 @@ describe('AdminShell', () => {
       '/tenants',
       '/settings',
     ])
+  })
+
+  describe('leading navigation items', () => {
+    const leadingNavItems: readonly AppShellNavEntry[] = [
+      {
+        id: 'back',
+        label: 'Back to app',
+        href: '/app',
+        icon: <svg aria-hidden="true" data-testid="icon-back" />,
+      },
+      {
+        id: 'help',
+        label: 'Help',
+        href: '/help',
+        icon: <svg aria-hidden="true" data-testid="icon-help" />,
+      },
+    ]
+
+    it('places the host entries before the derived ones, in the order given', () => {
+      renderWithProviders(
+        <Shell routes={routes} leadingNavItems={leadingNavItems} title="Admin">
+          <h1>Home</h1>
+        </Shell>,
+        { operations },
+      )
+      const links = within(screen.getByRole('navigation')).getAllByRole('link')
+      expect(links.map((link) => link.textContent)).toEqual([
+        'Back to app',
+        'Help',
+        'Tenants',
+        'Settings',
+      ])
+      expect(links.map((link) => link.getAttribute('href'))).toEqual([
+        '/app',
+        '/help',
+        '/tenants',
+        '/settings',
+      ])
+    })
+
+    it('keeps them first on the collapsed icon rail', () => {
+      mockMatchMedia(true)
+      renderWithProviders(
+        <Shell
+          routes={routes}
+          leadingNavItems={leadingNavItems}
+          sidebarCollapsed
+          onSidebarCollapsedChange={() => undefined}
+          title="Admin"
+        >
+          <h1>Home</h1>
+        </Shell>,
+        { operations },
+      )
+      const nav = screen.getByRole('navigation', {
+        name: adminUiZhCN.shell.navLabel,
+      })
+      const links = within(nav).getAllByRole('link')
+      expect(links.map((link) => link.getAttribute('href'))).toEqual([
+        '/app',
+        '/help',
+        '/tenants',
+        '/settings',
+      ])
+      for (const link of links) {
+        expect(link.querySelector(`.${listItemTextClasses.root}`)).toHaveStyle({
+          position: 'absolute',
+        })
+      }
+    })
+
+    it('renders the derived navigation alone when none are given', () => {
+      renderWithProviders(
+        <Shell routes={routes} title="Admin">
+          <h1>Home</h1>
+        </Shell>,
+        { operations },
+      )
+      const links = within(screen.getByRole('navigation')).getAllByRole('link')
+      expect(links.map((link) => link.textContent)).toEqual(['Tenants', 'Settings'])
+    })
+
+    it('runs the host onClick as given, without the shell navigating for it', async () => {
+      const user = userEvent.setup()
+      const onClick = vi.fn((event: ReactMouseEvent<HTMLElement>) => {
+        event.preventDefault()
+      })
+      const onNavigate = vi.fn()
+      renderWithProviders(
+        <Shell
+          routes={routes}
+          leadingNavItems={[
+            { id: 'back', label: 'Back to app', href: '/app', onClick },
+          ]}
+          onNavigate={onNavigate}
+          title="Admin"
+        >
+          <h1>Home</h1>
+        </Shell>,
+        { operations },
+      )
+      await user.click(screen.getByRole('link', { name: 'Back to app' }))
+      expect(onClick).toHaveBeenCalledTimes(1)
+      expect(onNavigate).not.toHaveBeenCalled()
+    })
   })
 
   it('renders the host content inside main', () => {

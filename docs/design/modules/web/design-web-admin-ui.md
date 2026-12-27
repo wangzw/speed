@@ -30,7 +30,7 @@ admin-ui 是平台侧与租户侧的管理面在浏览器里的页面家族，�
 
 **为平台管理面交付平台侧的外壳。** 平台资产（名册、账户、服务账户、会话、代为操作记录、权限、设置、短信、审计）在 `/api/v1/system` 下，在平台域判定：名册是平台资产，审计表持有全部租户的行，设置的全局层是平台操作。邀请与成员页、SSO 提供方页按租户寻址，在 `/api/v1/tenants/{tenant}` 下，在那个租户的域判定；持 `platform-admin` 本身不放行，调用方须在该租户另有绑定。平台管理面因此没有**当前租户**切换器，也没有租户作用域的查询键：它不认识“当前租户”这个概念；按租户寻址的邀请与成员页、SSO 提供方页持的是请求的实参（租户选择器），不是当前租户。组织管理面反之：当前租户由宿主给出、作为每条请求的路径段，租户作用域的查询键随之按租户分段；平台域权限在它上面同样不放行；它仍不持切换器，也不自己推导当前租户。
 
-**用 [layout-kit](design-web-layout-kit.md) 的 `AppShell` 作平台管理面的外壳骨架。** 管理后台壳把带标签的声明派生出的平台导航交给 `AppShell` 渲染：固定顶栏、随视口变化的导航抽屉（`md` 及以上常驻、以下为临时覆盖式）与内容区都由它提供（[layout](design-web-layout.md)），本包不为平台管理面另造一套帧。组织管理面不渲染自己的帧：它挂在租户侧 `ProductShell` 的 `AppShell` 内容区，`OrganizationAdminProvider` 只安装上下文、不渲染 DOM。外壳形态由宿主经 `shellLayout` 选定，缺省顶栏形态；侧栏形态把品牌、头部动作、用户菜单移进侧栏，本包同样不重新解释。外壳的主导航标签取本包的 `shell.title`（“管理后台”），导航地标默认以本包的 `shell.navLabel`（“管理后台导航”）命名，宿主可经 `navLabel` 另给名字（经 `AppShell` 的 `navLabel`），与其它外壳的导航地标可区分。两处外壳因此形态一致：侧栏不随内容滚走，窄视口是汉堡抽屉而非把导航堆在内容上方，桌面侧栏由宿主显式选择收起，内容区是页面内容的唯一滚动层。
+**用 [layout-kit](design-web-layout-kit.md) 的 `AppShell` 作平台管理面的外壳骨架。** 管理后台壳把带标签的声明派生出的平台导航交给 `AppShell` 渲染：固定顶栏、随视口变化的导航抽屉（`md` 及以上常驻、以下为临时覆盖式）与内容区都由它提供（[layout](design-web-layout.md)），本包不为平台管理面另造一套帧。宿主可经 `leadingNavItems` 在派生导航之前放自己的条目（如返回应用），它们按给定顺序排在派生条目之前。组织管理面不渲染自己的帧：它挂在租户侧 `ProductShell` 的 `AppShell` 内容区，`OrganizationAdminProvider` 只安装上下文、不渲染 DOM。外壳形态由宿主经 `shellLayout` 选定，缺省顶栏形态；侧栏形态把品牌、头部动作、用户菜单移进侧栏，本包同样不重新解释。外壳的主导航标签取本包的 `shell.title`（“管理后台”），导航地标默认以本包的 `shell.navLabel`（“管理后台导航”）命名，宿主可经 `navLabel` 另给名字（经 `AppShell` 的 `navLabel`），与其它外壳的导航地标可区分。两处外壳因此形态一致：侧栏不随内容滚走，窄视口是汉堡抽屉而非把导航堆在内容上方，桌面侧栏由宿主显式选择收起，内容区是页面内容的唯一滚动层。
 
 **在平台管理面的按租户寻址页面上提供租户选择器。** 权限页、邀请与成员页、SSO 提供方页与代为操作页都把租户当作**路径段参数**，但落点与判定域不同：权限页在 `/api/v1/system/tenants/:tenant/roles` 与 `/bindings` 下，邀请与成员页在 `/api/v1/tenants/{tenant}/invitations` 与 `/members` 下，SSO 提供方页在 `/api/v1/tenants/{tenant}/sso/providers` 下，代为操作记录页在 `/api/v1/system/tenants/{tenant}/impersonations` 下。这些页面仍是平台员工的页面，但每条请求指名它作用到的租户；租户是请求的一个实参，不是会话的当前租户。**判定域随能力而定。** 邀请与成员页、SSO 提供方页按那个租户域判定：调用方要在该租户持有 `tenant-admin` 或相应权限，`platform-admin` 本身不放行：平台管理员要管理某个业务租户，得由该租户的管理员授予。权限页按平台域判定：调用方要在平台域持有 `authz.role.read` 或 `authz.role.manage`。代为操作是平台能力，记录页与发起按平台域判定：路径或正文里的租户是被代为操作记录限定的数据，不是策略域，平台管理员不必是目标租户的成员，只在目标租户持有 `tenant-admin` 的调用方不通过；被代为操作的账户必须是该租户的有效成员这条限制不变。页面因此持一个租户选择器（数据来自平台名册读 `GET /api/v1/system/tenants`），在其取值为空前禁用该页的租户作用域读。选择器的选项不含状态为已删除的租户：它的成员关系、角色与绑定已随删除清除，邀请与成员页、SSO 提供方页的租户路径对它答 404，权限页的写对它答 409；`tenant` 查询参数点名一个已删除的租户时视同未选。选项先列业务租户、后列个人租户（按名册视图的 `kind`），各组内保持名册读的次序。这些页面各接受可选 prop：`tenant` 受控给出作用域（给出即锁定该值并隐藏选择器）、`defaultTenant` 作为初值（优先于 URL）与 `onTenantChange`（每次改选上报宿主）。`tenant` 与 `defaultTenant` 都缺席时初值取自页面 URL 的 `tenant` 查询参数（缺省为空），故一条链接能把租户上下文带过页界；选择器仍是此后改变它的途径。这些页面因此都读 `tenant` 查询参数，README 写明这条。租户实参一律是名称：选择器以名称作值，`?tenant=` 携带的也是名称，内部标识不出现在地址栏。代为操作页的发起表单与被代为操作记录共用这一个选择：目标租户是请求的必填字段，被代为操作的账户必须是该租户的成员（REQ-platform-admin-024），故发起表单不另设租户输入，未选租户时提交不可用；选择器放在页头之下、两者之上，并写明它同时决定发起与记录。
 
@@ -89,6 +89,9 @@ interface AdminShellProps {
   // 导航分组表：给了它即按分组渲染（组按表内顺序、组内按声明顺序，
   // 无分组的声明排在组之前）；不给即渲染扁平单列。
   readonly navGroups?: readonly AdminNavGroup[]
+  // 宿主在派生导航之前放的条目（如返回应用），按给定顺序排在派生条目之前，
+  // 条目的 `onClick` 由宿主提供、壳不包装；不给即只有派生导航。
+  readonly leadingNavItems?: readonly AppShellNavEntry[]
   readonly children: ReactNode
   readonly title?: ReactNode
   readonly headerActions?: AppShellNavSlot   // 横幅标题之后的宿主内容；同外壳的槽形态，可给渲染函数取窄栏状态
@@ -152,7 +155,7 @@ interface AdminProviderProps {
 }
 ```
 
-- **框架 prop 原样透传。** `shellLayout` 是外壳形态，`sidebarCollapsed` / `onSidebarCollapsedChange` 是 `AppShell` 的桌面侧边栏收起对，`sidebarWidth`、`userMenu`、`banner`、`mobileOpen` / `onMobileOpenChange` 与 `navHeader` / `navFooter` 是帧的宽度、顶栏槽、横幅槽、受控的窄视口抽屉与抽屉纸内的首尾槽。这些 prop 被拾起后逐字转给 `AppShell`，本包不重新解释、不加自己的 chrome。给出收起回调即在帧的顶栏（侧栏形态下为抽屉纸顶部行）渲染收起／展开按钮并回报每次翻转，不给即维持一直展开的常驻抽屉；收起态是宿主持有的普通值。租户侧的 [product-shell](design-web-product-shell.md) 用同一组 prop，两处外壳在这条上一致。
+- **框架 prop 原样透传。** `shellLayout` 是外壳形态，`sidebarCollapsed` / `onSidebarCollapsedChange` 是 `AppShell` 的桌面侧边栏收起对，`sidebarWidth`、`userMenu`、`banner`、`mobileOpen` / `onMobileOpenChange` 与 `navHeader` / `navFooter` 是帧的宽度、顶栏槽、横幅槽、受控的窄视口抽屉与抽屉纸内的首尾槽。这些 prop 被拾起后逐字转给 `AppShell`，本包不重新解释、不加自己的 chrome。给出收起回调即在帧的顶栏（侧栏形态下为抽屉纸顶部行）渲染收起／展开按钮并回报每次翻转，不给即维持一直展开的常驻抽屉；收起态是宿主持有的普通值。租户侧的 [product-shell](design-web-product-shell.md) 用同一组 prop，两处外壳在这条上一致。`leadingNavItems` 不属于透传：它的条目是 `AppShellNavEntry`，壳把它们排在派生条目之前合成一份导航再交给 `AppShell`，条目本身逐字保留。
 
 - **无帧的 `AdminProvider`。** `AdminShell` 是“`AppShell` ＋ 本 provider ＋ 内容”的一种组合；provider 本身只安装包级上下文、不渲染任何 DOM，供渲染自有平台外壳的宿主使用（自有 chrome、对话框、侧边面板）。它安装与壳相同的上下文：导航回调、路由表、会话、账户设置页、接受链接构造器、代为操作变更与代为操作开始、特性判定。`hasFeature` 与壳一样必填；其余 prop 缺席时上下文缺席或为空，页面维持各自的回退。它仍是平台员工的接口，不能承载租户侧页面，也不带任何当前租户设施。
 

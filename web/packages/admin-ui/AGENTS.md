@@ -192,15 +192,22 @@ and the organization surface takes its tenant from `OrganizationAdminProvider`
 rather than from the frame. The difference between the two surfaces is
 the scope they address, not the chrome.
 
+The host may place its own entries, such as the way back to the app,
+before the derived navigation through `leadingNavItems`: they reach the
+frame ahead of the derived entries in the order given, and their `onClick`
+is the host's, with no wrapping by the shell. They are rendered as given:
+one passed with `selected: true` shows as selected, and neither
+`isSelected` nor `onNavigate` applies to it.
+
 The shell does no routing. It never matches a URL, never builds a link
 from a path and never decides which navigation entry is selected: the
 declarations are collected and rendered by the application's route layer
-(a consumer of `@speed/route-kit`, or the host's own), and the admin's
+(a consumer of `@speed/route-kit`, or the host's own), and the derived
 navigation entries are links to each labelled declaration's path. The
 host decides selection explicitly through `isSelected(path)`; without it
-no entry is selected. The entries stay real links, but when the host
-supplies `onNavigate` a plain primary click is intercepted and handed to
-it (with the entry's path) instead of reloading the page — that is how a
+no derived entry is selected. The derived entries stay real links, but
+when the host supplies `onNavigate` a plain primary click is intercepted
+and handed to it (with the entry's path) instead of reloading the page — that is how a
 host routes an entry in place without this package importing a router. A
 click with Ctrl/Command/Shift/Alt, a non-primary button, a link that asks
 for a new tab or a download, and an activation another handler already
