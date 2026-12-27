@@ -6,7 +6,7 @@ import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Divider from '@mui/material/Divider'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
-import type { AuditAdminRecord } from '@speed/api-sdk'
+import type { AuditAdminRecord, NotificationMessage } from '@speed/api-sdk'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { glassThemePreset, themePresets } from '@speed/theme-presets'
 import { createAppTheme } from '@speed/ui-kit'
@@ -44,6 +44,31 @@ const AUDIT_RECORDS: readonly AuditAdminRecord[] = (
   purpose: '',
   detail: {},
 }))
+
+const INBOX_MESSAGES: readonly NotificationMessage[] = [
+  {
+    id: 'msg-unread',
+    type_key: 'example.created',
+    group: 'example',
+    title: 'Unread probe',
+    body: '',
+    params: {},
+    link: '',
+    read_at: null,
+    created_at: '2026-01-01T00:00:00Z',
+  },
+  {
+    id: 'msg-read',
+    type_key: 'example.created',
+    group: 'example',
+    title: 'Read probe',
+    body: '',
+    params: {},
+    link: '',
+    read_at: '2026-01-01T01:00:00Z',
+    created_at: '2026-01-01T00:00:00Z',
+  },
+]
 
 interface Rgb {
   readonly r: number
@@ -181,6 +206,12 @@ function contrastBackend(): RequestFn {
         next: '',
       } as T)
     }
+    if (path === '/api/v1/notifications/messages') {
+      return Promise.resolve({
+        messages: [...INBOX_MESSAGES],
+        total: INBOX_MESSAGES.length,
+      } as T)
+    }
     if (path === '/api/v1/system/audit/vocabulary') {
       return Promise.resolve({ actions: [], outcomes: [] } as T)
     }
@@ -198,7 +229,7 @@ function chipWithLabel(label: string): HTMLElement {
   )
   if (matches.length !== 1) {
     throw new Error(
-      `expected one outlined chip labelled "${label}", found ${matches.length}`,
+      `expected one chip labelled "${label}", found ${matches.length}`,
     )
   }
   return matches[0] as HTMLElement
@@ -230,6 +261,36 @@ function checkChip(
         `${label}: chip border contrast is ${ratio(border.ratio)}, expected at least ${MIN_BOUNDARY_CONTRAST}:1`,
       )
     }
+  }
+  const text = worstPaintedContrast(style.color, chip, stops)
+  if (text.ratio < MIN_TEXT_CONTRAST) {
+    issues.push(
+      `${label}: chip text contrast is ${ratio(text.ratio)}, expected at least ${MIN_TEXT_CONTRAST}:1`,
+    )
+  }
+}
+
+/**
+ * A status chip's boundary: its border when it draws one, otherwise its fill,
+ * painted over what lies behind the chip.
+ */
+function checkChipBoundary(
+  issues: string[],
+  chip: HTMLElement,
+  label: string,
+  stops: readonly Rgb[],
+): void {
+  const style = getComputedStyle(chip)
+  const bordered =
+    style.borderTopStyle === 'solid' &&
+    Number.parseFloat(style.borderTopWidth) > 0
+  const boundary = bordered ? style.borderTopColor : style.backgroundColor
+  const behind = chip.parentElement ?? chip
+  const painted = worstPaintedContrast(boundary, behind, stops)
+  if (painted.ratio < MIN_BOUNDARY_CONTRAST) {
+    issues.push(
+      `${label}: chip ${bordered ? 'border' : 'fill'} contrast is ${ratio(painted.ratio)}, expected at least ${MIN_BOUNDARY_CONTRAST}:1`,
+    )
   }
   const text = worstPaintedContrast(style.color, chip, stops)
   if (text.ratio < MIN_TEXT_CONTRAST) {
@@ -369,6 +430,31 @@ describe('glass preset contrast in Chromium', () => {
       }
       for (const label of ['默认', '待确认'] as const) {
         checkChip(issues, chipWithLabel(label), `${mode} ${label} chip`, stops)
+      }
+
+      cleanup()
+      window.history.replaceState({}, '', '/notifications')
+      bindRequestFn(contrastBackend())
+      renderDemoApp({
+        language: 'zh-CN',
+        session: staffSession(),
+        theme: {
+          presets: themePresets,
+          defaultPreset: 'glass',
+          defaultMode: mode,
+          projectTokens: {},
+        },
+      })
+      await screen.findByText('Unread probe')
+      await screen.findByText('Read probe')
+      await document.fonts.ready
+      for (const label of ['未读', '已读'] as const) {
+        checkChipBoundary(
+          issues,
+          chipWithLabel(label),
+          `${mode} inbox ${label} chip`,
+          stops,
+        )
       }
 
       cleanup()

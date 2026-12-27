@@ -501,6 +501,7 @@ function NotificationRow({
               <Chip
                 size="small"
                 color={unread ? 'primary' : 'default'}
+                variant={unread ? 'filled' : 'outlined'}
                 label={unread ? t('inbox.unread') : t('inbox.read')}
               />
             </Box>
