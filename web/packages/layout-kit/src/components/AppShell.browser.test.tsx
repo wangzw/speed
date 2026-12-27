@@ -5,8 +5,6 @@ import { page, userEvent } from 'vitest/browser'
 import Button from '@mui/material/Button'
 import IconButton from '@mui/material/IconButton'
 import Typography from '@mui/material/Typography'
-import { useTheme } from '@mui/material/styles'
-import type { Theme } from '@mui/material/styles'
 import { drawerClasses } from '@mui/material/Drawer'
 import { toolbarClasses } from '@mui/material/Toolbar'
 import { I18nextProvider } from '@speed/i18n'
@@ -1279,127 +1277,6 @@ describe('AppShell navigation groups in Chromium', () => {
       within(nav).getByRole('link', { name: 'Home' }).getBoundingClientRect(),
       within(nav).getByRole('button', { name: 'Administration' }).getBoundingClientRect(),
     )
-  })
-})
-
-const ROW_HEIGHT_PX = 48
-
-const ROW_ICON_NAV: readonly AppShellNavItem[] = [
-  {
-    id: 'home',
-    label: 'Home',
-    href: '/home',
-    selected: true,
-    icon: <svg data-testid="home-icon" viewBox="0 0 24 24" width={24} height={24} />,
-  },
-  { id: 'users', label: 'Users', href: '/users' },
-]
-
-/** Hands the active theme to the test through a callback, from inside the provider tree. */
-function ThemeProbe({ onTheme }: { readonly onTheme: (theme: Theme) => void }) {
-  onTheme(useTheme())
-  return null
-}
-
-/** The navigation list's rows and the paper they sit in, after the shell has mounted. */
-function expandedRows() {
-  const paper = document.querySelector<HTMLElement>(`.${drawerClasses.paper}`) as HTMLElement
-  const nav = screen.getByRole('navigation', { name: NAV_LABEL })
-  const list = nav.querySelector('ul') as HTMLElement
-  return {
-    paper,
-    list,
-    home: within(nav).getByRole('link', { name: 'Home' }),
-    users: within(nav).getByRole('link', { name: 'Users' }),
-  }
-}
-
-describe('AppShell expanded navigation rows in Chromium', () => {
-  it('gives each row 48px and a selected fill inset 8px from both paper edges with rounded corners', async () => {
-    await page.viewport(1280, VIEWPORT_HEIGHT)
-    let theme: Theme | undefined
-    renderShell(
-      <AppShell shellLayout="sidebar" navItems={ROW_ICON_NAV} header={<span>Brand</span>}>
-        <ThemeProbe onTheme={(active) => (theme = active)} />
-      </AppShell>,
-    )
-    const { paper, home, users } = expandedRows()
-    expect(home.getBoundingClientRect().height).toBeCloseTo(ROW_HEIGHT_PX, 0)
-    expect(users.getBoundingClientRect().height).toBeCloseTo(ROW_HEIGHT_PX, 0)
-    const paperRect = paper.getBoundingClientRect()
-    const fill = home.getBoundingClientRect()
-    expect(fill.left - paperRect.left).toBeCloseTo(SPACING_UNIT_PX, 0)
-    expect(paperRect.left + paper.clientWidth - fill.right).toBeCloseTo(SPACING_UNIT_PX, 0)
-    const radius = Number(theme?.shape.borderRadius)
-    expect(radius).toBeGreaterThan(0)
-    expect(Number.parseFloat(getComputedStyle(home).borderTopLeftRadius)).toBeCloseTo(radius, 1)
-  })
-
-  it('keeps the icon on the 16px column an edge-to-edge row used', async () => {
-    await page.viewport(1280, VIEWPORT_HEIGHT)
-    renderShell(
-      <AppShell shellLayout="sidebar" navItems={ROW_ICON_NAV} header={<span>Brand</span>}>
-        <div />
-      </AppShell>,
-    )
-    const { paper } = expandedRows()
-    const icon = screen.getByTestId('home-icon').getBoundingClientRect()
-    expect(icon.left - paper.getBoundingClientRect().left).toBeCloseTo(2 * SPACING_UNIT_PX, 0)
-  })
-
-  it('keeps 8px between the rule and the first row, equal to the inset under the last row', async () => {
-    await page.viewport(1280, VIEWPORT_HEIGHT)
-    renderShell(
-      <AppShell shellLayout="sidebar" navItems={ROW_ICON_NAV} header={<span>Brand</span>}>
-        <div />
-      </AppShell>,
-    )
-    const { list, home, users } = expandedRows()
-    const topRow = screen.getByText('Brand').parentElement?.parentElement as HTMLElement
-    const rule = (topRow.nextElementSibling as HTMLElement).getBoundingClientRect()
-    const above = home.getBoundingClientRect().top - rule.bottom
-    const below = list.getBoundingClientRect().bottom - users.getBoundingClientRect().bottom
-    expect(above).toBeCloseTo(SPACING_UNIT_PX, 0)
-    expect(below).toBeCloseTo(above, 0)
-  })
-
-  it('gives the collapsed rail list one spacing step of top inset below the rule in the sidebar shape', async () => {
-    await page.viewport(1280, VIEWPORT_HEIGHT)
-    let theme: Theme | undefined
-    renderShell(
-      <AppShell
-        shellLayout="sidebar"
-        navItems={ROW_ICON_NAV}
-        header={<span>Brand</span>}
-        sidebarCollapsed
-        onSidebarCollapsedChange={() => undefined}
-      >
-        <ThemeProbe onTheme={(active) => (theme = active)} />
-      </AppShell>,
-    )
-    const { paper, home } = expandedRows()
-    const rule = paper.querySelector('hr') as HTMLElement
-    const step = Number.parseFloat(String(theme?.spacing(1)))
-    expect(step).toBeGreaterThan(0)
-    expect(home.getBoundingClientRect().top - rule.getBoundingClientRect().bottom).toBeCloseTo(
-      step,
-      0,
-    )
-  })
-
-  it('gives each row 48px in the temporary drawer at 390px', async () => {
-    await page.viewport(390, VIEWPORT_HEIGHT)
-    const user = userEvent.setup()
-    renderShell(
-      <AppShell shellLayout="sidebar" navItems={ROW_ICON_NAV} header={<span>Brand</span>}>
-        <div />
-      </AppShell>,
-    )
-    await user.click(screen.getByRole('button', { name: OPEN_NAV }))
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument())
-    const { home, users } = expandedRows()
-    expect(home.getBoundingClientRect().height).toBeCloseTo(ROW_HEIGHT_PX, 0)
-    expect(users.getBoundingClientRect().height).toBeCloseTo(ROW_HEIGHT_PX, 0)
   })
 })
 

@@ -112,13 +112,7 @@ its `items` sit beneath it. The heading is secondary-coloured text one size
 below the items, not a heading element, and it draws no icon in the
 expanded sidebar or the temporary drawer. The items are indented one level
 under it, the group is set apart from its neighbours by vertical spacing,
-and its list takes the heading as its accessible name. In the expanded
-sidebar and the temporary drawer every navigation row has one spacing
-step of vertical padding above and below (48px tall under the default
-theme), its hover and selected fill is inset one spacing step from each
-side of the paper with the theme's corner radius, and the list keeps one
-spacing step of inset above and below in both shell layouts, the
-collapsed rail included. A group may carry an
+and its list takes the heading as its accessible name. A group may carry an
 optional `icon`, drawn only in the collapsed rail, where it replaces the
 clipped heading in the secondary colour, exactly as an item's icon replaces
 its label; there a rule separates the group from each neighbouring entry,

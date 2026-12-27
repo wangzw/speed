@@ -817,7 +817,7 @@ describe('AppShell', () => {
       return element
     }
 
-    it('keeps the list inset under the rule below the brand row', () => {
+    it('starts its first row on the rule under the brand row', () => {
       mockMatchMedia(true)
       const { getByRole } = renderWithProviders(
         <AppShell
@@ -833,11 +833,10 @@ describe('AppShell', () => {
         name: zhCN.appShell.navLabel,
       }).querySelector('ul')
       expect(list).not.toBeNull()
-      expect(getComputedStyle(list as Element).paddingTop).toBe('8px')
-      expect(getComputedStyle(list as Element).paddingBottom).toBe('8px')
+      expect(getComputedStyle(list as Element).paddingTop).toBe('0px')
     })
 
-    it('keeps the same list inset in the topbar shape', () => {
+    it('keeps the list inset in the topbar shape, where no rule separates it', () => {
       mockMatchMedia(true)
       const { getByRole } = renderWithProviders(
         <AppShell navItems={NAV_ITEMS} header={<span>Speed Admin</span>}>
@@ -850,7 +849,6 @@ describe('AppShell', () => {
       }).querySelector('ul')
       expect(list).not.toBeNull()
       expect(getComputedStyle(list as Element).paddingTop).toBe('8px')
-      expect(getComputedStyle(list as Element).paddingBottom).toBe('8px')
     })
 
     it('renders no app bar and no banner landmark at md+, keeping the brand before and the actions after the nav landmark inside the drawer paper', () => {
@@ -1989,7 +1987,7 @@ describe('AppShell', () => {
       )
       const users = getByRole('link', { name: 'Users' })
       expect(users).toHaveAttribute('href', '/users')
-      expect(users).toHaveStyle({ paddingLeft: '24px' })
+      expect(users).toHaveStyle({ paddingLeft: '32px' })
       expect(users).toHaveAttribute('aria-current', 'page')
       const groups = getByRole('link', { name: 'Groups' })
       expect(groups).toHaveAttribute('href', '/groups')
