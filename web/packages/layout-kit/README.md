@@ -116,7 +116,9 @@ and its list takes the heading as its accessible name. In the expanded
 sidebar and the temporary drawer every navigation row has one spacing
 step of vertical padding above and below (48px tall under the default
 theme), its hover and selected fill is inset one spacing step from each
-side of the paper with the theme's corner radius, and the list keeps one
+side of the paper with the theme's corner radius, the icon sits on the
+fixed 16px column an edge-to-edge row used, whatever the preset's spacing
+base, and the list keeps one
 spacing step of inset above and below in both shell layouts, the
 collapsed rail included. A group may carry an
 optional `icon`, drawn only in the collapsed rail, where it replaces the

@@ -187,10 +187,10 @@ const GROUP_CHEVRON_SIZE = 20
 
 const railIconSx = { minWidth: 0, mr: 0, justifyContent: 'center' } as const
 
-// Inset rows with a rounded fill: the 8px margin plus the 8px padding keeps the icon on the 16px column of an edge-to-edge row.
+// The margin plus the padding is a fixed 16px, so the icon stays on the column of an edge-to-edge row whatever the preset's spacing base.
 const expandedRowSx = {
   py: 1,
-  px: 1,
+  px: (theme: Theme) => `calc(16px - ${theme.spacing(1)})`,
   mx: 1,
   borderRadius: 1,
 } as const

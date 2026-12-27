@@ -1335,17 +1335,20 @@ describe('AppShell expanded navigation rows in Chromium', () => {
     expect(Number.parseFloat(getComputedStyle(home).borderTopLeftRadius)).toBeCloseTo(radius, 1)
   })
 
-  it('keeps the icon on the 16px column an edge-to-edge row used', async () => {
-    await page.viewport(1280, VIEWPORT_HEIGHT)
-    renderShell(
-      <AppShell shellLayout="sidebar" navItems={ROW_ICON_NAV} header={<span>Brand</span>}>
-        <div />
-      </AppShell>,
-    )
-    const { paper } = expandedRows()
-    const icon = screen.getByTestId('home-icon').getBoundingClientRect()
-    expect(icon.left - paper.getBoundingClientRect().left).toBeCloseTo(2 * SPACING_UNIT_PX, 0)
-  })
+  for (const preset of themePresets) {
+    it(`keeps the icon on the 16px column an edge-to-edge row used in the ${preset.id} preset`, async () => {
+      await page.viewport(1280, VIEWPORT_HEIGHT)
+      renderThemedShell(
+        <AppShell shellLayout="sidebar" navItems={ROW_ICON_NAV} header={<span>Brand</span>}>
+          <div />
+        </AppShell>,
+        { preset: preset.id, mode: 'light' },
+      )
+      const { paper } = expandedRows()
+      const icon = screen.getByTestId('home-icon').getBoundingClientRect()
+      expect(icon.left - paper.getBoundingClientRect().left).toBeCloseTo(16, 0)
+    })
+  }
 
   it('keeps 8px between the rule and the first row, equal to the inset under the last row', async () => {
     await page.viewport(1280, VIEWPORT_HEIGHT)
