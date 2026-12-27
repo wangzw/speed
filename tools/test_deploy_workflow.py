@@ -501,10 +501,13 @@ class TestPlaywrightInstallsAreBounded(unittest.TestCase):
                 jobs = re.search(r"(?ms)^jobs:\n(.*)", text)
                 self.assertIsNotNone(jobs, f"{filename} has no jobs block")
                 assert jobs is not None
+                tier_jobs = jobs.group(1)
+                if filename in ("browser.yml", "e2e.yml"):
+                    tier_jobs = re.split(r"(?m)^  report-failure:\n", tier_jobs)[0]
                 timeouts = [
                     int(value)
                     for value in re.findall(
-                        r"(?m)^    timeout-minutes: (\d+)$", jobs.group(1)
+                        r"(?m)^    timeout-minutes: (\d+)$", tier_jobs
                     )
                 ]
                 self.assertTrue(timeouts, f"{filename} declares no job timeout")

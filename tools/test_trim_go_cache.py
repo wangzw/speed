@@ -1060,10 +1060,15 @@ def restore_continue_on_error_problems(
     return []
 
 
+REPORT_JOBS = {("browser.yml", "report-failure"), ("e2e.yml", "report-failure")}
+
+
 def sha_problems(workflows: tuple[tuple[str, str], ...]) -> list[str]:
     problems: list[str] = []
     for label, text in workflows:
         for job, steps in job_steps(text).items():
+            if (label, job) in REPORT_JOBS:
+                continue
             for step in steps:
                 if any(
                     "github.sha" in line
@@ -1548,6 +1553,11 @@ def permission_problems(workflows: tuple[tuple[str, str], ...]) -> list[str]:
                     problems.append(
                         f"{label} {job}: job permissions are {perms}, "
                         "not contents: read with optional actions: write"
+                    )
+            elif (label, job) in REPORT_JOBS:
+                if perms != {"issues": "write"}:
+                    problems.append(
+                        f"{label} {job}: job permissions are {perms}, not issues: write"
                     )
             elif perms:
                 problems.append(

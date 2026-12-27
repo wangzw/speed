@@ -105,3 +105,30 @@ jobs:
             /tmp/speed-e2e-${{ env.SPEED_E2E_RUN_ID }}/artifacts
           retention-days: 14
           if-no-files-found: ignore
+
+  report-failure:
+    needs: e2e
+    if: ${{ (failure() || cancelled()) && (needs.e2e.result == 'failure' || needs.e2e.result == 'cancelled') && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_TITLE: Scheduled end-to-end tier failed on main
+          WORKFLOW_NAME: ${{ github.workflow }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_NAME: e2e
+          JOB_RESULT: ${{ needs.e2e.result }}
+        run: |
+          body="$(printf 'Workflow: %s\nJob: %s\nResult: %s\nCommit: %s\nRun: %s\n' "${WORKFLOW_NAME}" "${JOB_NAME}" "${JOB_RESULT}" "${COMMIT_SHA}" "${RUN_URL}")"
+          number="$(gh issue list --state open --limit 100 --search "${ISSUE_TITLE} in:title" --json number,title --jq 'map(select(.title == env.ISSUE_TITLE)) | first | .number // empty')"
+          if [ -z "${number}" ]; then
+            gh issue create --title "${ISSUE_TITLE}" --body "${body}"
+          else
+            gh issue comment "${number}" --body "${body}"
+          fi

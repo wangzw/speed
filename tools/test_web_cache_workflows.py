@@ -83,7 +83,7 @@ EXPECTED_CI_JOBS = (
     ("web-static-build", 60),
     ("web-test", 60),
 )
-EXPECTED_E2E_JOBS = (("e2e", 90),)
+EXPECTED_E2E_JOBS = (("e2e", 90), ("report-failure", 10))
 RACE_PKG_COMMAND = (
     f"make test-race MODULES=./pkg PACKAGES='{support.PACKAGES_PLACEHOLDER}'"
 )

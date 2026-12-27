@@ -135,6 +135,19 @@ jobs alone; and the gate commands, widths, job topology and timeouts stay
 unchanged. The demo build and `typecheck:e2e` scripts must pass
 `--incremental`.
 
+`test_scheduled_failure_issue.py` is likewise no script's suite: it holds the
+`report-failure` job of `.github/workflows/browser.yml` and
+`.github/workflows/e2e.yml` to running only when the tier job failed or was
+cancelled (a timeout) in a `schedule` run on `main`, to being the one job with
+`issues: write`, to passing untrusted values through the environment, to
+naming the workflow, job, job result, commit and run in the body, and, against
+a stubbed `gh`, to opening one issue per exact title and commenting on it while
+it is open. The other policy suites make their `report-failure` exceptions
+only for those two workflow files. An issue titled
+"Scheduled browser tier failed on main" or "Scheduled end-to-end tier failed
+on main" means the target branch is broken on that tier: handle it before other
+work, as a target-branch failure, and the fixing unit closes it.
+
 `test_demo_redeploy_script.py` is likewise no script's suite: it holds
 `starters/demo/deploy/redeploy.sh` to a three-valued health verdict. It keeps
 the data when the machine checks pass (healthy), wakes a machine that
