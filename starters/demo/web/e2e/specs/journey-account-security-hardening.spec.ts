@@ -725,6 +725,12 @@ test('account-security-hardening: an account enrols two factors, ends another de
       if (deviceBPage === undefined) {
         throw new Error('device B was never opened')
       }
+      await deviceBPage
+        .getByRole('button', {
+          name: copy('authUi', 'sessionEnded.signInAction'),
+          exact: true,
+        })
+        .click()
       const deviceB = createAccounts({ page: deviceBPage, server })
       await deviceB.signIn({
         identifier: account.username,

@@ -296,10 +296,10 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
       .filter({ hasText: EMPLOYEE_DISPLAY_NAME })
     await expect(accountRow).toHaveCount(1)
     await expect(
-      accountRow.getByText(
-        `${EMPLOYEE_DISPLAY_NAME} (${EMPLOYEE_USERNAME})`,
-        { exact: true },
-      ),
+      accountRow.getByText(EMPLOYEE_DISPLAY_NAME, { exact: true }),
+    ).toBeVisible()
+    await expect(
+      accountRow.getByText(EMPLOYEE_USERNAME, { exact: true }),
     ).toBeVisible()
 
     const writeMembership = async (tenant: string): Promise<void> => {
@@ -759,9 +759,10 @@ test('enterprise-sso-onboarding: a claim-strategy provider opens the account wit
     const opened = accountRow(page, CLAIM_DISPLAY_NAME)
     await expect(opened).toHaveCount(1)
     await expect(
-      opened.getByText(`${CLAIM_DISPLAY_NAME} (${CLAIM_USERNAME})`, {
-        exact: true,
-      }),
+      opened.getByText(CLAIM_DISPLAY_NAME, { exact: true }),
+    ).toBeVisible()
+    await expect(
+      opened.getByText(CLAIM_USERNAME, { exact: true }),
     ).toBeVisible()
   })
 })
