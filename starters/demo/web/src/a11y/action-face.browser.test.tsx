@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { page } from 'vitest/browser'
+import { accountUiResources } from '@speed/account-ui'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { setCurrentTenant, setTenantNames } from '../chrome.js'
 import { renderDemoApp } from '../test-utils/render.js'
@@ -13,6 +14,14 @@ import {
 } from './route-table.js'
 
 const ACCOUNT_PAGES = ['/account/profile', '/account/security'] as const
+
+const accountEnUS = accountUiResources['en-US'] as {
+  readonly identifiers: {
+    readonly addEmail: { readonly open: string }
+  }
+}
+
+const EMAIL_EMPTY_STATE_ENTRY = accountEnUS.identifiers.addEmail.open
 
 function insideCentredPlaceholder(
   control: Element,
@@ -72,7 +81,20 @@ describe('account page action face in Chromium', () => {
         renderDemoApp({ session: staffSession() })
         await settle()
         const main = screen.getByRole('main')
-        const offenders = Array.from(main.querySelectorAll('button'))
+        const buttons = Array.from(main.querySelectorAll('button'))
+        let emailEntry: Element | undefined
+        if (path === '/account/profile' && mode === 'empty') {
+          emailEntry = buttons.find(
+            (control) =>
+              (control.textContent ?? '').trim() === EMAIL_EMPTY_STATE_ENTRY,
+          )
+          expect(emailEntry, 'email empty state entry').toBeDefined()
+          expect(emailEntry?.classList.contains('MuiButton-contained')).toBe(
+            true,
+          )
+        }
+        const offenders = buttons
+          .filter((control) => control !== emailEntry)
           .filter((control) => isPageAction(control, main))
           .filter(
             (control) => !control.classList.contains('MuiButton-outlined'),

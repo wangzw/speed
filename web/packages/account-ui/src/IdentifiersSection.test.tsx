@@ -6057,6 +6057,15 @@ describe('IdentifiersSection', () => {
       )
     })
 
+    it('renders the empty state entry as the card primary action', async () => {
+      mountContact(usernameOnly)
+
+      const add = await screen.findByRole('button', {
+        name: zhCN.identifiers.addEmail.open,
+      })
+      expect(add.classList.contains('MuiButton-contained')).toBe(true)
+    })
+
     it('uses the same empty state when the profile lists no identifier at all', async () => {
       mountContact(profileBody({ identifiers: [] }))
 
