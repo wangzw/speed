@@ -195,8 +195,18 @@ describe('route-level Label in Name in Chromium', () => {
           .map((item) => item.textContent),
       ).toEqual(
         impersonating
-          ? [END_IMPERSONATION_LABEL, demoEnUS.userMenu.signOut]
-          : [demoEnUS.userMenu.signOut],
+          ? [
+              END_IMPERSONATION_LABEL,
+              `${demoEnUS.userMenu.messages} 1`,
+              demoEnUS.nav.account,
+              demoEnUS.userMenu.signOut,
+            ]
+          : [
+              `${demoEnUS.userMenu.messages} 1`,
+              demoEnUS.nav.account,
+              demoEnUS.nav.admin,
+              demoEnUS.userMenu.signOut,
+            ],
       )
       expect(
         evaluated,
