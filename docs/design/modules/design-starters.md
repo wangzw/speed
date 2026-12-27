@@ -415,7 +415,7 @@ flowchart TD
 
 **组织管理面的面包屑有两层。** `AppFrame` 为组织管理面的页头构造“当前组织、页面”的轨迹：页面标签只在命中一条声明时追加，没有页面标签的声明只留组织一层。轨迹经 `OrganizationAdminBreadcrumbProvider` 交给页头，所以每个组织管理页拿到同一条第一层，新增页面不必各自记得加。
 
-**账户分页的内容栏限在表单的阅读宽度。** 四个账户分页的 `PageLayout` 把整页（页头、回跳提示与各张卡片）的宽度限为 ui-kit 的 `FORM_MAX_WIDTH` 加上卡片正文对齐标题的左缩进、两侧内距与两侧描边，各项取自当前主题，因此在每个主题预设下，卡片正文的文本列恰好是表单的阅读宽度上限，表单的动作行与卡片标题行的动作落在同一条右边线上（[account-ui](web/design-web-account-ui.md) 的“表单的动作行与字段宽度”）。页框靠左，h1 与其余页面的页头同一左缘；内容区窄于这个宽度时页框占满内容区。
+**账户分页占满内容区。** 四个账户分页的 `PageLayout` 与其他页型一样占满内容区，卡片里的表单字段仍停在 ui-kit 的 `FORM_MAX_WIDTH`（[account-ui](web/design-web-account-ui.md) 的“表单的动作行与字段宽度”）。
 
 ### 租户框架与回调落点
 
@@ -631,7 +631,7 @@ flowchart TD
 | 本人租户读取 `GET /api/v1/auth/me/tenants` 进入 `serve` 的模块与配置，驱动租户选择器的列表、当前租户落定与租户作用域请求的名称来源；代为操作身份可读且应答收窄到授予租户，代为操作期间整页重载后当前租户仍可命名 | 已实现 | `pkg/tenant/self` `self.go`、`routes.go`、`handler.go`；`starters/demo/server/main.go` `baselineServe`；`starters/demo/server/defaults.go` `tenant.self`；`starters/demo/web/src/tenant-self.ts`、`starters/demo/web/src/app.tsx` `TenantFrame`；`web/packages/api-sdk/src/index.ts`、`starters/demo/web/src/app-api/index.ts` |
 | 个人组织那一行按派生的标识逐字相等判定，名字取账户显示名并标明“个人” | 已实现 | `starters/demo/web/src/organization-switcher.tsx` `OrganizationSwitcher`；`starters/demo/web/src/chrome.tsx` `tenantDisplayName`、`usePersonalOrganization` |
 | 颜色模式入口在账户偏好页，账户值为权威、设备镜像只做首屏；两个页头不提供颜色模式按钮 | 已实现 | `starters/demo/web/src/pages/account-page.tsx` `AccountSettingsPage`；`starters/demo/web/src/app.tsx` `ColorModeSync`；`starters/demo/web/src/chrome.tsx` `readStoredColorModePreference`、`persistColorModePreference`、`initialColorModePreference`；`starters/demo/web/src/main.tsx` `demoThemeOptions` |
-| 账户分页的页框宽度限为表单阅读宽度加卡片正文缩进、内距与描边，页框靠左 | 已实现 | `starters/demo/web/src/pages/account-page.tsx` `AccountSettingsPage` |
+| 账户分页的页框占满内容区，卡片里的表单字段限在表单阅读宽度 | 已实现 | `starters/demo/web/src/pages/account-page.tsx` `AccountSettingsPage` |
 | 账户的颜色模式在租户区、管理后台区、组织管理面与框架之外的页面同样应用，只应用属于快照主体的档案；代为操作期间不应用被代账户的颜色模式，也不写设备键 | 已实现 | `starters/demo/web/src/app.tsx` `DemoApp`、`ColorModeSync` |
 | 登录后在设备没有语言选择、地址未带语言参数时应用账户的界面语言，不写设备；会话结束后切回设备语言；代为操作期间不应用 | 已实现 | `starters/demo/web/src/profile-language.tsx` `ProfileLanguageSync`；`starters/demo/web/src/app.tsx` `DemoApp` |
 | 全部页面的显示时区取账户存下的时区，管理后台与租户区同按一个时区渲染，档案未落定或读取失败时按浏览器时区 | 已实现 | `starters/demo/web/src/app.tsx` `DemoApp`（`DisplayTimeZoneProvider`）；`web/packages/ui-kit/src/display-time-zone.tsx` `DisplayTimeZoneProvider`；`web/packages/i18n/src/time.ts` `resolveTimeZone` |

@@ -98,15 +98,6 @@ function titleRailInset(theme: Theme): string {
 
 const CARD_PADDING = 3
 
-/**
- * Widest frame whose cards keep a body text column of exactly
- * `FORM_MAX_WIDTH`: the form width plus a card's title-rail inset, side
- * padding and side borders, all read from the active theme.
- */
-function accountFrameMaxWidth(theme: Theme): string {
-  return `calc(${FORM_MAX_WIDTH}px + ${titleRailInset(theme)} + 2 * ${theme.spacing(CARD_PADDING)} + 2 * ${theme.surface.container.borderWidth}px)`
-}
-
 interface SecurityRowProps {
   readonly icon: ReactNode
   readonly title: string
@@ -669,7 +660,6 @@ export function AccountSettingsPage({
     <PageLayout
       title={t(`account.sections.${section}`)}
       breadcrumbs={breadcrumbs}
-      sx={{ maxWidth: accountFrameMaxWidth }}
     >
       <CallbackLandingNotice namespace={ACCOUNT_UI_NAMESPACE} />
       <SectionSurfaceProvider value="plain">

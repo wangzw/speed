@@ -7,6 +7,7 @@ import { bindRequestFn } from '@speed/api-sdk/runtime'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
 import { chipClasses } from '@mui/material/Chip'
 import { avatarInitials } from '@speed/layout-kit'
+import { FORM_MAX_WIDTH } from '@speed/ui-kit'
 import { themePresets } from '@speed/theme-presets'
 import { createBackend } from '../a11y/backends.js'
 import demoEnUS from '../locales/en-US.json' with { type: 'json' }
@@ -25,7 +26,6 @@ const accountEnUS = accountUiResources['en-US'] as {
   }
   readonly password: {
     readonly current: { readonly label: string }
-    readonly submit: string
   }
   readonly preferences: { readonly timezone: { readonly label: string } }
   readonly profile: {
@@ -138,7 +138,7 @@ const FRAME_CASES: readonly FrameCase[] = [
 describe('account page frame width in Chromium', () => {
   for (const { width, height, presets } of FRAME_CASES) {
     for (const presetId of presets) {
-      it(`lines the password form action up with the card header action at ${width}x${height} under the ${presetId} preset`, async () => {
+      it(`fills the content area and keeps the password form field within the form width at ${width}x${height} under the ${presetId} preset`, async () => {
         await page.viewport(width, height)
         bindRequestFn(createBackend('data'))
         window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.security)
@@ -156,33 +156,30 @@ describe('account page frame width in Chromium', () => {
         await userEvent.setup().click(toggle)
         const body = await screen.findByTestId('security-row-password-body')
         await within(body).findByLabelText(accountEnUS.password.current.label)
-        const submit = within(body).getByRole('button', {
-          name: accountEnUS.password.submit,
-        })
-
-        const submitRight = submit.getBoundingClientRect().right
-        const toggleRight = toggle.getBoundingClientRect().right
-        expect(
-          Math.abs(submitRight - toggleRight),
-          `${presetId} at ${width}x${height}: submit right edge ${submitRight}px, header action right edge ${toggleRight}px`,
-        ).toBeLessThanOrEqual(1)
 
         const frame = screen
           .getByRole('heading', { level: 1 })
           .closest('section') as HTMLElement
         const frameWidth = frame.getBoundingClientRect().width
-        if (width === 2560) {
-          const main = screen.getByRole('main')
-          const mainStyle = window.getComputedStyle(main)
-          const contentWidth =
-            main.clientWidth -
-            parseFloat(mainStyle.paddingLeft) -
-            parseFloat(mainStyle.paddingRight)
-          expect(
-            frameWidth,
-            `${presetId} at ${width}x${height}: frame ${frameWidth}px, content area ${contentWidth}px`,
-          ).toBeLessThanOrEqual(contentWidth / 2)
-        }
+        const area = frame.parentElement as HTMLElement
+        const areaStyle = window.getComputedStyle(area)
+        const contentWidth =
+          area.clientWidth -
+          parseFloat(areaStyle.paddingLeft) -
+          parseFloat(areaStyle.paddingRight)
+        expect(
+          Math.abs(frameWidth - contentWidth),
+          `${presetId} at ${width}x${height}: frame ${frameWidth}px, content area ${contentWidth}px`,
+        ).toBeLessThanOrEqual(1)
+
+        const field = within(body).getByLabelText(
+          accountEnUS.password.current.label,
+        )
+        const fieldWidth = outlinedFieldWidth(field)
+        expect(
+          fieldWidth,
+          `${presetId} at ${width}x${height}: form field ${fieldWidth}px, form limit ${FORM_MAX_WIDTH}px`,
+        ).toBeLessThanOrEqual(FORM_MAX_WIDTH + 1)
         if (width === 390) {
           const root = document.documentElement
           expect(
