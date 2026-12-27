@@ -31,11 +31,6 @@ describe('the account entry in the header', () => {
     expect(
       screen.queryByRole('menuitem', { name: demoEnUS.userMenu.messages }),
     ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('menuitem', {
-        name: demoEnUS.userMenu.transferRequests,
-      }),
-    ).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('menu')).not.toBeInTheDocument(),

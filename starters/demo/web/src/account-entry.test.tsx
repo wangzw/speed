@@ -157,11 +157,6 @@ describe('the account entry in the navigation column', () => {
       }),
     ).not.toBeInTheDocument()
     expect(
-      within(menu).queryByRole('menuitem', {
-        name: demoEnUS.userMenu.transferRequests,
-      }),
-    ).not.toBeInTheDocument()
-    expect(
       within(menu).queryByRole('group', {
         name: demoEnUS.userMenu.organizations,
       }),
@@ -194,11 +189,6 @@ describe('the account entry in the navigation column', () => {
     expect(
       screen.queryByRole('menuitem', { name: demoZhCN.userMenu.messages }),
     ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('menuitem', {
-        name: demoZhCN.userMenu.transferRequests,
-      }),
-    ).not.toBeInTheDocument()
     expect(demoZhCN.userMenu.messages).not.toBe(
       demoZhCN.home.cards.notifications.title,
     )
@@ -216,14 +206,13 @@ describe('the account entry in the navigation column', () => {
       screen.getAllByRole('menuitem').map((item) => item.textContent),
     ).toEqual([
       demoEnUS.userMenu.messages,
-      demoEnUS.userMenu.transferRequests,
       ...sectionLabels,
       demoEnUS.userMenu.signOut,
     ])
     expect(screen.getAllByRole('separator')).toHaveLength(2)
   })
 
-  it('keeps the navigation column to home, notifications, transfer requests and the account group', async () => {
+  it('keeps the navigation column to home, notifications and the account group', async () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
     const nav = screen.getByRole('navigation', {
@@ -234,7 +223,6 @@ describe('the account entry in the navigation column', () => {
     ).toEqual([
       demoEnUS.nav.home,
       notificationEn.inbox.title,
-      demoEnUS.nav.transferRequests,
       ...sectionLabels,
     ])
     expect(

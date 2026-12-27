@@ -22,7 +22,6 @@ import {
   NOTIFICATIONS_PATH,
   passwordResetRoutes,
   routes,
-  TRANSFER_REQUESTS_PATH,
   TRANSFER_REQUEST_PATH,
 } from './routes.js'
 import {
@@ -45,7 +44,6 @@ describe('the route table', () => {
       ACCOUNT_SECTION_PATHS.sessions,
       ACCOUNT_SECTION_PATHS.preferences,
       ORGANIZATIONS_NEW_PATH,
-      TRANSFER_REQUESTS_PATH,
       TRANSFER_REQUEST_PATH,
       NOTIFICATIONS_PATH,
       ACCOUNT_CALLBACK_PATH,
@@ -63,23 +61,19 @@ describe('the route table', () => {
       expect(navIconFor(pane), pane).toBeDefined()
     }
     expect(labelled.has(ACCOUNT_CALLBACK_PATH)).toBe(false)
-    expect(labelled.has(TRANSFER_REQUESTS_PATH)).toBe(true)
     expect(labelled.has(TRANSFER_REQUEST_PATH)).toBe(false)
   })
 
-  it('labels the transfer request list with an icon and leaves the detail declaration unlabelled', () => {
-    const list = businessRoutes.find(
-      (route) => route.path === TRANSFER_REQUESTS_PATH,
-    )
+  it('declares the transfer request detail without a navigation label or icon and no list page', () => {
     const detail = businessRoutes.find(
       (route) => route.path === TRANSFER_REQUEST_PATH,
     )
-    expect(list?.label).toBeDefined()
-    expect(list?.icon).toBeDefined()
-    expect(navIconFor(TRANSFER_REQUESTS_PATH)).toBe(list?.icon)
     expect(detail?.label).toBeUndefined()
     expect(detail?.icon).toBeUndefined()
     expect(navIconFor(TRANSFER_REQUEST_PATH)).toBeUndefined()
+    expect(
+      businessRoutes.some((route) => route.path === '/transfer-requests'),
+    ).toBe(false)
   })
 
   it('carries each navigation entry its icon on the declaration itself', () => {

@@ -12,7 +12,6 @@
     "admin": "Admin",
     "organizationAdmin": "Organization admin",
     "organizationGroup": "Manage {{name}}",
-    "transferRequests": "Transfer requests",
     "notificationsWithCount": "Notifications, {{n}} unread"
   },
   "admin": {
@@ -174,7 +173,6 @@
     "accountSettings": "Account settings",
     "messages": "Messages",
     "messagesWithCount": "Messages, {{n}} unread",
-    "transferRequests": "Transfer requests",
     "preferences": "Preferences",
     "signOut": "Sign out"
   },

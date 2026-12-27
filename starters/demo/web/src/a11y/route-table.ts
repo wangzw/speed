@@ -64,7 +64,6 @@ export const EXPECTED_ROUTE_PATHS = [
   '/account/callback',
   '/notifications',
   '/organizations/new',
-  '/transfer-requests',
   '/transfer-requests/sample',
   '/sign-in/callback',
   '/invitations/sample',

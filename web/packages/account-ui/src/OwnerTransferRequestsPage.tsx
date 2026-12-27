@@ -5,11 +5,8 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import { formatInstant } from '@speed/i18n'
 import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
-import Divider from '@mui/material/Divider'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useQueryClient } from '@tanstack/react-query'
@@ -39,6 +36,11 @@ import {
 import { AccountAsyncSection } from './internal/async-section.js'
 import { useAccountUiErrorText } from './internal/error-text.js'
 import { useAccountTimeZone } from './internal/time-zone.js'
+import {
+  organizationName,
+  RequestFacts,
+  RequestList,
+} from './internal/transfer-request-view.js'
 import { useAccountUiTranslation } from './internal/translation.js'
 
 /**
@@ -55,6 +57,8 @@ export interface OwnerTransferRequestsPageProps {
   readonly onOpenRequest?: (id: string) => void
   /** The address of the list; the detail view's breadcrumb links back to it. */
   readonly listHref?: string
+  /** The breadcrumb's text for the list; defaults to the page title. */
+  readonly listLabel?: string
   /** The host's action to open an organization the caller now owns. */
   readonly onOpenOrganization?: (tenant: string) => void | Promise<unknown>
 }
@@ -105,39 +109,6 @@ function stateDescription(
   }
 }
 
-/** The name every place that names the request's organization shows. */
-function organizationName(request: MyTransferView): string {
-  return request.tenant_display_name !== ''
-    ? request.tenant_display_name
-    : request.tenant
-}
-
-/** The "from" sentence naming the owner the request came from, or empty when
- * neither the display name nor the username resolved. */
-function fromLabel(
-  t: ReturnType<typeof useAccountUiTranslation>['t'],
-  request: MyTransferView,
-): string {
-  const name = request.from_display_name
-  const username = request.from_username
-  if (name !== '' && username !== '' && name !== username) {
-    return t('transferRequests.from', { name, username })
-  }
-  const only = name !== '' ? name : username
-  return only === '' ? '' : t('transferRequests.fromName', { name: only })
-}
-
-function displayInstant(
-  value: string,
-  language: string,
-  timeZone: string,
-): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? ''
-    : formatInstant(value, language, { timeZone })
-}
-
 /** The account-level surface where a member confirms or declines an
  * organization's ownership request. */
 export function OwnerTransferRequestsPage({
@@ -145,6 +116,7 @@ export function OwnerTransferRequestsPage({
   requestHref,
   onOpenRequest,
   listHref,
+  listLabel,
   onOpenOrganization,
 }: OwnerTransferRequestsPageProps = {}): ReactElement {
   const { t } = useAccountUiTranslation()
@@ -169,7 +141,7 @@ export function OwnerTransferRequestsPage({
   const breadcrumbs =
     showDetail && listHref !== undefined
       ? [
-          { label: listTitle, href: listHref },
+          { label: listLabel ?? listTitle, href: listHref },
           ...(settledRequest !== undefined
             ? [{ label: organizationName(settledRequest) }]
             : []),
@@ -240,102 +212,6 @@ export function OwnerTransferRequestsPage({
         </SectionCard>
       )}
     </PageLayout>
-  )
-}
-
-function RequestFacts({
-  request,
-  language,
-  timeZone,
-}: {
-  readonly request: MyTransferView
-  readonly language: string
-  readonly timeZone: string
-}): ReactElement {
-  const { t } = useAccountUiTranslation()
-  const from = fromLabel(t, request)
-  return (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 0.5 }}>
-      {from !== '' ? (
-        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {from}
-        </Typography>
-      ) : null}
-      <Typography variant="body2">
-        {t('transferRequests.requestedAt', {
-          requested: displayInstant(request.requested_at, language, timeZone),
-        })}
-      </Typography>
-      <Typography variant="body2">
-        {t('transferRequests.expiresAt', {
-          expires: displayInstant(request.expires_at, language, timeZone),
-        })}
-      </Typography>
-    </Box>
-  )
-}
-
-function RequestList({
-  requests,
-  requestHref,
-  onOpenRequest,
-}: {
-  readonly requests: readonly MyTransferView[]
-  readonly requestHref?: (id: string) => string
-  readonly onOpenRequest?: (id: string) => void
-}): ReactElement {
-  const { t, i18n } = useAccountUiTranslation()
-  const timeZone = useAccountTimeZone()
-  return (
-    <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-      {requests.map((request, index) => {
-        const href = requestHref?.(request.id)
-        return (
-          <Box component="li" key={request.id}>
-            {index > 0 ? <Divider sx={{ my: 2 }} /> : null}
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                columnGap: 2,
-                rowGap: 1,
-              }}
-            >
-              <Box sx={{ flex: '1 1 20rem', minWidth: 0 }}>
-                <Typography
-                  variant="subtitle1"
-                  component="h3"
-                  sx={{ overflowWrap: 'anywhere' }}
-                >
-                  {organizationName(request)}
-                </Typography>
-                <RequestFacts
-                  request={request}
-                  language={i18n.language}
-                  timeZone={timeZone}
-                />
-              </Box>
-              {href !== undefined ? (
-                <Button component="a" href={href} size="small" variant="text">
-                  {t('transferRequests.open')}
-                </Button>
-              ) : onOpenRequest !== undefined ? (
-                <Button
-                  type="button"
-                  size="small"
-                  variant="text"
-                  onClick={() => onOpenRequest(request.id)}
-                >
-                  {t('transferRequests.open')}
-                </Button>
-              ) : null}
-            </Box>
-          </Box>
-        )
-      })}
-    </Box>
   )
 }
 

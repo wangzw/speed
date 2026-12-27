@@ -847,6 +847,34 @@ describe('NotificationInbox', () => {
     ).toBeInTheDocument()
   })
 
+  it('places the host lead content between the page header and the message card', async () => {
+    mount(
+      [{ id: 'm1', title: 'One', body: '', read: false }],
+      <NotificationInbox lead={<p>host lead</p>} />,
+    )
+    const lead = await screen.findByText('host lead')
+    const heading = screen.getByRole('heading', {
+      level: 1,
+      name: zhCN.inbox.title,
+    })
+    const list = await screen.findByRole('list', { name: zhCN.inbox.title })
+    expect(
+      heading.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      lead.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('leaves the lead content out of the embedded variant', async () => {
+    mount(
+      [{ id: 'm1', title: 'One', body: '', read: false }],
+      <NotificationInbox variant="embedded" lead={<p>host lead</p>} />,
+    )
+    await screen.findByText('One')
+    expect(screen.queryByText('host lead')).toBeNull()
+  })
+
   it('appends the per-row detail the host renders', async () => {
     mount(
       [{ id: 'm1', title: 'One', body: '', read: false }],

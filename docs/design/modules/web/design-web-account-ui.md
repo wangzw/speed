@@ -19,9 +19,10 @@ account-ui 是已登录账户管理在浏览器里的界面族，处在能力 UI
 - `SessionsSection`：列出账户的会话与设备，给当前会话所属的那条打上当前徽标，提供逐条撤销与批量撤销“其它会话”。授权码换来的会话带客户端，这样的行以客户端名字作首行标签、以批准时间（会话的 `created_at`）作第二行的时间，撤销控件的可及名与撤销成功的文案点名这个客户端，撤销本身与其他会话相同。撤销自己的会话是低损失动作（行上不再确认），撤销其余走 ui-kit 危险 `ConfirmDialog` 的单次确认：它是可恢复的动作（被登出的设备再登录即可），不另带勾选确认项，免得与不可逆的删除一样重。
 - `SocialBindingsSection` 渲染社交绑定界面，`BindingCallbackHandler` 在宿主的回调路由上完成一次绑定。已绑定的社交与企业身份是登录方式组的一类，不列在联系方式组（REQ-account-067）。外部身份只经本节的显式添加建立；登录不按提供方声明的地址接管账户或并入绑定（REQ-signup-049）。添加区的渠道取自部署的发现文档（`GET /api/v1/auth/methods` 中 `kind=redirect` 的方法）。
 - **所有者转移请求页 `OwnerTransferRequestsPage`。** 账户级页面，列出点名调用方的待处理请求，详情视图读取一条请求的任一状态并让目标确认或拒绝。它不要求租户权限，也不要求该组织是当前租户；确认是唯一改变所有权的动作，拒绝不改变所有权。
+- **待处理所有权转移请求一节 `PendingOwnerTransferRequests`。** 宿主通知页上的一张卡片，读与所有者转移请求页同一份账户级列表，只列仍待处理的请求，每行点名组织、来自的账户与两个时刻，并链到详情。有待处理请求才渲染；读取中与没有待处理请求时返回空，读取失败时渲染一行错误与重试，不静默隐藏。它不读通知收件箱，不要求租户权限，也不要求该组织是当前租户。宿主若不装通知收件箱，通知页不存在，要把这一节放到别的账户级位置，才满足 REQ-tenancy-067 与 REQ-tenancy-070。
 - `MfaSection`：渲染经加强认证门控的两步验证设置。清单经读发现，按种类分组：每个已装配种类成一节，标题取 `mfa.factor.kind.<kind>`（未知种类用通用的其它名称）；部署公布该种类可登记时，标题右侧有唯一一个动作：通行密钥与短信恒为“添加”，验证器应用在该组已有启用行时为“更换验证器应用”（可及名同文本）。它一个账户只有一个，再登记即替换。组内只列已启用与已停用条目，待确认（pending）行是登记流程的中间态、由登记面板持有，不渲染；已停用行带弱化的“已停用”标记。行内显示名称与最近使用时刻（按显示时区格式化，该值由宿主交给 ui-kit 解析）：通行密钥行显示名称（无名称回退种类名），验证器应用行恒显示种类名、不显示名称。通行密钥行的行尾把重命名与移除作为一个 `ActionRow size="small"` 同组渲染，重命名在行内展开编辑器：名称字段独占一行并占满编辑区的文本列宽，取消与保存的动作行在其下方靠右（取消在前、保存在后）；验证器应用行与已停用行只在行尾渲染一个移除按钮。重命名走 `PATCH /api/v1/auth/factors/{id}`；移除走 `DELETE /api/v1/auth/factors/{id}`，经 ui-kit 危险 `ConfirmDialog`，需要新鲜多因素认证时开加强认证对话框并在成功后重跑一次；对话框把被删的那个因素排除在可选项之外（它是可能已经丢失的那一个），账户只剩它这一种可用方式时改由口令再证明完成，没有口令的账户仍给重新登录出口。登记入口按发现文档的 `mfa.factors` 逐个生成：点击后在该节就地展开登记面板、替换该节的条目，面板把该方法的正文与唯一一个确认控件放在一起，通行密钥另有名称字段（验证器应用不取名），标题取参数化的 `mfa.enroll.title` 并点名正在添加的种类，正文之上给一句确认之后会发生什么的说明，取消在左、确认为主且相邻。只启用一种方式且部署公布可登记种类时，分组之上显示建议再添加一种的提示。因素行不渲染状态 chip。
 
-这些账户管理界面多数是节，不是一个带路由的屏：拥有它们的页面、它们之上的标题以及本包之外的其它界面（通用属性集的编辑、登录历史）都是宿主内容。`OwnerTransferRequestsPage` 是例外：它是一个账户级页面，由宿主挂在自己的路径上，不在账户页内。
+这些账户管理界面多数是节，不是一个带路由的屏：拥有它们的页面、它们之上的标题以及本包之外的其它界面（通用属性集的编辑、登录历史）都是宿主内容。`OwnerTransferRequestsPage` 是例外：它是一个账户级页面，由宿主挂在自己的路径上，不在账户页内。`PendingOwnerTransferRequests` 则是放进宿主通知页的一节。
 
 **账户页把登录方式与联系方式分成两组。** 登录方式组列出用户名、被持有人选作登录方式的邮箱与手机、通行密钥，以及已绑定的社交与企业身份；联系方式组列出每一条已登记的邮箱与手机，其中默认联系地址另行标出。账户登记的邮箱或手机恒为联系方式，登录方式由持有人另行选择；同一个值可以同时出现在两组，未作登录方式时只出现在联系方式组（REQ-account-061）。`IdentifiersSection` 呈现用户名、邮箱与手机在这两份列表中的位置：登录方式组按种类分段，每段只渲染组标题、该段的组级控件与一句说明（用户名段没有登录方式开关，也没有移除动作），不渲染逐条地址或号码行；地址在选择框里呈现，用户名与手机由说明句呈现。用户名段的说明句陈述用户名是固定登录名、不能更改或删除；邮箱段的开关表示账户是否用邮箱登录，开启后由一个选择框在已证明的地址中选一条，关闭后选择框让位给一行说明；手机段有一个切换代表号码的开关，号码未作登录方式时该段的说明与关着的开关一致。写同一条 `sign_in` 字段：打开把该值移入登录方式组，关闭把它退回联系方式组。联系方式组不承载登录方式的选择，只列出每一条已登记的邮箱与手机，默认联系地址另行标出。`SocialBindingsSection` 把已绑定的外部身份列在登录方式组（REQ-account-067）。验证只证明归属，不决定一个值是否作登录方式（REQ-account-062）；未证明的邮箱或手机不能作登录方式，未证明的邮箱不能作默认联系地址（REQ-account-065、REQ-account-066）。**账户只有一条邮箱地址时，这条地址在验证之后已经由服务端选作登录方式**，本节按读到的标记把它渲染在登录方式组里；持有人可以关掉它，账户因此不再持有任何可用的登录方式时服务端拒绝这次写，本节渲染该码的文案，登录方式组退回原状态（REQ-account-068、REQ-account-069）。
 
@@ -44,7 +45,7 @@ account-ui 是已登录账户管理在浏览器里的界面族，处在能力 UI
 
 ## 外部接口契约
 
-`web/packages/account-ui/src/index.ts` 是公开接口：`ProfileSection`；`PasswordSection`（连同 `PasswordSectionProps`）；`PhoneSection`（连同 `PhoneSectionProps`）；`IdentifiersSection`（连同 `IdentifiersSectionProps`）；`ContactVerificationSection`（连同 `ContactVerificationSectionProps`）；`PreferencesSection`；`AppearanceSection`（连同 `AppearanceSectionProps`、`ThemePresetChoice`、`ThemePresetSwatch`）；`ColorModeSection`（连同 `ColorModeSectionProps`）；`SessionsSection`（连同 `SessionsSectionProps`）；`SocialBindingsSection`（连同 `SocialBindingsSectionProps`）；`BindingCallbackHandler`（连同 `BindingCallbackHandlerProps`）；`MfaSection`（连同 `MfaSectionProps`）；`OwnerTransferRequestsPage`（连同 `OwnerTransferRequestsPageProps`）；`StepUpDialog`（连同 `StepUpDialogProps`）；以及命名为 `ACCOUNT_UI_NAMESPACE`、`accountUiResources` 的资源对。`web/packages/account-ui/src/internal/` 下的错误文案解析器、失败横幅、流程步渲染器与翻译钩子是族内管线，不外导（`StepUpDialog` 是对内部对话框的有意外导）。加强认证对话框与门控的归属由 [ADR-web-auth-seams](../../../adr/adr-web-auth-seams.md) 裁定：对话框以 `StepUpDialog` 外导、**只给宿主用**（同层的 `admin-ui` 与 `auth-ui` 不得 import 它，那是一条同层边），安全类自助写的加强认证门控用 `@speed/auth-core` 的 `useStepUpGate`。
+`web/packages/account-ui/src/index.ts` 是公开接口：`ProfileSection`；`PasswordSection`（连同 `PasswordSectionProps`）；`PhoneSection`（连同 `PhoneSectionProps`）；`IdentifiersSection`（连同 `IdentifiersSectionProps`）；`ContactVerificationSection`（连同 `ContactVerificationSectionProps`）；`PreferencesSection`；`AppearanceSection`（连同 `AppearanceSectionProps`、`ThemePresetChoice`、`ThemePresetSwatch`）；`ColorModeSection`（连同 `ColorModeSectionProps`）；`SessionsSection`（连同 `SessionsSectionProps`）；`SocialBindingsSection`（连同 `SocialBindingsSectionProps`）；`BindingCallbackHandler`（连同 `BindingCallbackHandlerProps`）；`MfaSection`（连同 `MfaSectionProps`）；`OwnerTransferRequestsPage`（连同 `OwnerTransferRequestsPageProps`）；`PendingOwnerTransferRequests`（连同 `PendingOwnerTransferRequestsProps`）；`StepUpDialog`（连同 `StepUpDialogProps`）；以及命名为 `ACCOUNT_UI_NAMESPACE`、`accountUiResources` 的资源对。`web/packages/account-ui/src/internal/` 下的错误文案解析器、失败横幅、流程步渲染器与翻译钩子是族内管线，不外导（`StepUpDialog` 是对内部对话框的有意外导）。加强认证对话框与门控的归属由 [ADR-web-auth-seams](../../../adr/adr-web-auth-seams.md) 裁定：对话框以 `StepUpDialog` 外导、**只给宿主用**（同层的 `admin-ui` 与 `auth-ui` 不得 import 它，那是一条同层边），安全类自助写的加强认证门控用 `@speed/auth-core` 的 `useStepUpGate`。
 
 ```tsx
 interface PasswordSectionProps {
@@ -138,7 +139,13 @@ interface OwnerTransferRequestsPageProps {
   readonly requestHref?: (id: string) => string // 列表行的详情链接；缺省时列表行交给 onOpenRequest
   readonly onOpenRequest?: (id: string) => void // 宿主打开详情视图
   readonly listHref?: string // 列表的地址；详情视图的面包屑经它回到列表
+  readonly listLabel?: string // 面包屑里这一段的文字；缺省取页面标题“所有权转移请求”，listHref 指向别的页面时由宿主写那个页面的名称
   readonly onOpenOrganization?: (tenant: string) => void | Promise<unknown> // 确认成功后打开该组织
+}
+
+interface PendingOwnerTransferRequestsProps {
+  readonly requestHref?: (id: string) => string // 行的详情链接；缺省时行交给 onOpenRequest
+  readonly onOpenRequest?: (id: string) => void // 宿主打开详情视图
 }
 ```
 
@@ -251,7 +258,7 @@ sequenceDiagram
 ### 所有者转移请求的确认与拒绝
 
 列表读 `GET /api/v1/auth/me/owner-transfer-requests`，每条给出组织名称与显示名、发起与截止时刻，以及请求来自的账户的显示名与用户名；详情读同前缀的 `/{request}`，带同样的字段，包含终态，深链在一次决定之后打开时据此渲染结果。待处理时详情给确认与拒绝控件：确认与拒绝各经一次确认，对话框都用默认色调：确认让调用方获得所有权与管理员角色，不收回任何人的权限，后果写在正文里；拒绝时所有权不动。确认成功后失效列表、该请求与组织资料读（资料读以租户前缀套键），页面停在原处并显示点名该组织的确认；拒绝成功后同样失效列表与请求。失败按写自身的应答解析：404 是请求不存在或不属于调用方，403 `authn.contact_required` 是确认者未证明邮箱；409 时重读该请求，到期读作到期，其余终态读作已结束，都停在详情页而不猜测具体原因。
-列表与详情各只有一张卡片。列表卡里每条请求是一行：组织显示名、来自的账户、发起与截止时刻，行末是“查看请求”；行与行之间用分隔线，不给每条请求另套边框；读取中、读取失败与没有待处理请求时的空态也在这张卡里，页面副标题是列表上唯一一句说明。详情页以面包屑回到列表，页标题是组织显示名；卡片先写状态，再写“来自”一行与两个时刻，再写一句随状态变化的说明：待处理时说明确认的后果，确认、拒绝、撤回或到期之后只说结果；待处理时的动作按 ui-kit 的操作行靠右成组，“确认并成为所有者”在最右。卡内不另放返回列表的按钮。组织一律以显示名点名，显示名为空时用名称；交给宿主“打开组织”的仍是名称。发起与截止时刻之前另有一行“来自”，写出请求来自的账户：显示名与用户名都有且不同时两者并列，只有一个时写那一个，都没有时不写这一行。
+列表与详情各只有一张卡片。列表卡里每条请求是一行：组织显示名、来自的账户、发起与截止时刻，行末是“查看请求”；行与行之间用分隔线，不给每条请求另套边框；读取中、读取失败与没有待处理请求时的空态也在这张卡里，页面副标题是列表上唯一一句说明。详情页以面包屑回到列表，页标题是组织显示名；卡片先写状态，再写“来自”一行与两个时刻，再写一句随状态变化的说明：待处理时说明确认的后果，确认、拒绝、撤回或到期之后只说结果；待处理时的动作按 ui-kit 的操作行靠右成组，“确认并成为所有者”在最右。卡内不另放返回列表的按钮。待处理请求一节复用列表卡的行：一张标题为“待处理的所有权转移请求”的卡片，行内容与链接同列表，不另写说明；首次读取失败时是一行错误，取 `transferRequests.sectionError`，重试取 `transferRequests.retry`；重试进行中这一行保持挂载并标忙（`aria-busy`），焦点留在重试按钮上，成功后按有无待处理请求渲染。已有列表而刷新失败时，保留旧列表，卡内另加一行警告取 `transferRequests.sectionStale`，说明列表可能已过期，并给同一个重试；已有的列表为空而刷新失败时，按首次读取失败渲染。组织一律以显示名点名，显示名为空时用名称；交给宿主“打开组织”的仍是名称。发起与截止时刻之前另有一行“来自”，写出请求来自的账户：显示名与用户名都有且不同时两者并列，只有一个时写那一个，都没有时不写这一行。
 
 ### 轮换点上的身份切换窗口
 
@@ -445,6 +452,7 @@ sequenceDiagram
 | 两步验证按种类分组，待确认行不渲染，登记面板就地展开并说明确认后果 | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `mfa.enroll.title`、`mfa.enroll.note`、`mfa.addAria`、`mfa.action.add` |
 | 两步验证的登记、重命名与移除共用一个结果槽，位于分组列表下方 | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/ui-kit/src/write-feedback.ts` `useWriteFeedback`；`web/packages/account-ui/src/internal/write-feedback.tsx` `WriteFeedbackRegion` |
 | 账户级所有者转移请求页（列表、详情、确认与拒绝、确认后失效组织资料读、列表与详情各一张卡片、详情的面包屑与随状态变化的说明、组织显示名与来自的账户） | 已实现 | `web/packages/account-ui/src/OwnerTransferRequestsPage.tsx` `OwnerTransferRequestsPage`、`OwnerTransferRequestsPageProps`；测试 `OwnerTransferRequestsPage.test.tsx` |
+| 待处理所有权转移请求一节（只列待处理、有才渲染、读取失败给一行错误与重试、行与列表页共用） | 已实现 | `web/packages/account-ui/src/PendingOwnerTransferRequests.tsx` `PendingOwnerTransferRequests`；`web/packages/account-ui/src/internal/transfer-request-view.tsx`；测试 `PendingOwnerTransferRequests.test.tsx` |
 | 命名空间资源 | 已实现 | `web/packages/account-ui/src/resources.ts` `ACCOUNT_UI_NAMESPACE`、`accountUiResources` |
 | 登录标识节的邮箱可用性属性 `emailAvailable` | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`、`IdentifiersSectionProps` |
 | 档案已列出用户名时，添加界面不提供用户名 kind | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection` |

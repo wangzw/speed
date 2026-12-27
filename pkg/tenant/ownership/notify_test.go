@@ -136,19 +136,19 @@ func TestTheTransferNoticesRenderTheOrganizationAndThePeople(t *testing.T) {
 	}{
 		{
 			"zh-CN requested", "tenant.owner.transfer_requested.in_app.body", "zh-CN", "G2 工作室", "林同事",
-			"G2 工作室的所有者林同事希望把组织所有权转交给你。该请求将于2026-11-20 09:30到期。请在你的转移请求中确认或拒绝。",
+			"G2 工作室的所有者林同事希望把组织所有权转交给你。该请求将于2026-11-20 09:30到期。打开这条请求确认或拒绝。",
 		},
 		{
 			"zh-CN requested without a person", "tenant.owner.transfer_requested.in_app.body", "zh-CN", "G2 工作室", "",
-			"G2 工作室的所有者希望把组织所有权转交给你。该请求将于2026-11-20 09:30到期。请在你的转移请求中确认或拒绝。",
+			"G2 工作室的所有者希望把组织所有权转交给你。该请求将于2026-11-20 09:30到期。打开这条请求确认或拒绝。",
 		},
 		{
 			"en-US requested", "tenant.owner.transfer_requested.in_app.body", "en-US", "G2 Studio", "Lin",
-			"G2 Studio's owner Lin wants to hand the organization to you. The request expires on 2026-11-20 09:30. Confirm or decline it in your transfer requests.",
+			"G2 Studio's owner Lin wants to hand the organization to you. The request expires on 2026-11-20 09:30. Open the request to confirm or decline it.",
 		},
 		{
 			"en-US requested without a person", "tenant.owner.transfer_requested.in_app.body", "en-US", "G2 Studio", "",
-			"G2 Studio's owner wants to hand the organization to you. The request expires on 2026-11-20 09:30. Confirm or decline it in your transfer requests.",
+			"G2 Studio's owner wants to hand the organization to you. The request expires on 2026-11-20 09:30. Open the request to confirm or decline it.",
 		},
 		{
 			"zh-CN confirmed", "tenant.owner.transfer_confirmed.in_app.body", "zh-CN", "G2 工作室", "周成员",

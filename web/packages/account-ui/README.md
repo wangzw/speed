@@ -32,6 +32,7 @@ generated read or write on the shared access token.
 | `src/BindingCallbackHandler.tsx` | `BindingCallbackHandler`, `BindingCallbackHandlerProps` |
 | `src/MfaSection.tsx` | `MfaSection`, `MfaSectionProps` |
 | `src/OwnerTransferRequestsPage.tsx` | `OwnerTransferRequestsPage`, `OwnerTransferRequestsPageProps` |
+| `src/PendingOwnerTransferRequests.tsx` | `PendingOwnerTransferRequests`, `PendingOwnerTransferRequestsProps` |
 | `src/internal/step-up-challenge.tsx` | `StepUpDialog` (re-exported as `StepUpDialog`/`StepUpDialogProps`), host use only |
 | `src/resources.ts` | `ACCOUNT_UI_NAMESPACE`, `accountUiResources` |
 
@@ -696,7 +697,9 @@ still open the page and decide.
 
 `request` selects the detail view; absent or empty renders the list. The
 host supplies the detail address (`requestHref`), the list address
-(`listHref`), which the detail view's breadcrumb links back to, and,
+(`listHref`), which the detail view's breadcrumb links back to, the
+breadcrumb's text for it (`listLabel`, defaulting to the page title, so a
+host that points `listHref` at another page names that page) and,
 optionally, what "open the organization" means (`onOpenOrganization`).
 Confirming and declining each take one
 confirmation in the default tone: confirming makes the caller the owner
@@ -710,7 +713,30 @@ interface OwnerTransferRequestsPageProps {
   readonly requestHref?: (id: string) => string
   readonly onOpenRequest?: (id: string) => void
   readonly listHref?: string
+  readonly listLabel?: string
   readonly onOpenOrganization?: (tenant: string) => void | Promise<unknown>
+}
+```
+
+## PendingOwnerTransferRequests
+
+A card for a host's notifications page that lists the caller's pending
+ownership transfer requests. It reads the same account-level list as
+`OwnerTransferRequestsPage` (`GET /api/v1/auth/me/owner-transfer-requests`)
+and keeps the requests still pending, so it works in any organization and
+asks for no tenant permission. Each row names the organization, the
+requester and the expiry, and leads to the request's detail through
+`requestHref` (or `onOpenRequest`). It renders nothing while the first read
+is in flight and when no request is pending. When the read fails it shows one
+error line with a retry; the line stays mounted and marked busy while the
+retry runs, so focus stays on the retry button. When a refresh fails over a
+loaded list, the list stays and a warning line says it may be out of date,
+with a retry. It never reads the notification inbox.
+
+```tsx
+type PendingOwnerTransferRequestsProps = {
+  readonly requestHref?: (id: string) => string
+  readonly onOpenRequest?: (id: string) => void
 }
 ```
 

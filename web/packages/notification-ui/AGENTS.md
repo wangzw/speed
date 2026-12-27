@@ -84,8 +84,9 @@ live stream through the assembled client's event-stream opener.
   preference read, and a standalone matrix offers the in-app column only.
 - **The optional surfaces are additive.** `NotificationInbox` accepts a
   group filter, a page size with previous/next paging driven by the
-  response total, an `onOpen` action and a per-row detail renderer, and an
-  embedded variant; `NotificationPreferences` accepts a type label and a
+  response total, an `onOpen` action and a per-row detail renderer, a
+  `lead` slot between the page header and the message card (page variant
+  only; the embedded variant does not render it), and an embedded variant; `NotificationPreferences` accepts a type label and a
   group label (grouping renders only when the label is given);
   `NotificationCenter` passes optional `inbox` and `preferences` props
   through; `NotificationBell` accepts an `icon` and hands `onClick` the

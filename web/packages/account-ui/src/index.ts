@@ -54,6 +54,10 @@ export {
   OwnerTransferRequestsPage,
   type OwnerTransferRequestsPageProps,
 } from './OwnerTransferRequestsPage.js'
+export {
+  PendingOwnerTransferRequests,
+  type PendingOwnerTransferRequestsProps,
+} from './PendingOwnerTransferRequests.js'
 export { MfaSection, type MfaSectionProps } from './MfaSection.js'
 /**
  * The step-up re-verification dialog, exported for the host only. Same-layer

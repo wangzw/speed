@@ -70,6 +70,7 @@ interface NotificationInboxProps {
   pageSize?: number                                       // 给出即按响应 total 翻页
   variant?: 'page' | 'embedded'                           // 缺省 page
   headingLevel?: EmptyStateHeadingLevel                   // embedded 的标题层级，缺省 h2
+  lead?: ReactNode                                        // page 形态下页头与消息卡片之间的宿主内容
 }
 ```
 
@@ -77,7 +78,7 @@ interface NotificationInboxProps {
 
 `pageSize` 给出时列表按 `limit` 与 `offset` 读取，页脚按响应的 `total` 渲染“上一页”“下一页”：首页的“上一页”与末页的“下一页”呈不可用（仍可聚焦，带 `aria-disabled`），`total` 不超过一页时不渲染页脚。翻页是一次上下文变化，页脚动作清空该界面反馈作用域里的成功确认与失败的写状态。`group` 给出时列表只读该分组；标记已读与全部标记已读仍按服务的路由作用，不受列表过滤影响。
 
-`variant` 为 `embedded` 时省去页头，改在 `headingLevel` 渲染标题，标记全部已读的动作仍在标题旁；错误与拒绝两种占位跟随 `headingLevel`，空占位与 `page` 形态下一样不带标题，因为它落在界面自身的标题之下，再出一级标题会重复进入大纲。缺省 `page` 以页头渲染标题。
+`variant` 为 `embedded` 时省去页头，改在 `headingLevel` 渲染标题，标记全部已读的动作仍在标题旁；错误与拒绝两种占位跟随 `headingLevel`，空占位与 `page` 形态下一样不带标题，因为它落在界面自身的标题之下，再出一级标题会重复进入大纲。缺省 `page` 以页头渲染标题。`lead` 只在 `page` 形态渲染，位于页头与消息卡片之间，宿主用它把自己的一节放在收件箱之上而不另起一个页标题。
 
 ### 偏好矩阵的入参
 
@@ -288,7 +289,7 @@ graph TD
 ## 扩展点
 
 - **宿主改写措辞。** 在启动处向 `NOTIFICATION_UI_NAMESPACE` 注册自己的一对同键 bundle，`notificationUiResources` 只是发布的默认。
-- **收件箱的结构。** 宿主可用 `group` 收窄到一个分组，用 `pageSize` 打开翻页，用 `renderDetail` 在行尾追加自己的内容，用 `onOpen` 接管带链接行的打开动作，用 `variant` 与 `headingLevel` 把同一个界面嵌进自己的页面。
+- **收件箱的结构。** 宿主可用 `group` 收窄到一个分组，用 `pageSize` 打开翻页，用 `renderDetail` 在行尾追加自己的内容，用 `onOpen` 接管带链接行的打开动作，用 `lead` 在页头与消息卡片之间放自己的内容，用 `variant` 与 `headingLevel` 把同一个界面嵌进自己的页面。
 - **偏好界面与渠道。** `NotificationCenter` 把偏好矩阵放在通知界面内；一个宿主也可单独挂 `NotificationPreferences` 到自己的账户页，挂不挂由宿主按特性 `notification.preferences` 决定，渠道列同样取自 `NotificationPresenceProvider`。类型标签与分组标题经 `typeLabel`、`groupLabel` 交给宿主。
 - **铃铛的字形。** `icon` 替换徽标内的字形，可及名与未读数的播报仍由本包给出。
 - **宿主自己的控件带未读徽标。** 用 `useNotificationUnread` 取计数、徽标文本与可及名短语，控件本身由宿主渲染；零未读时不渲染徽标、徽标配色与铃铛相同。

@@ -2260,7 +2260,6 @@ describe('the tenant account navigation group', () => {
     expect(links.map((link) => link.textContent)).toEqual([
       demoEnUS.nav.home,
       tNotification('inbox.title'),
-      demoEnUS.nav.transferRequests,
       ...SECTION_LABELS,
     ])
     expect(within(nav).queryByRole('link', { name: demoEnUS.nav.account })).toBeNull()
@@ -3183,6 +3182,7 @@ interface SidebarBackendOptions {
   readonly refusalCode?: string
   readonly platformPermissions?: readonly string[]
   readonly unread?: number
+  readonly noTransferRequests?: boolean
 }
 
 function bindSidebarBackend(options: SidebarBackendOptions = {}): string[] {
@@ -3203,6 +3203,12 @@ function bindSidebarBackend(options: SidebarBackendOptions = {}): string[] {
       }
       if (path === '/api/v1/notifications/messages/unread-count') {
         return Promise.resolve({ unread: options.unread ?? 0 } as T)
+      }
+      if (
+        options.noTransferRequests === true &&
+        path === '/api/v1/auth/me/owner-transfer-requests'
+      ) {
+        return Promise.resolve({ requests: [] } as T)
       }
       if (path === '/api/v1/authz/me/permissions') {
         if (options.refusalCode !== undefined) {
@@ -3306,8 +3312,81 @@ const ORGANIZATION_OMISSION_CASES: readonly OrganizationOmissionCase[] = [
   },
 ]
 
+describe('the notifications page transfer requests section', () => {
+  const sectionTitle = tAccount('transferRequests.sectionTitle')
+
+  it('shows the pending requests between the page title and the inbox card', async () => {
+    const requested = bindSidebarBackend()
+    window.history.replaceState({}, '', '/notifications')
+    renderTenantShell(authenticatedSnapshot())
+
+    const region = await screen.findByRole('region', { name: sectionTitle })
+    const title = screen.getByRole('heading', {
+      level: 1,
+      name: tNotification('inbox.title'),
+    })
+    const inbox = await screen.findByRole('list', {
+      name: tNotification('inbox.title'),
+    })
+    expect(precedes(title, region)).toBe(true)
+    expect(precedes(region, inbox)).toBe(true)
+    expect(
+      within(region).getByRole('link', {
+        name: tAccount('transferRequests.open'),
+      }),
+    ).toHaveAttribute('href', transferRequestPath('transfer-1'))
+    expect(requested).toContain('/api/v1/auth/me/owner-transfer-requests')
+  })
+
+  it('renders no section and no empty state when nothing is pending', async () => {
+    bindSidebarBackend({ noTransferRequests: true })
+    window.history.replaceState({}, '', '/notifications')
+    renderTenantShell(authenticatedSnapshot())
+
+    await screen.findByRole('list', { name: tNotification('inbox.title') })
+    await settleReads()
+    expect(screen.queryByRole('region', { name: sectionTitle })).toBeNull()
+    expect(
+      screen.queryByText(tAccount('transferRequests.emptyTitle')),
+    ).toBeNull()
+  })
+
+  it('opens a request detail whose breadcrumb leads back to the notifications page', async () => {
+    bindSidebarBackend()
+    window.history.replaceState({}, '', transferRequestPath('transfer-1'))
+    renderTenantShell(authenticatedSnapshot())
+
+    const nav = await screen.findByRole('navigation', {
+      name: tUiKit('pageHeader.breadcrumbNav'),
+    })
+    expect(
+      within(nav).getByRole('link', { name: tNotification('inbox.title') }),
+    ).toHaveAttribute('href', '/notifications')
+    expect(
+      within(nav).queryByRole('link', {
+        name: tAccount('transferRequests.title'),
+      }),
+    ).toBeNull()
+  })
+
+  it('no longer serves the transfer request list as a page', async () => {
+    bindSidebarBackend()
+    window.history.replaceState({}, '', '/transfer-requests')
+    renderTenantShell(authenticatedSnapshot())
+
+    expect(
+      await screen.findByRole('heading', { name: demoEnUS.notFound.heading }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        name: tAccount('transferRequests.title'),
+      }),
+    ).toBeNull()
+  })
+})
+
 describe('the tenant sidebar destinations', () => {
-  it('lists home, notifications with its unread count, transfer requests, the account group, the organization group and the admin entry in order', async () => {
+  it('lists home, notifications with its unread count, the account group, the organization group and the admin entry in order', async () => {
     bindSidebarBackend({
       tenantPermissions: ORGANIZATION_PERMISSIONS,
       platformPermissions: ['tenant.read'],
@@ -3343,7 +3422,6 @@ describe('the tenant sidebar destinations', () => {
     const ordered: readonly HTMLElement[] = [
       within(nav).getByRole('link', { name: demoEnUS.nav.home }),
       notifications,
-      within(nav).getByRole('link', { name: demoEnUS.nav.transferRequests }),
       within(nav).getByRole('button', { name: demoEnUS.nav.accountGroup }),
       within(nav).getByRole('link', {
         name: demoEnUS.account.sections.profile,
@@ -3419,19 +3497,17 @@ describe('the tenant sidebar destinations', () => {
     expect(notifications).toHaveAccessibleName(notificationName)
   })
 
-  it('marks the transfer requests item current on a request detail page', async () => {
+  it('has no transfer requests entry in the navigation column', async () => {
     bindSidebarBackend()
-    window.history.replaceState({}, '', transferRequestPath('transfer-1'))
     renderTenantShell(authenticatedSnapshot())
 
     const nav = await screen.findByRole('navigation', {
       name: tLayout('appShell.navLabel'),
     })
+    await within(nav).findByRole('link', { name: demoEnUS.nav.home })
     expect(
-      await within(nav).findByRole('link', {
-        name: demoEnUS.nav.transferRequests,
-      }),
-    ).toHaveAttribute('aria-current', 'page')
+      within(nav).queryByRole('link', { name: /transfer requests/i }),
+    ).toBeNull()
   })
 
   it('lists the openable organization pages in the group and points its first entry and the home card at the same path', async () => {

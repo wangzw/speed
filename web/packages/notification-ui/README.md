@@ -110,8 +110,9 @@ the in-app column only.
   `pageSize` adds previous/next paging driven by the response total,
   `renderDetail` appends per-row content, `onOpen` makes a message with a
   link activatable (it is marked read first, then handed to the host),
-  and `variant: 'embedded'` with `headingLevel` drops the page header for
-  a heading at the caller's level.
+  `variant: 'embedded'` with `headingLevel` drops the page header for
+  a heading at the caller's level, and `lead` places host content between
+  the page header and the message card (page variant only).
 - **`NotificationPreferences`** reads the per-type preference matrix
   (`GET /notifications/preferences`) and the type taxonomy
   (`GET /notifications/types`, for the per-type unsubscribable flag and the

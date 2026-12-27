@@ -62,6 +62,9 @@ export type NotificationInboxProps = {
   readonly variant?: 'page' | 'embedded'
   /** The embedded heading's element; defaults to 'h2'. */
   readonly headingLevel?: EmptyStateHeadingLevel
+  /** Host content shown between the page header and the message card; the
+   * page variant only. */
+  readonly lead?: ReactNode
 }
 
 function isUnread(message: NotificationMessage): boolean {
@@ -116,6 +119,7 @@ export function NotificationInbox({
   pageSize,
   variant = 'page',
   headingLevel = 'h2',
+  lead,
 }: NotificationInboxProps = {}) {
   const { t } = useNotificationUiTranslation()
   const listContext = listContextOf(group, pageSize)
@@ -383,6 +387,7 @@ export function NotificationInbox({
     </SectionCard>
   ) : (
     <PageLayout title={t('inbox.title')} actions={markAllAction}>
+      {lead}
       <SectionCard>{surfaceContent}</SectionCard>
     </PageLayout>
   )

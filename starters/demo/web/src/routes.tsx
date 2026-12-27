@@ -15,7 +15,6 @@ import {
   ProfileNavIcon,
   SecurityNavIcon,
   SessionsNavIcon,
-  TransferRequestsNavIcon,
 } from './nav-icons.js'
 import {
   AccountBindingCallbackPage,
@@ -30,7 +29,7 @@ import { OAuthConsentPage } from './pages/oauth-consent-page.js'
 import { OrganizationCreateRoute } from './pages/organization-create-page.js'
 import { TENANT_HOME_PATH } from './pages/not-found-page.js'
 import { PasswordResetPage } from './pages/password-reset-page.js'
-import { TransferRequestsPage } from './pages/transfer-requests-page.js'
+import { TransferRequestPage } from './pages/transfer-request-page.js'
 import {
   ACCOUNT_CALLBACK_PATH,
   ACCOUNT_PATH,
@@ -41,7 +40,6 @@ import {
   INVITATION_PREFIX,
   ORGANIZATIONS_NEW_PATH,
   PASSWORD_RESET_PATH,
-  TRANSFER_REQUESTS_PATH,
   TRANSFER_REQUEST_PATH,
 } from './paths.js'
 
@@ -52,7 +50,6 @@ export {
   ADMIN_PREFIX,
   NOTIFICATIONS_PATH,
   PASSWORD_RESET_PATH,
-  TRANSFER_REQUESTS_PATH,
   TRANSFER_REQUEST_PATH,
 } from './paths.js'
 export {
@@ -127,15 +124,9 @@ export const businessRoutes: readonly HostRouteDeclaration[] = [
     requires: ['org.create'],
   },
   {
-    path: TRANSFER_REQUESTS_PATH,
-    view: () => <TransferRequestsPage />,
-    label: <DemoNavLabel labelKey="nav.transferRequests" />,
-    icon: <TransferRequestsNavIcon />,
-  },
-  {
     path: TRANSFER_REQUEST_PATH,
     view: (context) => (
-      <TransferRequestsPage request={context.params.request ?? ''} />
+      <TransferRequestPage request={context.params.request ?? ''} />
     ),
   },
   ...notificationRoutes.map((route) => ({

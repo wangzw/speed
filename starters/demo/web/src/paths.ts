@@ -72,25 +72,24 @@ export const NOTIFICATIONS_PATH: string = notificationRoutes[0]?.path ?? '/'
 
 export const ACCOUNT_CALLBACK_PATH = '/account/callback'
 
-export const TRANSFER_REQUESTS_PATH = '/transfer-requests'
+export const TRANSFER_REQUEST_PREFIX = '/transfer-requests'
 
-export const TRANSFER_REQUEST_PATH = `${TRANSFER_REQUESTS_PATH}/:request`
+export const TRANSFER_REQUEST_PATH = `${TRANSFER_REQUEST_PREFIX}/:request`
 
 export function transferRequestPath(id: string): string {
-  return `${TRANSFER_REQUESTS_PATH}/${encodeURIComponent(id)}`
+  return `${TRANSFER_REQUEST_PREFIX}/${encodeURIComponent(id)}`
 }
 
 const ACCOUNT_LEVEL_PATHS: ReadonlySet<string> = new Set([
   ACCOUNT_PATH,
   ...Object.values(ACCOUNT_SECTION_PATHS),
   ACCOUNT_CALLBACK_PATH,
-  TRANSFER_REQUESTS_PATH,
 ])
 
 export function isAccountLevelPath(pathname: string): boolean {
   return (
     ACCOUNT_LEVEL_PATHS.has(pathname) ||
-    pathname.startsWith(`${TRANSFER_REQUESTS_PATH}/`)
+    pathname.startsWith(`${TRANSFER_REQUEST_PREFIX}/`)
   )
 }
 

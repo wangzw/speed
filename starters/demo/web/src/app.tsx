@@ -166,7 +166,6 @@ import {
   navIconFor,
   NOTIFICATIONS_PATH,
   routes,
-  TRANSFER_REQUESTS_PATH,
 } from './routes.js'
 
 /** The platform-staff permission domain; auth-core names it 'system'. */
@@ -892,9 +891,6 @@ function TenantFrameShell({
     return item === undefined ? [] : [toShellItem(item)]
   })
   const notificationItem = items.find((item) => item.id === NOTIFICATIONS_PATH)
-  const transferRequestItem = items.find(
-    (item) => item.id === TRANSFER_REQUESTS_PATH,
-  )
   const notificationEntries: readonly AppShellNavEntry[] =
     inboxServed && notificationItem !== undefined
       ? [
@@ -913,10 +909,6 @@ function TenantFrameShell({
           },
         ]
       : []
-  const transferRequestEntries: readonly AppShellNavEntry[] =
-    transferRequestItem === undefined
-      ? []
-      : [toShellItem(transferRequestItem)]
   const organizationGroup = (
     name: string,
     entries: readonly AppShellNavItem[],
@@ -970,13 +962,11 @@ function TenantFrameShell({
       .filter(
         (item) =>
           item.id !== NOTIFICATIONS_PATH &&
-          item.id !== TRANSFER_REQUESTS_PATH &&
           item.id !== ACCOUNT_PATH,
       )
       .filter((item) => !accountSectionPaths.has(item.id))
       .map(toShellItem),
     ...notificationEntries,
-    ...transferRequestEntries,
     ...(accountGroupItems.length === 0
       ? []
       : [

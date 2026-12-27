@@ -79,7 +79,7 @@ import {
 import {
   enterAdmin,
   openNotifications,
-  openTransferRequests,
+  openPendingTransferRequests,
 } from '../helpers/sidebar-destinations'
 
 const TENANT = 'acme'
@@ -2818,20 +2818,8 @@ async function confirmOwnerTransfer(
   page: Page,
   organizationName: string,
 ): Promise<void> {
-  await openTransferRequests(page)
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: copy('accountUi', 'transferRequests.title'),
-      exact: true,
-    }),
-  ).toBeVisible()
-
-  const row = page
-    .getByRole('region', {
-      name: copy('accountUi', 'transferRequests.pendingTitle'),
-      exact: true,
-    })
+  const section = await openPendingTransferRequests(page)
+  const row = section
     .getByRole('listitem')
     .filter({ hasText: organizationName })
   await expect(row).toHaveCount(1)

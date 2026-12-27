@@ -32,12 +32,10 @@ import {
   ProfileNavIcon,
   SecurityNavIcon,
   SessionsNavIcon,
-  TransferRequestsNavIcon,
 } from './nav-icons.js'
 import {
   ACCOUNT_SECTION_PATHS,
   NOTIFICATIONS_PATH,
-  TRANSFER_REQUESTS_PATH,
 } from './paths.js'
 import { rememberOrganization } from './organization-memory.js'
 import { DEMO_NAMESPACE } from './resources.js'
@@ -610,59 +608,46 @@ function AccountMenuItems({
     sections.push({
       key: 'messages',
       content: (
-        <>
-          <MenuItem
-            onClick={() => onNavigate(NOTIFICATIONS_PATH)}
-            sx={itemSx}
-            aria-label={
-              notificationsShown
-                // Keep a separator between label and count: joined without one the accessible name reads as one word.
-                ? t('userMenu.messagesWithCount', { n: unread?.badgeText })
-                : undefined
-            }
-          >
-            <Box component="span" sx={accountMenuItemIconSx}>
-              <NotificationsNavIcon size={24} />
+        <MenuItem
+          onClick={() => onNavigate(NOTIFICATIONS_PATH)}
+          sx={itemSx}
+          aria-label={
+            notificationsShown
+              // Keep a separator between label and count: joined without one the accessible name reads as one word.
+              ? t('userMenu.messagesWithCount', { n: unread?.badgeText })
+              : undefined
+          }
+        >
+          <Box component="span" sx={accountMenuItemIconSx}>
+            <NotificationsNavIcon size={24} />
+          </Box>
+          <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+            {t('userMenu.messages')}
+          </Box>
+          {notificationsShown ? ' ' : null}
+          {notificationsShown ? (
+            <Box
+              component="span"
+              aria-hidden="true"
+              sx={(theme) => ({
+                flex: '0 0 auto',
+                ml: 2,
+                minWidth: theme.spacing(2.5),
+                px: theme.spacing(0.75),
+                py: theme.spacing(0.125),
+                borderRadius: 999,
+                bgcolor: 'error.light',
+                color: 'grey.900',
+                typography: 'caption',
+                fontWeight: 700,
+                lineHeight: 1.5,
+                textAlign: 'center',
+              })}
+            >
+              {unread?.badgeText}
             </Box>
-            <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
-              {t('userMenu.messages')}
-            </Box>
-            {notificationsShown ? ' ' : null}
-            {notificationsShown ? (
-              <Box
-                component="span"
-                aria-hidden="true"
-                sx={(theme) => ({
-                  flex: '0 0 auto',
-                  ml: 2,
-                  minWidth: theme.spacing(2.5),
-                  px: theme.spacing(0.75),
-                  py: theme.spacing(0.125),
-                  borderRadius: 999,
-                  bgcolor: 'error.light',
-                  color: 'grey.900',
-                  typography: 'caption',
-                  fontWeight: 700,
-                  lineHeight: 1.5,
-                  textAlign: 'center',
-                })}
-              >
-                {unread?.badgeText}
-              </Box>
-            ) : null}
-          </MenuItem>
-          <MenuItem
-            onClick={() => onNavigate(TRANSFER_REQUESTS_PATH)}
-            sx={itemSx}
-          >
-            <Box component="span" sx={accountMenuItemIconSx}>
-              <TransferRequestsNavIcon size={24} />
-            </Box>
-            <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
-              {t('userMenu.transferRequests')}
-            </Box>
-          </MenuItem>
-        </>
+          ) : null}
+        </MenuItem>
       ),
     })
   }

@@ -451,11 +451,6 @@ describe('the account menus', () => {
           name: demoEnUS.userMenu.messages,
         }),
       ).toBeNull()
-      expect(
-        within(menu).queryByRole('menuitem', {
-          name: demoEnUS.userMenu.transferRequests,
-        }),
-      ).toBeNull()
       expect(within(menu).queryAllByRole('separator')).toHaveLength(0)
     })
 
@@ -571,7 +566,6 @@ describe('the account pages in the account menu', () => {
         .map((item) => item.textContent),
     ).toEqual([
       demoEnUS.userMenu.messages,
-      demoEnUS.userMenu.transferRequests,
       ...ACCOUNT_SECTION_LABELS,
       'Invitations',
       demoEnUS.userMenu.signOut,
@@ -641,7 +635,6 @@ describe('the account pages in the account menu', () => {
         .map((item) => item.textContent),
     ).toEqual([
       demoEnUS.userMenu.messages,
-      demoEnUS.userMenu.transferRequests,
       ...ACCOUNT_SECTION_LABELS,
       demoEnUS.admin.backToApp,
       demoEnUS.userMenu.signOut,

@@ -274,6 +274,36 @@ describe('OwnerTransferRequestsPage', () => {
     await expectNoAxeViolations()
   })
 
+  it('labels the breadcrumb back to the list with the host-supplied listLabel', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, { request: requestFixture() })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage
+        request="transfer-1"
+        listHref="/notifications"
+        listLabel="Notifications"
+      />,
+    )
+
+    await screen.findByRole('heading', { level: 1, name: 'acme-inc' })
+    const nav = screen.getByRole('navigation', { name: BREADCRUMB_NAV_LABEL })
+    expect(
+      within(nav).getByRole('link', { name: 'Notifications' }),
+    ).toHaveAttribute('href', '/notifications')
+    expect(
+      within(nav).queryByRole('link', {
+        name: zhCN.transferRequests.title,
+      }),
+    ).toBeNull()
+  })
+
   it.each(STATES)(
     'says what the %s state means under the status',
     async (status) => {

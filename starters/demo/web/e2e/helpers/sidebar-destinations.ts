@@ -72,22 +72,20 @@ export async function openNotifications(page: Page): Promise<void> {
   ).toBeVisible()
 }
 
-/** Opens transfer requests from the sidebar and waits for the list heading. */
-export async function openTransferRequests(page: Page): Promise<void> {
-  const link = sidebarNavigation(page).getByRole('link', {
-    name: copy('demo', 'nav.transferRequests'),
+/**
+ * Opens notifications from the sidebar and returns the pending ownership
+ * transfer requests section the page shows above the inbox.
+ */
+export async function openPendingTransferRequests(
+  page: Page,
+): Promise<Locator> {
+  await openNotifications(page)
+  const section = page.getByRole('region', {
+    name: copy('accountUi', 'transferRequests.sectionTitle'),
     exact: true,
   })
-  await expect(link).toBeVisible()
-  await link.click()
-  await expect(link).toHaveAttribute('aria-current', 'page')
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: copy('accountUi', 'transferRequests.title'),
-      exact: true,
-    }),
-  ).toBeVisible()
+  await expect(section).toBeVisible()
+  return section
 }
 
 /** Enters the admin area through the sidebar entry and waits for the admin navigation. */

@@ -27,7 +27,10 @@ import { copy, copyPattern } from '../helpers/i18n'
 import { expiryChoices, expectOneOfText } from '../helpers/invitation-expiry'
 import { columnIndex } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
-import { enterAdmin } from '../helpers/sidebar-destinations'
+import {
+  enterAdmin,
+  openPendingTransferRequests,
+} from '../helpers/sidebar-destinations'
 
 // The admin tables render their low-priority columns only at desktop widths, and the sidebar takes part of the width; keep the viewport wide enough for every column this spec reads.
 test.use({ seedInvitee: true, viewport: { width: 1920, height: 1080 } })
@@ -1356,22 +1359,8 @@ async function confirmOwnerTransfer(
   page: Page,
   organizationName: string,
 ): Promise<void> {
-  const menu = await openAccountMenu(page)
-  await menu
-    .getByRole('menuitem', {
-      name: copy('demo', 'userMenu.transferRequests'),
-      exact: true,
-    })
-    .click()
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: copy('accountUi', 'transferRequests.title'),
-      exact: true,
-    }),
-  ).toBeVisible()
-
-  const row = page.getByRole('listitem').filter({
+  const section = await openPendingTransferRequests(page)
+  const row = section.getByRole('listitem').filter({
     has: page.getByRole('heading', { name: organizationName, exact: true }),
   })
   await expect(row).toHaveCount(1)

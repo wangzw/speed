@@ -147,8 +147,8 @@ program beside this directory embeds with `go:embed` and serves through
 - **The app composes its own chrome.** `src/chrome.tsx` holds the shared top-bar
   pieces the tenant frame and the admin frame render: the brand and the avatar
   account menu (in the tenant area, only identity, ending impersonation and sign
-  out; in the admin area, the notification centre, transfer requests, the four
-  account panes, the way back to the app and sign out). Neither frame carries a
+  out; in the admin area, the notification centre, the four account panes, the way
+  back to the app and sign out). Neither frame carries a
   color-mode toggle: the choice is the account page's
   `ColorModeSection`.
   The tenant frame renders the organization switcher, `OrganizationSwitcher`
@@ -182,14 +182,14 @@ program beside this directory embeds with `go:embed` and serves through
   default 8px spacing base). The cell scales with the spacing base exactly as
   the navigation's does, so in every preset an entry's icon cell and label
   start where a navigation item's do: sign out and, in the admin area, the
-  notification centre, transfer requests, the four account panes and the way
+  notification centre, the four account panes and the way
   back to the app; ending impersonation adds its end entry at the top of the
   tenant menu.
   The menu paper keeps the preset's fill and gains only a 1px divider-coloured
   border and the theme's elevation-12 shadow; it is 238px wide and sits 9px in
   from the column's edge. In the tenant area the navigation column lists, in
-  order, the home entry, notifications (with an unread count badge), transfer
-  requests, an Account group, the organization admin group and the admin
+  order, the home entry, notifications (with an unread count badge), an Account
+  group, the organization admin group and the admin
   entry. The Account group holds the four account panes in order: profile,
   security, sessions and preferences. Their route declarations carry a label
   and an icon, route-kit's `useNavItems` derives the items, and the selection
@@ -198,8 +198,13 @@ program beside this directory embeds with `go:embed` and serves through
   `/account` declaration keeps its label but stays out of the navigation. The
   tenant account menu therefore holds only identity, ending impersonation and
   sign out. The admin area's column carries the admin navigation alone, so the
-  notification centre, transfer requests, the four account panes and the way
-  back to the app stay in its account menu.
+  notification centre, the four account panes and the way
+  back to the app stay in its account menu. Pending ownership transfer requests
+  have no navigation entry and no list page: `src/pages/notifications-page.tsx`
+  puts account-ui's `PendingOwnerTransferRequests` above the inbox through
+  notification-ui's `lead` slot (shown only while a request is pending), and the
+  request detail route `/transfer-requests/:request` links back to the
+  notifications page.
 - **The account settings is one pane per route.** `src/pages/account-page.tsx`
   composes `@speed/account-ui`'s sections into four panes, one route each:
   `/account/profile` (profile, identifiers and the registration contact's
