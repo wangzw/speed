@@ -25,7 +25,7 @@ import {
 import type { TestSession } from './test-utils/session.js'
 
 const i18n = createSpeedI18n({
-  supportedLanguages: ['en-US'],
+  supportedLanguages: ['zh-CN', 'en-US'],
   defaultLanguage: 'en-US',
   storage: null,
   urlParameterName: null,
@@ -35,6 +35,7 @@ const i18n = createSpeedI18n({
   ],
 })
 const tAdmin = i18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
+const tAdminZh = i18n.getFixedT('zh-CN', ADMIN_UI_NAMESPACE)
 const tAuth = i18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 
 beforeEach(() => {
@@ -46,7 +47,7 @@ afterEach(() => {
 })
 
 describe('the admin entry surface', () => {
-  it('is a real link in the platform organization sidebar, not an account-menu item', async () => {
+  it('is a real link in the account menu, not a sidebar entry', async () => {
     await page.viewport(1100, 900)
     setCurrentTenant('system')
     setTenantNames(new Map([['system', 'system']]))
@@ -56,16 +57,18 @@ describe('the admin entry surface', () => {
     renderDemoApp({ session, shellLayout: 'sidebar' })
     const user = userEvent.setup()
 
-    const entry = await screen.findByRole('link', {
-      name: demoEnUS.nav.admin,
-    })
-    expect(entry.getAttribute('href')).not.toBeNull()
-
+    expect(
+      within(await screen.findByRole('navigation')).queryByRole('link', {
+        name: demoEnUS.nav.admin,
+      }),
+    ).toBeNull()
     await user.click(await screen.findByTestId('account-entry-trigger'))
     const menu = await screen.findByRole('menu')
-    expect(
-      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
-    ).toBeNull()
+    const entry = await within(menu).findByRole('menuitem', {
+      name: demoEnUS.nav.admin,
+    })
+    expect(entry.tagName).toBe('A')
+    expect(entry.getAttribute('href')).not.toBeNull()
   })
 
   it('insets the account row’s name by one step on both sides', async () => {
@@ -92,30 +95,35 @@ describe('the admin entry surface', () => {
     )
   })
 
-  it('leaves the tenant triggers without the unread badge that now belongs to the sidebar item', async () => {
+  it('badges both account triggers and the messages row with the unread count', async () => {
     await page.viewport(1100, 900)
     bindRequestFn(createBackend('data'))
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-    expect(
-      await screen.findByRole('link', {
-        name: demoEnUS.nav.notificationsWithCount.replace('{{n}}', '1'),
-      }),
-    ).toBeInTheDocument()
-
     const displayName = authenticatedSnapshot().principal?.display_name ?? ''
-    const expectedName = `${avatarInitials(displayName)} ${displayName}`
+    const plainName = `${avatarInitials(displayName)} ${displayName}`
     for (const id of ['user-menu-trigger', 'account-entry-trigger']) {
       const trigger = await screen.findByTestId(id)
-      expect(trigger).toHaveAccessibleName(expectedName)
-      const overlay = Array.from(
-        (trigger.parentElement as HTMLElement).querySelectorAll(
-          '[aria-hidden="true"]',
-        ),
-      ).find((node) => (node.textContent ?? '').trim() === '1')
-      expect(overlay).toBeUndefined()
+      await waitFor(() => {
+        const overlay = Array.from(
+          (trigger.parentElement as HTMLElement).querySelectorAll(
+            '[aria-hidden="true"]',
+          ),
+        ).find((node) => (node.textContent ?? '').trim() === '1')
+        expect(overlay).toBeDefined()
+      })
+      expect(trigger.getAttribute('aria-label')).toContain(plainName)
+      expect(trigger).not.toHaveAccessibleName(plainName)
       expect(trigger).not.toHaveTextContent('1')
     }
+
+    await userEvent.setup().click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu).getByRole('menuitem', {
+        name: demoEnUS.userMenu.messagesWithCount.replace('{{n}}', '1'),
+      }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -318,24 +326,24 @@ const GEOMETRY_LANGUAGES = [
   {
     id: 'en-US',
     bannerRegion: demoEnUS.verificationBanner.region,
-    organizationGroup: demoEnUS.nav.organizationGroup,
-    admin: demoEnUS.nav.admin,
+    backToApp: demoEnUS.admin.backToApp,
+    lastEntry: tAdmin('organization.nav.serviceAccounts'),
   },
   {
     id: 'zh-CN',
     bannerRegion: demoZhCN.verificationBanner.region,
-    organizationGroup: demoZhCN.nav.organizationGroup,
-    admin: demoZhCN.nav.admin,
+    backToApp: demoZhCN.admin.backToApp,
+    lastEntry: tAdminZh('organization.nav.serviceAccounts'),
   },
 ] as const
 
-describe('the tenant sidebar entries at 1512×982', () => {
+describe('the organization admin area sidebar at 1512×982', () => {
   const MODES = ['light', 'dark'] as const
 
   for (const preset of themePresets) {
     for (const mode of MODES) {
       for (const language of GEOMETRY_LANGUAGES) {
-        it(`keeps the admin entry inside the navigation under ${preset.id} / ${mode} / ${language.id}`, async () => {
+        it(`keeps every entry inside the navigation under ${preset.id} / ${mode} / ${language.id}`, async () => {
           window.history.replaceState({}, '', '/organization/admin/invitations')
           await page.viewport(1512, 982)
           bindOperatorBackend()
@@ -364,19 +372,16 @@ describe('the tenant sidebar entries at 1512×982', () => {
           await screen.findByRole('region', {
             name: new RegExp(language.bannerRegion),
           })
-          const groupLabel = language.organizationGroup.replace(
-            '{{name}}',
-            GEOMETRY_ORGANIZATION_DISPLAY_NAME,
-          )
-          await screen.findByRole('button', { name: groupLabel })
-          const admin = await screen.findByRole('link', {
-            name: language.admin,
+          await screen.findByRole('link', { name: language.backToApp })
+          const entries = await screen.findAllByRole('link', {
+            name: language.lastEntry,
           })
+          const admin = entries[0] as HTMLElement
           await document.fonts.ready
           const nav = admin.closest('nav')
           if (!(nav instanceof HTMLElement)) {
             throw new Error(
-              'the admin entry is not inside the navigation landmark',
+              'the last entry is not inside the navigation landmark',
             )
           }
           const navRect = nav.getBoundingClientRect()

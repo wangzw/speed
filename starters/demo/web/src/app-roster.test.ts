@@ -81,7 +81,7 @@ describe('who spends the platform roster read', () => {
 })
 
 describe('the announced tenant, once the roster is read', () => {
-  it('announces the settled name, the same value the switcher keys on', async () => {
+  it('announces the settled name, the same value the organization row keys on', async () => {
     const request: RequestFn = async <T>(path: string): Promise<T> => {
       if (path === '/api/v1/auth/me/tenants') {
         return { tenants: [{ name: 'acme', kind: 'business' }] } as T
@@ -142,7 +142,7 @@ describe('the announced tenant, once the roster is read', () => {
 })
 
 describe('a failed roster read', () => {
-  it('explains the fault beside the switcher, leaves the tenant, and retries', async () => {
+  it('explains the fault beside the account menu organization row, leaves the tenant, and retries', async () => {
     setCurrentTenant(null)
     setTenantNames(new Map())
     clearSelfTenants()
@@ -178,13 +178,14 @@ describe('a failed roster read', () => {
     await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
 
     const user = userEvent.setup()
-    const switcher = await screen.findByTestId('organization-switcher')
+    await user.click(await screen.findByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
     expect(
-      await within(switcher).findByText(demoEnUS.tenantRoster.failed),
+      await within(menu).findByText(demoEnUS.tenantRoster.failed),
     ).toBeInTheDocument()
 
     await user.click(
-      within(switcher).getByRole('button', {
+      within(menu).getByRole('button', {
         name: demoEnUS.tenantRoster.retry,
       }),
     )
@@ -218,17 +219,17 @@ describe('a failed roster read', () => {
     })
 
     await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
-    const switcher = await screen.findByTestId('organization-switcher')
+    await userEvent.setup().click(await screen.findByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
     expect(
-      await within(switcher).findByText(demoEnUS.tenantRoster.failed),
+      await within(menu).findByText(demoEnUS.tenantRoster.failed),
     ).toBeInTheDocument()
     expect(
-      within(switcher).getByRole('button', {
+      within(menu).getByRole('button', {
         name: demoEnUS.tenantRoster.retry,
       }),
     ).toBeInTheDocument()
-    expect(
-      within(switcher).queryByTestId('organization-switcher-trigger'),
-    ).toBeNull()
+    expect(within(menu).getByRole('group', { name: 'acme' })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitem', { expanded: false })).toBeNull()
   })
 })

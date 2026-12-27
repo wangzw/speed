@@ -114,7 +114,6 @@ const tAdminZh = textI18n.getFixedT('zh-CN', ADMIN_UI_NAMESPACE)
 const tLayout = textI18n.getFixedT('en-US', LAYOUT_KIT_NAMESPACE)
 const tLayoutZh = textI18n.getFixedT('zh-CN', LAYOUT_KIT_NAMESPACE)
 const tNotification = textI18n.getFixedT('en-US', NOTIFICATION_UI_NAMESPACE)
-const tNotificationZh = textI18n.getFixedT('zh-CN', NOTIFICATION_UI_NAMESPACE)
 const tUiKit = textI18n.getFixedT('en-US', UI_KIT_NAMESPACE)
 
 async function openHeaderAccountMenu(
@@ -122,6 +121,17 @@ async function openHeaderAccountMenu(
 ): Promise<HTMLElement> {
   await user.click(screen.getByTestId('user-menu-trigger'))
   return screen.findByRole('menu')
+}
+
+async function openOrganizationSubmenu(
+  user: ReturnType<typeof userEvent.setup>,
+  currentName: string,
+): Promise<HTMLElement> {
+  const menu = await openHeaderAccountMenu(user)
+  await user.click(
+    await within(menu).findByRole('menuitem', { name: currentName }),
+  )
+  return screen.findByRole('menu', { name: demoEnUS.userMenu.organizations })
 }
 
 function settlePlatformOrganization(): void {
@@ -216,7 +226,7 @@ describe('the app at the root path', () => {
 })
 
 describe('the tenant shell with a session', () => {
-  it('offers a platform administrator a sidebar admin entry that lands in the admin', async () => {
+  it('offers a platform administrator an account menu admin entry that lands in the admin', async () => {
     settlePlatformOrganization()
     const user = userEvent.setup()
     renderDemoApp({
@@ -225,11 +235,9 @@ describe('the tenant shell with a session', () => {
       ),
     })
 
-    const nav = screen.getByRole('navigation', {
-      name: tLayout('appShell.navLabel'),
-    })
+    const menu = await openHeaderAccountMenu(user)
     await user.click(
-      await within(nav).findByRole('link', { name: demoEnUS.nav.admin }),
+      await within(menu).findByRole('menuitem', { name: demoEnUS.nav.admin }),
     )
     expect(
       await screen.findByRole('navigation', {
@@ -239,7 +247,7 @@ describe('the tenant shell with a session', () => {
   })
 
   it.each([TENANT_ID, 'personal-g2visitor'])(
-    'offers a platform administrator the sidebar admin entry whose current organization is %s, pointing where the home card points',
+    'offers a platform administrator the account menu admin entry whose current organization is %s, pointing where the home card points',
     async (organization) => {
       setCurrentTenant(organization)
       setTenantNames(new Map([[organization, organization]]))
@@ -258,12 +266,12 @@ describe('the tenant shell with a session', () => {
         name: tLayout('appShell.navLabel'),
       })
       expect(
-        await within(nav).findByRole('link', { name: demoEnUS.nav.admin }),
-      ).toHaveAttribute('href', card.closest('a')?.getAttribute('href'))
+        within(nav).queryByRole('link', { name: demoEnUS.nav.admin }),
+      ).toBeNull()
       const menu = await openHeaderAccountMenu(user)
       expect(
-        within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
-      ).toBeNull()
+        await within(menu).findByRole('menuitem', { name: demoEnUS.nav.admin }),
+      ).toHaveAttribute('href', card.closest('a')?.getAttribute('href'))
     },
   )
 
@@ -324,29 +332,33 @@ describe('the tenant shell with a session', () => {
 
   it('keeps the admin entry hidden while the platform permission set is unknown', async () => {
     settlePlatformOrganization()
+    const user = userEvent.setup()
     renderDemoApp({
       session: createTestSession(authenticatedSnapshot()),
     })
 
+    const menu = await openHeaderAccountMenu(user)
     expect(
-      screen.queryByRole('link', { name: demoEnUS.nav.admin }),
-    ).not.toBeInTheDocument()
+      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
+    ).toBeNull()
   })
 
   it('reveals the admin entry once the platform permission set lands', async () => {
     settlePlatformOrganization()
+    const user = userEvent.setup()
     const session = createTestSession(authenticatedSnapshot())
     renderDemoApp({ session })
 
+    const menu = await openHeaderAccountMenu(user)
     expect(
-      screen.queryByRole('link', { name: demoEnUS.nav.admin }),
-    ).not.toBeInTheDocument()
+      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
+    ).toBeNull()
 
     act(() => {
       session.set(authenticatedSnapshot({ system: ['tenant.read'] }))
     })
     expect(
-      await screen.findByRole('link', { name: demoEnUS.nav.admin }),
+      await within(menu).findByRole('menuitem', { name: demoEnUS.nav.admin }),
     ).toBeInTheDocument()
   })
 })
@@ -1947,15 +1959,38 @@ describe('the admin area', () => {
     ).toBeInTheDocument()
 
     await user.click(screen.getByTestId('account-entry-trigger'))
-    for (const name of [
-      demoEnUS.userMenu.messages,
-      demoEnUS.account.sections.profile,
-      demoEnUS.account.sections.security,
-      demoEnUS.account.sections.sessions,
-      demoEnUS.userMenu.preferences,
-      demoEnUS.userMenu.signOut,
-    ]) {
+    for (const name of [demoEnUS.nav.account, demoEnUS.userMenu.signOut]) {
       expect(screen.getByRole('menuitem', { name })).toBeInTheDocument()
+    }
+  })
+
+  it('starts the admin sidebar with the way back to the app, and the account menu no longer carries it', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: createTestSession(authenticatedSnapshot({ system: ['tenant.read'] })),
+    })
+
+    const nav = await screen.findByRole('navigation', {
+      name: tAdmin('shell.navLabel'),
+    })
+    const links = within(nav).getAllByRole('link')
+    expect(links[0]).toHaveAccessibleName(demoEnUS.admin.backToApp)
+    expect(links[0]).toHaveAttribute('href', '/')
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .filter((link) => link.textContent === demoEnUS.admin.backToApp),
+    ).toHaveLength(1)
+
+    for (const trigger of ['user-menu-trigger', 'account-entry-trigger']) {
+      await user.click(screen.getByTestId(trigger))
+      const menu = await screen.findByRole('menu')
+      expect(
+        within(menu).queryByRole('menuitem', { name: demoEnUS.admin.backToApp }),
+      ).toBeNull()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
     }
   })
 
@@ -1992,12 +2027,11 @@ describe('the admin area', () => {
     await user.click(
       screen.getByRole('button', { name: tLayout('appShell.collapseNav') }),
     )
-    const menu = await openHeaderAccountMenu(user)
     await user.click(
-      within(menu).getByRole('menuitem', { name: demoEnUS.admin.backToApp }),
+      await screen.findByRole('link', { name: demoEnUS.admin.backToApp }),
     )
     expect(
-      screen.getByRole('button', { name: tLayout('appShell.expandNav') }),
+      await screen.findByRole('button', { name: tLayout('appShell.expandNav') }),
     ).toBeInTheDocument()
   })
 })
@@ -2023,8 +2057,8 @@ describe('the organization admin path', () => {
     })
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-    await user.click(await screen.findByTestId('organization-switcher-trigger'))
-    await user.click(await screen.findByRole('menuitem', { name: 'globex' }))
+    const submenu = await openOrganizationSubmenu(user, 'acme')
+    await user.click(within(submenu).getByRole('menuitem', { name: 'globex' }))
 
     await waitFor(() => expect(window.location.pathname).toBe('/'))
     expect(getCurrentTenant()).toBe('globex')
@@ -2071,13 +2105,15 @@ describe('a staff viewer whose platform permission is not the dashboard code', (
   const staff = (...codes: readonly string[]) =>
     createTestSession(authenticatedSnapshot({ system: [...codes] }))
 
-  it('offers an entry that targets the first admin page whose code they hold', async () => {
+  it('offers a menu entry that targets the first admin page whose code they hold', async () => {
     window.history.replaceState({}, '', '/')
     settlePlatformOrganization()
     renderDemoApp({ session: staff('audit.read') })
 
+    const user = userEvent.setup()
+    const menu = await openHeaderAccountMenu(user)
     expect(
-      await screen.findByRole('link', { name: demoEnUS.nav.admin }),
+      await within(menu).findByRole('menuitem', { name: demoEnUS.nav.admin }),
     ).toHaveAttribute('href', '/admin/audit')
   })
 
@@ -2196,10 +2232,12 @@ describe('the tenant area header controls', () => {
     })
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
+    const user = userEvent.setup()
+    const menu = await openHeaderAccountMenu(user)
     expect(
-      await screen.findByRole('group', { name: 'acme' }),
+      await within(menu).findByRole('group', { name: 'acme' }),
     ).toBeInTheDocument()
-    expect(screen.queryByTestId('organization-switcher-trigger')).toBeNull()
+    expect(within(menu).queryByRole('menuitem', { name: 'acme' })).toBeNull()
     expect(screen.queryByText('Globex Corp.')).toBeNull()
     expect(getCurrentTenant()).toBe('acme')
   })
@@ -2244,25 +2282,41 @@ describe('the tenant account navigation group', () => {
     demoEnUS.userMenu.preferences,
   ] as const
 
-  it('lists the home link and an account group holding the four account links in order', async () => {
+  it('lists only the business routes in the application sidebar, starting from home', async () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     const nav = await screen.findByRole('navigation', {
       name: tLayout('appShell.navLabel'),
     })
 
-    expect(
-      within(nav).getByRole('link', { name: demoEnUS.nav.home }),
-    ).toBeInTheDocument()
-    expect(
-      within(nav).getByRole('button', { name: demoEnUS.nav.accountGroup }),
-    ).toBeInTheDocument()
     const links = within(nav).getAllByRole('link')
-    expect(links.map((link) => link.textContent)).toEqual([
-      demoEnUS.nav.home,
-      tNotification('inbox.title'),
-      ...SECTION_LABELS,
-    ])
-    expect(within(nav).queryByRole('link', { name: demoEnUS.nav.account })).toBeNull()
+    expect(links.map((link) => link.textContent)).toEqual([demoEnUS.nav.home])
+    expect(within(nav).queryByRole('button')).toBeNull()
+    expect(
+      within(nav).queryByRole('link', { name: demoEnUS.nav.account }),
+    ).toBeNull()
+  })
+
+  it('opens the account area with a sidebar of the way back to the app and the four account pages', async () => {
+    window.history.replaceState({}, '', '/account/security')
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
+
+    await within(nav).findByRole('link', {
+      name: demoEnUS.account.sections.security,
+    })
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual([demoEnUS.admin.backToApp, ...SECTION_LABELS])
+    expect(
+      within(nav).queryByRole('link', { name: demoEnUS.nav.home }),
+    ).toBeNull()
+    expect(
+      within(nav).getByRole('link', { name: demoEnUS.admin.backToApp }),
+    ).toHaveAttribute('href', '/')
   })
 
   it('marks only the open account page as the current page', async () => {
@@ -2277,6 +2331,7 @@ describe('the tenant account navigation group', () => {
     })
     expect(current).toHaveAttribute('aria-current', 'page')
     for (const label of [
+      demoEnUS.admin.backToApp,
       demoEnUS.account.sections.profile,
       demoEnUS.account.sections.sessions,
       demoEnUS.userMenu.preferences,
@@ -2288,10 +2343,34 @@ describe('the tenant account navigation group', () => {
     }
   })
 
+  it('returns from the account area to the application sidebar through the first entry', async () => {
+    window.history.replaceState({}, '', '/account/security')
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
+
+    await user.click(
+      await within(nav).findByRole('link', { name: demoEnUS.admin.backToApp }),
+    )
+
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
+    expect(
+      within(
+        await screen.findByRole('navigation', {
+          name: tLayout('appShell.navLabel'),
+        }),
+      )
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual([demoEnUS.nav.home])
+  })
+
   it.each([
     ['the header avatar menu', 'user-menu-trigger'],
     ['the sidebar account row menu', 'account-entry-trigger'],
-  ] as const)('keeps the four account pages out of %s', async (_name, trigger) => {
+  ] as const)('keeps the four account pages and the transfer requests out of %s, and enters the area by account settings', async (_name, trigger) => {
     const user = userEvent.setup()
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     await user.click(await screen.findByTestId(trigger))
@@ -2306,9 +2385,14 @@ describe('the tenant account navigation group', () => {
         label,
       ).toBeNull()
     }
+    expect(
+      within(menu).queryByRole('menuitem', {
+        name: /transfer requests/i,
+      }),
+    ).toBeNull()
   })
 
-  it('keeps the four account pages in the admin area account menu', async () => {
+  it('keeps the four account pages out of the admin area account menu, which enters account settings only', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
     const user = userEvent.setup()
     renderDemoApp({
@@ -2317,20 +2401,21 @@ describe('the tenant account navigation group', () => {
     await user.click(await screen.findByTestId('account-entry-trigger'))
     const menu = await screen.findByRole('menu')
 
+    expect(
+      within(menu).getByRole('menuitem', { name: demoEnUS.nav.account }),
+    ).toBeInTheDocument()
+    expect(
+      within(menu).getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    ).toBeInTheDocument()
     for (const label of SECTION_LABELS) {
       expect(
-        within(menu).getByRole('menuitem', { name: label }),
+        within(menu).queryByRole('menuitem', { name: label }),
         label,
-      ).toBeInTheDocument()
+      ).toBeNull()
     }
   })
 
-  it.each([
-    ['profile', demoEnUS.account.sections.profile],
-    ['security', demoEnUS.account.sections.security],
-    ['sessions', demoEnUS.account.sections.sessions],
-    ['preferences', demoEnUS.userMenu.preferences],
-  ] as const)('opens the %s page from the admin area account menu', async (section, label) => {
+  it('opens the account area from account settings in the admin area account menu', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
     const user = userEvent.setup()
     renderDemoApp({
@@ -2339,10 +2424,12 @@ describe('the tenant account navigation group', () => {
     await user.click(await screen.findByTestId('account-entry-trigger'))
     const menu = await screen.findByRole('menu')
 
-    await user.click(within(menu).getByRole('menuitem', { name: label }))
+    await user.click(
+      within(menu).getByRole('menuitem', { name: demoEnUS.nav.account }),
+    )
 
     await waitFor(() =>
-      expect(window.location.pathname).toBe(ACCOUNT_SECTION_PATHS[section]),
+      expect(window.location.pathname).toBe(ACCOUNT_SECTION_PATHS.profile),
     )
   })
 })
@@ -3385,120 +3472,104 @@ describe('the notifications page transfer requests section', () => {
   })
 })
 
-describe('the tenant sidebar destinations', () => {
-  it('lists home, notifications with its unread count, the account group, the organization group and the admin entry in order', async () => {
+async function menuItemNames(menu: HTMLElement): Promise<string[]> {
+  return within(menu)
+    .getAllByRole('menuitem')
+    .map((item) => item.getAttribute('aria-label') ?? item.textContent ?? '')
+}
+
+describe('the account menu destinations and the area sidebars', () => {
+  it('lists the business routes in the sidebar and the destinations in the account menu in order', async () => {
     bindSidebarBackend({
       tenantPermissions: ORGANIZATION_PERMISSIONS,
       platformPermissions: ['tenant.read'],
       unread: 2,
     })
+    const user = userEvent.setup()
     renderTenantShell(authenticatedSnapshot())
 
     const nav = await screen.findByRole('navigation', {
       name: tLayout('appShell.navLabel'),
     })
-    const groupLabel = demoEnUS.nav.organizationGroup.replace(
-      '{{name}}',
-      ORGANIZATION_DISPLAY_NAME,
-    )
-    const organizationGroup = await within(nav).findByRole('button', {
-      name: groupLabel,
-    })
+    expect(
+      within(nav).getAllByRole('link').map((link) => link.textContent),
+    ).toEqual([demoEnUS.nav.home])
 
-    const notificationName = demoEnUS.nav.notificationsWithCount.replace(
-      '{{n}}',
-      '2',
-    )
-    const notifications = within(nav).getByRole('link', {
-      name: notificationName,
+    await screen.findByTestId('user-menu-trigger')
+    await waitFor(async () => {
+      const menu = await openHeaderAccountMenu(user)
+      expect(
+        within(menu).getByRole('menuitem', { name: demoEnUS.nav.admin }),
+      ).toBeInTheDocument()
     })
-    expect(notifications).toHaveAccessibleName(notificationName)
-    expect(notifications).toHaveTextContent(tNotification('inbox.title'))
-    expect(within(notifications).getByText('2')).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    )
-
+    const menu = screen.getByRole('menu')
+    expect(await menuItemNames(menu)).toEqual([
+      demoEnUS.userMenu.messagesWithCount.replace('{{n}}', '2'),
+      demoEnUS.nav.account,
+      demoEnUS.nav.organizationAdmin,
+      demoEnUS.nav.admin,
+      demoEnUS.userMenu.signOut,
+    ])
+    const organizationRow = within(menu).getByRole('group', {
+      name: ORGANIZATION_DISPLAY_NAME,
+    })
     const ordered: readonly HTMLElement[] = [
-      within(nav).getByRole('link', { name: demoEnUS.nav.home }),
-      notifications,
-      within(nav).getByRole('button', { name: demoEnUS.nav.accountGroup }),
-      within(nav).getByRole('link', {
-        name: demoEnUS.account.sections.profile,
-      }),
-      within(nav).getByRole('link', {
-        name: demoEnUS.account.sections.security,
-      }),
-      within(nav).getByRole('link', {
-        name: demoEnUS.account.sections.sessions,
-      }),
-      within(nav).getByRole('link', {
-        name: demoEnUS.userMenu.preferences,
-      }),
-      organizationGroup,
-      within(nav).getByRole('link', {
-        name: tAdmin('organization.nav.profile'),
-      }),
-      within(nav).getByRole('link', {
-        name: tAdmin('organization.nav.invitations'),
-      }),
-      within(nav).getByRole('link', {
-        name: tAdmin('organization.nav.sso'),
-      }),
-      within(nav).getByRole('link', {
-        name: tAdmin('organization.nav.roles'),
-      }),
-      within(nav).getByRole('link', {
-        name: tAdmin('organization.nav.settings'),
-      }),
-      within(nav).getByRole('link', {
-        name: tAdmin('organization.nav.serviceAccounts'),
-      }),
-      within(nav).getByRole('link', { name: demoEnUS.nav.admin }),
+      organizationRow,
+      ...within(menu).getAllByRole('menuitem'),
     ]
     for (let index = 1; index < ordered.length; index += 1) {
-      const previous = ordered[index - 1] as HTMLElement
-      const current = ordered[index] as HTMLElement
-      expect(precedes(previous, current)).toBe(true)
+      expect(
+        precedes(ordered[index - 1] as HTMLElement, ordered[index] as HTMLElement),
+      ).toBe(true)
     }
   })
 
-  it('names the notifications item without a count when nothing is unread', async () => {
+  it('names the messages row without a count when nothing is unread', async () => {
     bindSidebarBackend({ unread: 0 })
+    const user = userEvent.setup()
     renderTenantShell(authenticatedSnapshot())
 
-    const nav = await screen.findByRole('navigation', {
-      name: tLayout('appShell.navLabel'),
+    const menu = await openHeaderAccountMenu(user)
+    const messages = within(menu).getByRole('menuitem', {
+      name: demoEnUS.userMenu.messages,
     })
-    const notifications = within(nav).getByRole('link', {
-      name: tNotification('inbox.title'),
-    })
-    expect(notifications.textContent?.trim()).toBe(tNotification('inbox.title'))
-    expect(within(notifications).queryByText('0')).toBeNull()
+    expect(messages.textContent?.trim()).toBe(demoEnUS.userMenu.messages)
+    expect(within(messages).queryByText('0')).toBeNull()
   })
 
   it('uses the Chinese visible label as the prefix of the unread count name', async () => {
     bindSidebarBackend({ unread: 2 })
+    const user = userEvent.setup()
     renderTenantShell(authenticatedSnapshot(), { language: 'zh-CN' })
 
-    const nav = await screen.findByRole('navigation', {
-      name: tLayoutZh('appShell.navLabel'),
-    })
-    const notificationName = demoZhCN.nav.notificationsWithCount.replace(
+    const menu = await openHeaderAccountMenu(user)
+    const messagesName = demoZhCN.userMenu.messagesWithCount.replace(
       '{{n}}',
       '2',
     )
-    expect(notificationName.startsWith(tNotificationZh('inbox.title'))).toBe(
-      true,
-    )
-    const notifications = within(nav).getByRole('link', {
-      name: notificationName,
+    expect(messagesName.startsWith(demoZhCN.userMenu.messages)).toBe(true)
+    const messages = await within(menu).findByRole('menuitem', {
+      name: messagesName,
     })
-    expect(notifications).toHaveAccessibleName(notificationName)
+    expect(messages).toHaveAccessibleName(messagesName)
   })
 
-  it('has no transfer requests entry in the navigation column', async () => {
+  it('shows the unread count on both account triggers', async () => {
+    bindSidebarBackend({ unread: 2 })
+    renderTenantShell(authenticatedSnapshot())
+
+    for (const testId of ['user-menu-trigger', 'account-entry-trigger']) {
+      const trigger = await screen.findByTestId(testId)
+      await waitFor(() =>
+        expect(within(trigger.parentElement as HTMLElement).getByText('2')).toBeInTheDocument(),
+      )
+    }
+  })
+
+  it('has no transfer requests entry in the navigation column or the account menu', async () => {
     bindSidebarBackend()
+    const user = userEvent.setup()
+    window.history.replaceState({}, '', transferRequestPath('transfer-1'))
     renderTenantShell(authenticatedSnapshot())
 
     const nav = await screen.findByRole('navigation', {
@@ -3506,51 +3577,77 @@ describe('the tenant sidebar destinations', () => {
     })
     await within(nav).findByRole('link', { name: demoEnUS.nav.home })
     expect(
-      within(nav).queryByRole('link', { name: /transfer requests/i }),
-    ).toBeNull()
+      within(nav).getAllByRole('link').map((link) => link.textContent),
+    ).toEqual([demoEnUS.nav.home])
+    const menu = await openHeaderAccountMenu(user)
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .some((item) => /transfer requests/i.test(item.textContent ?? '')),
+    ).toBe(false)
   })
 
-  it('lists the openable organization pages in the group and points its first entry and the home card at the same path', async () => {
+  it('points the menu entry, the first organization page and the home card at the same path', async () => {
+    bindSidebarBackend({ tenantPermissions: ORGANIZATION_PERMISSIONS })
+    const user = userEvent.setup()
+    renderTenantShell(authenticatedSnapshot())
+
+    const card = await screen.findByRole('heading', {
+      level: 2,
+      name: demoEnUS.home.cards.organizationAdmin.title,
+    })
+    const menu = await openHeaderAccountMenu(user)
+    const entry = await within(menu).findByRole('menuitem', {
+      name: demoEnUS.nav.organizationAdmin,
+    })
+    expect(entry).toHaveAttribute('href', '/organization/admin/profile')
+    expect(entry.getAttribute('href')).toBe(
+      card.closest('a')?.getAttribute('href'),
+    )
+
+    await user.click(entry)
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/organization/admin/profile'),
+    )
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  })
+
+  it('opens the organization admin area with a sidebar of the way back and every openable page, flat', async () => {
+    window.history.replaceState({}, '', '/organization/admin/invitations')
     bindSidebarBackend({ tenantPermissions: ORGANIZATION_PERMISSIONS })
     renderTenantShell(authenticatedSnapshot())
 
     const nav = await screen.findByRole('navigation', {
       name: tLayout('appShell.navLabel'),
     })
-    const groupLabel = demoEnUS.nav.organizationGroup.replace(
-      '{{name}}',
-      ORGANIZATION_DISPLAY_NAME,
-    )
-    await within(nav).findByRole('button', { name: groupLabel })
-
-    const labels = [
+    await within(nav).findByRole('link', {
+      name: tAdmin('organization.nav.profile'),
+    })
+    expect(
+      within(nav).getAllByRole('link').map((link) => link.textContent),
+    ).toEqual([
+      demoEnUS.admin.backToApp,
       tAdmin('organization.nav.profile'),
       tAdmin('organization.nav.invitations'),
       tAdmin('organization.nav.sso'),
       tAdmin('organization.nav.roles'),
       tAdmin('organization.nav.settings'),
       tAdmin('organization.nav.serviceAccounts'),
-    ] as const
-    const entries = labels.map((label) =>
-      within(nav).getByRole('link', { name: label }),
-    )
-    for (let index = 1; index < entries.length; index += 1) {
-      expect(
-        precedes(entries[index - 1] as HTMLElement, entries[index] as HTMLElement),
-      ).toBe(true)
-    }
-    const first = entries[0] as HTMLElement
-    expect(first).toHaveAttribute('href', '/organization/admin/profile')
-    const card = screen.getByRole('heading', {
-      level: 2,
-      name: demoEnUS.home.cards.organizationAdmin.title,
-    })
-    expect(first.getAttribute('href')).toBe(
-      card.closest('a')?.getAttribute('href'),
-    )
+    ])
+    expect(within(nav).queryByRole('button')).toBeNull()
+    expect(
+      within(nav).getByRole('link', { name: tAdmin('organization.nav.invitations') }),
+    ).toHaveAttribute('aria-current', 'page')
+    expect(
+      within(nav).getByRole('link', { name: tAdmin('organization.nav.profile') }),
+    ).not.toHaveAttribute('aria-current')
+    expect(
+      within(nav).getByRole('link', { name: demoEnUS.admin.backToApp }),
+    ).toHaveAttribute('href', '/')
   })
 
   it('lists only the organization pages the caller may open', async () => {
+    window.history.replaceState({}, '', '/organization/admin/service-accounts')
     bindSidebarBackend({
       tenantPermissions: ['authn.tenant.client.manage'],
     })
@@ -3559,27 +3656,20 @@ describe('the tenant sidebar destinations', () => {
     const nav = await screen.findByRole('navigation', {
       name: tLayout('appShell.navLabel'),
     })
-    const groupLabel = demoEnUS.nav.organizationGroup.replace(
-      '{{name}}',
-      ORGANIZATION_DISPLAY_NAME,
-    )
-    const group = await within(nav).findByRole('button', { name: groupLabel })
-    const controlled = document.getElementById(
-      group.getAttribute('aria-controls') ?? '',
-    )
-    expect(controlled).not.toBeNull()
-    const entries = within(controlled as HTMLElement).getAllByRole('link')
-    expect(entries).toHaveLength(1)
-    expect(entries[0]).toHaveAccessibleName(
+    const entry = await within(nav).findByRole('link', {
+      name: tAdmin('organization.nav.serviceAccounts'),
+    })
+    expect(
+      within(nav).getAllByRole('link').map((link) => link.textContent),
+    ).toEqual([
+      demoEnUS.admin.backToApp,
       tAdmin('organization.nav.serviceAccounts'),
-    )
-    expect(entries[0]).toHaveAttribute(
-      'href',
-      '/organization/admin/service-accounts',
-    )
+    ])
+    expect(entry).toHaveAttribute('href', '/organization/admin/service-accounts')
   })
 
-  it('titles the organization group with the current organization display name in Chinese', async () => {
+  it('names the organization admin pages in Chinese and keeps the way back first', async () => {
+    window.history.replaceState({}, '', '/organization/admin/profile')
     bindSidebarBackend({
       tenants: [
         { name: 'acme', kind: 'business', display_name: 'Acme 示例' },
@@ -3591,24 +3681,20 @@ describe('the tenant sidebar destinations', () => {
     const nav = await screen.findByRole('navigation', {
       name: tLayoutZh('appShell.navLabel'),
     })
-    const groupLabel = demoZhCN.nav.organizationGroup.replace(
-      '{{name}}',
-      'Acme 示例',
-    )
+    await within(nav).findByRole('link', {
+      name: tAdminZh('organization.nav.profile'),
+    })
     expect(
-      await within(nav).findByRole('button', { name: groupLabel }),
-    ).toBeInTheDocument()
-    const labels = [
+      within(nav).getAllByRole('link').map((link) => link.textContent),
+    ).toEqual([
+      demoZhCN.admin.backToApp,
       tAdminZh('organization.nav.profile'),
       tAdminZh('organization.nav.invitations'),
       tAdminZh('organization.nav.sso'),
       tAdminZh('organization.nav.roles'),
       tAdminZh('organization.nav.settings'),
       tAdminZh('organization.nav.serviceAccounts'),
-    ] as const
-    for (const label of labels) {
-      expect(within(nav).getByRole('link', { name: label })).toBeInTheDocument()
-    }
+    ])
   })
 
   it.each([
@@ -3631,27 +3717,19 @@ describe('the tenant sidebar destinations', () => {
         expect(requested).toContain('/api/v1/authz/me/permissions'),
       )
       await settleReads()
-      const groupLabel = demoEnUS.nav.organizationGroup.replace(
-        '{{name}}',
-        ORGANIZATION_DISPLAY_NAME,
-      )
-      const group = await within(nav).findByRole('button', {
-        name: groupLabel,
-      })
-      const controlled = document.getElementById(
-        group.getAttribute('aria-controls') ?? '',
-      )
-      expect(controlled).not.toBeNull()
-      const entries = within(controlled as HTMLElement).getAllByRole('link')
-      expect(entries).toHaveLength(1)
-      const entry = entries[0] as HTMLElement
-      expect(entry).toHaveAccessibleName(demoEnUS.nav.organizationAdmin)
+      const entries = within(nav).getAllByRole('link')
+      expect(entries.map((link) => link.textContent)).toEqual([
+        demoEnUS.admin.backToApp,
+        demoEnUS.nav.organizationAdmin,
+      ])
+      const entry = entries[1] as HTMLElement
       expect(entry).toHaveAttribute('href', ORGANIZATION_ADMIN_PREFIX)
       expect(entry).toHaveAttribute('aria-current', 'page')
     },
   )
 
   it('navigates to the organization admin root in-app from the refused entry', async () => {
+    window.history.replaceState({}, '', '/organization/admin/invitations')
     const user = userEvent.setup()
     const requested = bindSidebarBackend({
       tenantPermissions: ORGANIZATION_PERMISSIONS,
@@ -3666,19 +3744,9 @@ describe('the tenant sidebar destinations', () => {
       expect(requested).toContain('/api/v1/authz/me/permissions'),
     )
     await settleReads()
-    const groupLabel = demoEnUS.nav.organizationGroup.replace(
-      '{{name}}',
-      ORGANIZATION_DISPLAY_NAME,
-    )
-    const group = await within(nav).findByRole('button', { name: groupLabel })
-    const controlled = document.getElementById(
-      group.getAttribute('aria-controls') ?? '',
-    )
-    expect(controlled).not.toBeNull()
-    const entry = within(controlled as HTMLElement).getByRole('link', {
+    const entry = within(nav).getByRole('link', {
       name: demoEnUS.nav.organizationAdmin,
     })
-    expect(entry).not.toHaveAttribute('aria-current')
 
     let appPreventedDefault: boolean | null = null
     const recordAndCancel = (event: MouseEvent): void => {
@@ -3706,14 +3774,12 @@ describe('the tenant sidebar destinations', () => {
       }),
     ).toBeInTheDocument()
     expect(
-      within(controlled as HTMLElement).getByRole('link', {
-        name: demoEnUS.nav.organizationAdmin,
-      }),
+      within(nav).getByRole('link', { name: demoEnUS.nav.organizationAdmin }),
     ).toHaveAttribute('aria-current', 'page')
   })
 
   it.each(ORGANIZATION_OMISSION_CASES)(
-    'omits the organization group for $label',
+    'omits the organization admin menu entry for $label',
     async (options) => {
       if (options.tenant !== undefined) {
         setCurrentTenant(options.tenant)
@@ -3729,45 +3795,163 @@ describe('the tenant sidebar destinations', () => {
           ? {}
           : { tenantPermissions: options.tenantPermissions }),
       })
+      const user = userEvent.setup()
       renderTenantShell({
         ...authenticatedSnapshot(),
         ...(options.impersonating === true ? { impersonating: true } : {}),
       })
 
-      const nav = await screen.findByRole('navigation', {
+      await screen.findByRole('navigation', {
         name: tLayout('appShell.navLabel'),
       })
       await waitFor(() =>
         expect(requested).toContain('/api/v1/authz/me/permissions'),
       )
       await settleReads()
-      expect(within(nav).queryByRole('button', { name: /^Manage / })).toBeNull()
+      const menu = await openHeaderAccountMenu(user)
       expect(
-        within(nav).queryByRole('link', {
+        within(menu).queryByRole('menuitem', {
           name: demoEnUS.nav.organizationAdmin,
         }),
+      ).toBeNull()
+      expect(
+        screen.queryByRole('link', { name: demoEnUS.nav.organizationAdmin }),
       ).toBeNull()
     },
   )
 
-  it('omits the notifications item when notification.inbox is absent', async () => {
+  it('omits the messages row when notification.inbox is absent', async () => {
     const requested = bindSidebarBackend()
+    const user = userEvent.setup()
     renderDemoApp({
       session: createTestSession(
         authenticatedSnapshot({ features: readyFeatures('tenant.admin') }),
       ),
     })
 
-    const nav = await screen.findByRole('navigation', {
+    await screen.findByRole('navigation', {
       name: tLayout('appShell.navLabel'),
     })
+    const menu = await openHeaderAccountMenu(user)
     expect(
-      within(nav).queryByRole('link', { name: tNotification('inbox.title') }),
+      within(menu).queryByRole('menuitem', { name: /^Messages/ }),
     ).toBeNull()
     await waitFor(() => expect(requested).toContain('/api/v1/auth/me'))
     await settleReads()
     expect(requested).not.toContain(
       '/api/v1/notifications/messages/unread-count',
     )
+  })
+})
+
+describe('the organization row of the account menu in the app', () => {
+  const GLOBEX = {
+    name: 'globex',
+    kind: 'business',
+    display_name: 'Globex Corp.',
+  }
+  const ACME = {
+    name: 'acme',
+    kind: 'business',
+    display_name: ORGANIZATION_DISPLAY_NAME,
+  }
+
+  it('opens the submenu with ArrowRight, closes it with ArrowLeft and with Escape', async () => {
+    bindSidebarBackend({ tenants: [ACME, GLOBEX] })
+    const user = userEvent.setup()
+    renderTenantShell(authenticatedSnapshot())
+
+    const menu = await openHeaderAccountMenu(user)
+    const row = await within(menu).findByRole('menuitem', {
+      name: ORGANIZATION_DISPLAY_NAME,
+    })
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+
+    row.focus()
+    await user.keyboard('{ArrowRight}')
+    const submenu = await screen.findByRole('menu', {
+      name: demoEnUS.userMenu.organizations,
+    })
+    expect(
+      within(submenu).getByRole('menuitem', { name: 'Globex Corp.' }),
+    ).toBeInTheDocument()
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('menu', { name: demoEnUS.userMenu.organizations }),
+      ).toBeNull(),
+    )
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+
+    await user.keyboard('{ArrowRight}')
+    await screen.findByRole('menu', { name: demoEnUS.userMenu.organizations })
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('menu', { name: demoEnUS.userMenu.organizations }),
+      ).toBeNull(),
+    )
+  })
+
+  it('closes both menus once an organization is picked, and makes it current', async () => {
+    bindSidebarBackend({ tenants: [ACME, GLOBEX] })
+    const user = userEvent.setup()
+    renderTenantShell(authenticatedSnapshot())
+
+    const submenu = await openOrganizationSubmenu(
+      user,
+      ORGANIZATION_DISPLAY_NAME,
+    )
+    await user.click(
+      within(submenu).getByRole('menuitem', { name: 'Globex Corp.' }),
+    )
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    expect(getCurrentTenant()).toBe('globex')
+  })
+
+  it('renders no organization row while the tenant list read has not settled', async () => {
+    const base = createBackend('data')
+    bindRequestFn(
+      <T,>(path: string, requestOptions?: RequestOptions): Promise<T> =>
+        path === '/api/v1/auth/me/tenants'
+          ? new Promise<T>(() => undefined)
+          : (base(path, requestOptions) as Promise<T>),
+    )
+    setCurrentTenant(null)
+    const user = userEvent.setup()
+    renderTenantShell(authenticatedSnapshot())
+
+    const menu = await openHeaderAccountMenu(user)
+
+    expect(
+      within(menu).getByRole('menuitem', { name: demoEnUS.nav.account }),
+    ).toBeInTheDocument()
+    expect(within(menu).queryByRole('group')).toBeNull()
+    expect(menu.querySelector('[aria-haspopup="menu"]')).toBeNull()
+  })
+
+  it('states the granted organization as a row that cannot be clicked while impersonating', async () => {
+    bindSidebarBackend({ tenants: [ACME, GLOBEX] })
+    const user = userEvent.setup()
+    renderTenantShell({ ...authenticatedSnapshot(), impersonating: true })
+
+    const menu = await openHeaderAccountMenu(user)
+    const row = await within(menu).findByRole('group', { name: 'acme' })
+    expect(row).toBeInTheDocument()
+    expect(
+      within(menu).queryByRole('menuitem', { name: 'acme' }),
+    ).toBeNull()
+    await user.click(row)
+    expect(
+      screen.queryByRole('menu', { name: demoEnUS.userMenu.organizations }),
+    ).toBeNull()
+    expect(
+      within(menu).queryByRole('menuitem', {
+        name: demoEnUS.organization.create,
+      }),
+    ).toBeNull()
   })
 })

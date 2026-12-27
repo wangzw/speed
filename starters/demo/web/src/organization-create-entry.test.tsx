@@ -100,8 +100,9 @@ async function openOrganizationMenu(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
   await openHome()
-  await user.click(await screen.findByTestId('organization-switcher-trigger'))
-  await screen.findByRole('menu', { name: demoEnUS.organization.switch })
+  await user.click(await screen.findByTestId('user-menu-trigger'))
+  await user.click(await screen.findByRole('menuitem', { expanded: false }))
+  await screen.findByRole('menu', { name: demoEnUS.userMenu.organizations })
 }
 
 describe('the self-service creation home card', () => {
@@ -126,7 +127,7 @@ describe('the self-service creation home card', () => {
   })
 })
 
-describe('the organization switch menu entry', () => {
+describe('the organization submenu entry', () => {
   it('offers the creation destination while org.create is served', async () => {
     const user = userEvent.setup()
     bindSelfTenants()
@@ -157,7 +158,9 @@ describe('the organization switch menu entry', () => {
       session: sessionWith(readyFeatures('org.create'), true),
     })
     await openHome()
-    expect(screen.queryByTestId('organization-switcher-trigger')).toBeNull()
+    await userEvent.setup().click(await screen.findByTestId('user-menu-trigger'))
+    await screen.findByRole('menu')
+    expect(screen.queryByRole('menuitem', { expanded: false })).toBeNull()
     expect(
       screen.queryByRole('menuitem', {
         name: demoEnUS.organization.create,

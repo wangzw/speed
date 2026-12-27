@@ -58,10 +58,6 @@ const textI18n = createSpeedI18n({
 const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 const tAdmin = textI18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
 const tLayout = textI18n.getFixedT('en-US', LAYOUT_KIT_NAMESPACE)
-const tNotification = textI18n.getFixedT(
-  'en-US',
-  NOTIFICATION_UI_NAMESPACE,
-)
 
 const ORIGIN_KEY = 'demo-web.impersonation-origin'
 const TARGET_SUBJECT = 'Target One'
@@ -542,19 +538,49 @@ async function closeAccountMenu(
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
 }
 
-function organizationSwitcher(): HTMLElement | null {
-  return screen.queryByTestId('organization-switcher')
+async function chooseAccountMenuItem(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+): Promise<void> {
+  await openAccountMenu(user)
+  await user.click(await screen.findByRole('menuitem', { name }))
 }
 
-function organizationContext(name: string): HTMLElement | null {
-  const switcher = organizationSwitcher()
-  return switcher === null
-    ? null
-    : within(switcher).queryByRole('group', { name })
+interface OrganizationRowState {
+  readonly context: string | null
+  readonly switchLabel: string | null
+  readonly createOffered: boolean
 }
 
-function organizationTrigger(): HTMLElement | null {
-  return screen.queryByTestId('organization-switcher-trigger')
+async function organizationRowState(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<OrganizationRowState> {
+  const menu = await openAccountMenu(user)
+  const group = within(menu).queryByRole('group')
+  const switchRow = within(menu).queryByRole('menuitem', { expanded: false })
+  const state = {
+    context: group?.getAttribute('aria-label') ?? null,
+    switchLabel: switchRow?.textContent ?? null,
+    createOffered:
+      within(menu).queryByText(demoEnUS.organization.create) !== null,
+  }
+  await closeAccountMenu(user)
+  return state
+}
+
+async function waitForOrganizationRow(
+  user: ReturnType<typeof userEvent.setup>,
+  expected: Partial<OrganizationRowState>,
+): Promise<void> {
+  await waitFor(async () => {
+    expect(await organizationRowState(user)).toMatchObject(expected)
+  })
+}
+
+const NO_ORGANIZATION_ROW: OrganizationRowState = {
+  context: null,
+  switchLabel: null,
+  createOffered: false,
 }
 
 const TENANT_ID = 'acme'
@@ -710,7 +736,12 @@ describe('the impersonation shell', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual([tAuth('impersonation.end'), demoEnUS.userMenu.signOut])
+    ).toEqual([
+      tAuth('impersonation.end'),
+      demoEnUS.userMenu.messages,
+      demoEnUS.nav.account,
+      demoEnUS.userMenu.signOut,
+    ])
     expect(
       within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
     ).toBeNull()
@@ -720,9 +751,6 @@ describe('the impersonation shell', () => {
     })
     expect(
       within(nav).queryByRole('link', { name: demoEnUS.nav.admin }),
-    ).toBeNull()
-    expect(
-      within(nav).queryByRole('button', { name: /^Manage / }),
     ).toBeNull()
   })
 
@@ -738,11 +766,9 @@ describe('the impersonation shell', () => {
     renderDemoApp({ session })
     expect(await screen.findByRole('region', { name: tAuth('impersonation.regionLabel') })).toBeInTheDocument()
 
-    const nav = await screen.findByRole('navigation', {
-      name: tLayout('appShell.navLabel'),
-    })
+    await openAccountMenu(user)
     await user.click(
-      within(nav).getByRole('link', { name: tNotification('inbox.title') }),
+      await screen.findByRole('menuitem', { name: demoEnUS.userMenu.messages }),
     )
 
     await waitFor(() => expect(window.location.pathname).toBe('/notifications'))
@@ -751,7 +777,7 @@ describe('the impersonation shell', () => {
     ).toBeInTheDocument()
   })
 
-  it('states the granted organization at the top of the sidebar while impersonating, with no switch', async () => {
+  it('states the granted organization as the first account menu row while impersonating, with no switch', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -770,9 +796,12 @@ describe('the impersonation shell', () => {
       expect(backend.statusReadsWithGrant()).toBeGreaterThan(0),
     )
 
-    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
-    expect(organizationTrigger()).toBeNull()
-    expect(screen.queryByText(demoEnUS.organization.create)).toBeNull()
+    const user = userEvent.setup()
+    await waitForOrganizationRow(user, {
+      context: 'acme',
+      switchLabel: null,
+      createOffered: false,
+    })
     const menus = screen
       .getAllByRole('button')
       .filter((button) => button.getAttribute('aria-haspopup') === 'menu')
@@ -791,7 +820,57 @@ describe('the impersonation shell', () => {
     )
   })
 
-  it('restores the organization switch once the impersonation ends', async () => {
+  it('renders no organization row while an impersonation has not settled its granted organization', async () => {
+    window.history.replaceState({}, '', '/')
+    setCurrentTenant(null)
+    const backend = makeBackend({
+      statusUnavailable: true,
+      selfTenants: [{ name: 'acme' }],
+    })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+
+    renderDemoApp({
+      session: scriptedSession(targetSnapshot(), () => targetSnapshot()),
+    })
+
+    await waitFor(() => expect(backend.statusReads()).toBeGreaterThan(0))
+    const menu = await openAccountMenu(user)
+    expect(getCurrentTenant()).toBeNull()
+    expect(within(menu).queryByRole('group')).toBeNull()
+    expect(
+      within(menu).queryByRole('menuitem', { expanded: false }),
+    ).toBeNull()
+    expect(
+      within(menu).queryByLabelText(demoEnUS.userMenu.organizations),
+    ).toBeNull()
+    await closeAccountMenu(user)
+  })
+
+  it('names the granted organization as the context row when the narrowed roster does not list it', async () => {
+    window.history.replaceState({}, '', '/')
+    const backend = makeBackend({
+      grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
+      selfTenants: [{ name: 'globex' }],
+    })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+
+    renderDemoApp({
+      session: scriptedSession(targetSnapshot(), () => targetSnapshot()),
+    })
+
+    await waitFor(() =>
+      expect(backend.statusReadsWithGrant()).toBeGreaterThan(0),
+    )
+    await waitForOrganizationRow(user, {
+      context: 'acme',
+      switchLabel: null,
+      createOffered: false,
+    })
+  })
+
+  it('restores the organization submenu once the impersonation ends', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -806,8 +885,7 @@ describe('the impersonation shell', () => {
     const notice = await screen.findByRole('region', {
       name: tAuth('impersonation.regionLabel'),
     })
-    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
-    expect(organizationTrigger()).toBeNull()
+    await waitForOrganizationRow(user, { context: 'acme', switchLabel: null })
     const rosterBefore = backend.rosterReads()
 
     await user.click(
@@ -818,12 +896,14 @@ describe('the impersonation shell', () => {
     await waitFor(() =>
       expect(backend.rosterReads()).toBeGreaterThan(rosterBefore),
     )
-    await waitFor(() => expect(organizationTrigger()).not.toBeNull())
-    expect(organizationTrigger()).toHaveAccessibleName('acme')
+    await waitForOrganizationRow(user, {
+      context: null,
+      switchLabel: expect.stringContaining('acme') as unknown as string,
+    })
     expect(getCurrentTenant()).toBe('acme')
   })
 
-  it('keeps the sidebar organization out while the caller tenant read settles after an impersonation ends', async () => {
+  it('keeps the account menu organization row out while the caller tenant read settles after an impersonation ends', async () => {
     window.history.replaceState({}, '', '/')
     const self = deferred()
     const backend = makeBackend({
@@ -843,7 +923,7 @@ describe('the impersonation shell', () => {
     await waitFor(() =>
       expect(backend.statusReadsWithGrant()).toBeGreaterThan(0),
     )
-    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
+    await waitForOrganizationRow(user, { context: 'acme' })
 
     await user.click(
       within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
@@ -851,16 +931,16 @@ describe('the impersonation shell', () => {
 
     await waitFor(() => expect(banner()).toBeNull())
     await waitFor(() => expect(backend.selfReads()).toBe(2))
-    expect(organizationSwitcher()).toBeNull()
+    expect(await organizationRowState(user)).toEqual(NO_ORGANIZATION_ROW)
 
     await act(async () => {
       self.resolve()
     })
-    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
+    await waitForOrganizationRow(user, { context: 'acme' })
     expect(getCurrentTenant()).toBe('acme')
   })
 
-  it('keeps the sidebar organization out until the caller tenant read settles after an impersonation ends', async () => {
+  it('keeps the account menu organization row out until the caller tenant read settles after an impersonation ends', async () => {
     window.history.replaceState({}, '', '/')
     const roster = deferred()
     const self = deferred()
@@ -895,12 +975,12 @@ describe('the impersonation shell', () => {
     await act(async () => {
       roster.resolve()
     })
-    expect(organizationSwitcher()).toBeNull()
+    expect(await organizationRowState(user)).toEqual(NO_ORGANIZATION_ROW)
 
     await act(async () => {
       self.resolve()
     })
-    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
+    await waitForOrganizationRow(user, { context: 'acme' })
     expect(getCurrentTenant()).toBe('acme')
   })
 
@@ -914,11 +994,10 @@ describe('the impersonation shell', () => {
 
     await waitFor(() => expect(backend.selfReads()).toBeGreaterThan(0))
     expect(backend.rosterReads()).toBe(0)
-    expect(
-      await screen.findByRole('group', {
-        name: demoEnUS.userMenu.organizations,
-      }),
-    ).toBeInTheDocument()
+    await waitForOrganizationRow(userEvent.setup(), {
+      context: null,
+      switchLabel: demoEnUS.userMenu.organizations,
+    })
   })
 
   it('shows a member who is not impersonating the current organization with no banner', async () => {
@@ -931,7 +1010,7 @@ describe('the impersonation shell', () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
     await waitFor(() => expect(backend.selfReads()).toBeGreaterThan(0))
-    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
+    await waitForOrganizationRow(userEvent.setup(), { context: 'acme' })
     expect(banner()).toBeNull()
     expect(backend.statusReads()).toBe(0)
     expect(backend.rosterReads()).toBe(0)
@@ -1653,13 +1732,7 @@ describe('the impersonation shell', () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     await waitFor(() => expect(backend.selfReads()).toBeGreaterThan(0))
 
-    await user.click(
-      within(
-        await screen.findByRole('navigation', {
-          name: tLayout('appShell.navLabel'),
-        }),
-      ).getByRole('link', { name: tNotification('inbox.title') }),
-    )
+    await chooseAccountMenuItem(user, demoEnUS.userMenu.messages)
 
     await waitFor(() => expect(window.location.pathname).toBe('/notifications'))
     await waitFor(() => expect(backend.messagesReads()).toBeGreaterThan(0))
@@ -1848,13 +1921,7 @@ describe('the impersonation shell', () => {
       expect(restores).toBe(1)
       const statusReads = backend.statusReads()
 
-      await user.click(
-        within(
-          await screen.findByRole('navigation', {
-            name: tLayout('appShell.navLabel'),
-          }),
-        ).getByRole('link', { name: tNotification('inbox.title') }),
-      )
+      await chooseAccountMenuItem(user, demoEnUS.userMenu.messages)
       await waitFor(() =>
         expect(window.location.pathname).toBe('/notifications'),
       )
@@ -2036,12 +2103,11 @@ describe('the impersonation shell', () => {
     )
 
     expect(attached).toEqual([null, null, null, ['tenant.read']])
-    const nav = await screen.findByRole('navigation', {
-      name: tLayout('appShell.navLabel'),
-    })
+    await openAccountMenu(user)
     expect(
-      await within(nav).findByRole('link', { name: demoEnUS.nav.admin }),
+      await screen.findByRole('menuitem', { name: demoEnUS.nav.admin }),
     ).toBeInTheDocument()
+    await closeAccountMenu(user)
   })
 
   it('keeps the settled permission set when the start\'s session re-read hangs', async () => {
@@ -2556,11 +2622,7 @@ describe('the impersonation shell', () => {
     )
     expect(banner()).not.toBeNull()
 
-    await user.click(
-      screen.getByRole('link', {
-        name: demoEnUS.account.sections.profile,
-      }),
-    )
+    await chooseAccountMenuItem(user, demoEnUS.nav.account)
     await waitFor(() =>
       expect(window.location.pathname).toBe('/account/profile'),
     )
@@ -3040,9 +3102,7 @@ describe('the impersonation shell', () => {
     ).toBeTruthy()
     expect(endedNotice()?.closest('main')).toBeNull()
 
-    await user.click(
-      screen.getByRole('link', { name: tNotification('inbox.title') }),
-    )
+    await chooseAccountMenuItem(user, demoEnUS.userMenu.messages)
     await waitFor(() =>
       expect(window.location.pathname).toBe('/notifications'),
     )
@@ -3275,12 +3335,7 @@ describe('the admin under an impersonation', () => {
     )
     await waitFor(() => expect(banner()).toBeNull())
 
-    const nav = await screen.findByRole('navigation', {
-      name: tLayout('appShell.navLabel'),
-    })
-    await user.click(
-      await within(nav).findByRole('link', { name: demoEnUS.nav.admin }),
-    )
+    await chooseAccountMenuItem(user, demoEnUS.nav.admin)
     expect(
       await screen.findByRole('navigation', {
         name: tAdmin('shell.navLabel'),

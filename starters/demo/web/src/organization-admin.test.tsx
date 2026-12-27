@@ -9,6 +9,7 @@ import { ACCOUNT_UI_NAMESPACE, accountUiResources } from '@speed/account-ui'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
 import type { AuthSession, AuthnFlowState } from '@speed/auth-core'
 import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
+import { LAYOUT_KIT_NAMESPACE } from '@speed/layout-kit'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { PlatformPermissions } from './platform-permissions.js'
@@ -50,6 +51,8 @@ const tAccount = textI18n.getFixedT('en-US', ACCOUNT_UI_NAMESPACE)
 
 const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 
+const tLayout = textI18n.getFixedT('en-US', LAYOUT_KIT_NAMESPACE)
+
 const ORGANIZATION_FEATURES = readyFeatures(
   'authn.admin',
   'authn.invitations',
@@ -65,17 +68,6 @@ interface TenantRow {
   readonly name: string
   readonly kind: 'business' | 'personal'
   readonly display_name?: string
-}
-
-let lastMountedTenants: readonly TenantRow[] = []
-
-function organizationGroupLabel(): string {
-  const current = getCurrentTenant() ?? ''
-  const row = lastMountedTenants.find((tenant) => tenant.name === current)
-  const displayName = row?.display_name?.trim() ?? ''
-  const name =
-    row === undefined ? current : displayName === '' ? row.name : displayName
-  return demoEnUS.nav.organizationGroup.replace('{{name}}', name)
 }
 
 interface PermissionAnswer {
@@ -230,7 +222,6 @@ function mountApp(options: {
     >
   >
 }): { readonly requested: string[]; readonly session: TestSession } {
-  lastMountedTenants = options.tenants
   const target = options.path ?? '/'
   window.history.replaceState({}, '', target)
   const { requested } = scriptReads(options)
@@ -261,75 +252,71 @@ async function switchOrganization(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
 ): Promise<void> {
-  await user.click(await screen.findByTestId('organization-switcher-trigger'))
+  await user.click(screen.getByTestId('user-menu-trigger'))
+  await user.click(await screen.findByRole('menuitem', { expanded: false }))
   await user.click(await screen.findByRole('menuitem', { name }))
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
 }
 
-async function sidebarOrganization(
-  options: {
-    readonly waitForGroup?: boolean
-  } = {},
-): Promise<{
-  readonly group: HTMLElement | null
-  readonly names: readonly string[]
-  readonly firstHref: string | null
-}> {
-  const buttonName = organizationGroupLabel()
-  const button =
-    options.waitForGroup === true
-      ? await screen.findByRole('button', { name: buttonName })
-      : screen.queryByRole('button', { name: buttonName })
-  if (button === null) {
-    return { group: null, names: [], firstHref: null }
-  }
-  const group = document.getElementById(
-    button.getAttribute('aria-controls') ?? '',
-  )
-  if (group === null) {
-    throw new Error('the organization group has no controlled list')
-  }
-  const entries = within(group).getAllByRole('link')
-  return {
-    group,
-    names: entries.map((entry) => entry.textContent ?? ''),
-    firstHref: entries[0]?.getAttribute('href') ?? null,
-  }
-}
-
-async function tenantNavigation(): Promise<HTMLElement> {
-  const name = organizationGroupLabel()
-  const navs = await screen.findAllByRole('navigation')
-  for (const nav of navs) {
-    if (within(nav).queryByRole('button', { name }) !== null) {
-      return nav
-    }
-  }
-  throw new Error('the tenant navigation has no organization group')
+interface OrganizationEntry {
+  readonly menuHref: string | null
+  readonly card: HTMLElement | null
 }
 
 async function organizationEntry(
   options: {
-    readonly waitForGroup?: boolean
+    readonly waitForEntry?: boolean
   } = {},
-): Promise<{
-  readonly sidebar: {
-    readonly group: HTMLElement | null
-    readonly names: readonly string[]
-    readonly firstHref: string | null
-  }
-  readonly card: HTMLElement | null
-}> {
-  const sidebar = await sidebarOrganization(options)
+): Promise<OrganizationEntry> {
+  const user = userEvent.setup()
+  await user.click(screen.getByTestId('user-menu-trigger'))
+  const menu = await screen.findByRole('menu')
+  const item =
+    options.waitForEntry === true
+      ? await within(menu).findByRole('menuitem', {
+          name: demoEnUS.nav.organizationAdmin,
+        })
+      : within(menu).queryByRole('menuitem', {
+          name: demoEnUS.nav.organizationAdmin,
+        })
+  const menuHref = item?.getAttribute('href') ?? null
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
   const card = within(screen.getByRole('main')).queryByText(
     demoEnUS.home.cards.organizationAdmin.title,
   )
-  return { sidebar, card }
+  return { menuHref, card }
 }
 
-function expectOrganizationAbsent(
-  entry: Awaited<ReturnType<typeof organizationEntry>>,
-): void {
-  expect(entry.sidebar.group).toBeNull()
+async function openOrganizationArea(): Promise<void> {
+  const user = userEvent.setup()
+  await user.click(screen.getByTestId('user-menu-trigger'))
+  await user.click(
+    await screen.findByRole('menuitem', { name: demoEnUS.nav.organizationAdmin }),
+  )
+  await waitFor(() =>
+    expect(window.location.pathname).toMatch(/^\/organization\/admin\//),
+  )
+}
+
+async function areaSidebar(): Promise<{
+  readonly nav: HTMLElement
+  readonly names: readonly string[]
+  readonly hrefs: readonly (string | null)[]
+}> {
+  const nav = await screen.findByRole('navigation', {
+    name: tLayout('appShell.navLabel'),
+  })
+  const links = within(nav).getAllByRole('link')
+  return {
+    nav,
+    names: links.map((link) => link.textContent ?? ''),
+    hrefs: links.map((link) => link.getAttribute('href')),
+  }
+}
+
+function expectOrganizationAbsent(entry: OrganizationEntry): void {
+  expect(entry.menuHref).toBeNull()
   expect(entry.card).toBeNull()
 }
 
@@ -369,23 +356,28 @@ describe('the organization admin entry', () => {
     })
     await screen.findByText(demoEnUS.home.heading)
 
-    const entry = await organizationEntry({ waitForGroup: true })
-    expect(entry.sidebar.group).not.toBeNull()
-    expect(entry.sidebar.names).toEqual([...ORGANIZATION_ENTRY_LABELS])
+    const entry = await organizationEntry({ waitForEntry: true })
+    expect(entry.menuHref).toBe('/organization/admin/profile')
     expect(entry.card).toBeInTheDocument()
+    expect(entry.card?.closest('a')?.getAttribute('href')).toBe(entry.menuHref)
 
-    const cardAnchor = entry.card?.closest('a')
-    const firstHref = entry.sidebar.firstHref
-    expect(firstHref).toBe('/organization/admin/profile')
-    expect(cardAnchor?.getAttribute('href')).toBe(firstHref)
+    const appNav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
+    expect(
+      within(appNav)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual([demoEnUS.nav.home])
+    expect(within(appNav).queryByText(demoEnUS.nav.organizationAdmin)).toBeNull()
 
-    const navigation = screen.getAllByRole('navigation')
-    expect(navigation.length).toBeGreaterThan(0)
-    for (const landmark of navigation) {
-      expect(
-        within(landmark).queryByText(demoEnUS.nav.organizationAdmin),
-      ).toBeNull()
-    }
+    await openOrganizationArea()
+    const sidebar = await areaSidebar()
+    expect(sidebar.names).toEqual([
+      demoEnUS.admin.backToApp,
+      ...ORGANIZATION_ENTRY_LABELS,
+    ])
+    expect(sidebar.hrefs[0]).toBe('/')
   })
 
   it('offers the service accounts page to a caller holding only its tenant permission', async () => {
@@ -398,14 +390,15 @@ describe('the organization admin entry', () => {
     })
     await screen.findByText(demoEnUS.home.heading)
 
-    const entry = await organizationEntry({ waitForGroup: true })
-    expect(entry.sidebar.names).toEqual([
+    const entry = await organizationEntry({ waitForEntry: true })
+    expect(entry.menuHref).toBe('/organization/admin/service-accounts')
+    expect(entry.card).toBeInTheDocument()
+
+    await openOrganizationArea()
+    expect((await areaSidebar()).names).toEqual([
+      demoEnUS.admin.backToApp,
       tAdmin('organization.nav.serviceAccounts'),
     ])
-    expect(entry.sidebar.firstHref).toBe(
-      '/organization/admin/service-accounts',
-    )
-    expect(entry.card).toBeInTheDocument()
   })
 
   it('renders the organization service accounts page on its tenant permission alone', async () => {
@@ -499,22 +492,18 @@ describe('the organization admin entry', () => {
             }),
     })
     await screen.findByText(demoEnUS.home.heading)
-    const beforeSwitch = await organizationEntry({ waitForGroup: true })
-    expect(beforeSwitch.sidebar.names).toEqual([
-      tAdmin('organization.nav.invitations'),
-    ])
+    const beforeSwitch = await organizationEntry({ waitForEntry: true })
+    expect(beforeSwitch.menuHref).toBe('/organization/admin/invitations')
 
     await switchOrganization(user, 'globex')
 
     await waitFor(() => expect(getCurrentTenant()).toBe('globex'))
     const whileStale = await organizationEntry()
-    expect(whileStale.sidebar.group).toBeNull()
+    expect(whileStale.menuHref).toBeNull()
 
     settleGlobex({ platform: [], tenant: ['authn.membership.manage'] })
-    const afterSwitch = await organizationEntry({ waitForGroup: true })
-    expect(afterSwitch.sidebar.names).toEqual([
-      tAdmin('organization.nav.invitations'),
-    ])
+    const afterSwitch = await organizationEntry({ waitForEntry: true })
+    expect(afterSwitch.menuHref).toBe('/organization/admin/invitations')
     expect(
       requested.filter((path) => path === PERMISSIONS_PATH),
     ).toHaveLength(2)
@@ -539,8 +528,10 @@ describe('the organization admin entry', () => {
       [tAdmin('organization.nav.settings'), '/organization/admin/settings'],
       [tAdmin('organization.nav.serviceAccounts'), '/organization/admin/service-accounts'],
     ] as const
+    await organizationEntry({ waitForEntry: true })
+    await openOrganizationArea()
     for (const [label, path] of destinations) {
-      const nav = await tenantNavigation()
+      const { nav } = await areaSidebar()
       await user.click(await within(nav).findByRole('link', { name: label }))
       await waitFor(() => expect(window.location.pathname).toBe(path))
     }
@@ -564,10 +555,10 @@ describe('the organization admin entry', () => {
       [tAdmin('organization.nav.settings'), '/organization/admin/settings'],
       [tAdmin('organization.nav.serviceAccounts'), '/organization/admin/service-accounts'],
     ] as const
-    const entry = await organizationEntry({ waitForGroup: true })
-    const items = within(entry.sidebar.group as HTMLElement).getAllByRole(
-      'link',
-    )
+    await organizationEntry({ waitForEntry: true })
+    await openOrganizationArea()
+    const { nav } = await areaSidebar()
+    const items = within(nav).getAllByRole('link').slice(1)
     expect(items).toHaveLength(destinations.length)
     destinations.forEach(([label, path], index) => {
       const item = items[index]
@@ -590,7 +581,9 @@ describe('the organization admin entry', () => {
     })
     await screen.findByText(demoEnUS.home.heading)
 
-    const nav = await screen.findByRole('navigation')
+    await organizationEntry({ waitForEntry: true })
+    await openOrganizationArea()
+    const { nav } = await areaSidebar()
     const item = await within(nav).findByRole('link', {
       name: tAdmin('organization.nav.invitations'),
     })
@@ -606,7 +599,7 @@ describe('the organization admin entry', () => {
       document.removeEventListener('click', cancelBrowserNavigation)
     }
     expect(preventedByTheApp).toBe(false)
-    expect(window.location.pathname).toBe('/')
+    expect(window.location.pathname).toBe('/organization/admin/profile')
   })
 })
 
@@ -664,12 +657,9 @@ describe('the organization admin route admission', () => {
     await switchOrganization(user, 'globex')
     await waitFor(() => expect(window.location.pathname).toBe('/'))
 
-    const nav = await tenantNavigation()
-    await user.click(
-      await within(nav).findByRole('link', {
-        name: tAdmin('organization.nav.invitations'),
-      }),
-    )
+    await organizationEntry({ waitForEntry: true })
+    await openOrganizationArea()
+    expect(window.location.pathname).toBe('/organization/admin/invitations')
     expect(
       await screen.findByLabelText(tAdmin('invitations.issue.emailLabel')),
     ).toHaveValue('')
@@ -1417,10 +1407,16 @@ describe('the organization admin strength refusal', () => {
     expectNoFailurePage()
     expect(window.location.pathname).toBe('/organization/admin/invitations')
 
-    const entry = await organizationEntry({ waitForGroup: true })
-    expect(entry.sidebar.group).not.toBeNull()
-    expect(entry.sidebar.names).toEqual([demoEnUS.nav.organizationAdmin])
-    expect(entry.sidebar.firstHref).toBe(ORGANIZATION_ADMIN_PREFIX)
+    const sidebar = await areaSidebar()
+    expect(sidebar.names).toEqual([
+      demoEnUS.admin.backToApp,
+      demoEnUS.nav.organizationAdmin,
+    ])
+    expect(sidebar.hrefs[1]).toBe(ORGANIZATION_ADMIN_PREFIX)
+    expect(within(sidebar.nav).getAllByRole('link')[1]).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
   })
 
   it('names the enterprise sign-in refusal instead of the failure page', async () => {
@@ -1448,10 +1444,16 @@ describe('the organization admin strength refusal', () => {
     expectNoFailurePage()
     expect(window.location.pathname).toBe('/organization/admin/invitations')
 
-    const entry = await organizationEntry({ waitForGroup: true })
-    expect(entry.sidebar.group).not.toBeNull()
-    expect(entry.sidebar.names).toEqual([demoEnUS.nav.organizationAdmin])
-    expect(entry.sidebar.firstHref).toBe(ORGANIZATION_ADMIN_PREFIX)
+    const sidebar = await areaSidebar()
+    expect(sidebar.names).toEqual([
+      demoEnUS.admin.backToApp,
+      demoEnUS.nav.organizationAdmin,
+    ])
+    expect(sidebar.hrefs[1]).toBe(ORGANIZATION_ADMIN_PREFIX)
+    expect(within(sidebar.nav).getAllByRole('link')[1]).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
   })
 
   it('opens the step-up dialog and returns focus to the action on cancel', async () => {
@@ -1765,6 +1767,69 @@ describe('the organization admin strength refusal', () => {
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/organization/admin/profile')
   })
+
+  it.each([
+    ['two-step verification', 'authn.insufficient_user_authentication', 'mfa'],
+    ['enterprise sign-in', 'authn.sso_required', 'sso'],
+  ] as const)(
+    'keeps the account menu entry under a %s refusal and leads it to the refusal page',
+    async (_label, code, reason) => {
+      const { requested } = mountApp({
+        tenants: [ACME_CORP],
+        permissionsFor: () => strengthRefusal(code),
+      })
+      await screen.findByText(demoEnUS.home.heading)
+      await settlePermissionRead(requested)
+
+      const entry = await organizationEntry({ waitForEntry: true })
+      expect(entry.menuHref).toBe(ORGANIZATION_ADMIN_PREFIX)
+
+      const user = userEvent.setup()
+      await user.click(screen.getByTestId('user-menu-trigger'))
+      await user.click(
+        await screen.findByRole('menuitem', {
+          name: demoEnUS.nav.organizationAdmin,
+        }),
+      )
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: refusedTitle(reason, 'Acme Corp'),
+        }),
+      ).toBeInTheDocument()
+      expect(window.location.pathname).toBe(ORGANIZATION_ADMIN_PREFIX)
+    },
+  )
+
+  it.each([
+    ['two-step verification', 'authn.insufficient_user_authentication', 'mfa'],
+    ['enterprise sign-in', 'authn.sso_required', 'sso'],
+  ] as const)(
+    'keeps the sidebar account menu entry under a %s refusal and leads it to the refusal page',
+    async (_label, code, reason) => {
+      const { requested } = mountApp({
+        tenants: [ACME_CORP],
+        permissionsFor: () => strengthRefusal(code),
+      })
+      await screen.findByText(demoEnUS.home.heading)
+      await settlePermissionRead(requested)
+
+      const user = userEvent.setup()
+      await user.click(await screen.findByTestId('account-entry-trigger'))
+      const entry = await screen.findByRole('menuitem', {
+        name: demoEnUS.nav.organizationAdmin,
+      })
+      expect(entry).toHaveAttribute('href', ORGANIZATION_ADMIN_PREFIX)
+      await user.click(entry)
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: refusedTitle(reason, 'Acme Corp'),
+        }),
+      ).toBeInTheDocument()
+      expect(window.location.pathname).toBe(ORGANIZATION_ADMIN_PREFIX)
+    },
+  )
 
   it('keeps the home card under an enterprise sign-in refusal', async () => {
     const { requested } = mountApp({

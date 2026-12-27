@@ -1,15 +1,16 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RequestFn } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
+import { attachSession } from '@speed/auth-core'
 import {
   createQueryClient,
   createSpeedI18n,
   SpeedAppProviders,
 } from '@speed/product-shell/bootstrap'
 import type { SpeedAppServices } from '@speed/product-shell/bootstrap'
+import { RouteProvider } from '@speed/route-kit'
 import { TENANCY_UI_NAMESPACE, tenancyUiResources } from '@speed/tenancy-ui'
 import { AppServicesProvider } from './app-services.js'
 import {
@@ -17,10 +18,10 @@ import {
   getCurrentTenant,
   setCurrentTenant,
   setTenantNames,
+  UserMenu,
 } from './chrome.js'
 import type { DemoTenant } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
-import { OrganizationSwitcher } from './organization-switcher.js'
 import { DEMO_NAMESPACE, demoResources } from './resources.js'
 import {
   clearSelfTenants,
@@ -225,59 +226,73 @@ function renderTenantMenu(props: {
     ],
   })
   const queryClient = createQueryClient()
+  const session = createTestSession()
+  attachSession(session)
   const services: SpeedAppServices = {
-    session: createTestSession(),
+    session,
     api: createHarnessClient(),
     queryClient,
   }
-  const view: ReactElement = (
-    <OrganizationSwitcher
-      tenants={props.tenants}
-      tenantName={props.tenantName}
-      onSelect={() => undefined}
-    />
-  )
   render(
     <SpeedAppProviders i18n={i18n} queryClient={queryClient}>
-      <AppServicesProvider services={services}>{view}</AppServicesProvider>
+      <AppServicesProvider services={services}>
+        <RouteProvider table={[]} fallback={() => null}>
+          <UserMenu
+            organizations={{
+              tenants: props.tenants,
+              tenantName: props.tenantName,
+              onSelect: () => undefined,
+            }}
+          />
+        </RouteProvider>
+      </AppServicesProvider>
     </SpeedAppProviders>,
   )
 }
 
-describe('the tenant switcher over the self list', () => {
+async function openOrganizationSubmenu(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLElement> {
+  await user.click(await screen.findByTestId('user-menu-trigger'))
+  await user.click(
+    await screen.findByRole('menuitem', { name: /acme/ }),
+  )
+  return screen.findByRole('menu', { name: demoEnUS.userMenu.organizations })
+}
+
+describe('the account menu organization row over the self list', () => {
   it('keeps every row and labels the row the read answers as personal', async () => {
     renderTenantMenu({
       tenants: OFFERED,
       tenantName: 'acme',
     })
 
-    await userEvent
-      .setup()
-      .click(await screen.findByTestId('organization-switcher-trigger'))
+    const submenu = await openOrganizationSubmenu(userEvent.setup())
 
     expect(
-      await screen.findByRole('menuitem', {
+      within(submenu).getByRole('menuitem', {
         name: demoEnUS.organization.personal,
       }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitem', { name: 'other-space' }),
+      within(submenu).getByRole('menuitem', { name: 'other-space' }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'acme' })).toBeNull()
+    expect(within(submenu).queryByRole('menuitem', { name: 'acme' })).toBeNull()
   })
 
-  it('keeps the current tenant out of the menu, so it cannot be selected', async () => {
+  it('keeps the current tenant out of the submenu, so it cannot be selected', async () => {
     renderTenantMenu({
       tenants: OFFERED,
       tenantName: 'acme',
     })
 
     const user = userEvent.setup()
-    const trigger = await screen.findByTestId('organization-switcher-trigger')
-    await user.click(trigger)
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.queryByRole('menuitem', { name: 'acme' })).toBeNull()
-    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+    const submenu = await openOrganizationSubmenu(user)
+    expect(
+      screen.getByRole('menuitem', { name: 'acme', hidden: true }),
+    ).toHaveAttribute('aria-expanded', 'true')
+    expect(within(submenu).queryByRole('menuitem', { name: 'acme' })).toBeNull()
+    expect(within(submenu).getAllByRole('menuitem')).toHaveLength(2)
   })
 
   it('adds a current tenant the list does not hold, named from the roster cache', async () => {
@@ -306,6 +321,9 @@ describe('the tenant switcher over the self list', () => {
       session: createTestSession(authenticatedSnapshot({ system: ['tenant.read'] })),
     })
 
+    await userEvent
+      .setup()
+      .click(await screen.findByTestId('user-menu-trigger'))
     expect(
       await screen.findByRole('group', { name: 'Globex Renamed' }),
     ).toBeInTheDocument()

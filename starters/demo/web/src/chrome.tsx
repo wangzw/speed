@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -6,19 +6,18 @@ import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
-import type { Theme } from '@mui/material/styles'
+import type { SxProps, Theme } from '@mui/material/styles'
+import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import { evictTenantQueries, useAuthState } from '@speed/auth-core'
-import {
-  ImpersonationEndMenuItem,
-  useImpersonationNotice,
-} from '@speed/auth-ui'
+import { ImpersonationEndMenuItem } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { useNotificationUnread } from '@speed/notification-ui'
 import type { NotificationUnread } from '@speed/notification-ui'
 import { Avatar, avatarInitials } from '@speed/layout-kit'
 import type { AppShellNavItem } from '@speed/layout-kit'
 import { useNavigate, useRouteLinkProps } from '@speed/route-kit'
+import { TenantSwitchAnnouncement } from '@speed/tenancy-ui'
 import type { TenantOption } from '@speed/tenancy-ui'
 import { themePresets } from '@speed/theme-presets'
 import { useInertBackground } from '@speed/ui-kit'
@@ -27,11 +26,9 @@ import { useAppServices } from './app-services.js'
 import { forgetDeviceSession } from './device-session-history.js'
 import { markSignedOut, settleSignOut } from './signed-out-mark.js'
 import {
+  AccountNavIcon,
   NotificationsNavIcon,
-  PreferencesNavIcon,
-  ProfileNavIcon,
-  SecurityNavIcon,
-  SessionsNavIcon,
+  OrganizationNavIcon,
 } from './nav-icons.js'
 import {
   ACCOUNT_SECTION_PATHS,
@@ -179,6 +176,14 @@ export function AppBrand(): ReactElement {
   )
 }
 
+export interface AccountMenuOrganizations {
+  readonly tenants: readonly DemoTenant[]
+  readonly tenantName: string | null
+  readonly onSelect: (tenantName: string) => void
+  readonly notice?: ReactNode
+  readonly createHref?: string
+}
+
 export function tenantDisplayName(
   tenant: DemoTenant,
   personalLabel: string,
@@ -190,13 +195,13 @@ export function tenantDisplayName(
   return displayName === '' ? tenant.id : displayName
 }
 
-export interface PersonalOrganizationName {
+interface PersonalOrganizationLabel {
   readonly name: string
   readonly marker: string
   readonly full: string
 }
 
-export function usePersonalOrganization(): PersonalOrganizationName {
+function usePersonalOrganization(): PersonalOrganizationLabel {
   const { t } = useTranslation(DEMO_NAMESPACE)
   const snapshot = useAuthState()
   const displayName =
@@ -223,54 +228,19 @@ export interface AccountMenuDestination {
 
 export function TenantRosterFailure({
   onRetry,
-  compact = false,
 }: {
   readonly onRetry: () => void
-  readonly compact?: boolean
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
-  const message = t('tenantRoster.failed')
-  const retryLabel = t('tenantRoster.retry')
-  if (compact) {
-    return (
-      <IconButton
-        color="inherit"
-        aria-label={`${message} ${retryLabel}`}
-        onClick={onRetry}
-      >
-        <RefreshIcon />
-      </IconButton>
-    )
-  }
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
       <Typography variant="caption" color="error">
-        {message}
+        {t('tenantRoster.failed')}
       </Typography>
       <Button size="small" color="inherit" onClick={onRetry}>
-        {retryLabel}
+        {t('tenantRoster.retry')}
       </Button>
     </Box>
-  )
-}
-
-function RefreshIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 24 24"
-      width={20}
-      height={20}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M19 12a7 7 0 1 1-2.05-4.95" />
-      <path d="M19 4.5V9h-4.5" />
-    </svg>
   )
 }
 
@@ -342,6 +312,8 @@ function accountMenuPaperSx(theme: Theme) {
     minWidth: theme.spacing(30),
     border: `1px solid ${theme.palette.divider}`,
     boxShadow: theme.shadows[12],
+    // The paper clips what falls outside it, so the ring is drawn inside the row.
+    '& .MuiMenuItem-root:focus-visible': { outlineOffset: '-2px' },
   }
 }
 
@@ -349,18 +321,16 @@ export function UserMenu({
   narrow = false,
   closeDrawer,
   organizationItems,
+  organizations,
   destination,
   notifications = false,
-  accountSections = true,
-  showMessages = true,
 }: {
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
   readonly organizationItems?: readonly AppShellNavItem[]
+  readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
-  readonly accountSections?: boolean
-  readonly showMessages?: boolean
 } = {}): ReactElement {
   const { session } = useAppServices()
   const navigate = useNavigate()
@@ -371,6 +341,22 @@ export function UserMenu({
   const menuOpen = anchorEl !== null
   const menuRef = useRef<HTMLDivElement>(null)
   useInertBackground(menuOpen, menuRef)
+  const [switchedTenant, setSwitchedTenant] = useState<string | null>(null)
+  const personalOrganization = usePersonalOrganization()
+  const selectTenant = (tenantName: string): void => {
+    if (organizations === undefined) {
+      return
+    }
+    const picked = organizations.tenants.find(
+      (tenant) => tenant.id === tenantName,
+    )
+    organizations.onSelect(tenantName)
+    setSwitchedTenant(
+      picked === undefined
+        ? null
+        : tenantDisplayName(picked, personalOrganization.full),
+    )
+  }
 
   const displayName =
     snapshot.state === 'authenticated'
@@ -383,10 +369,9 @@ export function UserMenu({
       : initials === ''
         ? displayName
         : `${initials} ${displayName}`
-  const unreadQuery = useNotificationUnread(notifications)
-  const unread = notifications ? unreadQuery : undefined
+  const unread = useNotificationUnread(notifications)
   const triggerLabel =
-    unread?.phrase == null
+    unread.phrase === null
       ? accountName
       : t('userMenu.triggerWithNotifications', {
           account: accountName,
@@ -425,9 +410,10 @@ export function UserMenu({
         <Avatar name={displayName} decorative size={narrow ? 28 : 32} />
       </IconButton>
       <AccountUnreadOverlay
-        text={unread?.badgeText ?? null}
+        text={unread.badgeText}
         placement={narrow ? 'header-narrow' : 'header'}
       />
+      <TenantSwitchAnnouncement tenantName={switchedTenant} />
       <Menu
         ref={menuRef}
         id={menuId}
@@ -444,38 +430,19 @@ export function UserMenu({
           onClose={closeMenu}
           onDismiss={dismissSurface}
           organizationItems={organizationItems}
+          organizations={
+            organizations === undefined
+              ? undefined
+              : { ...organizations, onSelect: selectTenant }
+          }
           destination={destination}
           unread={unread}
-          accountSections={accountSections}
-          showMessages={showMessages}
+          messages={notifications}
         />
       </Menu>
     </Box>
   )
 }
-
-const ACCOUNT_MENU_PANES = [
-  {
-    section: 'profile',
-    key: 'account.sections.profile',
-    icon: <ProfileNavIcon size={24} />,
-  },
-  {
-    section: 'security',
-    key: 'account.sections.security',
-    icon: <SecurityNavIcon size={24} />,
-  },
-  {
-    section: 'sessions',
-    key: 'account.sections.sessions',
-    icon: <SessionsNavIcon size={24} />,
-  },
-  {
-    section: 'preferences',
-    key: 'userMenu.preferences',
-    icon: <PreferencesNavIcon size={24} />,
-  },
-] as const
 
 const accountMenuItemIconSx = {
   display: 'inline-flex',
@@ -487,6 +454,41 @@ const accountMenuItemIconSx = {
 } as const
 
 const accountMenuItemSx = { pl: '6px' } as const
+
+const nonInteractiveRowSx = {
+  display: 'flex',
+  alignItems: 'center',
+  py: 0.75,
+  pr: 2,
+  pl: 2,
+  typography: 'body1',
+} as const
+
+function OrganizationTile({ name }: { readonly name: string }): ReactElement {
+  const initial = (Array.from(name.trim())[0] ?? '').toUpperCase()
+  return (
+    <Box
+      component="span"
+      aria-hidden="true"
+      data-initial={initial}
+      sx={(theme) => ({
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: theme.spacing(3),
+        height: theme.spacing(3),
+        borderRadius: 0.75,
+        bgcolor: 'action.hover',
+        color: 'text.secondary',
+        typography: 'caption',
+        fontWeight: 600,
+        lineHeight: 1,
+        // Painted from the attribute so the row's visible text is only the name its accessible name repeats.
+        '&::before': { content: 'attr(data-initial)' },
+      })}
+    />
+  )
+}
 
 function AccountUnreadOverlay({
   text,
@@ -557,10 +559,10 @@ function AccountMenuItems({
   onDismiss,
   itemSx,
   organizationItems,
+  organizations,
   destination,
   unread,
-  accountSections = true,
-  showMessages = true,
+  messages,
 }: {
   readonly onNavigate: (path: string) => void
   readonly onSignOut: () => void
@@ -568,20 +570,16 @@ function AccountMenuItems({
   readonly onDismiss?: () => void
   readonly itemSx?: typeof accountMenuItemSx
   readonly organizationItems?: readonly AppShellNavItem[]
+  readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly unread?: NotificationUnread
-  readonly accountSections?: boolean
-  readonly showMessages?: boolean
+  readonly messages: boolean
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
-  const notice = useImpersonationNotice()
-  const impersonating = notice !== null && notice.impersonation !== null
-  const organizationGroup =
-    organizationItems !== undefined && organizationItems.length > 0
-      ? organizationItems
-      : undefined
   const notificationsShown =
     unread !== undefined && unread.badgeText !== null
+  // The organization area opens on its first page; its own sidebar lists the rest.
+  const organizationEntry = organizationItems?.[0]
   const impersonationEndSx = {
     ...itemSx,
     '& .MuiListItemIcon-root': {
@@ -592,141 +590,402 @@ function AccountMenuItems({
       '& svg': { width: 24, height: 24 },
     },
   }
-  const sections: { readonly key: string; readonly content: ReactNode }[] = []
-  if (impersonating) {
-    sections.push({
-      key: 'impersonation',
-      content: (
-        <ImpersonationEndMenuItem
-          onActivate={onClose}
-          sx={impersonationEndSx}
-        />
-      ),
-    })
-  }
-  if (showMessages) {
-    sections.push({
-      key: 'messages',
-      content: (
-        <MenuItem
-          onClick={() => onNavigate(NOTIFICATIONS_PATH)}
-          sx={itemSx}
-          aria-label={
-            notificationsShown
-              // Keep a separator between label and count: joined without one the accessible name reads as one word.
-              ? t('userMenu.messagesWithCount', { n: unread?.badgeText })
-              : undefined
-          }
-        >
-          <Box component="span" sx={accountMenuItemIconSx}>
-            <NotificationsNavIcon size={24} />
-          </Box>
-          <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
-            {t('userMenu.messages')}
-          </Box>
-          {notificationsShown ? ' ' : null}
-          {notificationsShown ? (
-            <Box
-              component="span"
-              aria-hidden="true"
-              sx={(theme) => ({
-                flex: '0 0 auto',
-                ml: 2,
-                minWidth: theme.spacing(2.5),
-                px: theme.spacing(0.75),
-                py: theme.spacing(0.125),
-                borderRadius: 999,
-                bgcolor: 'error.light',
-                color: 'grey.900',
-                typography: 'caption',
-                fontWeight: 700,
-                lineHeight: 1.5,
-                textAlign: 'center',
-              })}
-            >
-              {unread?.badgeText}
+  return (
+    <>
+      <ImpersonationEndMenuItem
+        divider
+        onActivate={onClose}
+        sx={impersonationEndSx}
+      />
+      {organizations === undefined ? null : (
+        <>
+          <OrganizationMenuEntry
+            organizations={organizations}
+            onDismiss={onDismiss ?? onClose}
+            itemSx={itemSx}
+          />
+          <Divider sx={{ my: 1 }} />
+        </>
+      )}
+      {messages ? (
+        <>
+          <MenuItem
+            onClick={() => onNavigate(NOTIFICATIONS_PATH)}
+            sx={itemSx}
+            aria-label={
+              notificationsShown
+                // Keep a separator between label and count: joined without one the accessible name reads as one word.
+                ? t('userMenu.messagesWithCount', { n: unread?.badgeText })
+                : undefined
+            }
+          >
+            <Box component="span" sx={accountMenuItemIconSx}>
+              <NotificationsNavIcon size={24} />
             </Box>
-          ) : null}
-        </MenuItem>
-      ),
-    })
-  }
-  if (accountSections) {
-    sections.push({
-      key: 'account',
-      content: ACCOUNT_MENU_PANES.map(({ section, key, icon }) => (
+            <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+              {t('userMenu.messages')}
+            </Box>
+            {notificationsShown ? ' ' : null}
+            {notificationsShown ? (
+              <Box
+                component="span"
+                aria-hidden="true"
+                sx={(theme) => ({
+                  flex: '0 0 auto',
+                  ml: 2,
+                  minWidth: theme.spacing(2.5),
+                  px: theme.spacing(0.75),
+                  py: theme.spacing(0.125),
+                  borderRadius: 999,
+                  bgcolor: 'error.light',
+                  color: 'grey.900',
+                  typography: 'caption',
+                  fontWeight: 700,
+                  lineHeight: 1.5,
+                  textAlign: 'center',
+                })}
+              >
+                {unread?.badgeText}
+              </Box>
+            ) : null}
+          </MenuItem>
+          <Divider sx={{ my: 1 }} />
+        </>
+      ) : null}
+      <MenuItem
+        onClick={() => onNavigate(ACCOUNT_SECTION_PATHS.profile)}
+        sx={itemSx}
+      >
+        <Box component="span" sx={accountMenuItemIconSx}>
+          <AccountNavIcon size={24} />
+        </Box>
+        {t('nav.account')}
+      </MenuItem>
+      {organizationEntry === undefined ? null : (
         <MenuItem
-          key={section}
-          onClick={() => onNavigate(ACCOUNT_SECTION_PATHS[section])}
+          component="a"
+          href={organizationEntry.href}
+          onClick={(event) => {
+            organizationEntry.onClick?.(event)
+            onDismiss?.()
+          }}
           sx={itemSx}
         >
           <Box component="span" sx={accountMenuItemIconSx}>
-            {icon}
+            <OrganizationNavIcon size={24} />
           </Box>
-          {t(key)}
+          {t('nav.organizationAdmin')}
         </MenuItem>
-      )),
-    })
-  }
-  if (organizationGroup !== undefined) {
-    sections.push({
-      key: 'organization',
-      content: (
-        <Box role="group" aria-label={t('nav.organizationAdmin')}>
-          {organizationGroup.map((item) => (
-            <MenuItem
-              key={item.id}
-              component="a"
-              href={item.href}
-              onClick={(event) => {
-                item.onClick?.(event)
-                onDismiss?.()
-              }}
-              sx={itemSx}
-            >
-              {item.icon === undefined ? null : (
-                <Box component="span" sx={accountMenuItemIconSx}>
-                  {item.icon}
-                </Box>
-              )}
-              {item.label}
-            </MenuItem>
-          ))}
-        </Box>
-      ),
-    })
-  }
-  if (destination !== undefined) {
-    sections.push({
-      key: 'destination',
-      content: (
+      )}
+      {destination === undefined ? null : (
         <AccountMenuDestinationItem
           destination={destination}
           onDismiss={onDismiss}
           itemSx={itemSx}
         />
-      ),
-    })
-  }
-  sections.push({
-    key: 'signOut',
-    content: (
+      )}
+      <Divider sx={{ my: 1 }} />
       <MenuItem onClick={onSignOut} sx={itemSx}>
         <Box component="span" sx={accountMenuItemIconSx}>
           <SignOutIcon />
         </Box>
         {t('userMenu.signOut')}
       </MenuItem>
-    ),
+    </>
+  )
+}
+
+function CreateOrganizationMenuItem({
+  href,
+  onDismiss,
+  itemSx,
+}: {
+  readonly href: string
+  readonly onDismiss: () => void
+  readonly itemSx?: typeof accountMenuItemSx
+}): ReactElement {
+  const { t } = useTranslation(DEMO_NAMESPACE)
+  const link = useRouteLinkProps(href)
+  return (
+    <MenuItem
+      component="a"
+      href={link.href}
+      onClick={(event) => {
+        link.onClick(event)
+        onDismiss()
+      }}
+      sx={itemSx}
+    >
+      <Box component="span" sx={accountMenuItemIconSx} aria-hidden="true">
+        <Box
+          component="svg"
+          viewBox="0 0 24 24"
+          width={24}
+          height={24}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+        >
+          <path d="M12 5v14M5 12h14" />
+        </Box>
+      </Box>
+      {t('organization.create')}
+    </MenuItem>
+  )
+}
+
+function OrganizationRowName({
+  label,
+}: {
+  readonly label: PersonalOrganizationLabel
+}): ReactElement {
+  const nameRef = useRef<HTMLSpanElement>(null)
+  const [truncated, setTruncated] = useState(false)
+  // The marker is one unbreakable run, so a wrapping tooltip never splits it across lines.
+  const title: ReactNode =
+    label.marker === '' ? (
+      label.full
+    ) : (
+      <>
+        {label.name}
+        <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+          {label.marker}
+        </Box>
+      </>
+    )
+  return (
+    <Box
+      component="span"
+      sx={{ display: 'flex', flex: '1 1 auto', minWidth: 0 }}
+    >
+      <Tooltip title={truncated ? title : ''} placement="bottom-start" describeChild>
+        <Box
+          component="span"
+          ref={nameRef}
+          onMouseOver={() => {
+            const name = nameRef.current
+            setTruncated(name !== null && name.scrollWidth > name.clientWidth)
+          }}
+          sx={{
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontWeight: 600,
+          }}
+        >
+          {label.name}
+        </Box>
+      </Tooltip>
+      {label.marker === '' ? null : (
+        <Box
+          component="span"
+          sx={{ flex: '0 0 auto', whiteSpace: 'pre', color: 'text.secondary' }}
+        >
+          {label.marker}
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+function OrganizationOptionItem({
+  label,
+  onPick,
+  itemSx,
+}: {
+  readonly label: PersonalOrganizationLabel
+  readonly onPick: () => void
+  readonly itemSx?: typeof accountMenuItemSx
+}): ReactElement {
+  return (
+    <MenuItem aria-label={label.full} sx={itemSx} onClick={onPick}>
+      <Box
+        component="span"
+        sx={{
+          display: 'flex',
+          alignItems: 'flex-start',
+          flex: '1 1 auto',
+          minWidth: 0,
+          gap: 'inherit',
+        }}
+      >
+        <Box
+          component="span"
+          sx={{ display: 'flex', alignItems: 'center', flex: '0 0 auto', height: '1lh' }}
+        >
+          <Box component="span" sx={accountMenuItemIconSx}>
+            <OrganizationTile name={label.name} />
+          </Box>
+        </Box>
+        <Box
+          component="span"
+          sx={{
+            flex: '1 1 auto',
+            minWidth: 0,
+            whiteSpace: 'normal',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          <span>{label.name}</span>
+          {label.marker === '' ? null : (
+            <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+              {label.marker}
+            </Box>
+          )}
+        </Box>
+      </Box>
+    </MenuItem>
+  )
+}
+
+function OrganizationMenuEntry({
+  organizations,
+  onDismiss,
+  itemSx,
+}: {
+  readonly organizations: AccountMenuOrganizations
+  readonly onDismiss: () => void
+  readonly itemSx?: typeof accountMenuItemSx
+}): ReactElement {
+  const { t } = useTranslation(DEMO_NAMESPACE)
+  const [expanded, setExpanded] = useState(false)
+  const rowRef = useRef<HTMLLIElement | null>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const submenuId = useId()
+  useInertBackground(expanded, submenuRef)
+  const personalOrganization = usePersonalOrganization()
+  const options: readonly (TenantOption & {
+    readonly label: PersonalOrganizationLabel
+  })[] = organizations.tenants.map((tenant) => {
+    const name = tenantDisplayName(tenant, personalOrganization.full)
+    return {
+      id: tenant.id,
+      name,
+      label:
+        tenant.kind === 'personal'
+          ? personalOrganization
+          : { name, marker: '', full: name },
+    }
   })
+  const current =
+    options.find((tenant) => tenant.id === organizations.tenantName) ?? null
+  const others = options.filter(
+    (tenant) => tenant.id !== organizations.tenantName,
+  )
+  const rowLabel: PersonalOrganizationLabel = current?.label ?? {
+    name: t('userMenu.organizations'),
+    marker: '',
+    full: t('userMenu.organizations'),
+  }
+  const rowContent = (
+    <>
+      <Box component="span" sx={accountMenuItemIconSx}>
+        <OrganizationTile name={current?.label.name ?? ''} />
+      </Box>
+      <OrganizationRowName label={rowLabel} />
+    </>
+  )
+  if (options.length === 0 && organizations.createHref === undefined) {
+    return <>{organizations.notice}</>
+  }
+  if (others.length === 0 && options.length > 0) {
+    return (
+      <>
+        <Box
+          role="group"
+          aria-label={rowLabel.full}
+          sx={[nonInteractiveRowSx, itemSx ?? {}] as SxProps<Theme>}
+        >
+          {rowContent}
+        </Box>
+        {organizations.notice}
+      </>
+    )
+  }
+  const dismissAll = (): void => {
+    setExpanded(false)
+    onDismiss()
+  }
   return (
     <>
-      {sections.map((section, index) => (
-        <Fragment key={section.key}>
-          {index > 0 ? <Divider sx={{ my: 1 }} /> : null}
-          {section.content}
-        </Fragment>
-      ))}
+      <MenuItem
+        ref={rowRef}
+        aria-label={rowLabel.full}
+        aria-haspopup="menu"
+        aria-expanded={expanded}
+        aria-controls={expanded ? submenuId : undefined}
+        onClick={() => setExpanded(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowRight') {
+            event.preventDefault()
+            setExpanded(true)
+          }
+        }}
+        sx={itemSx}
+      >
+        {rowContent}
+        <Box
+          component="svg"
+          aria-hidden="true"
+          focusable="false"
+          viewBox="0 0 24 24"
+          width={18}
+          height={18}
+          fill="currentColor"
+          sx={{ flex: '0 0 auto', color: 'text.secondary' }}
+        >
+          <path d="M9 6.5 14.5 12 9 17.5z" />
+        </Box>
+      </MenuItem>
+      <Menu
+        ref={submenuRef}
+        id={submenuId}
+        anchorEl={rowRef.current}
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{
+          paper: { sx: accountMenuPaperSx },
+          list: { 'aria-label': t('userMenu.organizations') },
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault()
+            setExpanded(false)
+          }
+          // MenuList's type-ahead ignores defaultPrevented, so a letter would also move the parent menu's focus.
+          if (event.key.length === 1 && event.key !== ' ') {
+            event.stopPropagation()
+          }
+        }}
+      >
+        {others.map((tenant) => (
+          <OrganizationOptionItem
+            key={tenant.id}
+            label={tenant.label}
+            itemSx={itemSx}
+            onPick={() => {
+              dismissAll()
+              try {
+                organizations.onSelect(tenant.id)
+              } catch {
+                // Contained: the host's failure, not this menu's to report.
+              }
+            }}
+          />
+        ))}
+        {organizations.createHref === undefined ? null : (
+          <CreateOrganizationMenuItem
+            href={organizations.createHref}
+            onDismiss={dismissAll}
+            itemSx={itemSx}
+          />
+        )}
+      </Menu>
+      {organizations.notice}
     </>
   )
 }
@@ -765,18 +1024,16 @@ export function AccountEntry({
   narrow = false,
   closeDrawer,
   organizationItems,
+  organizations,
   destination,
   notifications = false,
-  accountSections = true,
-  showMessages = true,
 }: {
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
   readonly organizationItems?: readonly AppShellNavItem[]
+  readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
-  readonly accountSections?: boolean
-  readonly showMessages?: boolean
 }): ReactElement {
   const { session } = useAppServices()
   const navigate = useNavigate()
@@ -787,6 +1044,22 @@ export function AccountEntry({
   const menuOpen = anchorEl !== null
   const menuRef = useRef<HTMLDivElement>(null)
   useInertBackground(menuOpen, menuRef)
+  const [switchedTenant, setSwitchedTenant] = useState<string | null>(null)
+  const personalOrganization = usePersonalOrganization()
+  const selectTenant = (tenantName: string): void => {
+    if (organizations === undefined) {
+      return
+    }
+    const picked = organizations.tenants.find(
+      (tenant) => tenant.id === tenantName,
+    )
+    organizations.onSelect(tenantName)
+    setSwitchedTenant(
+      picked === undefined
+        ? null
+        : tenantDisplayName(picked, personalOrganization.full),
+    )
+  }
 
   const displayName =
     snapshot.state === 'authenticated'
@@ -799,10 +1072,9 @@ export function AccountEntry({
       : initials === ''
         ? displayName
         : `${initials} ${displayName}`
-  const unreadQuery = useNotificationUnread(notifications)
-  const unread = notifications ? unreadQuery : undefined
+  const unread = useNotificationUnread(notifications)
   const triggerLabel =
-    unread?.phrase == null
+    unread.phrase === null
       ? accountName
       : t('userMenu.triggerWithNotifications', {
           account: accountName,
@@ -829,6 +1101,7 @@ export function AccountEntry({
   return (
     <Box data-testid="account-entry" sx={{ width: '100%' }}>
       <Divider />
+      <TenantSwitchAnnouncement tenantName={switchedTenant} />
       <Box sx={{ pt: '12px', pb: '12px', position: 'relative' }}>
         <Button
           fullWidth
@@ -893,7 +1166,7 @@ export function AccountEntry({
           )}
         </Button>
         <AccountUnreadOverlay
-          text={unread?.badgeText ?? null}
+          text={unread.badgeText}
           placement={narrow ? 'row-narrow' : 'row'}
         />
       </Box>
@@ -922,10 +1195,14 @@ export function AccountEntry({
           onDismiss={dismissSurface}
           itemSx={accountMenuItemSx}
           organizationItems={organizationItems}
+          organizations={
+            organizations === undefined
+              ? undefined
+              : { ...organizations, onSelect: selectTenant }
+          }
           destination={destination}
           unread={unread}
-          accountSections={accountSections}
-          showMessages={showMessages}
+          messages={notifications}
         />
       </Menu>
     </Box>

@@ -94,6 +94,7 @@ function renderAdminArea(
     readonly shellLayout?: 'topbar' | 'sidebar'
     readonly sidebarCollapsed?: boolean
     readonly snapshot?: AuthSnapshot
+    readonly hasFeature?: (name: string) => boolean
   } = {},
 ) {
   const i18n = createI18n({
@@ -129,7 +130,7 @@ function renderAdminArea(
             >
               <AdminArea
                 routes={adminShellRoutes}
-                hasFeature={() => true}
+                hasFeature={frame.hasFeature ?? (() => true)}
                 shellLayout={frame.shellLayout}
                 sidebarCollapsed={frame.sidebarCollapsed}
                 onSidebarCollapsedChange={() => undefined}
@@ -176,12 +177,18 @@ describe('AdminArea', () => {
       shellLayout: 'sidebar',
       sidebarCollapsed: true,
     })
-    await user.click(screen.getByTestId('account-entry-trigger'))
-    const exit = await screen.findByRole('menuitem', {
+    const exit = await screen.findByRole('link', {
       name: demoEnUS.admin.backToApp,
     })
     expect(exit.tagName).toBe('A')
     expect(exit.getAttribute('href')).not.toBeNull()
+    expect(screen.getByRole('navigation')).toContainElement(exit)
+
+    await user.click(screen.getByTestId('account-entry-trigger'))
+    await screen.findByRole('menu')
+    expect(
+      screen.queryByRole('menuitem', { name: demoEnUS.admin.backToApp }),
+    ).toBeNull()
   })
 
   it('hands the admin header its account menu as the actions slot’s own control', () => {
@@ -193,7 +200,9 @@ describe('AdminArea', () => {
     expect(toolbar).not.toBeNull()
     expect(trigger.parentElement?.parentElement?.parentElement).toBe(toolbar)
     expect(
-      screen.queryByRole('link', { name: demoEnUS.admin.backToApp }),
+      within(screen.getByRole('banner')).queryByRole('link', {
+        name: demoEnUS.admin.backToApp,
+      }),
     ).toBeNull()
   })
 
@@ -234,6 +243,7 @@ describe('AdminArea', () => {
         .getAllByRole('link')
         .map((link) => link.textContent),
     ).toEqual([
+      demoEnUS.admin.backToApp,
       tAdmin('dashboard.title'),
       tAdmin('accounts.title'),
       tAdmin('serviceAccounts.title'),
@@ -323,26 +333,66 @@ describe('AdminArea', () => {
     expect(window.location.pathname).toBe('/admin/settings')
   })
 
+  it('starts the sidebar with the way back to the app and keeps it out of the account menu', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    renderAdminArea()
+
+    const nav = screen.getByRole('navigation')
+    const links = within(nav).getAllByRole('link')
+    expect(links[0]).toHaveTextContent(demoEnUS.admin.backToApp)
+    expect(links[0]).not.toHaveAttribute('aria-current')
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      demoEnUS.userMenu.messages,
+      demoEnUS.nav.account,
+      demoEnUS.userMenu.signOut,
+    ])
+    expect(
+      within(menu).queryByRole('menuitem', { name: demoEnUS.admin.backToApp }),
+    ).toBeNull()
+  })
+
+  it('leaves the messages row out of the account menu without the inbox feature', async () => {
+    const user = userEvent.setup()
+    renderAdminArea(undefined, {
+      hasFeature: (name) => name !== 'notification.inbox',
+    })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([demoEnUS.nav.account, demoEnUS.userMenu.signOut])
+    expect(within(menu).getAllByRole('separator')).toHaveLength(1)
+  })
+
   it('offers an exit back to the tenant area that routes in place', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
     const user = userEvent.setup()
     renderAdminArea()
 
-    await user.click(screen.getByTestId('user-menu-trigger'))
-    const exit = await screen.findByRole('menuitem', {
-      name: demoEnUS.admin.backToApp,
-    })
-    await user.click(exit)
+    await user.click(
+      within(screen.getByRole('navigation')).getByRole('link', {
+        name: demoEnUS.admin.backToApp,
+      }),
+    )
     expect(window.location.pathname).toBe('/')
   })
 
-  it('raises the exit menu entry to the 44px touch floor under a coarse pointer', async () => {
+  it('raises the exit link to the 44px touch floor under a coarse pointer', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
-    const user = userEvent.setup()
     renderAdminArea()
 
-    await user.click(screen.getByTestId('user-menu-trigger'))
-    const exit = await screen.findByRole('menuitem', {
+    const exit = within(screen.getByRole('navigation')).getByRole('link', {
       name: demoEnUS.admin.backToApp,
     })
     expect(hasCoarsePointerTouchTarget(exit)).toBe(true)

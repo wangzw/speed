@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { alpha } from '@mui/material/styles'
 import axe from 'axe-core'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import type { RequestOptions, RequestFn } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
@@ -14,13 +14,20 @@ import {
   SpeedAppProviders,
 } from '@speed/product-shell/bootstrap'
 import type { SpeedAppServices } from '@speed/product-shell/bootstrap'
+import { layoutKitResources } from '@speed/layout-kit'
+import type { AppShellNavItem } from '@speed/layout-kit'
 import { RouteProvider } from '@speed/route-kit'
 import { themePresets } from '@speed/theme-presets'
 import { createAppTheme } from '@speed/ui-kit'
 import { AppServicesProvider } from './app-services.js'
-import { AccountEntry } from './chrome.js'
-import type { AccountMenuDestination } from './chrome.js'
+import { AccountEntry, setCurrentTenant, setTenantNames } from './chrome.js'
+import type {
+  AccountMenuDestination,
+  AccountMenuOrganizations,
+} from './chrome.js'
+import demoZhCN from './locales/zh-CN.json' with { type: 'json' }
 import { DEMO_NAMESPACE, demoResources } from './resources.js'
+import { clearSelfTenants } from './tenant-self.js'
 import { createHarnessClient, renderDemoApp } from './test-utils/render.js'
 import {
   authenticatedSnapshot,
@@ -373,10 +380,20 @@ describe('the account menu across theme presets', () => {
 
         if (navIconCellRect !== undefined && navLabelLeft !== undefined) {
           const items = within(menu).getAllByRole('menuitem')
+          const menuGlyphRect = items
+            .map((item) => item.firstElementChild?.querySelector('svg'))
+            .find((svg) => svg != null)
+            ?.getBoundingClientRect()
+          const menuGlyphCentre =
+            menuGlyphRect === undefined
+              ? undefined
+              : menuGlyphRect.left + menuGlyphRect.width / 2
           for (const item of items) {
             const text = item.textContent ?? ''
             const iconBox = item.firstElementChild
-            const glyph = iconBox?.querySelector('svg')
+            // The organization row paints an initial tile, sized by the spacing unit, where the other rows have a 24px glyph.
+            const glyph: Element | null | undefined =
+              iconBox?.querySelector('svg') ?? iconBox?.querySelector('[data-initial]')
             if (!(iconBox instanceof HTMLElement) || glyph == null) {
               issues.push(
                 `${label}: menu entry has no icon box or glyph (${text})`,
@@ -396,12 +413,23 @@ describe('the account menu across theme presets', () => {
               iconBoxRect.width,
               navIconCellRect.width,
             )
-            checkClose(
-              issues,
-              `${label}: item glyph (${text})`,
-              glyph.getBoundingClientRect().width,
-              EXPECTED.iconGlyphSize,
-            )
+            if (glyph.matches('svg')) {
+              checkClose(
+                issues,
+                `${label}: item glyph (${text})`,
+                glyph.getBoundingClientRect().width,
+                EXPECTED.iconGlyphSize,
+              )
+            } else if (menuGlyphCentre !== undefined) {
+              // The tile scales with the spacing unit, so it shares the glyphs' column centre, not their left edge.
+              const tileRect = glyph.getBoundingClientRect()
+              checkClose(
+                issues,
+                `${label}: item initial tile centre (${text})`,
+                tileRect.left + tileRect.width / 2,
+                menuGlyphCentre,
+              )
+            }
             const labelLeft = menuItemLabelLeft(item)
             if (labelLeft === undefined) {
               issues.push(`${label}: menu entry has no label (${text})`)
@@ -417,10 +445,8 @@ describe('the account menu across theme presets', () => {
         }
 
         const dividers = within(paper).queryAllByRole('separator')
-        if (dividers.length !== 0) {
-          issues.push(
-            `${label}: expected 0 menu dividers, found ${dividers.length}`,
-          )
+        if (dividers.length === 0) {
+          issues.push(`${label}: the menu has no dividers between its sections`)
         }
 
         if (paperStyle.borderTopStyle !== 'solid') {
@@ -488,6 +514,10 @@ const textI18n = createSpeedI18n({
 const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 const tDemo = textI18n.getFixedT('en-US', DEMO_NAMESPACE)
 
+const layoutEn = layoutKitResources['en-US'] as {
+  readonly appShell: { readonly openNav: string }
+}
+
 function activeGrant() {
   return {
     id: 'imp-1',
@@ -501,7 +531,7 @@ function activeGrant() {
 describe('the impersonation end item across theme presets', () => {
   for (const preset of themePresets) {
     for (const mode of COLOR_MODES) {
-      it(`aligns its label with the sign-out item and keeps one divider under ${preset.id} / ${mode}`, async () => {
+      it(`aligns its label with the sign-out item and keeps the dividers between sections under ${preset.id} / ${mode}`, async () => {
         await page.viewport(1280, 900)
         const label = `${preset.id} / ${mode}`
         const grant = activeGrant()
@@ -547,7 +577,7 @@ describe('the impersonation end item across theme presets', () => {
         const signOut = within(menu).getByRole('menuitem', {
           name: tDemo('userMenu.signOut'),
         })
-        expectDividers(menu, 1)
+        expectDividers(menu, 3)
         const endLeft = menuItemLabelLeft(endItem)
         const signOutLeft = menuItemLabelLeft(signOut)
         if (endLeft === undefined || signOutLeft === undefined) {
@@ -598,13 +628,26 @@ describe("the account trigger's Label in Name", () => {
 })
 
 function renderAccountEntry(options: {
-  readonly accountSections?: boolean
-  readonly showMessages?: boolean
+  readonly displayName?: string
+  readonly notifications?: boolean
   readonly destination?: AccountMenuDestination
+  readonly organizationItems?: readonly AppShellNavItem[]
+  readonly organizations?: AccountMenuOrganizations
 } = {}): void {
   const i18n = textI18n
   const queryClient = createQueryClient()
-  const session = createTestSession(authenticatedSnapshot())
+  const snapshot = authenticatedSnapshot()
+  const session = createTestSession(
+    options.displayName === undefined || snapshot.state !== 'authenticated'
+      ? snapshot
+      : {
+          ...snapshot,
+          principal: snapshot.principal && {
+            ...snapshot.principal,
+            display_name: options.displayName,
+          },
+        },
+  )
   attachSession(session)
   const services: SpeedAppServices = {
     session,
@@ -625,9 +668,10 @@ function renderAccountEntry(options: {
       <AppServicesProvider services={services}>
         <RouteProvider table={[]} fallback={() => null}>
           <AccountEntry
-            accountSections={options.accountSections}
-            showMessages={options.showMessages}
+            notifications={options.notifications}
             destination={options.destination}
+            organizationItems={options.organizationItems}
+            organizations={options.organizations}
           />
         </RouteProvider>
       </AppServicesProvider>
@@ -635,23 +679,47 @@ function renderAccountEntry(options: {
   )
 }
 
+const ORGANIZATION_ITEMS: readonly AppShellNavItem[] = [
+  {
+    id: '/organization/admin/invitations',
+    label: 'Invitations',
+    href: '/organization/admin/invitations',
+  },
+]
+
+const SOLE_ORGANIZATION: AccountMenuOrganizations = {
+  tenants: [{ id: 'acme', name: 'Acme Inc.', displayName: 'Acme Inc.' }],
+  tenantName: 'acme',
+  onSelect: () => undefined,
+}
+
+const ORGANIZATIONS: AccountMenuOrganizations = {
+  tenants: [
+    { id: 'acme', name: 'Acme Inc.', displayName: 'Acme Inc.' },
+    { id: 'globex', name: 'Globex', displayName: 'Globex' },
+  ],
+  tenantName: 'acme',
+  onSelect: () => undefined,
+  createHref: '/organizations/new',
+}
+
 describe('the account menu section rhythm', () => {
-  it('leaves the tenant menu with sign-out only and no divider', async () => {
+  it('separates account settings from sign out with one divider when nothing else applies', async () => {
     await page.viewport(1280, 900)
-    renderAccountEntry({ accountSections: false, showMessages: false })
+    renderAccountEntry()
 
     const trigger = await screen.findByTestId('account-entry-trigger')
     const menu = await openSettledAccountMenu(trigger)
 
-    expectDividers(menu, 0)
+    expectDividers(menu, 1)
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual([tDemo('userMenu.signOut')])
+    ).toEqual([tDemo('nav.account'), tDemo('userMenu.signOut')])
   })
 
-  it('spaces every divider in the admin form with all four sections present', async () => {
+  it('spaces every divider with the organization row, messages, the entries and sign out all present', async () => {
     await page.viewport(1280, 900)
     const preset =
       themePresets.find((candidate) => candidate.id === 'default') ??
@@ -664,10 +732,13 @@ describe('the account menu section rhythm', () => {
     expect(rhythm).toBeGreaterThan(0)
 
     renderAccountEntry({
+      notifications: true,
+      organizations: SOLE_ORGANIZATION,
+      organizationItems: ORGANIZATION_ITEMS,
       destination: {
-        id: 'back-to-app',
-        label: tDemo('admin.backToApp'),
-        target: '/',
+        id: 'admin',
+        label: tDemo('nav.admin'),
+        target: '/admin',
       },
     })
 
@@ -707,5 +778,363 @@ describe('the account menu section rhythm', () => {
       Math.abs(dividerToSignOut - rhythm),
       `last divider to sign-out gap: expected ${rhythm}px, measured ${px(dividerToSignOut)}px`,
     ).toBeLessThanOrEqual(TOLERANCE)
+  })
+})
+
+function visibleLabel(item: Element): string {
+  const clone = item.cloneNode(true) as Element
+  clone.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove())
+  return (clone.textContent ?? '').trim()
+}
+
+async function axeFindings(root: Element): Promise<string[]> {
+  const result = await axe.run(root, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+    rules: { region: { enabled: false } },
+  })
+  return result.violations.flatMap((rule) =>
+    rule.nodes.map((node) => `${rule.id}: ${node.html}`),
+  )
+}
+
+function insideViewport(element: Element): void {
+  const rect = element.getBoundingClientRect()
+  expect(rect.left).toBeGreaterThanOrEqual(0)
+  expect(rect.top).toBeGreaterThanOrEqual(0)
+  expect(rect.right).toBeLessThanOrEqual(window.innerWidth + TOLERANCE)
+  expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight + TOLERANCE)
+}
+
+const VIEWPORTS = [
+  { name: 'laptop', width: 1512, height: 982 },
+  { name: 'mobile', width: 390, height: 844 },
+] as const
+
+describe('the organization row and its submenu', () => {
+  for (const viewport of VIEWPORTS) {
+    it(`opens the submenu beside the row inside the ${viewport.name} viewport, free of accessibility violations`, async () => {
+      await page.viewport(viewport.width, viewport.height)
+      renderAccountEntry({
+        organizations: ORGANIZATIONS,
+        organizationItems: ORGANIZATION_ITEMS,
+      })
+      const trigger = await screen.findByTestId('account-entry-trigger')
+      const menu = await openSettledAccountMenu(trigger)
+      const mainPaper = menu.parentElement as HTMLElement
+      insideViewport(mainPaper)
+      expect(await axeFindings(mainPaper)).toEqual([])
+
+      const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
+      row.focus()
+      await userEvent.setup().keyboard('{ArrowRight}')
+      const submenu = await screen.findByRole('menu', {
+        name: tDemo('userMenu.organizations'),
+      })
+      const paper = submenu.parentElement as HTMLElement
+      await waitFor(() => expect(getComputedStyle(paper).opacity).toBe('1'))
+      insideViewport(paper)
+      expect(await axeFindings(paper)).toEqual([])
+      expect(
+        within(submenu)
+          .getAllByRole('menuitem')
+          .map(visibleLabel),
+      ).toEqual(['Globex', tDemo('organization.create')])
+      if (viewport.name === 'laptop') {
+        expect(paper.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+          row.getBoundingClientRect().right - TOLERANCE,
+        )
+      }
+    })
+  }
+
+  it('draws the focus ring of a menu item inside the menu paper, which clips whatever falls outside it', async () => {
+    await page.viewport(1512, 982)
+    renderAccountEntry({
+      organizations: ORGANIZATIONS,
+      organizationItems: ORGANIZATION_ITEMS,
+    })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const user = userEvent.setup()
+
+    async function expectRingInside(list: HTMLElement): Promise<void> {
+      const paper = list.parentElement as HTMLElement
+      within(list).getAllByRole('menuitem')[0]?.focus()
+      await user.keyboard('{ArrowDown}{ArrowUp}')
+      const focused = document.activeElement as HTMLElement
+      expect(focused.matches(':focus-visible')).toBe(true)
+      const style = getComputedStyle(focused)
+      expect(style.outlineStyle).not.toBe('none')
+      const reach = Math.max(
+        Number.parseFloat(style.outlineOffset) +
+          Number.parseFloat(style.outlineWidth),
+        0,
+      )
+      const row = focused.getBoundingClientRect()
+      const clip = paper.getBoundingClientRect()
+      const border = Number.parseFloat(getComputedStyle(paper).borderLeftWidth)
+      expect(row.left - reach).toBeGreaterThanOrEqual(clip.left + border - TOLERANCE)
+      expect(row.right + reach).toBeLessThanOrEqual(clip.right - border + TOLERANCE)
+    }
+
+    await expectRingInside(menu)
+    within(menu).getByRole('menuitem', { name: 'Acme Inc.' }).focus()
+    await user.keyboard('{ArrowRight}')
+    const submenu = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    await waitFor(() =>
+      expect(submenu.contains(document.activeElement)).toBe(true),
+    )
+    await expectRingInside(submenu)
+  })
+
+  it('returns focus to the trigger and lifts the background inert after two Escapes', async () => {
+    await page.viewport(1512, 982)
+    renderAccountEntry({ organizations: ORGANIZATIONS })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const user = userEvent.setup()
+    within(menu).getByRole('menuitem', { name: 'Acme Inc.' }).focus()
+    await user.keyboard('{ArrowRight}')
+    await screen.findByRole('menu', { name: tDemo('userMenu.organizations') })
+
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('menu', { name: tDemo('userMenu.organizations') }),
+      ).toBeNull(),
+    )
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(document.querySelector('[inert]')).toBeNull()
+  })
+
+  it('leaves the parent menu focus and selection alone when a letter is typed in the submenu', async () => {
+    await page.viewport(1512, 982)
+    renderAccountEntry({
+      organizations: {
+        ...ORGANIZATIONS,
+        tenants: [
+          ...ORGANIZATIONS.tenants,
+          { id: 'zeta', name: 'Zeta', displayName: 'Zeta' },
+        ],
+      },
+      organizationItems: ORGANIZATION_ITEMS,
+    })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const user = userEvent.setup()
+    const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
+    row.focus()
+    await user.keyboard('{ArrowRight}')
+    const submenu = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    await waitFor(() =>
+      expect(submenu.contains(document.activeElement)).toBe(true),
+    )
+
+    // The background is inert, so a focus move there is lost: watch the calls instead.
+    const parentFocus = Array.from(
+      menu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).map((item) => vi.spyOn(item, 'focus'))
+    expect(parentFocus.length).toBeGreaterThan(1)
+
+    await user.keyboard('s')
+
+    expect(parentFocus.flatMap((spy) => spy.mock.calls)).toEqual([])
+    expect(submenu.contains(document.activeElement)).toBe(true)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps the marker whole when a long personal name is cut, and gives the full name in a tooltip', async () => {
+    await page.viewport(390, 844)
+    const longName = 'Alexandria Montgomery-Featherstonehaugh Holdings International'
+    renderAccountEntry({
+      displayName: longName,
+      organizations: {
+        tenants: [{ id: 'me', name: 'me', kind: 'personal' }],
+        tenantName: 'me',
+        onSelect: () => undefined,
+      },
+    })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+
+    const marker = tDemo('organization.personalMarked', { name: '' })
+    const row = within(menu).getByRole('group', {
+      name: tDemo('organization.personalMarked', { name: longName }),
+    })
+    const name = within(row).getByText(longName)
+    const markerText = within(row).getByText(marker.trim())
+    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
+    expect(markerText.scrollWidth).toBeLessThanOrEqual(
+      markerText.clientWidth + TOLERANCE,
+    )
+    expect(markerText.getBoundingClientRect().right).toBeLessThanOrEqual(
+      row.getBoundingClientRect().right + TOLERANCE,
+    )
+
+    await userEvent.setup().hover(name)
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent(
+      tDemo('organization.personalMarked', { name: longName }),
+    )
+  })
+
+  it('keeps a long organization name on one line, cut with an ellipsis inside the row', async () => {
+    await page.viewport(390, 844)
+    const longName = 'Alexandria Montgomery-Featherstonehaugh Holdings International'
+    renderAccountEntry({
+      organizations: {
+        ...SOLE_ORGANIZATION,
+        tenants: [{ id: 'acme', name: longName, displayName: longName }],
+      },
+    })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+
+    const row = within(menu).getByRole('group', { name: longName })
+    const name = within(row).getByText(longName)
+    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
+    expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+      row.getBoundingClientRect().right + TOLERANCE,
+    )
+    expect(name.getBoundingClientRect().height).toBeLessThan(
+      2 * Number.parseFloat(getComputedStyle(name).lineHeight),
+    )
+  })
+})
+
+const ZH_PERSONAL_MARKER = demoZhCN.organization.personalMarked.replace(
+  '{{name}}',
+  '',
+)
+
+function textRange(root: Element, needle: string): Range {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    nodes.push(node as Text)
+  }
+  const text = nodes.map((node) => node.data).join('')
+  const start = text.indexOf(needle)
+  if (start < 0) {
+    throw new Error(`"${needle}" is not in "${text}"`)
+  }
+  const end = start + needle.length
+  const range = document.createRange()
+  let offset = 0
+  for (const node of nodes) {
+    const next = offset + node.data.length
+    if (start >= offset && start < next) {
+      range.setStart(node, start - offset)
+    }
+    if (end > offset && end <= next) {
+      range.setEnd(node, end - offset)
+    }
+    offset = next
+  }
+  return range
+}
+
+describe('the personal marker in the tooltip of the organization row', () => {
+  it('stays on one line at any tooltip width', async () => {
+    await page.viewport(390, 844)
+    const longName = 'Alexandria Montgomery-Featherstonehaugh Holdings International'
+    await textI18n.changeLanguage('zh-CN')
+    try {
+      renderAccountEntry({
+        displayName: longName,
+        organizations: {
+          tenants: [{ id: 'me', name: 'me', kind: 'personal' }],
+          tenantName: 'me',
+          onSelect: () => undefined,
+        },
+      })
+      const trigger = await screen.findByTestId('account-entry-trigger')
+      const menu = await openSettledAccountMenu(trigger)
+      await document.fonts.ready
+      const row = within(menu).getByRole('group')
+      const name = within(row).getByText(longName)
+      expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
+
+      await userEvent.setup().hover(name)
+      const popper = await screen.findByRole('tooltip')
+      const tooltip = popper.querySelector<HTMLElement>('.MuiTooltip-tooltip')
+      if (tooltip === null) {
+        throw new Error('the tooltip has no content element')
+      }
+      const marker = textRange(tooltip, ZH_PERSONAL_MARKER)
+      expect(marker.getClientRects()).toHaveLength(1)
+
+      // The natural wrap point depends on the fonts at hand; sweeping the width puts it at every place in the text.
+      const split: number[] = []
+      tooltip.style.maxWidth = 'none'
+      for (let width = 40; width <= 400; width += 1) {
+        tooltip.style.width = `${width}px`
+        if (marker.getClientRects().length !== 1) {
+          split.push(width)
+        }
+      }
+      expect(split, 'tooltip widths at which the marker breaks').toEqual([])
+    } finally {
+      await textI18n.changeLanguage('en-US')
+    }
+  })
+})
+
+describe('the organization submenu in the narrow-viewport drawer', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    clearSelfTenants()
+    setTenantNames(new Map())
+    setCurrentTenant('acme')
+    bindRequestFn(<T,>(path: string): Promise<T> => {
+      if (path === '/api/v1/auth/me/tenants') {
+        return Promise.resolve({
+          tenants: [
+            { name: 'acme', display_name: 'Acme Inc.', kind: 'business' },
+            { name: 'system', display_name: 'Platform', kind: 'business' },
+          ],
+        } as T)
+      }
+      return Promise.reject(new Error(`unexpected request: ${path}`))
+    })
+  })
+
+  afterEach(() => {
+    window.localStorage.clear()
+    setCurrentTenant(null)
+  })
+
+  it('closes the drawer with both menus on a pick without dropping focus', async () => {
+    await page.viewport(390, 844)
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: layoutEn.appShell.openNav }),
+    )
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const drawer = trigger.closest('.MuiDrawer-paper') as HTMLElement
+    // The menu is placed when it opens; let the drawer finish sliding in first.
+    await waitFor(() => expect(getComputedStyle(drawer).transform).toBe('none'))
+    const menu = await openSettledAccountMenu(trigger)
+    await user.click(within(menu).getByRole('menuitem', { name: 'Acme Inc.' }))
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Platform' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: layoutEn.appShell.openNav }),
+      ).toHaveAttribute('aria-expanded', 'false'),
+    )
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    await waitFor(() => expect(drawer).not.toBeVisible())
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).toBeVisible()
   })
 })

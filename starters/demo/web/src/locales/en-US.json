@@ -7,12 +7,9 @@
   },
   "nav": {
     "account": "Account settings",
-    "accountGroup": "Account",
     "home": "Home",
     "admin": "Admin",
-    "organizationAdmin": "Organization admin",
-    "organizationGroup": "Manage {{name}}",
-    "notificationsWithCount": "Notifications, {{n}} unread"
+    "organizationAdmin": "Organization admin"
   },
   "admin": {
     "backToApp": "Back to app",
@@ -191,7 +188,6 @@
   "organization": {
     "personal": "Personal organization",
     "personalMarked": "{{name}} (Personal)",
-    "switch": "Switch organization",
     "create": "Create an organization",
     "created": "Organization \"{{name}}\" was created and is now your current organization.",
     "accessPending": "Checking organization access",

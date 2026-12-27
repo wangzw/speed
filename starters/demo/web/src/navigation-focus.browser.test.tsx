@@ -46,7 +46,7 @@ beforeEach(() => {
 })
 
 describe('focus after a page change in the demo host', () => {
-  it('lands on the home heading without an outline when a sidebar link navigates by keyboard', async () => {
+  it('lands on the home heading without an outline when the back-to-app link navigates by keyboard', async () => {
     window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.profile)
     await page.viewport(1280, 900)
     const { container } = renderDemoApp({
@@ -55,7 +55,7 @@ describe('focus after a page change in the demo host', () => {
     const user = userEvent.setup()
 
     const homeEntry = await screen.findByRole('link', {
-      name: demoEnUS.nav.home,
+      name: demoEnUS.admin.backToApp,
     })
     homeEntry.focus()
     await user.keyboard('{Enter}')
@@ -71,15 +71,14 @@ describe('focus after a page change in the demo host', () => {
     expect(container).not.toHaveAttribute('inert')
   })
 
-  it('lands on the account page heading when a link of the sidebar account group navigates', async () => {
+  it('lands on the account page heading when the account settings menu entry navigates', async () => {
     await page.viewport(1280, 900)
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     const user = userEvent.setup()
 
+    await user.click(await screen.findByTestId('user-menu-trigger'))
     await user.click(
-      await screen.findByRole('link', {
-        name: demoEnUS.account.sections.profile,
-      }),
+      await screen.findByRole('menuitem', { name: demoEnUS.nav.account }),
     )
 
     const heading = await screen.findByRole('heading', {
@@ -91,18 +90,16 @@ describe('focus after a page change in the demo host', () => {
     })
   })
 
-  it('lands on the notifications heading when the sidebar messages item navigates by keyboard', async () => {
+  it('lands on the notifications heading when the messages menu item navigates by keyboard', async () => {
     await page.viewport(1280, 900)
     const { container } = renderDemoApp({
       session: createTestSession(authenticatedSnapshot()),
     })
     const user = userEvent.setup()
 
-    const nav = await screen.findByRole('navigation', {
-      name: layoutEnUS.appShell.navLabel,
-    })
-    const entry = within(nav).getByRole('link', {
-      name: notificationEnUS.inbox.title,
+    await user.click(await screen.findByTestId('user-menu-trigger'))
+    const entry = await screen.findByRole('menuitem', {
+      name: demoEnUS.userMenu.messages,
     })
     entry.focus()
     await user.keyboard('{Enter}')
@@ -154,7 +151,7 @@ describe('focus after a page change in the demo host', () => {
     })
     await user.click(toggle)
     const homeEntry = await screen.findByRole('link', {
-      name: demoEnUS.nav.home,
+      name: demoEnUS.admin.backToApp,
     })
     await user.click(homeEntry)
 
@@ -205,8 +202,9 @@ describe('focus after a page change in the demo host', () => {
     ).toBeNull()
   })
 
-  it('lands on the account page heading and closes the drawer when an account group link is chosen there', async () => {
+  it('lands on the account page heading and closes the drawer when an account area link is chosen there', async () => {
     await page.viewport(375, 800)
+    window.history.replaceState({}, '', '/account/profile')
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     const user = userEvent.setup()
 
@@ -233,8 +231,9 @@ describe('focus after a page change in the demo host', () => {
     )
   })
 
-  it('lands on an organization page heading and closes the drawer when a group item is chosen there', async () => {
+  it('lands on an organization page heading and closes the drawer when an organization area link is chosen there', async () => {
     await page.viewport(375, 800)
+    window.history.replaceState({}, '', '/organization/admin/profile')
     bindRequestFn(createBackend('data'))
     setCurrentTenant('acme')
     setTenantNames(new Map([['acme', 'Acme Inc.']]))
@@ -263,12 +262,8 @@ describe('focus after a page change in the demo host', () => {
     await user.click(
       await screen.findByRole('button', { name: layoutEnUS.appShell.openNav }),
     )
-    const groupLabel = demoEnUS.nav.organizationGroup.replace(
-      '{{name}}',
-      'Acme Inc.',
-    )
     expect(
-      await screen.findByRole('button', { name: groupLabel }),
+      await screen.findByRole('link', { name: demoEnUS.admin.backToApp }),
     ).toBeInTheDocument()
     await user.click(
       await screen.findByRole('link', {

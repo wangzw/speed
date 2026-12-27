@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { TenantProvider, attachSession } from '@speed/auth-core'
-import { avatarInitials } from '@speed/layout-kit'
+import { avatarInitials, layoutKitResources } from '@speed/layout-kit'
 import {
   NOTIFICATION_UI_NAMESPACE,
   notificationUiResources,
@@ -38,17 +38,16 @@ const textI18n = createSpeedI18n({
 })
 const tNotification = textI18n.getFixedT('en-US', NOTIFICATION_UI_NAMESPACE)
 
+const layoutEn = layoutKitResources['en-US'] as {
+  readonly appShell: { readonly navLabel: string }
+}
+
 function triggerName(count: string): string {
   const displayName = authenticatedSnapshot().principal?.display_name ?? ''
   const phrase = tNotification('bell.labelWithCount', { n: count })
   return demoEnUS.userMenu.triggerWithNotifications
     .replace('{{account}}', `${avatarInitials(displayName)} ${displayName}`)
     .replace('{{notifications}}', phrase)
-}
-
-function accountName(): string {
-  const displayName = authenticatedSnapshot().principal?.display_name ?? ''
-  return `${avatarInitials(displayName)} ${displayName}`
 }
 
 function renderNotifiedMenus(): void {
@@ -92,50 +91,35 @@ beforeEach(() => {
 })
 
 describe('the account menu over one unread notification', () => {
-  it('leaves the tenant triggers without a count while the sidebar item carries it', async () => {
+  it('carries the count on the tenant triggers and the menu row, with no sidebar notification entry', async () => {
     bindRequestFn(createBackend('data'))
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-    const sidebarNotification = await screen.findByRole('link', {
-      name: demoEnUS.nav.notificationsWithCount.replace('{{n}}', '1'),
-    })
-    expect(sidebarNotification).toBeInTheDocument()
-
     const header = await screen.findByTestId('user-menu-trigger')
     const sidebar = await screen.findByTestId('account-entry-trigger')
-    expect(header).toHaveAccessibleName(accountName())
-    expect(sidebar).toHaveAccessibleName(accountName())
-    for (const trigger of [header, sidebar]) {
-      const wrapper = trigger.parentElement as HTMLElement
-      expect(within(wrapper).queryByText('1')).toBeNull()
-      expect(trigger).not.toHaveTextContent('1')
-    }
+    await waitFor(() => {
+      expect(header).toHaveAccessibleName(triggerName('1'))
+      expect(sidebar).toHaveAccessibleName(triggerName('1'))
+    })
+    expect(
+      within(
+        screen.getByRole('navigation', { name: layoutEn.appShell.navLabel }),
+      ).queryByRole('link', { name: new RegExp(demoEnUS.userMenu.messages) }),
+    ).toBeNull()
 
     const user = userEvent.setup()
-    await user.click(header)
-    let menu = await screen.findByRole('menu')
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent),
-    ).toEqual([demoEnUS.userMenu.signOut])
-    expect(
-      within(menu).queryByRole('menuitem', {
+    for (const trigger of [header, sidebar]) {
+      await user.click(trigger)
+      const menu = await screen.findByRole('menu')
+      const row = within(menu).getByRole('menuitem', {
         name: demoEnUS.userMenu.messagesWithCount.replace('{{n}}', '1'),
-      }),
-    ).toBeNull()
-    await user.keyboard('{Escape}')
-    await waitFor(() =>
-      expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
-    )
-
-    await user.click(sidebar)
-    menu = await screen.findByRole('menu')
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent),
-    ).toEqual([demoEnUS.userMenu.signOut])
+      })
+      expect(row).toHaveTextContent('1')
+      await user.keyboard('{Escape}')
+      await waitFor(() =>
+        expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+      )
+    }
   })
 
   it('badges the triggers and the menu row when the host passes notifications', async () => {

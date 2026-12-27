@@ -7,12 +7,13 @@ import type {
 } from '@speed/admin-ui'
 import { AdminShell, ADMIN_UI_NAMESPACE, adminNavGroups } from '@speed/admin-ui'
 import { useTranslation } from '@speed/i18n'
-import type { AppShellShellLayout } from '@speed/layout-kit'
+import type { AppShellNavItem, AppShellShellLayout } from '@speed/layout-kit'
 import {
   useLocationPath,
   useMatch,
   useNavigate,
   useNavItems,
+  useRouteLinkProps,
 } from '@speed/route-kit'
 import type { FeatureName } from '@speed/api-sdk/features'
 import type { ReactElement, ReactNode } from 'react'
@@ -24,7 +25,7 @@ import { useAppServices } from '../app-services.js'
 import { CallbackLandingNotice } from '../callback-error-notice.js'
 import { ContactVerificationBanner } from '../contact-verification-banner.js'
 import { AccountEntry, AppBrand, UserMenu } from '../chrome.js'
-import type { AccountMenuDestination } from '../chrome.js'
+import { BackNavIcon } from '../nav-icons.js'
 import { ImpersonationEndedNoticeSlot } from '../impersonation.js'
 import {
   NotFoundHomeProvider,
@@ -70,12 +71,16 @@ export function AdminArea({
   const items = useNavItems()
   const matched = useMatch() !== undefined
   const { t } = useTranslation(DEMO_NAMESPACE)
-  const destination: AccountMenuDestination = {
-    id: 'back-to-app',
-    label: t('admin.backToApp'),
-    target: TENANT_HOME_PATH,
-    icon: <BackGlyph />,
-  }
+  const backToApp = useRouteLinkProps(TENANT_HOME_PATH)
+  const leadingNavItems: readonly AppShellNavItem[] = [
+    {
+      id: 'back-to-app',
+      label: t('admin.backToApp'),
+      icon: <BackNavIcon />,
+      href: backToApp.href,
+      onClick: backToApp.onClick,
+    },
+  ]
   const isSelected = useCallback(
     (path: string): boolean =>
       matched && items.some((item) => item.id === path && item.selected),
@@ -85,11 +90,12 @@ export function AdminArea({
     <AdminShell
       routes={routes}
       navGroups={navGroups ?? adminNavGroups}
+      leadingNavItems={leadingNavItems}
       hasFeature={hasFeature}
       title={<AppBrand />}
       headerActions={
         accountEntryInUserSlot(shellLayout)
-          ? () => <UserMenu destination={destination} />
+          ? () => <UserMenu notifications={hasFeature('notification.inbox')} />
           : undefined
       }
       navFooter={(rail) =>
@@ -97,7 +103,7 @@ export function AdminArea({
           <AccountEntry
             narrow={rail.narrow}
             closeDrawer={rail.closeDrawer}
-            destination={destination}
+            notifications={hasFeature('notification.inbox')}
           />
         )
       }
@@ -120,25 +126,5 @@ export function AdminArea({
       </Box>
       <NotFoundHomeProvider home={ADMIN_HOME}>{children}</NotFoundHomeProvider>
     </AdminShell>
-  )
-}
-
-function BackGlyph() {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 24 24"
-      width={20}
-      height={20}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M19 12H5" />
-      <path d="M10.5 6.5 5 12l5.5 5.5" />
-    </svg>
   )
 }
