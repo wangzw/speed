@@ -763,7 +763,7 @@ describe('ImpersonationsPage', () => {
   it('ends an impersonation from a later page and returns to the first page', async () => {
     const user = userEvent.setup()
     const backend = makeCallerSessionBackend()
-    bindRequestFn(backend.fn)
+    bindRequestFn(withCallerSession(backend.fn))
     const firstPage = Array.from({ length: 25 }, (_, index) =>
       record({ id: `imp-${index + 1}`, target: 'acc-1' }),
     )
