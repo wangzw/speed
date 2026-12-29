@@ -27,6 +27,9 @@ sources and which host identity a case runs against.
   hold belongs to the declaration rather than to the code — that an absent item a
   module declared required is refused at all comes from the item being declared
   required. A stand-in reader would not hold that.
+- **The loader's diagnostics go to a writer of the fixture's own, not to the
+  process's stderr.** The notice for each sensitive item is expected and is let
+  through; any other line fails the calling test and is listed in the failure.
 - **The command line is empty and the prefix is one no machine carries variables
   under,** so the locator is the host identity's default and nothing outside the
   case reaches the values.
@@ -53,4 +56,4 @@ go -C pkg test ./internal/configtest/...
 ```
 
 The package holds a test of its own for temporary paths carrying `#`, `%` or
-`?`; the carrier cases that call `Reader` exercise it over their own sections.
+`?`, and one for each way the diagnostics are checked; the carrier cases that call `Reader` exercise it over their own sections.
