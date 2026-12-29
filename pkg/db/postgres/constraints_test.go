@@ -14,14 +14,22 @@ import (
 	"github.com/vislake/speed/pkg/internal/pgpool/pgtest"
 )
 
+// constraintRefusalFailures is the number of failed statements dbsuite.ConstraintRefusals logs: ten
+// of its table cases, the one inside the savepoint and the three of another kind. The deferred
+// foreign key is refused by the COMMIT, which the statement log does not see.
+const constraintRefusalFailures = 14
+
+// busyRefusalFailures is the number of failed statements postgresBusyCases log: one for each of its
+// four cases.
+const busyRefusalFailures = 4
+
 func carriesPostgresError(err error) bool {
 	var refusal *pgconn.PgError
 	return errors.As(err, &refusal)
 }
 
 func postgresDriverError(err error) error {
-	var refusal *pgconn.PgError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return refusal
 	}
 	return nil
@@ -35,6 +43,7 @@ func TestConstraintRefusalsOnTheDeliveredHandle(t *testing.T) {
 		t.Fatalf("starting a host on this engine: %v", err)
 	}
 	dbsuite.ConstraintRefusals(t, capability.DB(), carriesPostgresError, db.ErrBusy)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, constraintRefusalFailures)
 }
 
 // TestConstraintRefusalsOnAnOpenedHandle runs them on a connection built with Open, which is
@@ -50,6 +59,7 @@ func TestConstraintRefusalsOnAnOpenedHandle(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close(opened) })
 	dbsuite.ConstraintRefusals(t, opened, carriesPostgresError, db.ErrBusy)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, constraintRefusalFailures)
 }
 
 type busyRow struct {
@@ -118,6 +128,7 @@ func TestBusyRefusalsOnTheDeliveredHandle(t *testing.T) {
 		postgresBusyCases(capability.DB()),
 		func(err error) bool { return errors.Is(err, db.ErrBusy) },
 		postgresDriverError)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, busyRefusalFailures)
 }
 
 // TestBusyRefusalsOnAnOpenedHandle runs them on a connection built with Open, which is assembled
@@ -138,4 +149,5 @@ func TestBusyRefusalsOnAnOpenedHandle(t *testing.T) {
 		postgresBusyCases(opened),
 		func(err error) bool { return errors.Is(err, db.ErrBusy) },
 		postgresDriverError)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, busyRefusalFailures)
 }

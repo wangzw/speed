@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"testing"
@@ -20,7 +21,7 @@ import (
 func TestNoBoundValueReachesTheOutput(t *testing.T) {
 	dbsuite.BoundValuesReachNoOutput(t, postgres.ModuleName, "SQLSTATE 23505", pgtest.Acquire, rerun,
 		func(t *testing.T, dsn string) *gorm.DB {
-			capability, err := runAssembly(t, dsn)
+			capability, err := assembleWith(context.Background(), t, false, map[string]any{"dsn": dsn}, nil)
 			if err != nil {
 				t.Fatalf("starting a host on this engine: %v", err)
 			}

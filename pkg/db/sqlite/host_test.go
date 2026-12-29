@@ -13,6 +13,7 @@ import (
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 	"github.com/vislake/speed/pkg/db/sqlite"
 )
 
@@ -41,9 +42,7 @@ func TestTheSQLiteModuleDeliversTheCapability(t *testing.T) {
 	previous := os.Args
 	os.Args = []string{"sqlite.test"}
 
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -54,11 +53,13 @@ func TestTheSQLiteModuleDeliversTheCapability(t *testing.T) {
 	case instance = <-probe.delivered:
 	case err := <-done:
 		os.Args = previous
+		checkRunDiagnostics(t, diagnostics, err)
 		t.Fatalf("the assembly did not deliver the database capability: %v", err)
 	}
 	select {
 	case err := <-done:
 		os.Args = previous
+		checkRunDiagnostics(t, diagnostics, err)
 		t.Fatalf("the assembly shut down before its Init stage: %v", err)
 	case <-probe.migrated:
 	}
@@ -78,17 +79,60 @@ func TestTheSQLiteModuleDeliversTheCapability(t *testing.T) {
 
 	close(probe.gate)
 	cancel()
-	if err := <-done; err != nil {
+	err := <-done
+	checkRunDiagnostics(t, diagnostics, err)
+	if err != nil {
 		t.Errorf("the assembly shut down with an error: %v", err)
 	}
 }
 
 func load(t *testing.T, body string, modules ...core.Module) (config.Reader, error) {
 	t.Helper()
-	return config.Load(t.Context(), assembly(t, body, modules...), nil)
+	return loadFrom(t, assembly(t, body, modules...))
 }
 
+// loadFrom loads the registry's configuration and holds what the load wrote as diagnostics: the
+// sensitive-item lines when it succeeds, nothing when it fails before reporting them.
+func loadFrom(t *testing.T, reg *core.Registry) (config.Reader, error) {
+	t.Helper()
+	diagnostics := new(dbsuite.Diagnostics)
+	reader, err := config.LoadWith(t.Context(), reg, nil, config.LoadOptions{Stderr: diagnostics})
+	if err != nil {
+		diagnostics.Check(t, "")
+	} else {
+		diagnostics.Check(t, sqlite.ModuleName)
+	}
+	return reader, err
+}
+
+// command builds the tree an assembly here runs, with its diagnostics going to the returned
+// collector.
+func command(reg *core.Registry) (*config.App, *dbsuite.Diagnostics) {
+	diagnostics := new(dbsuite.Diagnostics)
+	app := config.NewApp(reg).WithStreams(os.Stdout, diagnostics)
+	app.Root().IncludeAll()
+	app.Root().Do(core.StageServe, nil)
+	return app, diagnostics
+}
+
+// checkRunDiagnostics holds what a finished run wrote as diagnostics: the sensitive-item
+// lines, and the line reporting the error the run ended with when there was one.
+func checkRunDiagnostics(t *testing.T, diagnostics *dbsuite.Diagnostics, err error) {
+	t.Helper()
+	if err != nil {
+		diagnostics.Check(t, sqlite.ModuleName, "Error: "+err.Error())
+	} else {
+		diagnostics.Check(t, sqlite.ModuleName)
+	}
+}
+
+// assembly registers a statement log, which StatementLogOf finds through the returned registry.
 func assembly(t *testing.T, body string, modules ...core.Module) *core.Registry {
+	t.Helper()
+	return assemble(t, true, body, modules...)
+}
+
+func assemble(t *testing.T, recorded bool, body string, modules ...core.Module) *core.Registry {
 	t.Helper()
 	locator := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(locator, []byte(body), 0o600); err != nil {
@@ -103,6 +147,11 @@ func assembly(t *testing.T, body string, modules ...core.Module) *core.Registry 
 		Name:      "host",
 		Resources: []any{config.HostIdentity{Prefix: hostIdentityPrefix, DefaultLocator: "file://" + locator}},
 	})
+	if recorded {
+		statements := dbsuite.NewStatementLog(t)
+		statements.Remember(t, reg)
+		reg.Register(statements.Module())
+	}
 	for _, module := range modules {
 		reg.Register(module)
 	}

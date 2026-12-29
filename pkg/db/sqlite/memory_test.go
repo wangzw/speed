@@ -17,10 +17,20 @@ import (
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 	"github.com/vislake/speed/pkg/db/sqlite"
 )
 
+// deliver hands back the instance a running assembly delivered, whose statement log StatementLogOf
+// finds through the instance.
 func deliver(t *testing.T, dsn string, items ...string) db.Database {
+	t.Helper()
+	return deliverWith(t, true, dsn, items...)
+}
+
+// deliverWith leaves the statement log out unless recorded, so the statements go to the process
+// default logger.
+func deliverWith(t *testing.T, recorded bool, dsn string, items ...string) db.Database {
 	t.Helper()
 	body := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q`, dsn)
 	for _, item := range items {
@@ -28,7 +38,7 @@ func deliver(t *testing.T, dsn string, items ...string) db.Database {
 	}
 	body += "}}}"
 	probe := newProbe()
-	reg := assembly(t, body,
+	reg := assemble(t, recorded, body,
 		sqlite.Module(),
 		core.Module{Name: "catalog", Resources: []any{db.Migrations{FS: fstest.MapFS{
 			"sqlite/0001_create_widgets.sql": &fstest.MapFile{Data: []byte(createWidgets)},
@@ -37,9 +47,7 @@ func deliver(t *testing.T, dsn string, items ...string) db.Database {
 	)
 	previous := os.Args
 	os.Args = []string{"sqlite.test"}
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -51,20 +59,27 @@ func deliver(t *testing.T, dsn string, items ...string) db.Database {
 	case err := <-done:
 		os.Args = previous
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		t.Fatalf("the assembly over %q did not deliver the database capability: %v", dsn, err)
 	}
 	select {
 	case err := <-done:
 		os.Args = previous
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		t.Fatalf("the assembly over %q shut down before its Init stage: %v", dsn, err)
 	case <-probe.migrated:
 	}
 	os.Args = previous
+	if recorded {
+		dbsuite.StatementLogOf(t, reg).Remember(t, instance)
+	}
 	t.Cleanup(func() {
 		close(probe.gate)
 		cancel()
-		if err := <-done; err != nil {
+		err := <-done
+		checkRunDiagnostics(t, diagnostics, err)
+		if err != nil {
 			t.Errorf("the assembly shut down with an error: %v", err)
 		}
 	})
@@ -78,15 +93,13 @@ func concurrentInserts(handle *gorm.DB, rows int) []error {
 		failures []error
 	)
 	for id := 1; id <= rows; id++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := handle.Exec("INSERT INTO widgets (id) VALUES (?)", id).Error; err != nil {
 				mu.Lock()
 				failures = append(failures, err)
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return failures

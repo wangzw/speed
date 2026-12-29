@@ -21,18 +21,27 @@ func carriesSQLiteError(err error) bool {
 }
 
 func sqliteDriverError(err error) error {
-	var refusal *moderncsqlite.Error
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*moderncsqlite.Error](err); ok {
 		return refusal
 	}
 	return nil
 }
+
+// constraintRefusalFailures is the number of failed statements dbsuite.ConstraintRefusals logs: ten
+// of its table cases, the one inside the savepoint and the three of another kind. The deferred
+// foreign key is refused by the COMMIT, which the statement log does not see.
+const constraintRefusalFailures = 14
+
+// busyRefusalFailures is the number of failed statements sqliteBusyCases log: every case but the
+// BEGIN of a GORM transaction, which the statement log does not see.
+const busyRefusalFailures = 4
 
 // TestConstraintRefusalsOnTheDeliveredHandle runs the engine-neutral cases on the handle this
 // engine's module delivers.
 func TestConstraintRefusalsOnTheDeliveredHandle(t *testing.T) {
 	capability := deliver(t, enforcingLocator(t, "delivered.db"))
 	dbsuite.ConstraintRefusals(t, capability.DB(), carriesSQLiteError, db.ErrBusy)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, constraintRefusalFailures)
 }
 
 // TestConstraintRefusalsOnAnOpenedHandle runs them on a connection built with Open, which is
@@ -45,6 +54,7 @@ func TestConstraintRefusalsOnAnOpenedHandle(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close(opened) })
 	dbsuite.ConstraintRefusals(t, opened, carriesSQLiteError, db.ErrBusy)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, constraintRefusalFailures)
 }
 
 type busyRow struct {
@@ -125,6 +135,7 @@ func TestBusyRefusalsOnTheDeliveredHandle(t *testing.T) {
 		sqliteBusyCases(capability.DB(), beginHandle),
 		func(err error) bool { return errors.Is(err, db.ErrBusy) },
 		sqliteDriverError)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, busyRefusalFailures)
 }
 
 // TestBusyRefusalsOnAnOpenedHandle runs them on a connection built with Open, which is assembled
@@ -155,6 +166,7 @@ func TestBusyRefusalsOnAnOpenedHandle(t *testing.T) {
 		sqliteBusyCases(opened, beginHandle),
 		func(err error) bool { return errors.Is(err, db.ErrBusy) },
 		sqliteDriverError)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, busyRefusalFailures)
 }
 
 // TestAContextEndedLockWaitIsNotBusy checks that a lock wait ended by its context reports the
@@ -211,12 +223,14 @@ func TestAContextEndedLockWaitIsNotBusy(t *testing.T) {
 		t.Errorf("the waiting statement gave up after %v, past the bound of %v and the busy timeout of %v",
 			took, limit, busyTimeout)
 	}
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 1)
 }
 
 // TestADuplicateRowidIsADuplicatedKey covers the uniqueness refusal of a table without an INTEGER
 // PRIMARY KEY written with an explicit rowid.
 func TestADuplicateRowidIsADuplicatedKey(t *testing.T) {
-	handle := deliver(t, enforcingLocator(t, "rowid.db")).DB()
+	capability := deliver(t, enforcingLocator(t, "rowid.db"))
+	handle := capability.DB()
 	if err := handle.Exec("CREATE TABLE notes (body TEXT)").Error; err != nil {
 		t.Fatalf("creating the table: %v", err)
 	}
@@ -227,4 +241,5 @@ func TestADuplicateRowidIsADuplicatedKey(t *testing.T) {
 	if !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Errorf("a second row under one rowid reported %v, want gorm.ErrDuplicatedKey in its chain", err)
 	}
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 1)
 }

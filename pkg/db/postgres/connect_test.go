@@ -76,9 +76,7 @@ func startupAgainst(t *testing.T, parent context.Context, section map[string]any
 		Resources: []any{config.HostIdentity{Prefix: "SPEEDPOSTGRESTEST", DefaultLocator: "file://" + locator}},
 	})
 	reg.Register(postgres.Module())
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 
 	previous := os.Args
 	os.Args = []string{"postgres.test"}
@@ -87,7 +85,8 @@ func startupAgainst(t *testing.T, parent context.Context, section map[string]any
 	t.Cleanup(func() {
 		stop()
 		select {
-		case <-done:
+		case err := <-done:
+			checkRunDiagnostics(t, diagnostics, err)
 		case <-time.After(connectBound):
 			t.Error("the run was still going after the silent server stopped")
 		}

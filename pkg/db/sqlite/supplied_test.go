@@ -40,7 +40,7 @@ func builtByNew(t *testing.T, dsn string) db.Database {
 	t.Helper()
 	module := sqlite.Module()
 	reg := assembly(t, fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}}}`, dsn), module)
-	reader, err := config.Load(t.Context(), reg, nil)
+	reader, err := loadFrom(t, reg)
 	if err != nil {
 		t.Fatalf("loading the configuration the New reads: %v", err)
 	}
@@ -67,9 +67,7 @@ func execute(t *testing.T, reg *core.Registry, p *probe) (db.Database, error) {
 	previous := os.Args
 	os.Args = []string{"sqlite.test"}
 
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -80,6 +78,7 @@ func execute(t *testing.T, reg *core.Registry, p *probe) (db.Database, error) {
 	case err := <-done:
 		os.Args = previous
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		return nil, err
 	case instance = <-p.delivered:
 		os.Args = previous
@@ -87,13 +86,16 @@ func execute(t *testing.T, reg *core.Registry, p *probe) (db.Database, error) {
 	select {
 	case err := <-done:
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		return nil, err
 	case <-p.migrated:
 	}
 	t.Cleanup(func() {
 		close(p.gate)
 		cancel()
-		if err := <-done; err != nil {
+		err := <-done
+		checkRunDiagnostics(t, diagnostics, err)
+		if err != nil {
 			t.Errorf("the assembly shut down with an error: %v", err)
 		}
 	})

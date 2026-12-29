@@ -181,7 +181,18 @@ func (d *dependant) module() core.Module {
 	}
 }
 
+// runAssemblySupplying hands back the instance a running assembly delivered, whose statement log
+// StatementLogOf finds through the instance.
 func runAssemblySupplying(t *testing.T, parent context.Context, section map[string]any,
+	before func(*core.Registry),
+) (db.Database, error) {
+	t.Helper()
+	return assembleWith(parent, t, true, section, before)
+}
+
+// assembleWith leaves the statement log out unless recorded, so the statements go to the process
+// default logger.
+func assembleWith(parent context.Context, t *testing.T, recorded bool, section map[string]any,
 	before func(*core.Registry),
 ) (db.Database, error) {
 	t.Helper()
@@ -204,6 +215,11 @@ func runAssemblySupplying(t *testing.T, parent context.Context, section map[stri
 		Name:      "host",
 		Resources: []any{config.HostIdentity{Prefix: "SPEEDPOSTGRESTEST", DefaultLocator: "file://" + locator}},
 	})
+	var statements *dbsuite.StatementLog
+	if recorded {
+		statements = dbsuite.NewStatementLog(t)
+		reg.Register(statements.Module())
+	}
 	reg.Register(postgres.Module())
 	d := &dependant{delivered: make(chan db.Database, 1), migrated: make(chan struct{})}
 	reg.Register(d.module())
@@ -217,9 +233,7 @@ func runAssemblySupplying(t *testing.T, parent context.Context, section map[stri
 	previous := os.Args
 	os.Args = []string{"postgres.test"}
 
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan error, 1)
@@ -230,6 +244,7 @@ func runAssemblySupplying(t *testing.T, parent context.Context, section map[stri
 	case err := <-done:
 		os.Args = previous
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		return nil, err
 	case instance = <-d.delivered:
 		os.Args = previous
@@ -237,16 +252,43 @@ func runAssemblySupplying(t *testing.T, parent context.Context, section map[stri
 	select {
 	case err := <-done:
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		return nil, err
 	case <-d.migrated:
 	}
+	if recorded {
+		statements.Remember(t, instance)
+	}
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil {
+		err := <-done
+		checkRunDiagnostics(t, diagnostics, err)
+		if err != nil {
 			t.Errorf("the host shut down with an error: %v", err)
 		}
 	})
 	return instance, nil
+}
+
+// command builds the tree an assembly here runs, with its diagnostics going to the returned
+// collector.
+func command(reg *core.Registry) (*config.App, *dbsuite.Diagnostics) {
+	diagnostics := new(dbsuite.Diagnostics)
+	app := config.NewApp(reg).WithStreams(os.Stdout, diagnostics)
+	app.Root().IncludeAll()
+	app.Root().Do(core.StageServe, nil)
+	return app, diagnostics
+}
+
+// checkRunDiagnostics holds what a finished run wrote as diagnostics: the sensitive-item
+// lines, and the line reporting the error the run ended with when there was one.
+func checkRunDiagnostics(t *testing.T, diagnostics *dbsuite.Diagnostics, err error) {
+	t.Helper()
+	if err != nil {
+		diagnostics.Check(t, postgres.ModuleName, "Error: "+err.Error())
+	} else {
+		diagnostics.Check(t, postgres.ModuleName)
+	}
 }
 
 type hostDatabase struct{}

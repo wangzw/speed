@@ -10,9 +10,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 	"github.com/vislake/speed/pkg/db/sqlite"
 )
 
@@ -320,6 +320,7 @@ func TestExclusiveLockIsReleasedWhenMigrateFails(t *testing.T) {
 	if err := executeToEnd(t, reg); err == nil {
 		t.Fatal("the assembly succeeded despite a migration that cannot apply")
 	}
+	dbsuite.StatementLogOf(t, reg).ClaimFailures(t, 1)
 	requireExclusiveLockReleased(t, dsn)
 }
 
@@ -384,12 +385,12 @@ func executeToEnd(t *testing.T, reg *core.Registry) error {
 	previous := os.Args
 	os.Args = []string{"sqlite.test"}
 	defer func() { os.Args = previous }()
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	return app.Execute(ctx)
+	err := app.Execute(ctx)
+	checkRunDiagnostics(t, diagnostics, err)
+	return err
 }
 
 func requireExclusiveLockReleased(t *testing.T, dsn string) {
@@ -410,9 +411,7 @@ func startAssembly(t *testing.T, reg *core.Registry, p *probe) (db.Database, fun
 	previous := os.Args
 	os.Args = []string{"sqlite.test"}
 
-	app := config.NewApp(reg)
-	app.Root().IncludeAll()
-	app.Root().Do(core.StageServe, nil)
+	app, diagnostics := command(reg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -423,6 +422,7 @@ func startAssembly(t *testing.T, reg *core.Registry, p *probe) (db.Database, fun
 	case err := <-done:
 		os.Args = previous
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		t.Fatalf("the assembly ended before it delivered the database capability: %v", err)
 	case instance = <-p.delivered:
 		os.Args = previous
@@ -430,6 +430,7 @@ func startAssembly(t *testing.T, reg *core.Registry, p *probe) (db.Database, fun
 	select {
 	case err := <-done:
 		cancel()
+		checkRunDiagnostics(t, diagnostics, err)
 		t.Fatalf("the assembly ended before its Init stage: %v", err)
 	case <-p.migrated:
 	}
@@ -444,6 +445,7 @@ func startAssembly(t *testing.T, reg *core.Registry, p *probe) (db.Database, fun
 			close(p.gate)
 			cancel()
 			err = <-done
+			checkRunDiagnostics(t, diagnostics, err)
 		})
 		return err
 	}

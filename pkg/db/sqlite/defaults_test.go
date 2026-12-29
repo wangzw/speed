@@ -17,6 +17,7 @@ import (
 
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 	dbsqlite "github.com/vislake/speed/pkg/db/sqlite"
 )
 
@@ -490,6 +491,7 @@ func TestAStatementEndsItsLockWaitWhenItsContextExpires(t *testing.T) {
 		t.Errorf("the waiting statement gave up after %v, past the bound of %v and the busy timeout of %v",
 			took, limit, busyTimeout)
 	}
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 1)
 }
 
 type lockedRow struct {

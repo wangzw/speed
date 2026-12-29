@@ -1,4 +1,4 @@
-// Package dbsuite hands the migration tests one database per dialect, so the same cases run against every engine an implementation subpackage supports. It does not import pkg/db: the migration engine's entry point is unexported, so the cases driving it live in pkg/db's own test package, and a package those tests import cannot import pkg/db back.
+// Package dbsuite hands the migration tests one database per dialect, so the same cases run against every engine an implementation subpackage supports, and hands the assembly fixtures a recording log capability and a collector of configuration diagnostics. It does not import pkg/db: the migration engine's entry point is unexported, so the cases driving it live in pkg/db's own test package, and a package those tests import cannot import pkg/db back.
 package dbsuite
 
 import (

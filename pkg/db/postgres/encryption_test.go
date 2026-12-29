@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 	"github.com/vislake/speed/pkg/internal/pgpool/pgtest"
 )
 
@@ -143,6 +144,9 @@ func TestEncryptedReadsOnThisEngine(t *testing.T) {
 		t.Errorf("scanning the sealed column over the model went through and handed back %v", emails)
 	}
 	assertRowsRefused(t, handle.Model(&contact{}))
+	// The refusals come before GORM builds the statement text, so only Scan, which traces its
+	// outcome itself, logs one.
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 1)
 
 	rows, err := handle.Raw("SELECT * FROM contacts").Rows()
 	if err != nil {
