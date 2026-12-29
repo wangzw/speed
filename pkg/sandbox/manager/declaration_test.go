@@ -21,6 +21,9 @@ func declarationTestBase() sandbox.Declaration {
 	return sandbox.Declaration{Image: "alpine:3.20", User: sandbox.User{UID: 1000, GID: 1000}}
 }
 
+// TestCreateDeclarationRules checks the rules a Create declaration is held
+// to: what is accepted, how it is completed, which declarations are rejected
+// with which error, and that the caller's slices are left unmodified.
 func TestCreateDeclarationRules(t *testing.T) {
 	t.Run("accepts", testCreateDeclarationAccepts)
 	t.Run("completes", testCreateDeclarationCompletes)
@@ -186,6 +189,9 @@ func portsWith(ports ...sandbox.Port) func(d *sandbox.Declaration) {
 	return func(d *sandbox.Declaration) { d.Ports = ports }
 }
 
+// TestCreateSameKeyComparison checks that a repeated Create declaration
+// differs from the stored one in everything except the environment and the
+// idempotency key, and that equivalent spellings compare equal.
 func TestCreateSameKeyComparison(t *testing.T) {
 	cfg := declarationTestConfig(t, false, "*")
 	base := func() sandbox.Declaration {
@@ -332,6 +338,9 @@ func TestCreateSameKeyComparison(t *testing.T) {
 	})
 }
 
+// TestResumeRevalidationRules checks that resuming revalidates the stored
+// declaration against the image allow list, the root-user setting and the
+// backend's isolation support, failing with the matching error.
 func TestResumeRevalidationRules(t *testing.T) {
 	row := func(t *testing.T, image string, user sandbox.User, isolated bool) sandboxRow {
 		t.Helper()

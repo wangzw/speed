@@ -184,6 +184,9 @@ func ioFileSubs(peer *ioPeer) []string {
 	return append([]string(nil), peer.subs...)
 }
 
+// TestWriteFileFramesAndEnd checks that WriteFile sends a header carrying
+// the path, size and limit, the content in frames no larger than the data
+// limit, and an end frame, for both a large and an empty file.
 func TestWriteFileFramesAndEnd(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, size := range []int{3*wire.MaxDataPayload + 100, 0} {
@@ -210,6 +213,9 @@ func TestWriteFileFramesAndEnd(t *testing.T) {
 	})
 }
 
+// TestWriteFileSizeMismatch checks that WriteFile fails as an invalid
+// request when the reader delivers fewer or more bytes than the declared
+// size, and does not send the end frame.
 func TestWriteFileSizeMismatch(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cases := []struct {
@@ -248,6 +254,9 @@ func (c *ioCancelReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
+// TestWriteFileReaderError checks that WriteFile returns the error of a
+// failing reader, or the cancellation when the context ends, without sending
+// the end frame.
 func TestWriteFileReaderError(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("source fails", func(t *testing.T) {
@@ -278,6 +287,9 @@ func TestWriteFileReaderError(t *testing.T) {
 	})
 }
 
+// TestWriteFileCodes checks that WriteFile maps each response code of the
+// supervisor to its error, and treats a missing header, a missing end frame
+// or a data frame as a malformed answer.
 func TestWriteFileCodes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		want := map[wire.Code]error{
@@ -368,6 +380,9 @@ func ioExpectMalformedWarn(t *testing.T, logs *bytes.Buffer) {
 	}
 }
 
+// TestWriteFilePeerAnswersEarly checks that WriteFile reports the
+// supervisor's answer, not the broken pipe, when the supervisor replies and
+// hangs up before or after it has read the content.
 func TestWriteFilePeerAnswersEarly(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		want := map[wire.Code]error{
@@ -452,6 +467,9 @@ func (c *ioFileReinvoke) call(ctx context.Context, _ sandboxRow, sc supervisorCa
 	return err
 }
 
+// TestWriteFileReinvokedAfterConsumingContentFails checks that when the call
+// is attempted again after the first attempt has consumed the content,
+// WriteFile fails as runtime unavailable and sends no end frame.
 func TestWriteFileReinvokedAfterConsumingContentFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		re := &ioFileReinvoke{t: t}
@@ -480,6 +498,9 @@ func (c ioFileHeaderFailsOnce) call(ctx context.Context, sb sandboxRow, sc super
 	return ioFileCaller(c).call(ctx, sb, sc)
 }
 
+// TestWriteFileReinvokedAfterFailedHeaderSucceeds checks that a second
+// attempt after the first failed to write the header delivers the whole
+// file.
 func TestWriteFileReinvokedAfterFailedHeaderSucceeds(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller { return ioFileHeaderFailsOnce{peer: p} },
@@ -518,6 +539,9 @@ func (c ioFileHeaderSwallowedOnce) call(ctx context.Context, sb sandboxRow, sc s
 	return ioFileCaller{peer: c.peer}.call(ctx, sb, sc)
 }
 
+// TestWriteFileEmptyRetriedAfterSwallowedHeader checks that an empty file is
+// delivered in full by the second attempt when the first took only the
+// header and failed.
 func TestWriteFileEmptyRetriedAfterSwallowedHeader(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller { return ioFileHeaderSwallowedOnce{t: t, peer: p} },
@@ -547,6 +571,9 @@ func ioRejectCases(env *ioFileEnv, call func(ctx context.Context, id string) err
 	}
 }
 
+// TestWriteFileRejects checks that WriteFile rejects a bad path or size as
+// invalid and a missing, suspended or other tenant's sandbox with the
+// matching error, without calling the supervisor.
 func TestWriteFileRejects(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 100, nil, ioPeerWriteFile(wire.CodeOK))
@@ -580,6 +607,8 @@ func TestWriteFileRejects(t *testing.T) {
 	})
 }
 
+// TestWriteFileNilReader checks that WriteFile with a nil reader fails as an
+// invalid request before it looks the sandbox up or calls the supervisor.
 func TestWriteFileNilReader(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 100, nil, ioPeerWriteFile(wire.CodeOK))
@@ -635,6 +664,8 @@ func ioPeerReadFile(code wire.Code, size int64, data []byte, chunk int, hold boo
 	}
 }
 
+// TestReadFileStreamsBytes checks that ReadFile sends a read request for the
+// path and streams the supervisor's data frames to the reader unchanged.
 func TestReadFileStreamsBytes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		content := ioFileContent(3*wire.MaxDataPayload + 17)
@@ -664,6 +695,9 @@ func TestReadFileStreamsBytes(t *testing.T) {
 	})
 }
 
+// TestReadFileFirstFrameErrors checks that ReadFile maps an error code in
+// the first reply to its error and fails an oversized file or a malformed
+// first frame without a reader, and a second header fails the read.
 func TestReadFileFirstFrameErrors(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		want := map[wire.Code]error{
@@ -741,6 +775,9 @@ func TestReadFileFirstFrameErrors(t *testing.T) {
 	})
 }
 
+// TestReadFilePeerAnswersEarly checks that ReadFile reports the supervisor's
+// answer, not the broken pipe, when the supervisor replies and hangs up
+// before it has read the request to the end.
 func TestReadFilePeerAnswersEarly(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		early := func(code wire.Code, data []byte) ioPeerScript {
@@ -795,6 +832,9 @@ func TestReadFilePeerAnswersEarly(t *testing.T) {
 	})
 }
 
+// TestReadFileLimitOnActualBytes checks that ReadFile enforces the size
+// limit on the bytes actually received, not on the size the supervisor
+// announced, and cancels the call.
 func TestReadFileLimitOnActualBytes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cancelled := make(chan struct{})
@@ -823,6 +863,9 @@ func TestReadFileLimitOnActualBytes(t *testing.T) {
 	})
 }
 
+// TestReadFileTruncated checks that a reader whose reply ends before the
+// announced size delivers the bytes that arrived and then fails as runtime
+// unavailable.
 func TestReadFileTruncated(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error {
@@ -843,6 +886,8 @@ func TestReadFileTruncated(t *testing.T) {
 	})
 }
 
+// TestReadFileClose checks that closing the reader of ReadFile cancels the
+// call, that closing again is harmless, and that reading after Close fails.
 func TestReadFileClose(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cancelled := make(chan struct{})
@@ -868,6 +913,9 @@ func TestReadFileClose(t *testing.T) {
 	})
 }
 
+// TestReadFileRejects checks that ReadFile rejects a bad path as invalid,
+// and a missing, suspended or other tenant's sandbox with the matching
+// error, all without calling the supervisor.
 func TestReadFileRejects(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerReadFile(wire.CodeOK, 0, nil, 1, false, nil))

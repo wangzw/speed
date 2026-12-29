@@ -117,6 +117,9 @@ const (
 	commandQueryCmdD = "44444444-4444-7444-8444-444444444444"
 )
 
+// TestCommandReturnsStoredRow checks that Command returns the stored row of
+// a finished command, with its argv decrypted, without asking the supervisor
+// to refresh it.
 func TestCommandReturnsStoredRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -139,6 +142,9 @@ func TestCommandReturnsStoredRow(t *testing.T) {
 	})
 }
 
+// TestCommandRefreshesRunningRow checks that Command refreshes a running
+// command through the supervisor and returns the refreshed row with its argv
+// decrypted.
 func TestCommandRefreshesRunningRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -165,6 +171,9 @@ func TestCommandRefreshesRunningRow(t *testing.T) {
 	})
 }
 
+// TestCommandKeepsStoredRowWhenRefreshFails checks that Command answers the
+// stored row without an error when refreshing it fails, whatever the
+// failure.
 func TestCommandKeepsStoredRowWhenRefreshFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, failure := range []error{sandbox.ErrSandboxBusy, sandbox.ErrRuntimeUnavailable} {
@@ -191,6 +200,9 @@ func TestCommandKeepsStoredRowWhenRefreshFails(t *testing.T) {
 	})
 }
 
+// TestCommandSkipsRefreshForSuspendedSandbox checks that Command answers the
+// stored row of a command in a suspended sandbox without trying to refresh
+// it.
 func TestCommandSkipsRefreshForSuspendedSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -207,6 +219,9 @@ func TestCommandSkipsRefreshForSuspendedSandbox(t *testing.T) {
 	})
 }
 
+// TestCommandHidesInvisible checks that Command answers command not found
+// for an unknown command, one in a destroyed sandbox or one of another
+// tenant, without refreshing it.
 func TestCommandHidesInvisible(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -232,6 +247,9 @@ func TestCommandHidesInvisible(t *testing.T) {
 	})
 }
 
+// TestCommandsPages checks that Commands lists commands by ascending ID,
+// pages through them with Limit and After, filters by state, and returns
+// argv decrypted.
 func TestCommandsPages(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -280,6 +298,8 @@ func TestCommandsPages(t *testing.T) {
 	})
 }
 
+// TestCommandsPageLimits checks that Commands applies the default page size
+// when Limit is zero and caps larger limits at the maximum.
 func TestCommandsPageLimits(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -303,6 +323,9 @@ func TestCommandsPageLimits(t *testing.T) {
 	})
 }
 
+// TestCommandsRejectsBadQuery checks that Commands rejects a negative limit,
+// a malformed After cursor and an unknown state as an invalid request before
+// it looks the sandbox up.
 func TestCommandsRejectsBadQuery(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -324,6 +347,9 @@ func TestCommandsRejectsBadQuery(t *testing.T) {
 	})
 }
 
+// TestCommandsRefreshesRunningFirst checks that Commands refreshes the
+// running commands of a sandbox before it lists them, keeps the stored rows
+// when the refresh fails, and does not refresh a suspended sandbox.
 func TestCommandsRefreshesRunningFirst(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)
@@ -380,6 +406,8 @@ func TestCommandsRefreshesRunningFirst(t *testing.T) {
 	})
 }
 
+// TestCommandsHidesInvisibleSandbox checks that Commands answers sandbox not
+// found for an unknown sandbox, a destroyed one or one of another tenant.
 func TestCommandsHidesInvisibleSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		q := newCommandQueryTestManager(t, e)

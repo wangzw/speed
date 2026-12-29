@@ -17,6 +17,9 @@ var backendPackages = []string{
 	sandboxPackagePath + "/supervisor",
 }
 
+// TestManagerImportsNoBackend checks that the manager package does not
+// depend on a backend implementation or a container client, so it reaches a
+// backend only through sandbox.Runtime.
 func TestManagerImportsNoBackend(t *testing.T) {
 	synthetic := []string{
 		"context",

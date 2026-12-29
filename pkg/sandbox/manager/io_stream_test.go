@@ -27,6 +27,9 @@ func ioOpenFor(ctx context.Context, fn func(ctx context.Context, c supervisorCal
 	return ioOpenStream(ctx, caller, sandboxRow{}, supervisorCall{})
 }
 
+// TestOutputStreamDeliversFramesInOrderWithBackpressure checks that the
+// stream hands the call's reply frames to the reader in order, one at a time
+// as they are read, and answers io.EOF after the end frame.
 func TestOutputStreamDeliversFramesInOrderWithBackpressure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var returned atomic.Int32
@@ -68,6 +71,9 @@ func TestOutputStreamDeliversFramesInOrderWithBackpressure(t *testing.T) {
 	})
 }
 
+// TestOutputStreamCallEndsBeforeTheEndFrame checks that a call ending
+// without the end frame leaves the stream returning the delivered frames,
+// then a persistent runtime unavailable, busy or no-supervisor error.
 func TestOutputStreamCallEndsBeforeTheEndFrame(t *testing.T) {
 	for name, tc := range map[string]struct{ callErr, want error }{
 		"plain error":   {errors.New("exec failed"), sandbox.ErrRuntimeUnavailable},
@@ -102,6 +108,9 @@ func TestOutputStreamCallEndsBeforeTheEndFrame(t *testing.T) {
 	}
 }
 
+// TestOutputStreamEndedContextWrapsTheContextError checks that when the
+// caller's context ends, the stream's error wraps the context error and does
+// not read as runtime unavailable.
 func TestOutputStreamEndedContextWrapsTheContextError(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -120,6 +129,9 @@ func TestOutputStreamEndedContextWrapsTheContextError(t *testing.T) {
 	}
 }
 
+// TestOutputStreamCloseStopsTheCallAndIsIdempotent checks that closing the
+// stream ends the call's context and waits for the call to return, that
+// closing again is harmless, and that reading after Close fails.
 func TestOutputStreamCloseStopsTheCallAndIsIdempotent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ctxEnded, returned atomic.Bool
@@ -148,6 +160,9 @@ func TestOutputStreamCloseStopsTheCallAndIsIdempotent(t *testing.T) {
 	})
 }
 
+// TestOutputStreamCloseWakesABlockedRead checks that closing the stream
+// wakes a read that is blocked waiting for a frame, with the closed-stream
+// error.
 func TestOutputStreamCloseWakesABlockedRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := ioOpenFor(t.Context(), func(callCtx context.Context, _ supervisorCall) error {
@@ -168,6 +183,9 @@ func TestOutputStreamCloseWakesABlockedRead(t *testing.T) {
 	})
 }
 
+// TestOutputCodeErrMapsEveryCode checks that for the input, read-file,
+// write-file and output subcommands each response code maps to success, its
+// sentinel error, or runtime unavailable with a warning.
 func TestOutputCodeErrMapsEveryCode(t *testing.T) {
 	type outcome struct {
 		sentinel  error
@@ -239,6 +257,9 @@ func TestOutputCodeErrMapsEveryCode(t *testing.T) {
 	}
 }
 
+// TestOutputTargetReadsRunningRowsOfTheCallersTenant checks that resolving
+// the sandbox or command of an I/O call returns the caller's tenant's rows
+// without sealed columns, and fails with the matching error otherwise.
 func TestOutputTargetReadsRunningRowsOfTheCallersTenant(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		database := openSandboxDatabase(t, e)

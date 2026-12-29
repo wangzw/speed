@@ -105,6 +105,9 @@ func destroyWantSlots(t *testing.T, env *destroyEnv, want int64) {
 
 func destroyRef(id string) sandboxRef { return leaseRef(id) }
 
+// TestDestroyRunning checks that Destroy of a running sandbox buries the
+// row, releases its slots and finishes its running commands before the
+// runtime removes the instance, then deletes the rows.
 func TestDestroyRunning(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -135,6 +138,9 @@ func TestDestroyRunning(t *testing.T) {
 	})
 }
 
+// TestDestroySuspendedKeepsSlots checks that Destroy of a suspended sandbox
+// removes the instance and the rows without releasing any slot, since a
+// suspended sandbox holds none.
 func TestDestroySuspendedKeepsSlots(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -151,6 +157,9 @@ func TestDestroySuspendedKeepsSlots(t *testing.T) {
 	})
 }
 
+// TestDestroyInvisibleSandboxSucceeds checks that Destroy of an unknown
+// sandbox, one of another tenant or one already destroyed succeeds without
+// removing anything or touching the other tenant's row.
 func TestDestroyInvisibleSandboxSucceeds(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -185,6 +194,8 @@ func TestDestroyInvisibleSandboxSucceeds(t *testing.T) {
 	})
 }
 
+// TestDestroyTombstoneRemovesAgain checks that Destroy of a sandbox that is
+// already a tombstone removes the instance again and then deletes the rows.
 func TestDestroyTombstoneRemovesAgain(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -201,6 +212,9 @@ func TestDestroyTombstoneRemovesAgain(t *testing.T) {
 	})
 }
 
+// TestDestroyRemoveFailureKeepsTombstone checks that when the runtime fails
+// to remove the instance, Destroy fails as runtime unavailable and leaves a
+// tombstone without a lease, which a second Destroy completes.
 func TestDestroyRemoveFailureKeepsTombstone(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -226,6 +240,8 @@ func TestDestroyRemoveFailureKeepsTombstone(t *testing.T) {
 	})
 }
 
+// TestDestroyTakesOverHeldLease checks that Destroy takes over a lease
+// another operation holds, whose holder then loses it and is warned.
 func TestDestroyTakesOverHeldLease(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -249,6 +265,9 @@ func TestDestroyTakesOverHeldLease(t *testing.T) {
 	})
 }
 
+// TestDestroyTakenOverByAnotherDestroy checks that a Destroy whose lease is
+// taken over by a second Destroy still succeeds, with one warning for the
+// lost lease.
 func TestDestroyTakenOverByAnotherDestroy(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -286,6 +305,9 @@ func TestDestroyTakenOverByAnotherDestroy(t *testing.T) {
 	})
 }
 
+// TestDestroyCallerContextCanceled checks that Destroy whose caller cancels
+// during the removal returns the cancellation but still leaves a tombstone
+// without a lease and no slots.
 func TestDestroyCallerContextCanceled(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -309,6 +331,9 @@ func TestDestroyCallerContextCanceled(t *testing.T) {
 	})
 }
 
+// TestDestroyIsAtomicWithSlots checks that a failure to release the slots
+// rolls Destroy back completely, leaving the row, its running commands and
+// its slots as they were and the instance in place.
 func TestDestroyIsAtomicWithSlots(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -354,6 +379,9 @@ func destroyPoints(t *testing.T, reader *metric.ManualReader, name string, attrs
 	return got
 }
 
+// TestDestroyMetrics checks that Destroy records its outcome in the
+// operation counter, the runtime removal in the runtime duration histogram,
+// and the destroyed commands in the finished-commands counter.
 func TestDestroyMetrics(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -396,6 +424,8 @@ func TestDestroyMetrics(t *testing.T) {
 	})
 }
 
+// TestDestroyGoesThroughSeam checks that Destroy delegates to the destroyer
+// seam with the sandbox reference and returns the seam's error.
 func TestDestroyGoesThroughSeam(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -411,6 +441,9 @@ func TestDestroyGoesThroughSeam(t *testing.T) {
 	})
 }
 
+// TestDestroyWithoutTenant checks that Destroy without a tenant in the
+// context fails with an internal error and leaves the row and the instance
+// alone.
 func TestDestroyWithoutTenant(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)
@@ -433,6 +466,9 @@ func TestDestroyWithoutTenant(t *testing.T) {
 	})
 }
 
+// TestDestroyCrossTenantContext checks that the destroyer works under a
+// cross-tenant context, as the reconciler uses it, and releases the slots
+// and deletes the rows.
 func TestDestroyCrossTenantContext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := destroyManager(t, e)

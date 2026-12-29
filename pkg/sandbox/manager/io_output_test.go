@@ -89,6 +89,9 @@ type ioOutputChunk struct {
 	data   string
 }
 
+// TestOutputHeaderAndEOF checks that Output sends the stream, offset and
+// follow flag, following only a running command, and that the reader starts
+// at the requested offset, tracks it while reading and ends with io.EOF.
 func TestOutputHeaderAndEOF(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -168,6 +171,9 @@ func TestOutputHeaderAndEOF(t *testing.T) {
 	}
 }
 
+// TestOutputOffsetJump checks that when the supervisor's first or a later
+// frame starts beyond the position, the reader jumps its offset to the
+// frame's offset and returns the bytes from there.
 func TestOutputOffsetJump(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -338,6 +344,9 @@ func TestOutputOffsetNeverDecreases(t *testing.T) {
 	}
 }
 
+// TestOutputMalformedFrames checks that an offset before the requested or
+// current position, a short or negative offset prefix, or an acknowledgement
+// or header frame fails the read as runtime unavailable.
 func TestOutputMalformedFrames(t *testing.T) {
 	negative := make([]byte, 8)
 	binary.BigEndian.PutUint64(negative, ^uint64(0))
@@ -396,6 +405,9 @@ func TestOutputMalformedFrames(t *testing.T) {
 	}
 }
 
+// TestOutputMidStreamDisconnect checks that a supervisor that goes away
+// mid-stream makes the reader deliver the bytes received and then fail as
+// runtime unavailable, with the offset at the next undelivered byte.
 func TestOutputMidStreamDisconnect(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
@@ -426,6 +438,9 @@ func TestOutputMidStreamDisconnect(t *testing.T) {
 	})
 }
 
+// TestOutputContextEnded checks that when the context ends the next read
+// fails with an error wrapping only the context error, and the offset stays
+// at the last byte delivered.
 func TestOutputContextEnded(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
@@ -460,6 +475,9 @@ func TestOutputContextEnded(t *testing.T) {
 	})
 }
 
+// TestOutputClose checks that closing the reader cancels the call, waits for
+// it to end and stops the state timer, that closing again is harmless, and
+// that reading after Close fails.
 func TestOutputClose(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		var (
@@ -509,6 +527,9 @@ func TestOutputClose(t *testing.T) {
 	})
 }
 
+// TestOutputBackpressure checks that the reader takes frames from the
+// supervisor only as fast as the caller reads, so the supervisor is not run
+// ahead of the reads.
 func TestOutputBackpressure(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		var attempted, returned atomic.Int32
@@ -547,6 +568,9 @@ func TestOutputBackpressure(t *testing.T) {
 	})
 }
 
+// TestOutputAsksStateOnceAfterGrace checks that a following read with no
+// frame yet asks the supervisor for the command state once after the longer
+// of the start grace and exec timeout, and arms no timer otherwise.
 func TestOutputAsksStateOnceAfterGrace(t *testing.T) {
 	setup := func(t *testing.T, e engine, startGrace, execTimeout time.Duration, refreshErr error) (*ioOutputFixture, chan struct{}, chan struct{}) {
 		tun := newFakeTunables()
@@ -656,6 +680,9 @@ func TestOutputAsksStateOnceAfterGrace(t *testing.T) {
 	})
 }
 
+// TestOutputPeerAnswersEarly checks that the reader still returns the output
+// of a supervisor that stopped reading the request before answering, and
+// fails as runtime unavailable if the header cannot be written.
 func TestOutputPeerAnswersEarly(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		exited := make(chan struct{})
@@ -716,6 +743,9 @@ type ioFailingWriter struct{}
 
 func (ioFailingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
+// TestOutputRejects checks that Output rejects an unknown stream, a negative
+// offset, an unknown command, another tenant's command and a suspended
+// sandbox with the matching error, without calling the supervisor.
 func TestOutputRejects(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewOutputFixture(t, e, ioOutputChunks())

@@ -62,6 +62,9 @@ func (c commandsTestManager) seedCommand(t *testing.T, tenantID, sandboxID, stat
 	return sb, cmd
 }
 
+// TestCommandLookupHidesInvisible checks that looking a command up answers
+// command not found for an unknown command, another tenant's, a destroyed
+// sandbox's or an orphaned one, and fails without a tenant.
 func TestCommandLookupHidesInvisible(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		c := newCommandsTestManager(t, e)
@@ -95,6 +98,9 @@ func TestCommandLookupHidesInvisible(t *testing.T) {
 	})
 }
 
+// TestCommandLookupReadsBothRows checks that looking a command up returns
+// the command row and its sandbox row, with the argv decrypted and the
+// sandbox's encrypted environment left out.
 func TestCommandLookupReadsBothRows(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		c := newCommandsTestManager(t, e)
@@ -128,6 +134,9 @@ func TestCommandLookupReadsBothRows(t *testing.T) {
 	})
 }
 
+// TestSupervisorHeaderRequestFrames checks that the request writer sends a
+// header frame followed by the end frame and nothing else, writes the same
+// bytes every time it is called, and writes nothing for an invalid header.
 func TestSupervisorHeaderRequestFrames(t *testing.T) {
 	request := wire.ResizeRequest{TTY: wire.TTYSize{Rows: 24, Cols: 80}}
 	send := headerOnlySend(request)
@@ -170,6 +179,9 @@ func headerFrame(t *testing.T, m wire.Message) frame {
 	return frame{Kind: byte(wire.KindHeader), Payload: payload}
 }
 
+// TestSupervisorReplyDecoding checks that a reply that is not exactly one
+// valid header followed by the end frame fails as runtime unavailable with
+// one warning, and that a valid reply decodes without a log line.
 func TestSupervisorReplyDecoding(t *testing.T) {
 	endFrame := frame{Kind: byte(wire.KindEnd)}
 	ok := headerFrame(t, wire.SimpleResponse{Code: wire.CodeOK})
@@ -249,6 +261,9 @@ func assertMalformedWarn(t *testing.T, logs *bytes.Buffer, sub string) {
 	}
 }
 
+// TestSupervisorReplyCodes checks, per subcommand, which reply codes map to
+// success or to which error, and that a code outside the subcommand's set
+// fails as runtime unavailable with a warning.
 func TestSupervisorReplyCodes(t *testing.T) {
 	all := []wire.Code{
 		wire.CodeOK, wire.CodeNotFound, wire.CodeNotRegular, wire.CodeIsDirectory, wire.CodePermission,

@@ -200,6 +200,9 @@ func ioPattern(n int) []byte {
 	return b
 }
 
+// TestWriteInputFramesAreAckGated checks that WriteInput sends a header,
+// then data frames within the data limit one at a time, each acknowledged
+// before the next, and the supervisor receives exactly the reader's bytes.
 func TestWriteInputFramesAreAckGated(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, closeAfter := range []bool{false, true} {
@@ -260,6 +263,9 @@ func ioEncodedLen(t *testing.T, frames []wire.Frame) int64 {
 	return int64(b.Len())
 }
 
+// TestWriteInputWaitsForAckBeforeNextFrame checks that WriteInput hands the
+// next data frame to the pipe only after the supervisor has acknowledged the
+// previous one.
 func TestWriteInputWaitsForAckBeforeNextFrame(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -327,6 +333,9 @@ func TestWriteInputWaitsForAckBeforeNextFrame(t *testing.T) {
 	})
 }
 
+// TestWriteInputNilReader checks that WriteInput with a nil reader writes
+// nothing and does not call the supervisor, and with closeAfter sends only
+// the header and the end frame that close the input.
 func TestWriteInputNilReader(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -352,6 +361,9 @@ func TestWriteInputNilReader(t *testing.T) {
 	})
 }
 
+// TestWriteInputReaderError checks that WriteInput returns the error of a
+// failing reader as it is, together with the bytes already acknowledged, and
+// sends no end frame.
 func TestWriteInputReaderError(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -378,6 +390,9 @@ type ioErrReader struct{ err error }
 
 func (r ioErrReader) Read([]byte) (int, error) { return 0, r.err }
 
+// TestWriteInputContextEnded checks that WriteInput whose context ends
+// returns an error wrapping the context error only, with no bytes written
+// and no end frame sent.
 func TestWriteInputContextEnded(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -418,6 +433,9 @@ func TestWriteInputContextEnded(t *testing.T) {
 	})
 }
 
+// TestWriteInputPeerAnswersEarly checks that a response the peer sends before
+// the input is complete ends WriteInput with the error matching its code (an
+// early ok is a runtime fault), even while the write awaits an acknowledgement.
 func TestWriteInputPeerAnswersEarly(t *testing.T) {
 	endless := func() io.Reader { return bytes.NewReader(ioPattern(4 * wire.MaxDataPayload)) }
 	answer := func(c *ioPeerConn, code wire.Code) error {
@@ -540,6 +558,9 @@ func TestWriteInputPeerAnswersEarly(t *testing.T) {
 	}
 }
 
+// TestWriteInputPeerExitsWithoutReply checks that WriteInput fails as
+// runtime unavailable, reporting the bytes acknowledged so far, when the
+// supervisor exits without a response or with a header and no end frame.
 func TestWriteInputPeerExitsWithoutReply(t *testing.T) {
 	cases := map[string]ioPeerScript{
 		"no response at all": func(c *ioPeerConn) error {
@@ -587,6 +608,9 @@ func TestWriteInputPeerExitsWithoutReply(t *testing.T) {
 	}
 }
 
+// TestWriteInputBadAck checks that a decreasing acknowledgement, one beyond
+// the bytes sent or one of the wrong length fails WriteInput as runtime
+// unavailable with a malformed-reply warning.
 func TestWriteInputBadAck(t *testing.T) {
 	badAck := func(second func(c *ioPeerConn) error) ioPeerScript {
 		return func(c *ioPeerConn) error {
@@ -657,6 +681,9 @@ type ioInputFailingWriter struct{}
 
 func (ioInputFailingWriter) Write([]byte) (int, error) { return 0, errors.New("no process") }
 
+// TestWriteInputRetryAfterFailedAttempt checks that when the header of the
+// first attempt cannot be written, WriteInput reads nothing from the reader
+// and the next attempt delivers all of it.
 func TestWriteInputRetryAfterFailedAttempt(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -689,6 +716,9 @@ func TestWriteInputRetryAfterFailedAttempt(t *testing.T) {
 	})
 }
 
+// TestWriteInputResendsUnacknowledgedBytes checks that when the supervisor
+// process disappears mid-frame, the next attempt resends the bytes that were
+// not acknowledged, so none are lost or repeated.
 func TestWriteInputResendsUnacknowledgedBytes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -733,6 +763,9 @@ func TestWriteInputResendsUnacknowledgedBytes(t *testing.T) {
 	})
 }
 
+// TestWriteInputPeerExitsBeforeAcknowledging checks that WriteInput fails as
+// runtime unavailable with nothing written when the supervisor exits before
+// acknowledging the first data frame.
 func TestWriteInputPeerExitsBeforeAcknowledging(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -755,6 +788,9 @@ func TestWriteInputPeerExitsBeforeAcknowledging(t *testing.T) {
 	})
 }
 
+// TestWriteInputResendsWholeUnacknowledgedFrame checks that when the first
+// attempt ends after a whole data frame was sent but not acknowledged, the
+// next attempt sends that frame again and the bytes arrive once.
 func TestWriteInputResendsWholeUnacknowledgedFrame(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)
@@ -800,6 +836,9 @@ func TestWriteInputResendsWholeUnacknowledgedFrame(t *testing.T) {
 	})
 }
 
+// TestWriteInputRejects checks that WriteInput fails with the matching error
+// and no supervisor call for an unknown, finished or input-less command, a
+// suspended or destroyed sandbox, another tenant, or closing a terminal.
 func TestWriteInputRejects(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := ioNewInputFixture(t, e)

@@ -118,6 +118,9 @@ func (f controlFixture) assertNoCall(t *testing.T) {
 	}
 }
 
+// TestCancelFinishedCommandIsNoop checks that cancelling a finished command
+// succeeds in a running or a suspended sandbox without calling the
+// supervisor or refreshing.
 func TestCancelFinishedCommandIsNoop(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -136,6 +139,9 @@ func TestCancelFinishedCommandIsNoop(t *testing.T) {
 	})
 }
 
+// TestCancelRunningCommand checks that cancelling a running command sends
+// one cancel request to the supervisor and then refreshes the command, and
+// that a call error is returned unchanged without a refresh.
 func TestCancelRunningCommand(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -184,6 +190,8 @@ func encodedHeader(t *testing.T, m wire.Message) []byte {
 	return buf.Bytes()
 }
 
+// TestCancelRequiresRunningSandbox checks that cancelling a command whose
+// sandbox is suspended fails with a state conflict.
 func TestCancelRequiresRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -197,6 +205,8 @@ func TestCancelRequiresRunningSandbox(t *testing.T) {
 	})
 }
 
+// TestCancelHidesInvisible checks that cancelling an unknown command, one of
+// another tenant or one in a destroyed sandbox answers command not found.
 func TestCancelHidesInvisible(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -212,6 +222,9 @@ func TestCancelHidesInvisible(t *testing.T) {
 	})
 }
 
+// TestResizeChecksBeforeCalling checks that Resize rejects a zero-sized
+// terminal as invalid and a command without a terminal, a finished one or a
+// suspended sandbox's as a conflict, without calling the supervisor.
 func TestResizeChecksBeforeCalling(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -240,6 +253,9 @@ func TestResizeChecksBeforeCalling(t *testing.T) {
 	})
 }
 
+// TestResizeSendsSize checks that Resize sends the terminal size to the
+// supervisor without refreshing, and maps the supervisor's reply codes to
+// their errors.
 func TestResizeSendsSize(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -276,6 +292,8 @@ func TestResizeSendsSize(t *testing.T) {
 	})
 }
 
+// TestResizeHidesInvisible checks that Resize of an unknown command, one of
+// another tenant or one in a destroyed sandbox answers command not found.
 func TestResizeHidesInvisible(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -292,6 +310,8 @@ func TestResizeHidesInvisible(t *testing.T) {
 	})
 }
 
+// TestDiscardOutput checks that DiscardOutput sends a discard request to the
+// supervisor for a running or a finished command, and can be repeated.
 func TestDiscardOutput(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -316,6 +336,9 @@ func TestDiscardOutput(t *testing.T) {
 	})
 }
 
+// TestDiscardOutputRequiresRunningSandbox checks that DiscardOutput fails
+// with a state conflict when the sandbox is suspended, without calling the
+// supervisor.
 func TestDiscardOutputRequiresRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)
@@ -326,6 +349,9 @@ func TestDiscardOutputRequiresRunningSandbox(t *testing.T) {
 	})
 }
 
+// TestDiscardOutputHidesInvisible checks that DiscardOutput of an unknown
+// command, one of another tenant or one in a destroyed sandbox answers
+// command not found.
 func TestDiscardOutputHidesInvisible(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newControlFixture(t, e)

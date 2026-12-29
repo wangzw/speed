@@ -143,6 +143,9 @@ func (f *createFixture) suspendRow(t *testing.T, id string) {
 	}
 }
 
+// TestCreateReturnsRunningSandbox checks that Create stores the sandbox and
+// its labels, takes a slot, starts the instance with the lease's generation
+// and environment, and returns it running with its addresses.
 func TestCreateReturnsRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -220,6 +223,9 @@ func TestCreateReturnsRunningSandbox(t *testing.T) {
 	})
 }
 
+// TestCreateRejectsWithoutRow checks that Create refuses an invalid
+// declaration, unusable mount or port, root user, unsupported isolation or
+// disallowed image before it writes a row or starts an instance.
 func TestCreateRejectsWithoutRow(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -270,6 +276,9 @@ func TestCreateRejectsWithoutRow(t *testing.T) {
 	})
 }
 
+// TestCreateResolvesLimits checks that Create fills unset limits from the
+// tunable defaults, keeps declared ones, fails when the defaults are
+// unreadable, and records a disk limit only where the backend supports it.
 func TestCreateResolvesLimits(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("zero items take the defaults", func(t *testing.T) {
@@ -341,6 +350,8 @@ func TestCreateResolvesLimits(t *testing.T) {
 	})
 }
 
+// TestCreateSlotRefusalsLeaveNoRow checks that a quota or capacity refusal
+// from the slot counter fails Create without leaving a sandbox or label row.
 func TestCreateSlotRefusalsLeaveNoRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, refusal := range []error{sandbox.ErrQuotaExceeded, sandbox.ErrCapacityExceeded} {
@@ -375,6 +386,9 @@ func createExisting(t *testing.T, f *createFixture, key string) sandbox.Sandbox 
 	return got
 }
 
+// TestCreateSameKeySameDeclaration checks that Create with an idempotency
+// key already used by the same declaration returns the existing sandbox,
+// resuming it first when it is suspended.
 func TestCreateSameKeySameDeclaration(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("running", func(t *testing.T) {
@@ -416,6 +430,9 @@ func TestCreateSameKeySameDeclaration(t *testing.T) {
 	})
 }
 
+// TestCreateSameKeyDifferentDeclaration checks that Create with an
+// idempotency key already used by a different declaration fails with an
+// idempotency conflict and leaves the stored sandbox as it was.
 func TestCreateSameKeyDifferentDeclaration(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -436,6 +453,8 @@ func TestCreateSameKeyDifferentDeclaration(t *testing.T) {
 	})
 }
 
+// TestCreateSameKeyIgnoresEnv checks that a repeated Create does not compare
+// the environment and does not change the stored one.
 func TestCreateSameKeyIgnoresEnv(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -457,6 +476,9 @@ func TestCreateSameKeyIgnoresEnv(t *testing.T) {
 	})
 }
 
+// TestCreateSameKeyBusy checks that Create with an existing key whose
+// sandbox cannot be resumed because it is busy returns the busy error
+// together with the sandbox as stored.
 func TestCreateSameKeyBusy(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -479,6 +501,9 @@ func TestCreateSameKeyBusy(t *testing.T) {
 	})
 }
 
+// TestCreateSameKeyVanishedRetriesOnce checks that Create retries the insert
+// once when the sandbox holding the key has disappeared, and answers busy
+// when the key is taken again.
 func TestCreateSameKeyVanishedRetriesOnce(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("second insert succeeds", func(t *testing.T) {
@@ -537,6 +562,9 @@ func buryOnAcquire(t *testing.T, f *createFixture, after func(buried sandboxRow)
 	}
 }
 
+// TestCreateSameKeyDestroyedBeforeResume checks that Create creates a new
+// sandbox when the sandbox holding the key was destroyed before it could be
+// resumed.
 func TestCreateSameKeyDestroyedBeforeResume(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -562,6 +590,9 @@ func TestCreateSameKeyDestroyedBeforeResume(t *testing.T) {
 	})
 }
 
+// TestCreateSameKeyDestroyedBeforeResumeTwice checks that Create answers
+// busy, not sandbox not found, when the key is taken again by a sandbox that
+// is destroyed before the resume as well.
 func TestCreateSameKeyDestroyedBeforeResumeTwice(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -642,6 +673,9 @@ func TestCreateSameKeyDestroyedAfterResume(t *testing.T) {
 	})
 }
 
+// TestCreateSameKeyBusyAfterDestroyed checks that Create answers busy, not
+// sandbox not found, when the lease cannot be taken because the key holder
+// is busy and has been destroyed since.
 func TestCreateSameKeyBusyAfterDestroyed(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -668,6 +702,9 @@ func TestCreateSameKeyBusyAfterDestroyed(t *testing.T) {
 	})
 }
 
+// TestCreateUndoesOnEnsureFailure checks that Create turns a failed instance
+// start into a tombstone, frees the slot, destroys what was started and
+// returns the matching error and no sandbox, even when that destroy fails.
 func TestCreateUndoesOnEnsureFailure(t *testing.T) {
 	cases := []struct {
 		name string
@@ -734,6 +771,9 @@ func TestCreateUndoesOnEnsureFailure(t *testing.T) {
 	})
 }
 
+// TestCreateReturnsSandboxWhenUndoFails checks that Create returns the
+// running sandbox together with the start error and the busy error when the
+// undo cannot release the lease, and does not destroy it.
 func TestCreateReturnsSandboxWhenUndoFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -759,6 +799,9 @@ func TestCreateReturnsSandboxWhenUndoFails(t *testing.T) {
 	})
 }
 
+// TestCreateCanceledContextUndoes checks that Create whose context is
+// canceled during the instance start still buries the row and destroys the
+// instance with a context that is not canceled.
 func TestCreateCanceledContextUndoes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -794,6 +837,8 @@ func TestCreateCanceledContextUndoes(t *testing.T) {
 	})
 }
 
+// TestCreateKeyFreedByTombstone checks that Create with an idempotency key
+// whose sandbox was destroyed creates a new sandbox.
 func TestCreateKeyFreedByTombstone(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
@@ -817,6 +862,9 @@ func TestCreateKeyFreedByTombstone(t *testing.T) {
 	})
 }
 
+// TestCreateReleasesWithCleanupContext checks that Create releases its lease
+// with a context that survives the caller's cancellation and has a deadline,
+// on success and on undo.
 func TestCreateReleasesWithCleanupContext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, fail := range []bool{false, true} {

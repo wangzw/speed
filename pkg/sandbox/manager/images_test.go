@@ -8,11 +8,17 @@ import (
 	"github.com/vislake/speed/pkg/sandbox"
 )
 
+// TestNormalizeImage checks that an image reference is completed to its full
+// form, that completing it again changes nothing, and that malformed
+// references are rejected as invalid requests.
 func TestNormalizeImage(t *testing.T) {
 	t.Run("completes", testNormalizeImageCompletes)
 	t.Run("rejects", testNormalizeImageRejects)
 }
 
+// TestImagePolicy checks that the image allow list matches exact entries,
+// prefix entries that stop at a path boundary, the lone star and digests,
+// and that malformed patterns are rejected as an invalid configuration.
 func TestImagePolicy(t *testing.T) {
 	t.Run("matches", testImagePolicyMatches)
 	t.Run("rejects", testImagePolicyRejects)

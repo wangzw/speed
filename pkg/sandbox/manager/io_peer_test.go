@@ -268,6 +268,9 @@ func ioPeerHeader(t *testing.T, w io.Writer, m wire.Message) error {
 	return nil
 }
 
+// TestWriteInputPeerAcksEachFrameBeforeTheNext checks that the scripted
+// input peer acknowledges each data frame with the running byte total before
+// reading the next, and ends with a response header carrying the total.
 func TestWriteInputPeerAcksEachFrameBeforeTheNext(t *testing.T) {
 	chunks := [][]byte{[]byte("abc"), []byte("de"), []byte("fghi")}
 	peer := &ioPeer{script: ioPeerAckEach(wire.CodeOK)}
@@ -327,6 +330,9 @@ func TestWriteInputPeerAcksEachFrameBeforeTheNext(t *testing.T) {
 	}
 }
 
+// TestWriteInputPeerAnswersEarlyAndSendFails checks that when the scripted
+// peer replies and hangs up while Send is still writing, the call returns
+// Send's write error and Recv has received the whole reply.
 func TestWriteInputPeerAnswersEarlyAndSendFails(t *testing.T) {
 	peer := &ioPeer{script: func(c *ioPeerConn) error {
 		var req wire.InputRequest
@@ -362,6 +368,9 @@ func TestWriteInputPeerAnswersEarlyAndSendFails(t *testing.T) {
 	}
 }
 
+// TestWriteInputPeerEndsWithoutAnEndFrame checks that a scripted peer that
+// ends after a header, with no end frame, delivers only the header to Recv
+// and lets the call return without an error.
 func TestWriteInputPeerEndsWithoutAnEndFrame(t *testing.T) {
 	peer := &ioPeer{script: func(c *ioPeerConn) error {
 		var req wire.InputRequest
@@ -388,6 +397,9 @@ func TestWriteInputPeerEndsWithoutAnEndFrame(t *testing.T) {
 	}
 }
 
+// TestWriteInputPeerRepliesWhatIsScripted checks that the scripted peer
+// delivers the output frames, malformed header frame and end frame its
+// script writes, in order, with offsets and bytes intact.
 func TestWriteInputPeerRepliesWhatIsScripted(t *testing.T) {
 	peer := &ioPeer{script: func(c *ioPeerConn) error {
 		if err := c.replyOutput(0, []byte("ab")); err != nil {
@@ -424,6 +436,9 @@ func TestWriteInputPeerRepliesWhatIsScripted(t *testing.T) {
 	}
 }
 
+// TestWriteInputPeerRecvErrorAbortsTheCall checks that an error of Recv
+// aborts the scripted call and is the error it returns, not the write error
+// that the abort causes in Send.
 func TestWriteInputPeerRecvErrorAbortsTheCall(t *testing.T) {
 	boom := errors.New("recv failed")
 	peer := &ioPeer{script: func(c *ioPeerConn) error {
@@ -449,6 +464,8 @@ func TestWriteInputPeerRecvErrorAbortsTheCall(t *testing.T) {
 	}
 }
 
+// TestWriteInputPeerHoldsUntilReleased checks that a scripted peer that
+// holds does not answer until it is released, and then finishes the call.
 func TestWriteInputPeerHoldsUntilReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := make(chan struct{})

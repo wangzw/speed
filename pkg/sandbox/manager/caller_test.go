@@ -156,6 +156,9 @@ func wantFields(t *testing.T, rec map[string]any, allowed ...string) {
 	}
 }
 
+// TestSupervisorCallFramesRequestAndReply checks that a call runs the
+// supervisor program for the sandbox's architecture, writes the request to
+// its standard input as wire frames and hands the reply frames to Recv.
 func TestSupervisorCallFramesRequestAndReply(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerAmd64, callerArm64)
@@ -186,6 +189,8 @@ func TestSupervisorCallFramesRequestAndReply(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallRunsSendAndRecvConcurrently checks that Recv receives
+// reply frames while Send is still writing the request.
 func TestSupervisorCallRunsSendAndRecvConcurrently(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerAmd64)
@@ -240,6 +245,9 @@ func TestSupervisorCallRunsSendAndRecvConcurrently(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallReturnsSendAndRecvErrorsUnwrapped checks that a call
+// returns the error Send or Recv failed with as it is, and returns only
+// after the supervisor has ended.
 func TestSupervisorCallReturnsSendAndRecvErrorsUnwrapped(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		errSend := errors.New("send failed")
@@ -302,6 +310,9 @@ func TestSupervisorCallReturnsSendAndRecvErrorsUnwrapped(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallKeepsStdinOpenUntilReplyEnds checks that the
+// supervisor's standard input stays open after Send returns and reaches end
+// of file only once the reply's end frame has arrived.
 func TestSupervisorCallKeepsStdinOpenUntilReplyEnds(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerAmd64)
@@ -359,6 +370,9 @@ func TestSupervisorCallKeepsStdinOpenUntilReplyEnds(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallTriesEachArchitecture checks that a call tries the
+// architectures in turn until one supervisor program is present, remembers
+// the one that worked, and forgets it when it goes missing.
 func TestSupervisorCallTriesEachArchitecture(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerArm64)
@@ -405,6 +419,9 @@ func TestSupervisorCallTriesEachArchitecture(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallConsumesNoRequestBytesOnFailedAttempt checks that
+// attempts failing because the supervisor program is missing read nothing
+// from the request body, so the attempt that succeeds delivers all of it.
 func TestSupervisorCallConsumesNoRequestBytesOnFailedAttempt(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e)
@@ -498,6 +515,9 @@ func headerOnlySendNoEnd(w io.Writer) error {
 	return wire.WriteFrame(w, wire.Frame{Kind: wire.KindHeader, Payload: payload})
 }
 
+// TestSupervisorCallPlacesSupervisorAgain checks that a call placing the
+// supervisor again takes the exclusive lease, publishes the new addresses
+// and generation, and answers unavailable if the supervisor stays missing.
 func TestSupervisorCallPlacesSupervisorAgain(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e)
@@ -557,6 +577,9 @@ func TestSupervisorCallPlacesSupervisorAgain(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallPlacementFailures checks that a call answers busy, state
+// conflict or runtime unavailable when placing the supervisor cannot
+// proceed, and that a failed Ensure leaves the sandbox row untouched.
 func TestSupervisorCallPlacementFailures(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("busy", func(t *testing.T) {
@@ -608,6 +631,9 @@ func TestSupervisorCallPlacementFailures(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallRejectsBadReplies checks that a malformed, oversized or
+// truncated reply fails the call as runtime unavailable, with one log line
+// that names the cause and carries no request or reply content.
 func TestSupervisorCallRejectsBadReplies(t *testing.T) {
 	const marker = "MARKER-REPLY-CONTENT"
 	cases := map[string]struct {
@@ -691,6 +717,9 @@ func TestSupervisorCallRejectsBadReplies(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallAcceptsReplyFramesAtTheirLimits checks that reply frames
+// of exactly the largest size allowed for their kind are delivered without a
+// failure or a log line.
 func TestSupervisorCallAcceptsReplyFramesAtTheirLimits(t *testing.T) {
 	cases := map[string]struct {
 		kind wire.Kind
@@ -734,6 +763,9 @@ func TestSupervisorCallAcceptsReplyFramesAtTheirLimits(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallIgnoresGarbageOfUnstartedExec checks that bytes an exec
+// wrote before the supervisor started do not fail the call or reach Recv,
+// and are not logged.
 func TestSupervisorCallIgnoresGarbageOfUnstartedExec(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerArm64)
@@ -767,6 +799,9 @@ func hang(started chan<- struct{}) func(context.Context, *supervisorSession) err
 	}
 }
 
+// TestSupervisorCallExecTimeout checks that a short call ends at the exec
+// timeout as runtime unavailable with one log line, and that a streaming
+// call is not subject to that timeout.
 func TestSupervisorCallExecTimeout(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("short call", func(t *testing.T) {
@@ -824,6 +859,8 @@ func TestSupervisorCallExecTimeout(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallContextEnds checks that a call whose context ends
+// returns an error wrapping the context's error and logs nothing.
 func TestSupervisorCallContextEnds(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerAmd64)
@@ -845,6 +882,9 @@ func TestSupervisorCallContextEnds(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallEndsSendContextWithAttempt checks that the context Send
+// receives ends with the attempt, and that the call returns only after Send
+// has returned.
 func TestSupervisorCallEndsSendContextWithAttempt(t *testing.T) {
 	cases := map[string]struct {
 		// handle is the supervisor; Send writes nothing, so there is no request
@@ -905,6 +945,9 @@ func TestSupervisorCallEndsSendContextWithAttempt(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallToleratesEarlyReply checks that a supervisor that
+// replies before reading the whole request does not fail the call, even when
+// Send's write is refused.
 func TestSupervisorCallToleratesEarlyReply(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerAmd64)
@@ -936,6 +979,9 @@ func TestSupervisorCallToleratesEarlyReply(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallRecordsRuntime checks that the runtime duration metric
+// records each exec attempt and each placement with its outcome, and records
+// nothing for streaming calls.
 func TestSupervisorCallRecordsRuntime(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerArm64)
@@ -989,6 +1035,9 @@ func TestSupervisorCallRecordsRuntime(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallRejectsMisshapenCall checks that a call with an unknown
+// subcommand or an inconsistent command ID fails as an internal error
+// without running Exec.
 func TestSupervisorCallRejectsMisshapenCall(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e, callerAmd64)

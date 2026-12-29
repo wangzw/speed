@@ -90,6 +90,9 @@ func assertInvalidConfig(t *testing.T, err error, key string) {
 	}
 }
 
+// TestConfigDefaults checks that a section with only the required items
+// leaves root users disallowed, reconciles every minute and allows every
+// image.
 func TestConfigDefaults(t *testing.T) {
 	t.Parallel()
 	got, err := readConfig(configReader(t, validSection(t)))
@@ -107,6 +110,9 @@ func TestConfigDefaults(t *testing.T) {
 	}
 }
 
+// TestConfigRejectsInvalid checks that a missing or empty image list, an
+// absent, empty or unreadable supervisor program, an unknown architecture or
+// a too-short reconcile interval fails as invalid configuration.
 func TestConfigRejectsInvalid(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "absent")
@@ -145,6 +151,9 @@ func TestConfigRejectsInvalid(t *testing.T) {
 	}
 }
 
+// TestConfigReconcileIntervalOffIsValid checks that a zero or negative
+// reconcile interval is accepted and kept, which turns periodic
+// reconciliation off.
 func TestConfigReconcileIntervalOffIsValid(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"0s", "-1s"} {
@@ -161,6 +170,9 @@ func TestConfigReconcileIntervalOffIsValid(t *testing.T) {
 	}
 }
 
+// TestConfigReadsSupervisorFiles checks that the supervisor program of each
+// architecture is read from its file and paired with the SHA-256 digest of
+// its content.
 func TestConfigReadsSupervisorFiles(t *testing.T) {
 	t.Parallel()
 	contents := map[string]string{"amd64": "program for amd64", "arm64": "another program for arm64"}
@@ -189,6 +201,8 @@ func TestConfigReadsSupervisorFiles(t *testing.T) {
 	}
 }
 
+// TestConfigImagesDelegatesToPolicy checks that a malformed image pattern
+// fails the configuration with the same error as the image policy parser.
 func TestConfigImagesDelegatesToPolicy(t *testing.T) {
 	t.Parallel()
 	section := validSection(t)
