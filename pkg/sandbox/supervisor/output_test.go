@@ -5,10 +5,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -590,3 +592,34 @@ func TestOutputStreamsIndependent(t *testing.T) {
 }
 
 var outputFinished = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// outputSampleBytes decodes a recorded answer: hexadecimal text, one frame per line.
+func outputSampleBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := hex.DecodeString(strings.Join(strings.Fields(string(text)), ""))
+	if err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return b
+}
+
+// TestOutputMatchesTailDroppedSample checks that the answer for a stream whose tail is gone is
+// byte for byte the recorded sample the manager side replays.
+func TestOutputMatchesTailDroppedSample(t *testing.T) {
+	r := queryNewRecord(t, "c1")
+	r.Claim()
+	r.Segment(wire.StdoutDir, 0, []byte("abc"))
+	r.Status(wire.Status{Reason: "exited", FinishedAt: outputFinished, StdoutLength: 10})
+	o := outputStart(t, r, wire.OutputRequest{Stream: wire.StdoutDir})
+	if code := o.wait(); code != 0 {
+		t.Fatalf("exit = %d, stderr %q", code, o.stderr.snapshot())
+	}
+	want := outputSampleBytes(t, filepath.Join("testdata", "output-tail-dropped.hex"))
+	if got := o.out.snapshot(); !bytes.Equal(got, want) {
+		t.Fatalf("answer = % x, want the sample % x", got, want)
+	}
+}

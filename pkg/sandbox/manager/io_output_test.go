@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -755,6 +758,56 @@ func TestOutputRejects(t *testing.T) {
 		}
 		if len(f.peer.subs) != 0 {
 			t.Errorf("the supervisor was called for a suspended sandbox")
+		}
+	})
+}
+
+// ioOutputSampleBytes decodes a recorded answer: hexadecimal text, one frame per line.
+func ioOutputSampleBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := hex.DecodeString(strings.Join(strings.Fields(string(text)), ""))
+	if err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return b
+}
+
+// TestOutputReplaysTailDroppedSample checks that the answer the supervisor recorded for a stream
+// whose tail is gone reads to the end with the position at the total length.
+func TestOutputReplaysTailDroppedSample(t *testing.T) {
+	sample := ioOutputSampleBytes(t, filepath.Join("..", "supervisor", "testdata", "output-tail-dropped.hex"))
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			r := bytes.NewReader(sample)
+			for r.Len() > 0 {
+				fr, err := wire.ReadFrame(r, wire.MaxDataPayload)
+				if err != nil {
+					return err
+				}
+				if err := c.reply(fr.Kind, fr.Payload); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+		if err != nil {
+			t.Fatalf("Output: %v", err)
+		}
+		defer r.Close()
+		if got, err := ioReadAll(t, r); err != nil || got != "abc" {
+			t.Fatalf("read = %q, %v; want \"abc\" and io.EOF", got, err)
+		}
+		if off := r.Offset(); off != 10 {
+			t.Errorf("Offset after the end = %d, want 10", off)
 		}
 	})
 }
