@@ -1,0 +1,540 @@
+package docker
+
+import (
+	"archive/tar"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+
+	"github.com/vislake/speed/pkg/sandbox"
+)
+
+// prestartPut is one archive the backend put into the fake container: where, and what.
+type prestartPut struct {
+	Dest    string
+	Entries []prestartPutEntry
+}
+
+type prestartPutEntry struct {
+	Name     string
+	Mode     int64
+	UID, GID int
+	Dir      bool
+	Body     string
+}
+
+// prestartWorld is a fake container's file system as far as the pre-start code looks at it: the
+// archive the daemon answers for each path, and every archive put into it.
+type prestartWorld struct {
+	t       *testing.T
+	d       *fakeDaemon
+	rt      *dockerRuntime
+	files   map[string][]tarEntry
+	mu      sync.Mutex
+	puts    []prestartPut
+	getList []string
+}
+
+var prestartIdentity = sandbox.User{UID: 1000, GID: 1001}
+
+const prestartContainer = "speed-prod-" + testSandbox
+
+var prestartProgram = []byte("the supervisor program of the test")
+
+func prestartDigest(program []byte) string {
+	sum := sha256.Sum256(program)
+	return hex.EncodeToString(sum[:])
+}
+
+// newPrestartWorld builds a container whose root is a directory owned by root with mode 0755 and
+// whose record directory is a directory; nothing else exists.
+func newPrestartWorld(t *testing.T) *prestartWorld {
+	t.Helper()
+	w := &prestartWorld{t: t, d: newFakeDaemon(), files: map[string][]tarEntry{}}
+	w.rt = newDockerRuntime(w.d, "prod", nil)
+	w.files["/"] = []tarEntry{{Name: "/", Dir: true, Mode: 0o755}}
+	w.files[sandbox.RecordDir] = []tarEntry{{Name: ".speed-sandbox-record/", Dir: true, Mode: 0o755}}
+	w.d.on("CopyFromContainer", func(c fakeCall) (any, error) {
+		path := c.Args[1].(client.CopyFromContainerOptions).SourcePath
+		w.lock()
+		w.getList = append(w.getList, path)
+		entries, ok := w.files[path]
+		w.unlock()
+		if !ok {
+			return nil, fmt.Errorf("no such path: %w", errdefs.ErrNotFound)
+		}
+		return archiveAnswer(t, container.PathStat{}, entries...), nil
+	})
+	w.d.on("CopyToContainer", func(c fakeCall) (any, error) {
+		opts := c.Args[1].(client.CopyToContainerOptions)
+		put := prestartPut{Dest: opts.DestinationPath}
+		reader := tar.NewReader(opts.Content)
+		for {
+			h, err := reader.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Errorf("the archive put is not a tar stream: %v", err)
+				break
+			}
+			body, _ := io.ReadAll(reader)
+			put.Entries = append(put.Entries, prestartPutEntry{
+				Name: h.Name, Mode: h.Mode, UID: h.Uid, GID: h.Gid, Dir: h.Typeflag == tar.TypeDir, Body: string(body),
+			})
+		}
+		w.lock()
+		w.puts = append(w.puts, put)
+		w.unlock()
+		return nil, nil
+	})
+	return w
+}
+
+func (w *prestartWorld) lock()   { w.mu.Lock() }
+func (w *prestartWorld) unlock() { w.mu.Unlock() }
+
+func (w *prestartWorld) instance() sandbox.Instance {
+	return sandbox.Instance{
+		SandboxID:  testSandbox,
+		User:       prestartIdentity,
+		Generation: 7,
+		Supervisor: map[string][]byte{"amd64": prestartProgram, "arm64": []byte("another program")},
+	}
+}
+
+func (w *prestartWorld) prepare(inst sandbox.Instance) error {
+	return w.rt.prepareContainerForStart(w.t.Context(), prestartContainer, inst, "amd64", nil)
+}
+
+func (w *prestartWorld) putCount() int {
+	w.lock()
+	defer w.unlock()
+	return len(w.puts)
+}
+
+// supervisorDirWith sets up sandbox.SupervisorDir as a directory with the given entries below it,
+// names relative to it.
+func (w *prestartWorld) supervisorDirWith(dir tarEntry, below ...tarEntry) {
+	dir.Name, dir.Dir = ".speed-sandbox/", true
+	entries := []tarEntry{dir}
+	for _, e := range below {
+		e.Name = ".speed-sandbox/" + e.Name
+		entries = append(entries, e)
+	}
+	w.files[sandbox.SupervisorDir] = entries
+}
+
+func TestPreStartRefusesARootTheIdentityCanWrite(t *testing.T) {
+	cases := map[string]tarEntry{
+		"the owner":       {UID: 1000, GID: 0, Mode: 0o755},
+		"the group":       {UID: 0, GID: 1001, Mode: 0o775},
+		"everyone":        {UID: 0, GID: 0, Mode: 0o757},
+		"the owner alone": {UID: 1000, GID: 0, Mode: 0o555},
+	}
+	for name, root := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			root.Name, root.Dir = "/", true
+			w.files["/"] = []tarEntry{root}
+			err := w.prepare(w.instance())
+			if !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("a root %s can write was accepted: %v", name, err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put into an unusable container", n)
+			}
+		})
+	}
+
+	t.Run("a group that cannot write is fine", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.files["/"] = []tarEntry{{Name: "/", Dir: true, UID: 0, GID: 1001, Mode: 0o755}}
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestPreStartSkipsTheRootCheckForUIDZero(t *testing.T) {
+	w := newPrestartWorld(t)
+	w.files["/"] = []tarEntry{{Name: "/", Dir: true, UID: 0, GID: 0, Mode: 0o777}}
+	inst := w.instance()
+	inst.User = sandbox.User{UID: 0, GID: 0}
+	if err := w.prepare(inst); err != nil {
+		t.Fatalf("a world-writable root with a uid 0 identity: %v", err)
+	}
+
+	w = newPrestartWorld(t)
+	w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: prestartDigest(prestartProgram), Dir: true, Mode: 0o755})
+	if err := w.prepare(inst); err != nil {
+		t.Fatalf("root-owned supervisor directories with a uid 0 identity: %v", err)
+	}
+}
+
+func TestPreStartChecksSupervisorDirAndDigestDirs(t *testing.T) {
+	digest := prestartDigest(prestartProgram)
+	good := tarEntry{Mode: 0o755}
+	refused := map[string]func(w *prestartWorld){
+		"the directory belongs to the identity": func(w *prestartWorld) {
+			w.supervisorDirWith(tarEntry{UID: 1000, Mode: 0o755})
+		},
+		"the directory belongs to another user": func(w *prestartWorld) {
+			w.supervisorDirWith(tarEntry{UID: 5, Mode: 0o755})
+		},
+		"the group of the identity can write the directory": func(w *prestartWorld) {
+			w.supervisorDirWith(tarEntry{GID: 1001, Mode: 0o775})
+		},
+		"everyone can write the directory": func(w *prestartWorld) {
+			w.supervisorDirWith(tarEntry{Mode: 0o777})
+		},
+		"the directory is a regular file": func(w *prestartWorld) {
+			w.files[sandbox.SupervisorDir] = []tarEntry{{Name: ".speed-sandbox", Mode: 0o755, Body: "x"}}
+		},
+		"the directory is a symbolic link": func(w *prestartWorld) {
+			w.files[sandbox.SupervisorDir] = []tarEntry{{Name: ".speed-sandbox", Mode: 0o777, Linkname: "/tmp"}}
+		},
+		"a digest directory belongs to the identity": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa/", Dir: true, UID: 1000, Mode: 0o755})
+		},
+		"a digest directory belongs to another user": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa/", Dir: true, UID: 5, Mode: 0o755})
+		},
+		"a digest directory is writable by its group": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa/", Dir: true, GID: 1001, Mode: 0o770})
+		},
+		"a digest directory is writable by everyone": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa/", Dir: true, Mode: 0o757})
+		},
+		"the digest directory of the wanted program is writable": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: digest + "/", Dir: true, Mode: 0o777})
+		},
+	}
+	for name, arrange := range refused {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			arrange(w)
+			err := w.prepare(w.instance())
+			if !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("got %v, want ErrImageUnusable", err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put before the inspection refused", n)
+			}
+		})
+	}
+
+	t.Run("regular files and deeper entries are not digest directories", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.supervisorDirWith(good,
+			tarEntry{Name: "generation", Mode: 0o666, UID: 1000, Body: "3"},
+			tarEntry{Name: "mount-targets", Mode: 0o666, UID: 1000, Body: "{}"},
+			tarEntry{Name: "bbbb/", Dir: true, Mode: 0o755},
+			tarEntry{Name: "bbbb/deeper/", Dir: true, UID: 1000, Mode: 0o777},
+			tarEntry{Name: "bbbb/supervisor", Mode: 0o555},
+		)
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestPreStartRefusesASupervisorDirEntryThatIsNotAFileOrDirectory checks that an entry directly
+// below sandbox.SupervisorDir that is a symbolic link or of another type is refused before
+// anything is put in.
+func TestPreStartRefusesASupervisorDirEntryThatIsNotAFileOrDirectory(t *testing.T) {
+	digest := prestartDigest(prestartProgram)
+	good := tarEntry{Mode: 0o755}
+	refused := map[string]func(w *prestartWorld){
+		"the digest directory of the wanted program is a symbolic link": func(w *prestartWorld) {
+			link := tarEntry{Name: digest, Mode: 0o777, Linkname: "/tmp/evil"}
+			w.supervisorDirWith(good, link)
+			w.files[sandbox.SupervisorDir+"/"+digest] = []tarEntry{link}
+		},
+		"another entry is a symbolic link": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa", Mode: 0o777, Linkname: "/tmp/evil"})
+		},
+		"an entry is a named pipe": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa", Mode: 0o644, Type: tar.TypeFifo})
+		},
+		"an entry is a hard link": func(w *prestartWorld) {
+			w.supervisorDirWith(good, tarEntry{Name: "aaaa", Mode: 0o644, Linkname: ".speed-sandbox/generation", Type: tar.TypeLink})
+		},
+	}
+	for name, arrange := range refused {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			arrange(w)
+			err := w.prepare(w.instance())
+			if !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("got %v, want ErrImageUnusable", err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put", n)
+			}
+		})
+	}
+}
+
+// TestAnExistingSupervisorCopyTheIdentityCanWriteIsRefused checks that a copy owned by root with
+// the right content is refused when the run identity can write it, and accepted for uid 0.
+func TestAnExistingSupervisorCopyTheIdentityCanWriteIsRefused(t *testing.T) {
+	digest := prestartDigest(prestartProgram)
+	arrange := func(w *prestartWorld, copyOf tarEntry) {
+		copyOf.Name, copyOf.Body = "supervisor", string(prestartProgram)
+		w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: digest + "/", Dir: true, Mode: 0o755})
+		w.files[sandbox.SupervisorPath(digest)] = []tarEntry{copyOf}
+	}
+	for name, copyOf := range map[string]tarEntry{
+		"everyone can write it":             {Mode: 0o666},
+		"the identity's group can write it": {GID: 1001, Mode: 0o575},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			arrange(w, copyOf)
+			if err := w.prepare(w.instance()); !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("before a start: got %v, want ErrImageUnusable", err)
+			}
+			if err := w.rt.placeSupervisorIntoRunningContainer(t.Context(), prestartContainer, w.instance(), "amd64"); !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("a running container: got %v, want ErrImageUnusable", err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put", n)
+			}
+		})
+	}
+
+	t.Run("another group that can write it is fine", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		arrange(w, tarEntry{GID: 5, Mode: 0o575})
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a uid 0 identity accepts a copy root owns", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		arrange(w, tarEntry{Mode: 0o755})
+		inst := w.instance()
+		inst.User = sandbox.User{UID: 0, GID: 0}
+		if err := w.prepare(inst); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestPreStartCreatesAMissingSupervisorDir(t *testing.T) {
+	w := newPrestartWorld(t)
+	if err := w.prepare(w.instance()); err != nil {
+		t.Fatal(err)
+	}
+	digest := prestartDigest(prestartProgram)
+	want := prestartPut{Dest: "/", Entries: []prestartPutEntry{
+		{Name: ".speed-sandbox/", Dir: true, Mode: 0o755},
+		{Name: ".speed-sandbox/" + digest + "/", Dir: true, Mode: 0o755},
+		{Name: ".speed-sandbox/" + digest + "/supervisor", Mode: 0o555, Body: string(prestartProgram)},
+	}}
+	if len(w.puts) == 0 || !equalPut(w.puts[0], want) {
+		t.Errorf("the first archive put is %+v, want %+v", w.puts, want)
+	}
+}
+
+func equalPut(a, b prestartPut) bool {
+	return a.Dest == b.Dest && slices.Equal(a.Entries, b.Entries)
+}
+
+func TestPreStartRefusesASymlinkedRecordDir(t *testing.T) {
+	w := newPrestartWorld(t)
+	w.files[sandbox.RecordDir] = []tarEntry{{Name: ".speed-sandbox-record", Mode: 0o777, Linkname: "/etc"}}
+	err := w.prepare(w.instance())
+	if !errors.Is(err, sandbox.ErrImageUnusable) {
+		t.Fatalf("got %v, want ErrImageUnusable", err)
+	}
+	if n := w.putCount(); n != 0 {
+		t.Errorf("%d archives were put", n)
+	}
+}
+
+func TestSupervisorPlacementLeavesExistingCopies(t *testing.T) {
+	digest := prestartDigest(prestartProgram)
+	existingCopy := tarEntry{Name: digest + "/supervisor", Mode: 0o555, Body: string(prestartProgram)}
+
+	t.Run("an identical copy is not put again", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: digest + "/", Dir: true, Mode: 0o755}, existingCopy,
+			tarEntry{Name: "other/", Dir: true, Mode: 0o755})
+		w.files[sandbox.SupervisorPath(digest)] = []tarEntry{{Name: "supervisor", Mode: 0o555, Body: string(prestartProgram)}}
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range w.puts {
+			for _, e := range p.Entries {
+				if e.Name != "generation" && e.Name != ".speed-sandbox-record/" {
+					t.Errorf("an archive put %+v touched what exists", p)
+				}
+			}
+		}
+		if len(w.puts) != 2 {
+			t.Errorf("%d archives were put, want the generation and the record volume only", len(w.puts))
+		}
+	})
+
+	t.Run("a missing digest directory is put below the existing supervisor directory", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: "other/", Dir: true, Mode: 0o755})
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		want := prestartPut{Dest: sandbox.SupervisorDir, Entries: []prestartPutEntry{
+			{Name: digest + "/", Dir: true, Mode: 0o755},
+			{Name: digest + "/supervisor", Mode: 0o555, Body: string(prestartProgram)},
+		}}
+		if !equalPut(w.puts[0], want) {
+			t.Errorf("the first archive put is %+v, want %+v", w.puts[0], want)
+		}
+	})
+
+	t.Run("a missing file is put into the existing digest directory", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: digest + "/", Dir: true, Mode: 0o755})
+		w.files[sandbox.SupervisorDir+"/"+digest] = []tarEntry{{Name: digest + "/", Dir: true, Mode: 0o755}}
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		want := prestartPut{Dest: sandbox.SupervisorDir + "/" + digest, Entries: []prestartPutEntry{
+			{Name: "supervisor", Mode: 0o555, Body: string(prestartProgram)},
+		}}
+		if !equalPut(w.puts[0], want) {
+			t.Errorf("the first archive put is %+v, want %+v", w.puts[0], want)
+		}
+	})
+}
+
+func TestAMismatchedSupervisorCopyIsImageUnusable(t *testing.T) {
+	digest := prestartDigest(prestartProgram)
+	cases := map[string]tarEntry{
+		"other content":   {Name: "supervisor", Mode: 0o555, Body: "not the program"},
+		"a longer file":   {Name: "supervisor", Mode: 0o555, Body: string(prestartProgram) + "x"},
+		"another owner":   {Name: "supervisor", Mode: 0o555, UID: 1000, Body: string(prestartProgram)},
+		"a symbolic link": {Name: "supervisor", Mode: 0o777, Linkname: "/bin/sh"},
+	}
+	for name, existing := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: digest + "/", Dir: true, Mode: 0o755})
+			w.files[sandbox.SupervisorPath(digest)] = []tarEntry{existing}
+			err := w.prepare(w.instance())
+			if !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("got %v, want ErrImageUnusable", err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put", n)
+			}
+		})
+	}
+}
+
+func TestNoSupervisorForTheArchitecture(t *testing.T) {
+	for name, supervisor := range map[string]map[string][]byte{
+		"none at all":          nil,
+		"another architecture": {"arm64": []byte("x")},
+		"an empty program":     {"amd64": {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			inst := w.instance()
+			inst.Supervisor = supervisor
+			if err := w.prepare(inst); !errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+				t.Fatalf("got %v, want ErrSupervisorUnavailable", err)
+			}
+			if err := w.rt.placeSupervisorIntoRunningContainer(t.Context(), prestartContainer, inst, "amd64"); !errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+				t.Fatalf("a running container: got %v, want ErrSupervisorUnavailable", err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put", n)
+			}
+		})
+	}
+}
+
+func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
+	w := newPrestartWorld(t)
+	for _, generation := range []int64{7, 12, 0} {
+		inst := w.instance()
+		inst.Generation = generation
+		before := w.putCount()
+		if err := w.prepare(inst); err != nil {
+			t.Fatal(err)
+		}
+		var found *prestartPut
+		for i := before; i < w.putCount(); i++ {
+			if w.puts[i].Dest == sandbox.SupervisorDir {
+				found = &w.puts[i]
+			}
+		}
+		if found == nil || len(found.Entries) != 1 {
+			t.Fatalf("generation %d: the archives put are %+v", generation, w.puts[before:])
+		}
+		got := found.Entries[0]
+		want := prestartPutEntry{Name: "generation", Mode: 0o444, Body: strconv.FormatInt(generation, 10)}
+		if got != want {
+			t.Errorf("generation %d: the entry is %+v, want %+v", generation, got, want)
+		}
+	}
+
+	t.Run("not before the supervisor is placed and the container is inspected", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		if err := w.prepare(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, len(w.puts))
+		for i, p := range w.puts {
+			names[i] = p.Dest
+		}
+		if !slices.Equal(names, []string{"/", sandbox.SupervisorDir, "/"}) {
+			t.Errorf("the archives were put to %v, want the supervisor, the generation and the record volume in that order", names)
+		}
+	})
+
+	t.Run("a running container gets no generation and no inspection", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.files["/"] = []tarEntry{{Name: "/", Dir: true, UID: 1000, Mode: 0o777}}
+		if err := w.rt.placeSupervisorIntoRunningContainer(t.Context(), prestartContainer, w.instance(), "amd64"); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range w.puts {
+			for _, e := range p.Entries {
+				if e.Name == "generation" || e.Name == ".speed-sandbox-record/" {
+					t.Errorf("a running container was given %+v", p)
+				}
+			}
+		}
+		if len(w.puts) != 1 {
+			t.Errorf("%d archives were put, want the supervisor only", len(w.puts))
+		}
+		if slices.Contains(w.getList, "/") || slices.Contains(w.getList, sandbox.RecordDir) {
+			t.Errorf("a running container was inspected: %v", w.getList)
+		}
+	})
+}
+
+func TestRecordVolumeRootGoesToTheIdentity(t *testing.T) {
+	w := newPrestartWorld(t)
+	if err := w.prepare(w.instance()); err != nil {
+		t.Fatal(err)
+	}
+	last := w.puts[len(w.puts)-1]
+	want := prestartPut{Dest: "/", Entries: []prestartPutEntry{{Name: ".speed-sandbox-record/", Dir: true, Mode: 0o755, UID: 1000, GID: 1001}}}
+	if !equalPut(last, want) {
+		t.Errorf("the last archive put is %+v, want %+v", last, want)
+	}
+}
