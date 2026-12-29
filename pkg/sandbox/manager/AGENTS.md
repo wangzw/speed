@@ -73,6 +73,46 @@ The internal interfaces, each declared in `seams.go`:
 keyed by `GOARCH`. `imagePolicy` is built by `parseImagePolicy` and queried with
 `allows`.
 
+## Assembly
+
+`Module()` returns the descriptor a host registers; the package also registers
+it with `core.ProcessRegistry` in `init`. The module is named `ModuleName`
+(`sandbox.manager`) and its configuration is mounted under `ConfigNamespace`,
+which has the same value.
+
+- **Needs and gives.** It requires `sandbox.Runtime`, `db.Database` and
+  `tenant.Catalog`. `settings.Store`, `clock.Clock`, `observability.MeterProvider`
+  and `log.Logger` are optional: without a store each setting reads its
+  declared default, without a meter no gauges are registered. It provides
+  `sandbox.Sandboxes` exclusively and `quiesce.Quiescer`, which reports quiet
+  when reconciliation is off and otherwise follows the loop.
+- **Configuration.** The four items (`images`, `allow-root`,
+  `reconcile-interval`, `supervisor`), their defaults and their domains are in
+  `docs/design/modules/design-sandbox.md` under the host-visible interface.
+  `schema()` declares them, `readConfig` decodes and validates them into
+  `config`. An error from decoding itself, such as a value of the wrong type, is
+  returned as the decoder reports it. It does not wrap `ErrInvalidConfig`; it is
+  the config package's `*config.KeyError`, for a wrong type one wrapping
+  `config.ErrTypeMismatch`. A value that decodes
+  but breaks its domain fails the assembly with `ErrInvalidConfig`. The
+  supervisor files are read once, so a missing, unreadable or empty file fails
+  there with `ErrInvalidConfig` as well.
+- **Settings.** The twelve items are declared in `settings.go` as in the same
+  design document; their texts are in `locales/en-US.json` and
+  `locales/zh-CN.json`, which must carry the same keys. This file does not list
+  them.
+- **Start.** `start` runs in this order and stops at the first error:
+  1. the encryption self-check, a seal and open round trip through the
+     database's field encryption, which fails a database assembled without a
+     root key;
+  2. the startup diagnostics, one `Info` line for each setting that changes what
+     the module does without being wrong, and nothing when all is as designed;
+  3. the metric callbacks, when a meter is present;
+  4. the reconciliation loop, unless `reconcile-interval` is not positive. It
+     runs one round at once, and backs off after a failed round.
+- **Stop.** `stop` withdraws the metric callbacks and stops the loop. It does
+  nothing before `start` or after a stop.
+
 ## Tests
 
 A case that needs the seams builds its manager with
@@ -114,3 +154,10 @@ look for `127.0.0.1:5432`. An integration run that cannot reach the server
 fails; it never skips.
 
 Waits in a test go through `coretest.Scale`, which reads `GATE_TIME_SCALE`.
+
+The assembly cases are named by area: `TestConfig*` for decoding and
+validation; `TestSettings*`, `TestTunables*`,
+`TestTenantMaxSandboxesReadsTenantLayer` and
+`TestDefaultLimitsFillsOnlyThreeFields` for the settings; `TestModule*` for the
+descriptor; and `TestStart*`, `TestStop*`, `TestReconcile*` and
+`TestQuiescent*` for the start and stop sequence.
