@@ -469,7 +469,7 @@ const (
 13. `Isolated` 的兑现依赖守护进程管理主机的防火墙规则。`isolation` 只在部署者核实这项管理开着之后才设为真；设为真而它关着时，声明了隔离的沙箱照常建立却没有被隔开。
 14. `sandbox.docker` 启动时须连得上守护进程：建立网络与挂载源的卷都在启动时完成，连不上即以包裹 `ErrRuntimeUnavailable` 的错误终止启动。
 15. 守护进程不启用用户命名空间重映射：启用时沙箱里的 uid 与主机上的 uid 不同，挂载内容的属主对不上声明的运行身份。
-16. 要让已删除租户的沙箱随之销毁（REQ-sandbox-076），装配里须有交付 `tenant.Catalog` 的模块，并且不关闭对账；缺其一时这些沙箱留到调用方销毁，启动诊断写明。
+16. 要让已删除租户的沙箱随之销毁（REQ-sandbox-076），不得关闭对账；关闭对账时这些沙箱留到调用方销毁，启动诊断写明。`sandbox.manager` 必需 `tenant.Catalog`，命令树上须有交付它的模块。
 
 ### 对外接口
 
@@ -485,7 +485,7 @@ const (
 | `pkg/config` | 声明各模块的输入项 |
 | `pkg/settings` | `sandbox.manager`：可选，声明并读取设置项 |
 | `pkg/db` | `sandbox.manager`：沙箱表、标签表、命令表、名额表及其迁移，环境变量、命令行与工作目录各列的字段级加密 |
-| `pkg/tenant` | `sandbox.manager`：租户上下文、内嵌的 `tenant.Model` 与语句过滤插件；可选的 `tenant.Catalog`，对账凭它认出已删除的租户 |
+| `pkg/tenant` | `sandbox.manager`：租户上下文、内嵌的 `tenant.Model`；必需的 `tenant.Catalog`，语句过滤插件随它一起声明，对账凭它认出已删除的租户 |
 | `pkg/loop` | `sandbox.manager`：对账循环 |
 | `pkg/clock` | `sandbox.manager`：可选，对账循环的时钟 |
 | `pkg/quiesce` | `sandbox.manager`：报告对账循环是否静止 |
@@ -884,7 +884,7 @@ RowsAffected == 0 → 该范围到上限
 
 | 事件 | 级别 | 字段 |
 |---|---|---|
-| 启动诊断：对账已关闭、`allow-root` 已放开、后端不兑现磁盘上限或隔离、装配里没有 `tenant.Catalog` | `Info` | `setting`、`value` |
+| 启动诊断：对账已关闭、`allow-root` 已放开、后端不兑现磁盘上限或隔离 | `Info` | `setting`、`value` |
 | 命令被判为 `lost` | `Warn` | `sandbox_id`、`command_id`、`cause`（`not-started`、`supervisor-gone`、`instance-lost`、`forced-suspend`，沙箱内先行写下而分不出成因的记 `unknown`） |
 | 计算实例丢失，沙箱转为挂起 | `Warn` | `sandbox_id`、`tenant_id` |
 | 占有被接管，或续期时发现占有已失 | `Warn` | `sandbox_id`、`operation` |
