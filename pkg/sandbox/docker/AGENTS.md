@@ -1,0 +1,82 @@
+# pkg/sandbox/docker
+
+The Docker backend of the agent sandbox capability: it implements
+`sandbox.Runtime` by running each sandbox as a container on a Docker daemon.
+Read `pkg/sandbox/AGENTS.md` for the contract it implements and
+`docs/design/modules/design-sandbox.md` for the design.
+
+## What the package delivers
+
+- **The module `sandbox.docker`** (`docker.ModuleName`). It is built with
+  `sandbox.NewModule`, registers itself in `core.ProcessRegistry` from an
+  `init` function, and delivers `sandbox.Runtime` exclusively. Importing the
+  package is what registers it.
+- **Thirteen configuration items** under the namespace of the same name:
+  `host`, `tls-ca`, `tls-cert`, `tls-key`, `deployment`, `mount-sources`,
+  `network`, `isolation`, `isolated-network`, `publish-address`, `registries`,
+  `pull` and `disk-limit`. Their keys, defaults and domains are in the design
+  (the configuration of `sandbox.docker` under "Interfaces visible to the
+  host", and its domain paragraph); this file does not repeat them. Two checks
+  go beyond the design: the three TLS items are given all together or not at
+  all, and then `host` must be a TCP address and the files readable; `network`
+  and `isolated-network` must differ. Every refusal wraps
+  `sandbox.ErrInvalidConfig` and names the item.
+- **The start** (`Open`): the daemon client is built from the configuration
+  alone and never from the environment, so `DOCKER_API_VERSION` cannot switch
+  version negotiation off. Then the `network` network and the
+  `isolated-network` network are made when missing (the isolated one with
+  inter-container communication off), and one volume per mount source is made
+  and bound to the source's root directory. The first daemon call is the
+  connectivity check; a transport failure ends the start with an error
+  wrapping `sandbox.ErrRuntimeUnavailable`. An existing isolated network whose
+  `com.docker.network.bridge.enable_icc` option is not `false` fails the start
+  naming `isolated-network`. An existing source volume bound to another
+  directory is removed and made again; one a container still uses cannot be
+  removed, and the start fails naming the source and the volume.
+
+## Boundaries
+
+- **The Docker client (`github.com/moby/`) and the error categories
+  (`github.com/containerd/errdefs`) are imported by this package and by
+  `pkg/sandbox/internal/dockertest` only.** No type of either appears in the
+  types of `sandbox.Runtime`. `deps_test.go` holds this.
+- **Names, labels and the mount resolution record are a persistent format**:
+  containers and volumes made by an earlier release are found by them. They do
+  not change between versions.
+- **The backend calls the nineteen operations of the call record and nothing
+  else**, not even `Ping` or `Info`. Every call goes through `calls`, which
+  writes one record for it. A log line or a record holds no environment value,
+  command line, standard input, command output, image name, mount source root
+  or registry credential.
+- **Mount source roots are compared as written.** Two roots count as the same
+  or as nested by their cleaned paths only. The daemon may be on another host,
+  so no symbolic link is resolved, and two roots that reach the same directory
+  through a link are not found.
+- **Symbolic links on the sub-path of a mount.** The daemon joins the sub-path
+  to the volume's root at every start. A link that is relative and still lands
+  inside the root is followed as usual. An absolute link is refused even when,
+  read as a path on the host, it points inside the root, and a link that
+  leaves the root is refused. All of these answer `sandbox.ErrMountNotAllowed`.
+- **The backend does not read `/info`.** `Capabilities().Isolation` is the
+  configuration item `isolation`, because the daemon does not show whether it
+  manages the host's firewall.
+- **The assembly contract** is in the design, under "Assembly contract" (items
+  2 to 15 concern this backend).
+
+## Running the checks
+
+From the repository root, for the files of this package:
+
+- `go -C pkg test ./sandbox/docker/...` runs the unit tests, which use the
+  daemon double of `fakes_test.go` and connect to no daemon. When running only
+  the cases a change touches, name them with `-run`.
+- `go -C pkg test -tags=integration ./sandbox/docker/...` runs the
+  `integration` cases. They connect to the daemon `DOCKER_HOST` names (the
+  local unix socket when it is unset) and do not go through `compose.yaml`. A
+  daemon that cannot be reached fails the case, naming `DOCKER_HOST`; no case
+  is ever skipped. Each case takes its own deployment name from
+  `dockertest.Deployment` and random network names, and the objects it made are
+  removed by the label of that deployment name when the case ends. A case that
+  writes to the host uses the uid and gid of the test process and a
+  `t.TempDir()` directory.
+- `env -C pkg golangci-lint run ./sandbox/...` is the lint check.
