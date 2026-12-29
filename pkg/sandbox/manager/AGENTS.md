@@ -184,9 +184,12 @@ does not collide with it.
   before the `Read`), else the end of what was delivered, starting from the
   requested offset. An offset past the delivered end is a jump to the first
   retained byte and is not an error; a backward offset is malformed. A
-  `Read` never merges bytes across a jump. A stream that ends without an end
-  frame returns an error wrapping `ErrRuntimeUnavailable`, never `io.EOF`,
-  and `Offset()` stays at the next undelivered position.
+  `Read` never merges bytes across a jump. A data frame without bytes moves
+  the position to its offset, which is how the supervisor reports that the
+  end of the stream jumped to the total length; `Offset()` never decreases.
+  A stream that ends without an end frame returns an error wrapping
+  `ErrRuntimeUnavailable`, never `io.EOF`, and `Offset()` stays at the next
+  undelivered position.
 - **`Output` asks for the state once after the grace period.** For a
   following read of a `running` command, a timer on the manager's clock of
   `max(startGrace, execTimeout)` runs from the call, and when it fires with

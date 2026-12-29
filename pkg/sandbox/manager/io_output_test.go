@@ -216,6 +216,125 @@ func TestOutputOffsetJump(t *testing.T) {
 	}
 }
 
+// TestOutputEmptyFrameMovesOffset checks that a data frame without bytes moves
+// the position to its offset once the stream is read to its end.
+func TestOutputEmptyFrameMovesOffset(t *testing.T) {
+	tests := []struct {
+		name       string
+		offset     int64
+		chunks     []ioOutputChunk
+		wantBytes  string
+		wantOffset int64
+	}{
+		{
+			name:       "after delivered bytes",
+			chunks:     []ioOutputChunk{{0, "abc"}, {10, ""}},
+			wantBytes:  "abc",
+			wantOffset: 10,
+		},
+		{
+			name:       "before any byte",
+			offset:     5,
+			chunks:     []ioOutputChunk{{10, ""}},
+			wantBytes:  "",
+			wantOffset: 10,
+		},
+		{
+			name:       "at the current position",
+			chunks:     []ioOutputChunk{{0, "abc"}, {3, ""}},
+			wantBytes:  "abc",
+			wantOffset: 3,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f := ioNewOutputFixture(t, e, ioOutputChunks(tc.chunks...))
+				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Offset: tc.offset})
+				if err != nil {
+					t.Fatalf("Output: %v", err)
+				}
+				defer r.Close()
+				got, err := ioReadAll(t, r)
+				if err != nil || got != tc.wantBytes {
+					t.Fatalf("read = %q, %v; want %q and io.EOF", got, err, tc.wantBytes)
+				}
+				if off := r.Offset(); off != tc.wantOffset {
+					t.Errorf("Offset after the end = %d, want %d", off, tc.wantOffset)
+				}
+			})
+		})
+	}
+}
+
+// TestOutputOffsetNeverDecreases checks that Offset never returns less than it
+// returned before, across a read ahead of a frame, the next Read and Close.
+func TestOutputOffsetNeverDecreases(t *testing.T) {
+	tests := []struct {
+		name   string
+		chunks []ioOutputChunk
+		hold   bool // the peer keeps the call open after the chunks
+	}{
+		{"empty frame then end", []ioOutputChunk{{0, "abc"}, {10, ""}}, false},
+		{"empty frame then close", []ioOutputChunk{{0, "abc"}, {10, ""}}, true},
+		{"frame with bytes then close", []ioOutputChunk{{0, "abc"}, {10, "cd"}}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				script := ioOutputChunks(tc.chunks...)
+				if tc.hold {
+					script = func(c *ioPeerConn) error {
+						var req wire.OutputRequest
+						if err := c.readHeader(&req); err != nil {
+							return err
+						}
+						for _, ch := range tc.chunks {
+							if err := c.replyOutput(ch.offset, []byte(ch.data)); err != nil {
+								return err
+							}
+						}
+						return c.hold(nil)
+					}
+				}
+				f := ioNewOutputFixture(t, e, script)
+				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+				if err != nil {
+					t.Fatalf("Output: %v", err)
+				}
+				defer r.Close()
+				var last int64
+				offset := func() int64 {
+					t.Helper()
+					off := r.Offset()
+					if off < last {
+						t.Fatalf("Offset = %d after it returned %d", off, last)
+					}
+					last = off
+					return off
+				}
+				buf := make([]byte, 64)
+				offset()
+				if n, err := r.Read(buf); err != nil || string(buf[:n]) != "abc" {
+					t.Fatalf("Read = %q, %v; want abc", buf[:n], err)
+				}
+				offset()
+				ioEventually(t, "the offset of the next frame", func() bool { return offset() == 10 })
+				if tc.hold {
+					if err := r.Close(); err != nil {
+						t.Fatalf("Close: %v", err)
+					}
+				} else if _, err := r.Read(buf); !errors.Is(err, io.EOF) {
+					t.Fatalf("final Read = %v, want io.EOF", err)
+				}
+				if off := offset(); off != 10 {
+					t.Errorf("Offset at the end = %d, want 10", off)
+				}
+			})
+		})
+	}
+}
+
 func TestOutputMalformedFrames(t *testing.T) {
 	negative := make([]byte, 8)
 	binary.BigEndian.PutUint64(negative, ^uint64(0))
@@ -230,6 +349,12 @@ func TestOutputMalformedFrames(t *testing.T) {
 				return err
 			}
 			return c.replyOutput(2, []byte("x"))
+		}},
+		{"empty frame behind the position", 0, func(c *ioPeerConn) error {
+			if err := c.replyOutput(0, []byte("abcd")); err != nil {
+				return err
+			}
+			return c.replyOutput(2, nil)
 		}},
 		{"payload under 8 bytes", 0, func(c *ioPeerConn) error { return c.reply(wire.KindData, []byte("short")) }},
 		{"negative offset", 0, func(c *ioPeerConn) error { return c.reply(wire.KindData, append(negative, 'x')) }},

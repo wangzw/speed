@@ -139,7 +139,8 @@ func (r *ioOutputReader) pull() (frame, error) {
 	return r.stream.next()
 }
 
-// accept validates a response frame and makes its bytes the buffer.
+// accept validates a response frame and makes its bytes the buffer. A frame
+// without bytes only moves the position to its offset.
 func (r *ioOutputReader) accept(f frame) error {
 	if f.Kind != byte(wire.KindData) {
 		return r.m.ioMalformed(r.stream.parent, r.sb.ID, wire.SubOutput)
@@ -148,16 +149,17 @@ func (r *ioOutputReader) accept(f frame) error {
 	if err != nil || offset < r.pos {
 		return r.m.ioMalformed(r.stream.parent, r.sb.ID, wire.SubOutput)
 	}
-	if len(data) == 0 {
-		return nil
+	r.pos = offset
+	if len(data) > 0 {
+		r.buf = data
 	}
-	r.buf, r.pos = data, offset
 	return nil
 }
 
 // Offset returns the stream offset of the next byte Read delivers. It does not
 // block: a gap in front of a frame that has not arrived yet shows only after
-// the bytes before it are read.
+// the bytes before it are read. A data frame received ahead of Read moves the
+// position to its offset, so the value never decreases.
 func (r *ioOutputReader) Offset() int64 {
 	if len(r.buf) > 0 || r.err != nil || r.closed.Load() {
 		return r.pos
@@ -174,8 +176,11 @@ func (r *ioOutputReader) Offset() int64 {
 		}
 	}
 	if r.pending.Kind == byte(wire.KindData) {
-		if offset, _, err := wire.DecodeOutputChunk(r.pending.Payload); err == nil && offset >= r.pos {
-			return offset
+		if offset, data, err := wire.DecodeOutputChunk(r.pending.Payload); err == nil && offset >= r.pos {
+			r.pos = offset
+			if len(data) == 0 {
+				r.pending = nil
+			}
 		}
 	}
 	return r.pos
