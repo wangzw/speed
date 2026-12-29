@@ -45,7 +45,12 @@ file records what a contributor to the package needs and does not restate it.
 | `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, and the steps `Create` shares under a held lease: the `Ensure` call, the write of the published addresses and the row update |
 | `create.go` | the `Create` method, its limit defaults, idempotency-key handling and the undo of a failed start |
 | `stub.go` | `errNotImplemented` |
-| `stub_commands.go` | the `Run`, `Command`, `Commands`, `Cancel`, `Resize` and `DiscardOutput` methods, `newCommandRefresher`, `newSupervisorCaller` |
+| `commands.go` | the helpers the command files share: `visibleCommand`, `headerOnlySend`, `simpleReplyRecv`, `replyCodeErr` |
+| `caller.go` | `newSupervisorCaller` |
+| `refresh.go` | `newCommandRefresher` |
+| `run.go` | the `Run` method |
+| `command_query.go` | the `Command` and `Commands` methods |
+| `control.go` | the `Cancel`, `Resize` and `DiscardOutput` methods |
 | `io_target.go` | the lookup of a command or sandbox row for the I/O methods |
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |
 | `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile` and `ReadFile` |
@@ -54,6 +59,16 @@ file records what a contributor to the package needs and does not restate it.
 
 The `stub*.go` files hold placeholder bodies that answer `errNotImplemented`,
 one file per area.
+
+The `supervisorCaller` implementation tries each architecture's supervisor in
+turn and, when none answers, places the supervisor again under the lease and
+tries once more. Each `Exec` attempt calls `Send` once, and `Send` and `Recv`
+run concurrently. When `Exec` did not start, a write by `Send` returns an error,
+so the request is never swallowed. `Send` gets the attempt's own context, which
+`call` ends before it waits for `Send` to return; an error `Send` returns
+because of that is not its failure. Frame-level warnings (oversize, bad kind, no
+end frame) are logged by `call`; payload-level ones are logged on the `Recv`
+side.
 
 `newManager` builds the struct and wires the five seams through
 `newLeaser`, `newSlotKeeper`, `newDestroyer`, `newCommandRefresher` and
