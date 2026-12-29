@@ -1,0 +1,569 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"gorm.io/gorm"
+
+	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/tenant"
+)
+
+const (
+	resumeImage       = "docker.io/library/alpine:3.20"
+	resumeOtherTenant = tenant.ID("globex")
+)
+
+var resumeSupervisors = map[string][]byte{"amd64": []byte("supervisor-bytes")}
+
+// resumeFixture is a manager over a real database with a fake leaser, fake
+// slots and a fake runtime.
+type resumeFixture struct {
+	m        *manager
+	database sandboxDatabase
+	runtime  *fakeRuntime
+	leaser   *fakeLeaser
+	slots    *fakeSlots
+	reader   *metric.ManualReader
+	ctx      context.Context
+	other    context.Context
+	next     int
+}
+
+func newResumeFixture(t *testing.T, e engine) *resumeFixture {
+	t.Helper()
+	database := openSandboxDatabase(t, e)
+	reader, meter := readerFor(t)
+	runtime := &fakeRuntime{}
+	runtime.setCapabilities(sandbox.Capabilities{Isolation: true})
+	cfg := declarationTestConfig(t, false, resumeImage)
+	cfg.Supervisors = resumeSupervisors
+	m, err := newManager(deps{
+		DB:       database.DB(),
+		Dialect:  database.Dialect(),
+		Runtime:  runtime,
+		Tunables: newFakeTunables(),
+		Config:   cfg,
+		Meter:    meter,
+		Catalog:  database.roster,
+	})
+	if err != nil {
+		t.Fatalf("building the manager: %v", err)
+	}
+	f := &resumeFixture{
+		m:        m,
+		database: database,
+		runtime:  runtime,
+		leaser:   &fakeLeaser{db: m.db, lock: m.stmts.Lock != ""},
+		slots:    &fakeSlots{},
+		reader:   reader,
+		ctx:      database.enter(t, string(tablesTestTenant)),
+		other:    database.enter(t, string(resumeOtherTenant)),
+	}
+	m.leases = f.leaser
+	m.slots = f.slots
+	return f
+}
+
+// seed inserts a suspended sandbox row of the tenant and returns its ID.
+func (f *resumeFixture) seed(t *testing.T, owner tenant.ID, edit func(*sandboxRow)) string {
+	t.Helper()
+	f.next++
+	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", f.next)
+	row := tablesSandboxRow(t, id, tablesDeclaration())
+	row.TenantID = owner
+	row.IdempotencyKey = nil
+	row.State = rowStateSuspended
+	row.SuspendReason = string(sandbox.SuspendForced)
+	at := int64(1_700_000_050_000)
+	row.SuspendedAt = &at
+	row.Generation = 4
+	if edit != nil {
+		edit(&row)
+	}
+	if err := f.database.session(t).Create(&row).Error; err != nil {
+		t.Fatalf("seeding sandbox %s: %v", id, err)
+	}
+	return id
+}
+
+func (f *resumeFixture) stored(t *testing.T, id string) sandboxRow {
+	t.Helper()
+	var row sandboxRow
+	if err := f.database.session(t).Where("id = ?", id).Take(&row).Error; err != nil {
+		t.Fatalf("reading sandbox %s: %v", id, err)
+	}
+	return row
+}
+
+func (f *resumeFixture) setConfig(t *testing.T, allowRoot bool, images ...string) {
+	t.Helper()
+	cfg := declarationTestConfig(t, allowRoot, images...)
+	cfg.Supervisors = resumeSupervisors
+	f.m.cfg = cfg
+}
+
+func (f *resumeFixture) operations(t *testing.T, outcome string) int64 {
+	t.Helper()
+	sum, ok := collected(t, f.reader, "sandbox.operations").Data.(metricdata.Sum[int64])
+	if !ok {
+		t.Fatal("sandbox.operations is not an int64 sum")
+	}
+	for _, p := range sum.DataPoints {
+		op, _ := p.Attributes.Value("operation")
+		out, _ := p.Attributes.Value("outcome")
+		if op.AsString() == "Resume" && out.AsString() == outcome {
+			return p.Value
+		}
+	}
+	return 0
+}
+
+func (f *resumeFixture) ensureDurations(t *testing.T) uint64 {
+	t.Helper()
+	hist, ok := collected(t, f.reader, "sandbox.runtime.duration").Data.(metricdata.Histogram[float64])
+	if !ok {
+		t.Fatal("sandbox.runtime.duration is not a float64 histogram")
+	}
+	var n uint64
+	for _, p := range hist.DataPoints {
+		if op, _ := p.Attributes.Value("operation"); op.AsString() == "ensure" {
+			n += p.Count
+		}
+	}
+	return n
+}
+
+// declared is the columns that hold a sandbox's declaration.
+type resumeDeclared struct {
+	Image                                      string
+	UID, GID                                   int64
+	Mounts, Env, Ports, Limits, DeclaredLimits string
+	Isolated                                   bool
+}
+
+func declaredOf(r sandboxRow) resumeDeclared {
+	return resumeDeclared{r.Image, r.UID, r.GID, r.Mounts, r.Env, r.Ports, r.Limits, r.DeclaredLimits, r.Isolated}
+}
+
+func wantNoEnsure(t *testing.T, f *resumeFixture) {
+	t.Helper()
+	if n := len(f.runtime.ensureCalls.all()); n != 0 {
+		t.Errorf("Ensure was called %d times, want none", n)
+	}
+}
+
+func TestResumeSuspendedSandbox(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		id := f.seed(t, tablesTestTenant, nil)
+		before := f.stored(t, id)
+		want := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "10.0.0.1", HostPort: 40000}}
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			return want, nil
+		}
+
+		if err := f.m.Resume(f.ctx, id); err != nil {
+			t.Fatalf("Resume failed: %v", err)
+		}
+
+		after := f.stored(t, id)
+		if after.State != rowStateRunning {
+			t.Errorf("state = %q, want running", after.State)
+		}
+		if declaredOf(after) != declaredOf(before) {
+			t.Errorf("declaration columns changed: %+v, want %+v", declaredOf(after), declaredOf(before))
+		}
+		view, err := f.m.Get(f.ctx, id)
+		if err != nil {
+			t.Fatalf("Get failed: %v", err)
+		}
+		if !reflect.DeepEqual(view.Published, want) {
+			t.Errorf("Published = %+v, want %+v", view.Published, want)
+		}
+		if occupied := f.slots.occupyCalls.all(); len(occupied) != 1 || occupied[0].TenantID != string(tablesTestTenant) {
+			t.Errorf("occupy calls = %+v, want one for %s", occupied, tablesTestTenant)
+		}
+		calls := f.runtime.ensureCalls.all()
+		if len(calls) != 1 {
+			t.Fatalf("Ensure called %d times, want once", len(calls))
+		}
+		inst := calls[0]
+		d := tablesDeclaration()
+		if inst.Generation != before.Generation+1 {
+			t.Errorf("Generation = %d, want the lease's %d", inst.Generation, before.Generation+1)
+		}
+		if inst.SandboxID != id || inst.Image != d.Image || inst.User != d.User || inst.Isolated != d.Isolated {
+			t.Errorf("instance = %+v, want the stored declaration", inst)
+		}
+		if !reflect.DeepEqual(inst.Mounts, d.Mounts) || !reflect.DeepEqual(inst.Env, d.Env) ||
+			!reflect.DeepEqual(inst.Ports, d.Ports) || inst.Limits != tablesEffectiveLimits() {
+			t.Errorf("instance = %+v, want the stored mounts, env, ports and limits", inst)
+		}
+		if !reflect.DeepEqual(inst.Supervisor, resumeSupervisors) {
+			t.Errorf("Supervisor = %v, want %v", inst.Supervisor, resumeSupervisors)
+		}
+		if got := f.operations(t, "ok"); got != 1 {
+			t.Errorf("Resume ok operations = %d, want 1", got)
+		}
+		if got := f.ensureDurations(t); got != 1 {
+			t.Errorf("ensure durations = %d, want 1", got)
+		}
+	})
+}
+
+func TestResumeEmptyAddressesAreWritten(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		id := f.seed(t, tablesTestTenant, nil)
+		if err := f.m.Resume(f.ctx, id); err != nil {
+			t.Fatalf("Resume failed: %v", err)
+		}
+		stored := f.stored(t, id)
+		if stored.Published == nil || *stored.Published != "[]" {
+			t.Errorf("published = %v, want the written empty list", stored.Published)
+		}
+	})
+}
+
+func TestResumeRunningSandboxOnlyEnsures(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		stale := `[{"Port":1,"Protocol":"tcp","Host":"old","HostPort":2}]`
+		id := f.seed(t, tablesTestTenant, func(r *sandboxRow) {
+			r.State = rowStateRunning
+			r.SuspendReason = ""
+			r.SuspendedAt = nil
+			r.Published = &stale
+		})
+		f.setConfig(t, false, "ghcr.io/acme/*")
+		fresh := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "10.0.0.2", HostPort: 41000}}
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			return fresh, nil
+		}
+
+		if err := f.m.Resume(f.ctx, id); err != nil {
+			t.Fatalf("Resume failed: %v", err)
+		}
+
+		if n := len(f.slots.occupyCalls.all()); n != 0 {
+			t.Errorf("occupy called %d times, want none", n)
+		}
+		if n := len(f.runtime.ensureCalls.all()); n != 1 {
+			t.Errorf("Ensure called %d times, want once", n)
+		}
+		view, err := f.m.Get(f.ctx, id)
+		if err != nil {
+			t.Fatalf("Get failed: %v", err)
+		}
+		if view.State != sandbox.StateRunning || !reflect.DeepEqual(view.Published, fresh) {
+			t.Errorf("state %q published %+v, want running with %+v", view.State, view.Published, fresh)
+		}
+	})
+}
+
+func TestResumeRevalidatesSuspended(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(t *testing.T, f *resumeFixture)
+		edit   func(*sandboxRow)
+		want   error
+	}{
+		{
+			name:   "image withdrawn",
+			change: func(t *testing.T, f *resumeFixture) { f.setConfig(t, false, "ghcr.io/acme/*") },
+			want:   sandbox.ErrImageNotAllowed,
+		},
+		{
+			name: "root no longer allowed",
+			edit: func(r *sandboxRow) { r.UID = 0 },
+			want: sandbox.ErrInvalidRequest,
+		},
+		{
+			name:   "isolation no longer provided",
+			change: func(_ *testing.T, f *resumeFixture) { f.runtime.setCapabilities(sandbox.Capabilities{}) },
+			want:   sandbox.ErrInvalidRequest,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, tc.edit)
+				if tc.change != nil {
+					tc.change(t, f)
+				}
+				before := f.stored(t, id)
+
+				err := f.m.Resume(f.ctx, id)
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("Resume error = %v, want it to wrap %v", err, tc.want)
+				}
+				if after := f.stored(t, id); !reflect.DeepEqual(after, before) {
+					t.Errorf("row changed: %+v, want %+v", after, before)
+				}
+				if n := len(f.slots.occupyCalls.all()); n != 0 {
+					t.Errorf("occupy called %d times, want none", n)
+				}
+				wantNoEnsure(t, f)
+
+				// Restoring the configuration lets the same sandbox resume.
+				f.setConfig(t, true, resumeImage)
+				f.runtime.setCapabilities(sandbox.Capabilities{Isolation: true})
+				if err = f.m.Resume(f.ctx, id); err != nil {
+					t.Fatalf("Resume after restoring the configuration failed: %v", err)
+				}
+				if got := f.stored(t, id).State; got != rowStateRunning {
+					t.Errorf("state = %q, want running", got)
+				}
+			})
+		})
+	}
+}
+
+func TestResumeSlotRefusals(t *testing.T) {
+	for _, refusal := range []error{sandbox.ErrQuotaExceeded, sandbox.ErrCapacityExceeded} {
+		t.Run(refusal.Error(), func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, nil)
+				before := f.stored(t, id)
+				f.slots.occupyFn = func(context.Context, *gorm.DB, string) error { return refusal }
+
+				err := f.m.Resume(f.ctx, id)
+				if !errors.Is(err, refusal) {
+					t.Fatalf("Resume error = %v, want %v", err, refusal)
+				}
+				if after := f.stored(t, id); !reflect.DeepEqual(after, before) {
+					t.Errorf("row changed: %+v, want %+v", after, before)
+				}
+				wantNoEnsure(t, f)
+				if got := f.operations(t, outcomeOf(refusal)); got != 1 {
+					t.Errorf("Resume %s operations = %d, want 1", outcomeOf(refusal), got)
+				}
+			})
+		})
+	}
+}
+
+func TestResumeEnsureFailureUndoesOwnTransition(t *testing.T) {
+	cases := []struct {
+		name    string
+		failure error
+		want    error
+	}{
+		{"plain error", errors.New("the backend is down"), sandbox.ErrRuntimeUnavailable},
+		{"sentinel", fmt.Errorf("%w: work", sandbox.ErrMountNotAllowed), sandbox.ErrMountNotAllowed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, nil)
+				before := f.stored(t, id)
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+					return []sandbox.PublishedPort{{Port: 1}}, tc.failure
+				}
+
+				err := f.m.Resume(f.ctx, id)
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("Resume error = %v, want it to wrap %v", err, tc.want)
+				}
+				if errors.Is(tc.failure, sandbox.ErrMountNotAllowed) && err.Error() != tc.failure.Error() {
+					t.Errorf("Resume error = %v, want the backend's error as is", err)
+				}
+				after := f.stored(t, id)
+				if after.State != rowStateSuspended || after.Published != nil {
+					t.Errorf("state %q published %v, want suspended with none", after.State, after.Published)
+				}
+				if after.SuspendReason != before.SuspendReason || !reflect.DeepEqual(after.SuspendedAt, before.SuspendedAt) {
+					t.Errorf("suspend reason %q at %v, want %q at %v",
+						after.SuspendReason, after.SuspendedAt, before.SuspendReason, before.SuspendedAt)
+				}
+				if n := len(f.slots.vacateCalls.all()); n != 1 {
+					t.Errorf("vacate called %d times, want once", n)
+				}
+				if n := len(f.runtime.ensureCalls.all()); n != 1 {
+					t.Errorf("Ensure called %d times, want once", n)
+				}
+			})
+		})
+	}
+}
+
+func TestResumeEnsureFailureOnRunningKeepsState(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		published := `[]`
+		id := f.seed(t, tablesTestTenant, func(r *sandboxRow) {
+			r.State = rowStateRunning
+			r.SuspendReason = ""
+			r.SuspendedAt = nil
+			r.Published = &published
+		})
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			return nil, errors.New("the backend is down")
+		}
+
+		err := f.m.Resume(f.ctx, id)
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Resume error = %v, want it to wrap ErrRuntimeUnavailable", err)
+		}
+		after := f.stored(t, id)
+		if after.State != rowStateRunning || after.Published == nil || *after.Published != published {
+			t.Errorf("state %q published %v, want running with %q", after.State, after.Published, published)
+		}
+		if n := len(f.slots.vacateCalls.all()); n != 0 {
+			t.Errorf("vacate called %d times, want none", n)
+		}
+	})
+}
+
+func TestResumeBusyAndLeaseLost(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("acquire is busy", func(t *testing.T) {
+			f := newResumeFixture(t, e)
+			id := f.seed(t, tablesTestTenant, nil)
+			f.leaser.acquireFn = func(context.Context, sandboxRef, leaseMode, string,
+				func(*gorm.DB, *sandboxRow) error,
+			) (heldLease, error) {
+				return nil, sandbox.ErrSandboxBusy
+			}
+			if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrSandboxBusy) {
+				t.Fatalf("Resume error = %v, want ErrSandboxBusy", err)
+			}
+			wantNoEnsure(t, f)
+		})
+		t.Run("release finds the lease taken over", func(t *testing.T) {
+			f := newResumeFixture(t, e)
+			id := f.seed(t, tablesTestTenant, nil)
+			f.leaser.releaseFn = func(context.Context, *fakeHeldLease, func(*gorm.DB, *sandboxRow) error) error {
+				return sandbox.ErrSandboxBusy
+			}
+			err := f.m.Resume(f.ctx, id)
+			if !errors.Is(err, sandbox.ErrSandboxBusy) {
+				t.Fatalf("Resume error = %v, want it to match ErrSandboxBusy", err)
+			}
+			if n := len(f.runtime.ensureCalls.all()); n != 1 {
+				t.Errorf("Ensure called %d times, want once", n)
+			}
+		})
+	})
+}
+
+func TestResumeCanceledContextUndoes(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		id := f.seed(t, tablesTestTenant, nil)
+		ctx, cancel := context.WithCancel(f.ctx)
+		defer cancel()
+		f.runtime.ensureFn = func(ensureCtx context.Context, _ sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			cancel()
+			<-ensureCtx.Done()
+			return nil, ensureCtx.Err()
+		}
+
+		err := f.m.Resume(ctx, id)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Resume error = %v, want it to match context.Canceled", err)
+		}
+		if got := f.stored(t, id).State; got != rowStateSuspended {
+			t.Errorf("state = %q, want the transition undone", got)
+		}
+		if n := len(f.slots.vacateCalls.all()); n != 1 {
+			t.Errorf("vacate called %d times, want once", n)
+		}
+	})
+}
+
+func TestResumeNotFound(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		foreign := f.seed(t, resumeOtherTenant, nil)
+		tombstone := f.seed(t, tablesTestTenant, func(r *sandboxRow) { r.State = rowStateDestroyed })
+		for name, id := range map[string]string{
+			"unknown":     "00000000-0000-4000-8000-ffffffffffff",
+			"not a UUID":  "sbx",
+			"other owner": foreign,
+			"tombstone":   tombstone,
+		} {
+			if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrSandboxNotFound) {
+				t.Errorf("Resume of %s: error = %v, want ErrSandboxNotFound", name, err)
+			}
+		}
+		wantNoEnsure(t, f)
+		if got := f.stored(t, foreign).State; got != rowStateSuspended {
+			t.Errorf("the other tenant's row is %q, want it untouched", got)
+		}
+	})
+}
+
+func TestResumeInTxRejectsUnexpectedState(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		id := f.seed(t, tablesTestTenant, nil)
+		before := f.stored(t, id)
+		for _, state := range []string{rowStateDestroyed, "stopping"} {
+			row := before
+			row.State = state
+			err := f.m.db.WithContext(tenant.CrossTenant(t.Context())).Transaction(func(tx *gorm.DB) error {
+				_, inTxErr := f.m.resumeInTx(f.ctx, tx, string(tablesTestTenant), &row)
+				return inTxErr
+			})
+			if !errors.Is(err, sandbox.ErrSandboxNotFound) {
+				t.Errorf("state %q: error = %v, want ErrSandboxNotFound", state, err)
+			}
+		}
+		if n := len(f.slots.occupyCalls.all()); n != 0 {
+			t.Errorf("occupy called %d times, want none", n)
+		}
+		if after := f.stored(t, id); !reflect.DeepEqual(after, before) {
+			t.Errorf("row changed: %+v, want %+v", after, before)
+		}
+	})
+}
+
+func TestResumeReleasesWithCleanupContext(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		id := f.seed(t, tablesTestTenant, nil)
+		ctx, cancel := context.WithCancel(f.ctx)
+		defer cancel()
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			cancel()
+			return nil, nil
+		}
+		type released struct {
+			err      error
+			deadline bool
+		}
+		var seen []released
+		f.leaser.releaseFn = func(rctx context.Context, h *fakeHeldLease, inTx func(*gorm.DB, *sandboxRow) error) error {
+			_, ok := rctx.Deadline()
+			seen = append(seen, released{err: rctx.Err(), deadline: ok})
+			return h.release(rctx, inTx)
+		}
+
+		if err := f.m.Resume(ctx, id); err != nil {
+			t.Fatalf("Resume failed: %v", err)
+		}
+		if len(seen) != 1 {
+			t.Fatalf("Release called %d times, want once", len(seen))
+		}
+		if seen[0].err != nil {
+			t.Errorf("the Release context was done: %v", seen[0].err)
+		}
+		if !seen[0].deadline {
+			t.Error("the Release context had no deadline, want exec-timeout")
+		}
+		if got := f.stored(t, id).State; got != rowStateRunning {
+			t.Errorf("state = %q, want running", got)
+		}
+	})
+}
