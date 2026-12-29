@@ -685,9 +685,9 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-sandbox-long-running-work.md',
-    status: 'unimplemented',
+    status: 'unreachable',
     reason:
-      'the sandbox capability is not implemented, and the demo does not assemble it',
+      'the sandbox capability has no HTTP route and no rendered surface, so the browser end-to-end tier has nothing to assert on, and the demo does not assemble it; the journey is covered by the Go integration tests in pkg/sandbox/internal/e2e/long_running_integration_test.go',
     covers: [
       'REQ-sandbox-001',
       'REQ-sandbox-003',
@@ -722,9 +722,9 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-sandbox-interactive-program.md',
-    status: 'unimplemented',
+    status: 'unreachable',
     reason:
-      'the sandbox capability is not implemented, and the demo does not assemble it',
+      'the sandbox capability has no HTTP route and no rendered surface, so the browser end-to-end tier has nothing to assert on, and the demo does not assemble it; the journey is covered by the Go integration tests in pkg/sandbox/internal/e2e/interactive_integration_test.go',
     covers: [
       'REQ-sandbox-001',
       'REQ-sandbox-019',
