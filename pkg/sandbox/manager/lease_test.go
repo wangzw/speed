@@ -104,6 +104,9 @@ func leaseDone(t *testing.T, ctx context.Context, what string) {
 
 func leaseWarnCount(logs *leaseLogs) int { return strings.Count(logs.String(), "level=WARN") }
 
+// TestAcquireExclusive checks that an exclusive acquire takes a free or expired
+// row, answers busy on a held one, finds no tombstone or missing row, and names
+// the tenant itself.
 func TestAcquireExclusive(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("free row is taken", func(t *testing.T) {
@@ -255,6 +258,8 @@ func leaseInTenantContexts(t *testing.T, e engine) {
 	}
 }
 
+// TestAcquireTakeover checks that a takeover replaces the current holder, whose
+// lease then notices the loss, and that it reaches a tombstone.
 func TestAcquireTakeover(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("replaces a holder", func(t *testing.T) {
@@ -302,6 +307,8 @@ func TestAcquireTakeover(t *testing.T) {
 	})
 }
 
+// TestAcquireUsesDatabaseClock checks that lease expiry is judged against the
+// database clock, not the process clock.
 func TestAcquireUsesDatabaseClock(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm, _ := leaseManager(t, e)
@@ -323,6 +330,8 @@ func TestAcquireUsesDatabaseClock(t *testing.T) {
 	})
 }
 
+// TestAcquireInTxRollsBackWithLease checks that inTx runs in the acquiring
+// transaction, so its writes commit with the lease and roll back with it.
 func TestAcquireInTxRollsBackWithLease(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("inTx runs in the transaction before the lease is visible to its row", func(t *testing.T) {
@@ -387,6 +396,9 @@ func TestAcquireInTxRollsBackWithLease(t *testing.T) {
 	})
 }
 
+// TestAcquireRenewal checks that a held lease renews every quarter of its
+// duration, stops after Release, survives database errors for up to a whole
+// duration since the last success and is lost once its row no longer matches.
 func TestAcquireRenewal(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("a quarter of the duration pushes lease_until back", func(t *testing.T) {
@@ -430,7 +442,7 @@ func TestAcquireRenewal(t *testing.T) {
 		t.Run("database errors are retried and the lease survives", func(t *testing.T) {
 			tm, _ := leaseManager(t, e)
 			seedSandbox(t, tm, "sbx-1")
-			failing, attempts := leaseFailRenewals(t, tm)
+			failing, attempts, rec := leaseFailRenewals(t, tm)
 			held := leaseHold(t, tm, leaseRef("sbx-1"), leaseExclusive, nil)
 			interval := tm.tunables.LeaseDuration / 4
 			failing.Store(true)
@@ -446,11 +458,14 @@ func TestAcquireRenewal(t *testing.T) {
 			if held.Context().Err() != nil {
 				t.Error("the lease context ended after recovery")
 			}
+			if got := rec.failures(); len(got) != 1 {
+				t.Errorf("%d statements failed, want the one injected renewal failure: %v", len(got), got)
+			}
 		})
 		t.Run("failing for a whole duration loses the lease", func(t *testing.T) {
 			tm, logs := leaseManager(t, e)
 			seedSandbox(t, tm, "sbx-1")
-			failing, attempts := leaseFailRenewals(t, tm)
+			failing, attempts, rec := leaseFailRenewals(t, tm)
 			held := leaseHold(t, tm, leaseRef("sbx-1"), leaseExclusive, nil)
 			failing.Store(true)
 			interval := tm.tunables.LeaseDuration / 4
@@ -460,11 +475,14 @@ func TestAcquireRenewal(t *testing.T) {
 			}
 			leaseDone(t, held.Context(), "the lease to be given up")
 			leaseEventually(t, "the warning", func() bool { return leaseWarnCount(logs) > 0 })
+			if got := rec.failures(); len(got) != 4 {
+				t.Errorf("%d statements failed, want the four injected renewal failures: %v", len(got), got)
+			}
 		})
 		t.Run("the failing duration is counted from the last success", func(t *testing.T) {
 			tm, _ := leaseManager(t, e)
 			seedSandbox(t, tm, "sbx-1")
-			failing, attempts := leaseFailRenewals(t, tm)
+			failing, attempts, rec := leaseFailRenewals(t, tm)
 			held := leaseHold(t, tm, leaseRef("sbx-1"), leaseExclusive, nil)
 			interval := tm.tunables.LeaseDuration / 4
 			for range 4 {
@@ -487,6 +505,9 @@ func TestAcquireRenewal(t *testing.T) {
 				t.Fatalf("failed renewals = %d, want 4 before the lease is given up", got)
 			}
 			leaseDone(t, held.Context(), "the lease to be given up")
+			if got := rec.failures(); len(got) != 4 {
+				t.Errorf("%d statements failed, want the four injected renewal failures: %v", len(got), got)
+			}
 		})
 		t.Run("a renewal needs the generation as well as the holder", func(t *testing.T) {
 			tm, logs := leaseManager(t, e)
@@ -511,19 +532,23 @@ func TestAcquireRenewal(t *testing.T) {
 }
 
 // leaseFailRenewals makes every renewal statement fail while the returned flag
-// is set and counts the attempts. It also makes the manager read time through a
-// renewalClock, so call it before the lease is taken.
-func leaseFailRenewals(t *testing.T, tm *testManager) (*atomic.Bool, *atomic.Int32) {
+// is set and counts the attempts. The returned recorder keeps the failed
+// statements instead of logging them. It also makes the manager read time
+// through a renewalClock, so call it before the lease is taken.
+func leaseFailRenewals(t *testing.T, tm *testManager) (*atomic.Bool, *atomic.Int32, *reconcileSQLErrors) {
 	t.Helper()
 	failing, attempts := new(atomic.Bool), new(atomic.Int32)
+	rec := &reconcileSQLErrors{}
+	tm.m.db = tm.m.db.Session(&gorm.Session{Logger: rec})
 	pinned := &renewalClock{Manual: tm.manual}
 	tm.m.clock = pinned
 	err := tm.m.db.Callback().Raw().Before("gorm:raw").Register("lease-test:fail-renewal", func(tx *gorm.DB) {
 		if strings.Contains(tx.Statement.SQL.String(), "SET lease_until") {
 			reading := tm.manual.Now()
 			pinned.reading.Store(&reading)
+			fail := failing.Load()
 			attempts.Add(1)
-			if failing.Load() {
+			if fail {
 				_ = tx.AddError(errors.New("injected renewal failure"))
 			}
 		}
@@ -531,7 +556,7 @@ func leaseFailRenewals(t *testing.T, tm *testManager) (*atomic.Bool, *atomic.Int
 	if err != nil {
 		t.Fatalf("registering the failure callback: %v", err)
 	}
-	return failing, attempts
+	return failing, attempts, rec
 }
 
 // renewalClock reads the manual clock as it stood when the last renewal
@@ -549,6 +574,8 @@ func (c *renewalClock) Now() time.Time {
 	return c.Manual.Now()
 }
 
+// TestReleaseDetachedFromCallerContext checks that Release completes after the
+// caller's context ended and is bounded by exec-timeout instead.
 func TestReleaseDetachedFromCallerContext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("completes after the caller's context ended", func(t *testing.T) {
@@ -575,6 +602,8 @@ func TestReleaseDetachedFromCallerContext(t *testing.T) {
 			tunables := newFakeTunables()
 			tunables.ExecTimeout = coretest.Declared(100 * time.Millisecond)
 			tm, _ := leaseManager(t, e, withClock(clock.Real()), withTunables(tunables))
+			rec := &reconcileSQLErrors{}
+			tm.m.db = tm.m.db.Session(&gorm.Session{Logger: rec})
 			seedSandbox(t, tm, "sbx-1")
 			held := leaseHold(t, tm, leaseRef("sbx-1"), leaseExclusive, nil)
 			holder := leaseStored(t, tm, "sbx-1").LeaseHolder
@@ -597,6 +626,19 @@ func TestReleaseDetachedFromCallerContext(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("Release behind a held lock = %v, want an error wrapping context.DeadlineExceeded", err)
 			}
+			failed := rec.failures()
+			switch e.name {
+			case "sqlite":
+				// SQLite begins a transaction with BEGIN IMMEDIATE, so Release times out
+				// waiting for the write lock and issues no statement.
+				if len(failed) != 0 {
+					t.Errorf("a Release that timed out before its first statement failed %v, want none", failed)
+				}
+			default:
+				if len(failed) != 1 || !errors.Is(failed[0], context.DeadlineExceeded) {
+					t.Errorf("a Release behind a held lock failed %v, want one statement failing with context.DeadlineExceeded", failed)
+				}
+			}
 			if got := leaseStored(t, tm, "sbx-1").LeaseHolder; got != holder {
 				t.Errorf("a timed out Release changed the holder to %q", got)
 			}
@@ -604,6 +646,9 @@ func TestReleaseDetachedFromCallerContext(t *testing.T) {
 	})
 }
 
+// TestReleaseConditionalOnHolderAndGeneration checks that Release clears only a
+// lease that still matches its holder and generation, runs inTx on the locked
+// row and keeps the lease when inTx fails.
 func TestReleaseConditionalOnHolderAndGeneration(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("a changed generation answers busy", func(t *testing.T) {
@@ -663,6 +708,8 @@ func TestReleaseConditionalOnHolderAndGeneration(t *testing.T) {
 	})
 }
 
+// TestReleaseAfterInTxDeletedRow checks that Release writes no lease columns
+// and logs no warning when inTx deleted the row.
 func TestReleaseAfterInTxDeletedRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm, logs := leaseManager(t, e)
@@ -696,6 +743,9 @@ func TestReleaseAfterInTxDeletedRow(t *testing.T) {
 	})
 }
 
+// TestReleaseMismatchAnswersBusyWithWarn checks that Release of a lease whose
+// holder, generation or row changed answers ErrSandboxBusy and logs a warning
+// naming the sandbox and the operation.
 func TestReleaseMismatchAnswersBusyWithWarn(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cases := map[string]func() map[string]any{
@@ -750,6 +800,9 @@ func leaseInsertRow(t *testing.T, id, key string) sandboxRow {
 	return row
 }
 
+// TestInsertHeld checks that it writes the row, labels and lease together,
+// leaves nothing behind if inTx fails, ignores tombstone keys, and maps a taken
+// key to errIdempotencyTaken and other conflicts to internal errors.
 func TestInsertHeld(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		labels := func(id string) []labelRow {
@@ -831,6 +884,8 @@ func TestInsertHeld(t *testing.T) {
 		})
 		t.Run("a keyless conflict is an internal error", func(t *testing.T) {
 			tm, _ := leaseManager(t, e)
+			rec := &reconcileSQLErrors{}
+			tm.m.db = tm.m.db.Session(&gorm.Session{Logger: rec})
 			first := leaseInsertRow(t, "sbx-1", "")
 			held, err := tm.m.leases.insertHeld(t.Context(), &first, nil, "test", nil)
 			if err != nil {
@@ -841,6 +896,9 @@ func TestInsertHeld(t *testing.T) {
 			_, err = tm.m.leases.insertHeld(t.Context(), &again, nil, "test", nil)
 			if err == nil || errors.Is(err, errIdempotencyTaken) {
 				t.Fatalf("insertHeld of a taken id without a key = %v, want an error that is not errIdempotencyTaken", err)
+			}
+			if got := rec.failures(); len(got) != 1 || !errors.Is(got[0], gorm.ErrDuplicatedKey) {
+				t.Errorf("a conflict on the id failed %v, want one statement failing with gorm.ErrDuplicatedKey", got)
 			}
 		})
 		t.Run("a tombstone does not hold the key", func(t *testing.T) {
@@ -914,6 +972,8 @@ func TestInsertHeldConflictStatements(t *testing.T) {
 	})
 }
 
+// TestAcquireConcurrentOnlyOneWins checks that of several concurrent acquires
+// of one row exactly one wins and the others answer ErrSandboxBusy.
 func TestAcquireConcurrentOnlyOneWins(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm, _ := leaseManager(t, e)

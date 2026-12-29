@@ -112,8 +112,13 @@ func TestMigrationsApply(t *testing.T) {
 		if !reflect.DeepEqual(slots, []slotRow{{Scope: deploymentScope, Running: 0}, {Scope: "acme", Running: 2}}) {
 			t.Errorf("the slot rows read back as %+v", slots)
 		}
-		if err := tablesCreate(t, database, &slotRow{Scope: deploymentScope, Running: 1}); !errors.Is(err, gorm.ErrDuplicatedKey) {
+		rec := &reconcileSQLErrors{}
+		err := database.session(t).Session(&gorm.Session{Logger: rec}).Create(&slotRow{Scope: deploymentScope, Running: 1}).Error
+		if !errors.Is(err, gorm.ErrDuplicatedKey) {
 			t.Errorf("a second deployment-wide row was not refused as a duplicate key: %v", err)
+		}
+		if got := rec.failures(); len(got) != 1 || !errors.Is(got[0], gorm.ErrDuplicatedKey) {
+			t.Errorf("the refused row failed %v, want one statement failing with gorm.ErrDuplicatedKey", got)
 		}
 	})
 }
@@ -429,8 +434,12 @@ func TestIdempotencyIndexesCoverLiveRowsOnly(t *testing.T) {
 
 		live, second := keyed(t, "s1", "k", rowStateRunning), keyed(t, "s2", "k", rowStateSuspended)
 		mustInsert(&live)
-		if err := insert(&second); !errors.Is(err, gorm.ErrDuplicatedKey) {
+		liveRec := &reconcileSQLErrors{}
+		if err := database.session(t).Session(&gorm.Session{Logger: liveRec}).Create(&second).Error; !errors.Is(err, gorm.ErrDuplicatedKey) {
 			t.Errorf("two live sandboxes with one key: %v, want a duplicate key", err)
+		}
+		if got := liveRec.failures(); len(got) != 1 || !errors.Is(got[0], gorm.ErrDuplicatedKey) {
+			t.Errorf("the refused sandbox failed %v, want one statement failing with gorm.ErrDuplicatedKey", got)
 		}
 
 		tombstone := keyed(t, "s3", "k", rowStateDestroyed)
@@ -461,8 +470,12 @@ func TestIdempotencyIndexesCoverLiveRowsOnly(t *testing.T) {
 		cmd := commandOf(t, "c1", "s5", "run")
 		mustInsert(&cmd)
 		dup := commandOf(t, "c2", "s5", "run")
-		if err := insert(&dup); !errors.Is(err, gorm.ErrDuplicatedKey) {
+		commandRec := &reconcileSQLErrors{}
+		if err := database.session(t).Session(&gorm.Session{Logger: commandRec}).Create(&dup).Error; !errors.Is(err, gorm.ErrDuplicatedKey) {
 			t.Errorf("two commands with one key in one sandbox: %v, want a duplicate key", err)
+		}
+		if got := commandRec.failures(); len(got) != 1 || !errors.Is(got[0], gorm.ErrDuplicatedKey) {
+			t.Errorf("the refused command failed %v, want one statement failing with gorm.ErrDuplicatedKey", got)
 		}
 		elsewhere := commandOf(t, "c3", "s6", "run")
 		if err := insert(&elsewhere); err != nil {
