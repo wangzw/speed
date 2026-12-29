@@ -443,8 +443,20 @@ func TestCtlServeOneRequestPerConnection(t *testing.T) {
 	conn := ctlServeDial(t, dir)
 	ctlServeSendRequest(t, conn, wire.CtlRequest{Op: wire.CtlCancel})
 	ctlServeSendFrame(t, conn, wire.Frame{Kind: wire.KindEnd})
-	ctlServeSendRequest(t, conn, wire.CtlRequest{Op: wire.CtlDiscard})
-	ctlServeSendFrame(t, conn, wire.Frame{Kind: wire.KindEnd})
+	// The server may already have answered and closed, which refuses this second request.
+	discard, err := wire.EncodeHeader(wire.CtlRequest{Op: wire.CtlDiscard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []wire.Frame{{Kind: wire.KindHeader, Payload: discard}, {Kind: wire.KindEnd}} {
+		err := wire.WriteFrame(conn, f)
+		if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("write frame: %v", err)
+		}
+	}
 	if resp := ctlServeReadReply(t, conn, wire.CtlCancel); resp.Code != wire.CodeOK {
 		t.Fatalf("cancel answered %q", resp.Code)
 	}
