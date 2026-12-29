@@ -66,4 +66,6 @@
 
 ## 端到端测试
 
-未实现
+`pkg/sandbox/internal/e2e/interactive_integration_test.go` `TestJourneyInteractiveProgram`（步骤 1 至 11；向既没有声明标准输入也没有声明伪终端的命令写入被拒；对第 7 步的命令调整尺寸被拒；关闭伪终端命令的标准输入被拒，写入文件结束字符之后程序自行结束；监听 9090 端口的服务得不到地址）、`TestJourneyInteractiveProgramSessions`（经 `setsid` 启动的服务在取消之后仍可访问，直到沙箱销毁；第 6 步之后强制挂起再恢复）、`TestJourneyInteractiveProgramIsolation`（声明隔离的沙箱按发布的地址仍可访问，另一个沙箱里的命令直接连它的 8080 端口连不上）。每个用例在 SQLite 与 PostgreSQL 两种数据库上各跑一遍。
+
+声明隔离的沙箱访问沙箱之外的地址由 `pkg/sandbox/docker` 的集成用例 `TestIsolatedSandboxesCannotReachEachOther` 覆盖。

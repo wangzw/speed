@@ -457,7 +457,7 @@ const (
 1. 命令树上点名 `sandbox.manager` 与一个后端模块，并为数据库模块配置字段级加密的密钥。
 2. `mount-sources` 里的根目录按**守护进程所在主机**的文件系统解释。调用方与守护进程不在同一台主机时，这些目录须在守护进程那台主机上存在。
 3. 挂载源的根目录之下不得含调用方不愿让沙箱读写的内容：沙箱里的进程对读写挂载有完整的写权限。
-4. 沙箱里的进程可以在自己的读写挂载之内放符号链接、把目录换成符号链接。经它越出挂载源根目录的挂载由守护进程拒绝，指向根目录之内别处的照常跟随：一个挂载源的根目录之下，任何一处都可能经符号链接被挂进以该源挂载的沙箱。互不信任的各方各用各的挂载源；要求某条路径上没有符号链接的调用方，在创建与恢复之前自己查看。
+4. 沙箱里的进程可以在自己的读写挂载之内放符号链接、把目录换成符号链接。经它越出挂载源根目录的挂载由守护进程拒绝；相对写法、解析之后仍在根目录之内的照常跟随，绝对写法的即使指向根目录之内也被拒：一个挂载源的根目录之下，任何一处都可能经相对写法的符号链接被挂进以该源挂载的沙箱。互不信任的各方各用各的挂载源；要求某条路径上没有符号链接的调用方，在创建与恢复之前自己查看。
 5. 同一个守护进程服务多套部署时，各套部署的 `deployment` 互不相同：对账只删带本部署名的计算实例。
 6. 多副本部署里，全部副本的 `sandbox.docker.host` 指向同一个守护进程。
 7. `publish-address` 决定已发布的端口对谁可达：缺省的回环地址只让守护进程所在主机上的进程访问；改成对外的地址之后，能到达该地址的一方都能访问沙箱发布的端口，本能力不加任何认证。
@@ -492,9 +492,9 @@ const (
 | `pkg/observability` | `sandbox.manager`：可选的 `observability.MeterProvider`，缺席时不报指标 |
 | `pkg/log` | 工厂取可选的 logger 交给后端；`sandbox.manager` 记诊断 |
 | `pkg/internal/literal` | 工厂登记后端凭据的日志脱敏匹配器 |
-| Docker 的 Go 客户端 | 只被 `pkg/sandbox/docker` import |
+| Docker 的 Go 客户端 | 非测试代码里只被 `pkg/sandbox/docker` 与只供测试 import 的测试装置 `pkg/sandbox/internal/dockertest` import |
 
-根包依赖 `pkg/core`、`pkg/config`、`pkg/internal/literal` 与可选的 `pkg/log`，不 import 任何容器客户端，也不 import `pkg/db`、`pkg/tenant`、`pkg/http` 或 `pkg/authz`。`sandbox.manager` 不 import 任何后端实现子包，只经根包的 `Runtime` 触达后端。`sandbox.docker` 绑 Docker 的 Go 客户端 `github.com/moby/moby/client`（[REF-moby](../../references.md)），经它调用 Docker Engine API（[REF-docker-engine-api](../../references.md)）；这个库只进这一个实现子包（[architecture](../architecture.md) 不变量 11）。`Runtime` 的类型里不出现任何 Docker 类型。监督程序与 `sandbox.manager` 共用的调用约定放在 `pkg/sandbox` 之下的一个 internal 包里，监督程序除该包外不 import 本仓库的其他包，它的源文件带只在 Linux 上构建的约束。
+根包依赖 `pkg/core`、`pkg/config`、`pkg/internal/literal` 与可选的 `pkg/log`，不 import 任何容器客户端，也不 import `pkg/db`、`pkg/tenant`、`pkg/http` 或 `pkg/authz`。`sandbox.manager` 不 import 任何后端实现子包，只经根包的 `Runtime` 触达后端。`sandbox.docker` 绑 Docker 的 Go 客户端 `github.com/moby/moby/client`（[REF-moby](../../references.md)），经它调用 Docker Engine API（[REF-docker-engine-api](../../references.md)）；这个库在非测试代码里只进这一个实现子包，只供测试 import 的测试装置 `pkg/sandbox/internal/dockertest` 也用它连守护进程（[architecture](../architecture.md) 不变量 11）。`Runtime` 的类型里不出现任何 Docker 类型。监督程序与 `sandbox.manager` 共用的调用约定放在 `pkg/sandbox` 之下的一个 internal 包里，监督程序除该包外不 import 本仓库的其他包，它的源文件带只在 Linux 上构建的约束。
 
 ## UML 图
 
@@ -659,7 +659,7 @@ sequenceDiagram
 
 **`sandbox_slots` 表**，一行一个计数：`scope` 是租户标识或代表整个部署的固定值，该固定值取在租户标识的取值域之外，`running` 是该范围内运行中的沙箱数。它不是租户作用域的表，只由名额的占用与归还读写（见“名额”）。
 
-**记录目录的布局。** 每条命令在 `RecordDir` 的 `commands` 下有一个以命令标识命名的目录：
+**记录目录的布局。** 每条命令在 `RecordDir` 的 `commands` 下有一个以命令标识命名的目录，下表除 `workdir` 之外的各项都在这个目录里：
 
 | 文件 | 内容 | 写入者 |
 |---|---|---|
@@ -669,6 +669,7 @@ sequenceDiagram
 | `proc` | 命令的会话号与它的进程在环境里带的标记 | 监督进程，命令执行之前 |
 | `claim` | 空文件，以排他创建的方式建立，建成的一方决定这条命令是启动还是丢失 | 监督进程，或判定丢失与取消的各子命令、`idle` |
 | `status` | 结束原因、退出码、结束时刻、两条流各自的总长度、运行期间是否发生过内存不足的终止 | 监督进程，会话清空后先写临时文件再改名；丢失与启动之前被取消的命令由判定它的子命令或 `idle` 写 |
+| `workdir` | 镜像的工作目录，写成绝对路径，在 `RecordDir` 的根下，不在命令的目录里；命令没有给出工作目录时 `run` 取它，`idle` 还没有写下时稍候片刻，仍然没有或内容不是绝对路径即取 `/` | `idle` 子命令，计算实例每次启动时 |
 
 命令的目录存在即命令已到达沙箱；`status` 存在即命令已结束、它的会话里已没有进程，它以改名的方式出现，读取方不会读到写了一半的内容。
 
@@ -766,7 +767,7 @@ RowsAffected == 0 → 该范围到上限
 
 **每个版本的监督程序各在各的路径上。** 监督程序放在 `SupervisorDir` 之下以它内容的摘要命名的目录里，`sandbox.manager` 只调用自己带的那一份。配置 `supervisor` 列了多种架构时，`sandbox.manager` 不知道计算实例是哪种架构，依次试各架构的那一份：先试本进程对这个沙箱上次调通的那一份，各份都答 `ErrSupervisorUnavailable` 才按没有这一份处理。计算实例里没有这一份时那次 `Exec` 交回包裹 `ErrSupervisorUnavailable` 的错误，后端只在要执行的文件不存在时这样答：`sandbox.manager` 取得占有、调一次 `Runtime.Ensure` 把它放进去，再试一次，仍调不通答 `ErrSupervisorUnavailable`。已有的各份不删除、不改写，升级途中新旧副本各用各的一份。
 
-**记录目录里有一部分格式固定不变，其余兼容仍在用的各个版本。** 计算实例的主进程是建立它时那一份监督程序，挂起与恢复不重建计算实例，这一份可以比当前的旧任意多个版本，而它在每次启动时要读写当前版本建立的命令目录；沙箱里也可能有旧的一份起的监督进程在看着运行中的命令。因此命令目录的位置与名字，`boot`、`claim` 与 `status` 的名字及其存在与否的含义，`boot` 的内容（启动序号的十进制文本），以及原因为 `lost` 的 `status` 的内容，是不随版本改变的格式。`boot` 先写临时文件再改名，内容不是十进制数的按没有 `boot` 处理。其余的格式与 `ctl` 的约定，新的监督程序须兼容仍有计算实例在用的各个版本，使那些命令仍可查询、读取、写入与取消。
+**记录目录里有一部分格式固定不变，其余兼容仍在用的各个版本。** 计算实例的主进程是建立它时那一份监督程序，挂起与恢复不重建计算实例，这一份可以比当前的旧任意多个版本，而它在每次启动时要读写当前版本建立的命令目录；沙箱里也可能有旧的一份起的监督进程在看着运行中的命令。因此命令目录的位置与名字，`boot`、`claim` 与 `status` 的名字及其存在与否的含义，`boot` 的内容（启动序号的十进制文本），原因为 `lost` 的 `status` 的内容，两条输出流的目录名 `stdout` 与 `stderr`，以及流目录里段文件的名字（偏移的十九位零填充十进制文本），是不随版本改变的格式：旧的一份写原因为 `lost` 的 `status` 时，要读出当前版本写下的段文件名来取各流的长度。`boot` 先写临时文件再改名，内容不是十进制数的按没有 `boot` 处理。其余的格式与 `ctl` 的约定，新的监督程序须兼容仍有计算实例在用的各个版本，使那些命令仍可查询、读取、写入与取消。
 
 **请求经标准输入分帧送入。** 参数里只有调用约定的版本号、子命令与命令标识；命令行、工作目录、环境变量与其余请求内容都经 `ExecRequest.Stdin` 送入，不出现在后端的调用记录与进程列表里。请求以一个结束帧收尾，应答同样分帧并以结束帧收尾。
 
@@ -864,13 +865,13 @@ RowsAffected == 0 → 该范围到上限
 `sandbox.docker` 把一个沙箱映射为一个容器、一个记录卷与一组标签，把一个挂载源映射为一个卷。
 
 - **识别。** 容器名与卷名由沙箱标识导出；容器与记录卷都带标签 `speed.sandbox.deployment`（取配置 `deployment`）与 `speed.sandbox.id`。`Observe` 按第一个标签过滤列举容器与卷，已停止的容器与没有容器的记录卷都列出。
-- **`Ensure`。** 按名字查看容器：在运行即只补放监督程序，不再判定挂载；存在而未运行即启动；不存在即建立再启动。之后读出容器当前的端口映射并交回，主机一侧的端口在容器每次启动时由守护进程重新分配。建立之前按 `pull` 拉取镜像，带 `registries` 里匹配的凭据。挂载的源名在 `mount-sources` 里找不到，或挂载被“挂载”与“启动之前的查看”拒绝，答 `ErrMountNotAllowed`。已有的容器不随配置的改动而重建：`publish-address`、`network` 一类的配置只对此后建立的容器生效。
-- **挂载。** 每个挂载源在守护进程里是一个绑定到其根目录的卷，卷名由部署名与源名导出，后端在启动时使它存在并指向配置的根目录。一条挂载是这个卷加 `SubPath` 作卷内子路径，子路径与根的拼接由守护进程在容器每次启动时完成（[REF-docker-engine-api](../../references.md)）：拼接结果经符号链接越出根目录，或子路径不存在，守护进程在启动之前的查看或启动时拒绝，后端都答 `ErrMountNotAllowed`；它不代建子路径。每条挂载都以不预填充的方式声明：缺省时守护进程会在建立容器时把镜像里 `Target` 处的内容拷进空的挂载源，只读的挂载也不例外。守护进程照常跟随指向根目录之内别处的符号链接，本模块不查看子路径上的符号链接。挂载源的根目录有包含关系或解析之后相同，启动以 `ErrInvalidConfig` 失败。
+- **`Ensure`。** 按名字查看容器：在运行即只补放监督程序，不再判定挂载；存在而未运行即启动；不存在即建立再启动。之后读出容器当前的端口映射并交回，主机一侧的端口在容器每次启动时由守护进程重新分配。建立之前按 `pull` 拉取镜像，带 `registries` 里匹配的凭据。挂载的源名在 `mount-sources` 里找不到，或挂载被“挂载”与“启动之前的查看”拒绝，答 `ErrMountNotAllowed`。已有的容器不随配置的改动而重建：`publish-address`、`network` 一类的配置只对此后建立的容器生效。例外是从未启动过、主进程又不是当前那一份监督程序的容器：后端删掉它（记录卷保留），按建立的路径重建再启动。
+- **挂载。** 每个挂载源在守护进程里是一个绑定到其根目录的卷，卷名由部署名与源名导出，后端在启动时使它存在并指向配置的根目录。一条挂载是这个卷加 `SubPath` 作卷内子路径，子路径与根的拼接由守护进程在容器每次启动时完成（[REF-docker-engine-api](../../references.md)）：拼接结果经符号链接越出根目录，或子路径不存在，守护进程在启动之前的查看或启动时拒绝，后端都答 `ErrMountNotAllowed`；它不代建子路径。每条挂载都以不预填充的方式声明：缺省时守护进程会在建立容器时把镜像里 `Target` 处的内容拷进空的挂载源，只读的挂载也不例外。子路径上的符号链接由守护进程在它自己的卷挂载点上逐级解析，是否越出根目录也按这个挂载点判断：相对写法的照常跟随，解析结果仍在挂载点之内即接受；绝对写法的按守护进程所在主机的路径解析，即使按主机路径指向根目录之内，也落在挂载点之外，守护进程一样拒绝。本模块不查看子路径上的符号链接。挂载源的根目录按规整之后的字面写法比较，有包含关系或相同，启动以 `ErrInvalidConfig` 失败；根目录按守护进程所在的主机解释，后端不解析其中的符号链接，只经符号链接才相同或相互包含的两个根目录查不出来。
 - **目标路径的解析。** 容器以声明的 `Target` 作挂载的目标建立，守护进程在启动时自己顺着容器文件系统里的符号链接把挂载落到实处；`Target` 经过 `/var/run`、`/bin` 一类镜像自带的符号链接时因此照常可用，沙箱里按声明的写法访问得到。从未启动过的容器，即状态里没有启动时刻的，后端在启动之前依次做下面几件事，它们可以重复执行，中途失败的下一次整个重做。其一，经 archive 端点逐级查看各 `Target`，按其中的符号链接解析出不含符号链接的路径；解析出的路径是 `/`，与 `RecordDir` 或 `SupervisorDir` 相同、在它们之内或是它们的上级，或有挂载解析出同一个路径，答 `ErrMountNotAllowed`。其二，取容器的文件系统差异，把其中标为新增、且是某条 `Target` 解析出的路径的上级的目录改为归沙箱的运行身份：archive 端点每次调用都会先放好各挂载，并以 root 建出缺少的挂载位置，凭查看分不出哪一级是镜像自带的，而文件系统差异只比较容器的可写层与镜像，不经过挂载。`Target` 自身不改属主，它在 archive 的视图里就是挂载源；不在差异里的各级是镜像自带的，或在另一条挂载之内，都不动。其三，把解析结果记在 `SupervisorDir` 下后端自己的一个文件里。容器丢失之后重建时重新解析、重新记下。交给调用方的 `Mount.Target` 仍是声明的写法。
 - **启动之前的查看。** 容器每次启动之前，新建与原样启动都在内，后端先查看、后放入文件。它经 archive 端点读出目录项的类型、属主与权限位：根目录不可被沙箱的运行身份写；`SupervisorDir` 已存在时须是归 root、不可被沙箱的运行身份写的目录，其下各摘要目录同样如此，不存在时由后端在查看之后建出；`RecordDir` 不是符号链接；否则答 `ErrImageUnusable`。“可被运行身份写”指属主是该身份的用户，或属组是该身份的组而组可写，或其他人可写；运行身份是 uid 0 时不查根目录这一条。`SupervisorDir` 与 `RecordDir` 都直接在根目录之下，根目录不可写，它们就改不了名、换不成符号链接。已经启动过的容器，各挂载的 `Target` 从根目录起逐级重新解析一次，每一级都查看而不只看末级：结果与记下的不同，或有一级不再是目录，答 `ErrMountNotAllowed`：前者错误点名是哪一级；后者守护进程放好各挂载时就拒绝了读取，后端只认得出是哪个挂载位置，错误点名这个 `Target`。有一级已不存在的，守护进程放挂载时把缺的各级按 root、`0755` 建出，挂载仍落在记下的位置，不算不同。启动过而记下的文件不存在同样答 `ErrMountNotAllowed`。**这项比对是尽力而为的。** 沙箱里的进程可以在自己可写的目录下把挂载位置的上级换成符号链接，下一次启动时守护进程会照着链接把挂载落到别处，包括 `SupervisorDir`；比对拦得住不经意的改动与简单的调包，拦不住精心的布置：archive 端点在查看之前先顺着容器里现有的符号链接放好各挂载，后放的挂载可以遮住先前的符号链接，见“非保证”。
 - **监督程序。** 按镜像的架构从 `Instance.Supervisor` 里取对应的一份，经 archive 端点放到容器文件系统里 `SupervisorPath` 给出的路径：文件与各级目录归 root 所有，别的身份只能读与执行。路径里有内容的摘要，放入的总是一个新文件，已有的各份不动；路径上已有文件时核对它归 root 且内容与要放的一份相同，不同即答 `ErrImageUnusable`，正在执行它们的进程不受影响。没有对应架构的一份答 `ErrSupervisorUnavailable`。容器每次启动之前，新建与原样启动都在内，另把 `Instance.Generation` 写进 `GenerationPath`。记录卷的根目录经一次拷入归沙箱的运行身份所有。
 - **容器的固定配置。** 主进程是建立容器时那一份监督程序的 `idle` 子命令，由守护进程提供的 init 进程带起，命令退出后留下的进程由它回收；以 `uid:gid` 的数字形式指定用户；去掉全部 capability；设置 `no-new-privileges`；不设特权模式；挂载只有声明的挂载与记录卷；容器的日志关闭，沙箱里的进程写到主进程标准流的内容不落盘；未声明 `Isolated` 的接入 `network`，声明了的接入 `isolated-network`；声明的端口发布到 `publish-address` 上由守护进程分配的端口，未声明的端口不发布；`Limits` 的 CPU、内存与进程数映射到容器的对应上限。
-- **隔离。** `isolated-network` 是一个关闭了容器间通信的桥接网络（[REF-docker-engine-api](../../references.md)）：接在其上的容器彼此不可达，与 `network` 上的容器也互不可达，出站照常。`Capabilities` 的 `Isolation` 取配置 `isolation` 的值：关闭容器间通信靠守护进程写主机的防火墙规则，这项管理是否开着后端无从察觉，由部署者核实后再开启（REQ-sandbox-020、REQ-sandbox-021）。名字已存在而没有关闭容器间通信的网络，启动以 `ErrInvalidConfig` 失败。
+- **隔离。** `isolated-network` 是一个关闭了容器间通信的桥接网络（[REF-docker-engine-api](../../references.md)）：接在其上的容器彼此不可达，与 `network` 上的容器也互不可达，出站照常。`Capabilities` 的 `Isolation` 取配置 `isolation` 的值：关闭容器间通信靠守护进程写主机的防火墙规则，这项管理是否开着后端无从察觉：守护进程信息里的 `FirewallBackend` 只说明用的是哪种防火墙后端，关闭了这项管理照样给出，不能据此判断。由部署者核实后再开启（REQ-sandbox-020、REQ-sandbox-021）。名字已存在而没有关闭容器间通信的网络，启动以 `ErrInvalidConfig` 失败。
 - **`Release`** 停止容器，保留容器与记录卷。**`Remove`** 强制删除容器，再删除记录卷；两者都把“不存在”当作成功。
 - **`Exec`** 建立并启动一次 exec，把 stdin、stdout 与 stderr 接到请求给的读写端，结束后取退出码。启动之后查看这次 exec：进程号为零即没有启动起来，交回错误，流里的文字不当作应答；此时退出码为 127 即要执行的文件不存在，包裹 `ErrSupervisorUnavailable`，其余不用这个哨兵。exec 的工作目录固定为 `/`，镜像的工作目录另行交给 `run`，否则它被沙箱里的进程删除之后每次 exec 都得到同样的退出码。容器没有在运行时建立 exec 即被拒，答 `ErrRuntimeUnavailable`；标准输入总是接上，`ctx` 结束时关闭它。命令的结果不依赖这次 exec 的连接（[ADR-sandbox-command-supervision](../../adr/adr-sandbox-command-supervision.md)）。
 - **磁盘上限。** `Capabilities` 的 `DiskLimit` 取 `disk-limit` 的值。`disk-limit` 为真时，`Limits.DiskBytes` 作为容器可写层的大小上限交给守护进程；为假时该项被忽略，启动诊断写明。守护进程只在一部分存储驱动与底层文件系统的组合下兑现它，是否兑现由部署者核实后再开启。这个上限不覆盖绑定挂载的内容与记录卷。
@@ -972,7 +973,7 @@ RowsAffected == 0 → 该范围到上限
 
 ### 非保证
 
-- **一个挂载源的根目录之下没有进一步的隔离。** 子路径上指向根目录之内的符号链接照常跟随，本模块分不清一个符号链接出自调用方还是出自沙箱：沙箱放下的符号链接可以让另一条挂载落到同一个根目录之下的别处。经符号链接越出根目录的挂载由守护进程一律拒绝。
+- **一个挂载源的根目录之下没有进一步的隔离。** 子路径上相对写法、解析之后仍在根目录之内的符号链接照常跟随，本模块分不清一个符号链接出自调用方还是出自沙箱：沙箱放下的相对写法的符号链接可以让另一条挂载落到同一个根目录之下的别处。经符号链接越出根目录的挂载由守护进程一律拒绝，经过绝对写法的符号链接的挂载即使按主机路径指向根目录之内也同样被拒。
 - **挂载位置上级的改动拦不全，监督程序因此可能被换掉。** 沙箱里的进程可以在自己可写的目录下把挂载位置的上级换成符号链接，使下一次启动时一条挂载落到 `SupervisorDir` 之下某一份监督程序的目录上。启动之前的比对经 archive 端点查看，而它先顺着这些符号链接放好各挂载，后放的挂载可以遮住先前的符号链接，这样的布置查不出来。得手之后，沙箱里的代码拿得到这个沙箱此后每一条命令的命令行、环境变量与写入的字节，也可以伪造它们的结果；它出不了这个沙箱。
 - **沙箱里的进程改动了挂载位置的上级之后，沙箱可能恢复不了。** 挂载位置上本能力建出的各级目录归沙箱的运行身份，它们被换成符号链接或普通文件之后，下一次启动之前的查看答 `ErrMountNotAllowed`；调用方销毁后重建。被改名或删掉的，守护进程下一次启动时按 root、`0755` 重新建出，沙箱照常恢复，这几级从此归 root。
 - **主机上的进程读写挂载的内容时，面对的是沙箱写过的内容。** 其中的符号链接可以指向主机上的任何位置，本模块不替主机上的进程防备。
@@ -1033,7 +1034,7 @@ RowsAffected == 0 → 该范围到上限
 - `Ensure` 幂等，并在计算实例里提供 `RecordDir`：沙箱的运行身份可写，内容在 `Release` 与 `Ensure` 之间保留，包括计算实例被重建的情形，`Remove` 时删除。
 - `Ensure` 按挂载源的名字解析挂载；未声明的源答 `ErrMountNotAllowed`。源名在各后端里指向什么由后端自己的配置决定。后端在每一次使计算实例运行时都保证挂进去的位置没有经符号链接越出挂载源，只在建立计算实例时保证一次不够。
 - `Ensure` 每一次返回时，`SupervisorPath` 给出的路径上都是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此，已有的各份不动；沙箱的运行身份可以执行它们而不能改写它们。怎样把它放进计算实例由后端决定。没有相符的一份答 `ErrSupervisorUnavailable`。
-- 计算实例每一次启动之前，`Instance.Generation` 写进 `GenerationPath`，各挂载落在建立计算实例时按镜像解析出的位置上，后端尽力查出这个位置此后被换成符号链接的情形；落在另一条挂载之内的 `Target` 只保证到查看的那一刻。目标路径上不存在的各级目录归沙箱的运行身份，落在另一条挂载之内的各级除外。解析出的路径同样不得是 `/`，不得与 `RecordDir` 或 `SupervisorDir` 相同、在它们之内或是它们的上级，各条挂载解析出的路径互不相同。
+- 计算实例每一次启动之前，`Instance.Generation` 写进 `GenerationPath`，各挂载落在建立计算实例时按镜像解析出的位置上，后端尽力查出这个位置此后被换成符号链接的情形；落在另一条挂载之内的 `Target` 只保证到查看的那一刻。建立计算实例时目标路径上不存在的各级目录归沙箱的运行身份，落在另一条挂载之内的各级除外；它们此后被改名或删掉、由守护进程在下一次启动时重新建出的，归 root。解析出的路径同样不得是 `/`，不得与 `RecordDir` 或 `SupervisorDir` 相同、在它们之内或是它们的上级，各条挂载解析出的路径互不相同。
 - `Exec` 以沙箱的运行身份执行，命令留下的后台进程在 `Exec` 返回之后继续运行，直到计算实例被释放或删除。`ctx` 结束或调用方进程退出时那个进程的标准输入被关闭。进程没有启动起来时交回错误，与进程自己的非零退出码可区分；要执行的文件不存在时错误包裹 `ErrSupervisorUnavailable`，别的成因不用它。`ExecRequest.Stdin` 没有读到末尾而进程已退出时 `Exec` 照常返回。
 - 同一个计算实例里各次 `Exec` 的进程彼此可见，读得到同一份 `/proc` 与 cgroup 的 `memory.events`；计算实例的主进程回收孤儿进程。
 - `RecordDir` 所在的文件系统支持 unix 套接字、排他创建与原子改名。
@@ -1058,8 +1059,8 @@ k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、后端工厂、哨兵 | 部分实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed` |
-| 生命周期与命令 `sandbox.manager` | 未实现 | — |
-| Docker 后端 `sandbox.docker` | 未实现 | — |
-| 监督程序 `pkg/sandbox/supervisor` | 未实现 | — |
+| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
+| 生命周期与命令 `sandbox.manager` | 已实现 | `pkg/sandbox/manager/module.go` `Module`；`pkg/sandbox/manager/config.go` `ModuleName` |
+| Docker 后端 `sandbox.docker` | 已实现 | `pkg/sandbox/docker/module.go` `ModuleName` |
+| 监督程序 `pkg/sandbox/supervisor` | 已实现 | `pkg/sandbox/supervisor/main.go` `main` |
 | Kubernetes 后端 `sandbox.k8s` | 未实现 | — |

@@ -66,3 +66,21 @@ env -C pkg golangci-lint run ./sandbox/...
 
 Run `golangci-lint` from inside `pkg`: handed an absolute path from outside the
 module it prints zero issues without loading the packages.
+
+The journey tests live in `internal/e2e`. The directory holds only
+`integration`-tagged test files, so an untagged build or test finds no package
+there. The cases assemble `sandbox.manager` and `sandbox.docker` with the real
+supervisor on the Docker daemon `DOCKER_HOST` names (the local unix socket when
+it is unset), and each runs once on SQLite and once on the PostgreSQL that
+`make deps-up` brings up from `compose.yaml`. A daemon or database that cannot
+be reached fails the case; no case is ever skipped. Each case takes its own
+deployment name from `dockertest.Deployment`, and the containers, volumes and
+networks carrying that name's label are removed when the case ends. Run them by
+name from the repository root, with the backends' environment exported:
+
+```
+make deps-up
+backend_env="$(python3 tools/backends.py env --state .cache/test-backends.env)" && set -a && eval "$backend_env" && set +a
+go -C pkg test -count=1 -timeout=60m -tags=integration ./sandbox/internal/e2e/ -run '^TestJourneyLongRunningWork$'
+make deps-down
+```

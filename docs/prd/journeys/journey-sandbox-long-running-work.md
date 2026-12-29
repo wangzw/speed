@@ -75,4 +75,6 @@
 
 ## 端到端测试
 
-未实现
+`pkg/sandbox/internal/e2e/long_running_integration_test.go` `TestJourneyLongRunningWork`（步骤 1 至 13；第 4 步的业务进程重启这样模拟：先关闭[注册表](../../glossary.md)，再在同一数据库与同一 Docker 守护进程上建新的注册表）、`TestJourneyLongRunningWorkInstanceLost`（第 6 步之前沙箱的计算实例意外消失）、`TestJourneyLongRunningWorkRefusals`（第 3 步之后不再读取而积压的输出超过上限；第 10 步时仍有命令在运行，取消该命令之后挂起成功；第 11 步时租户 T 已到上限，销毁另一个沙箱之后恢复成功）。每个用例在 SQLite 与 PostgreSQL 两种数据库上各跑一遍。
+
+第 1 步与第 2 步的调用中途失败两条备选路径由 `pkg/sandbox/manager` 的包内用例覆盖。
