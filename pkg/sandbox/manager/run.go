@@ -136,9 +136,9 @@ func (m *manager) recordCommand(ctx context.Context, tenantID, sandboxID string,
 ) (commandRow, int64, error) {
 	var wanted, row commandRow
 	var generation int64
-	// The key is looked up first, so a repeat meets no unique violation; two
-	// first calls that race on PostgreSQL still can, and take the second
-	// transaction, since the first one is then unusable.
+	// Touching the sandbox row serializes the Runs on one sandbox, so a later
+	// call finds the existing row at the key lookup; re-reading the key in a
+	// second transaction after a unique violation is only a fallback.
 	err := m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var now int64
 		var err error

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/sandbox"
@@ -18,6 +19,11 @@ import (
 // errLeaseMismatch is what a transaction inside Release returns when the locked
 // read shows the lease is no longer this holder's.
 var errLeaseMismatch = errors.New("sandbox.manager: lease no longer held")
+
+// liveIdempotencyPredicate must stay the literal predicate of the migrations'
+// unique index on the idempotency key: SQLite takes the conflict target only
+// when its predicate is the index's own.
+const liveIdempotencyPredicate = "state <> '" + rowStateDestroyed + "'"
 
 // dbLeaser is the leaser over the sandboxes table. Every statement names
 // tenant_id and runs under tenant.CrossTenant, so it behaves the same for a
@@ -113,11 +119,20 @@ func (l dbLeaser) insertHeld(ctx context.Context, row *sandboxRow, labels []labe
 		row.LeaseHolder = holder
 		row.LeaseUntil = now + duration.Milliseconds()
 		row.Generation = 1
-		if err = tx.Create(row).Error; err != nil {
-			if row.IdempotencyKey != nil && errors.Is(err, gorm.ErrDuplicatedKey) {
-				return errIdempotencyTaken
-			}
-			return fmt.Errorf("sandbox %s: inserting the row: %w", row.ID, err)
+		insert := tx
+		if row.IdempotencyKey != nil {
+			insert = tx.Clauses(clause.OnConflict{
+				Columns:     []clause.Column{{Name: "tenant_id"}, {Name: "idempotency_key"}},
+				TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: liveIdempotencyPredicate}}},
+				DoNothing:   true,
+			})
+		}
+		result := insert.Create(row)
+		if result.Error != nil {
+			return fmt.Errorf("sandbox %s: inserting the row: %w", row.ID, result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return errIdempotencyTaken
 		}
 		if len(labels) > 0 {
 			if err = tx.Create(&labels).Error; err != nil {

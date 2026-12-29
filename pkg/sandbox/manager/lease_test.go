@@ -857,6 +857,63 @@ func TestInsertHeld(t *testing.T) {
 	})
 }
 
+// TestInsertHeldConflictStatements checks that a taken idempotency key fails no
+// statement, while a keyed insert that conflicts on the id still does.
+func TestInsertHeldConflictStatements(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		recorded := func(tm *testManager) *reconcileSQLErrors {
+			rec := &reconcileSQLErrors{}
+			tm.m.db = tm.m.db.Session(&gorm.Session{Logger: rec})
+			return rec
+		}
+		t.Run("the same idempotency key fails no statement", func(t *testing.T) {
+			tm, _ := leaseManager(t, e)
+			rec := recorded(tm)
+			first := leaseInsertRow(t, "sbx-1", "key-1")
+			held, err := tm.m.leases.insertHeld(t.Context(), &first, nil, "test", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = held.Release(context.Background(), nil) })
+			second := leaseInsertRow(t, "sbx-2", "key-1")
+			var ranInTx bool
+			_, err = tm.m.leases.insertHeld(t.Context(), &second, nil, "test", func(*gorm.DB) error {
+				ranInTx = true
+				return nil
+			})
+			if !errors.Is(err, errIdempotencyTaken) {
+				t.Fatalf("second insertHeld = %v, want errIdempotencyTaken", err)
+			}
+			if ranInTx {
+				t.Error("inTx ran for a taken key")
+			}
+			if got := rec.failures(); len(got) != 0 {
+				t.Errorf("a taken key failed %d statements, want none; the first is gorm.ErrDuplicatedKey: %v: %v",
+					len(got), errors.Is(got[0], gorm.ErrDuplicatedKey), got)
+			}
+		})
+		t.Run("a keyed conflict on the id is an internal error", func(t *testing.T) {
+			tm, _ := leaseManager(t, e)
+			rec := recorded(tm)
+			first := leaseInsertRow(t, "sbx-1", "key-1")
+			held, err := tm.m.leases.insertHeld(t.Context(), &first, nil, "test", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = held.Release(context.Background(), nil) })
+			again := leaseInsertRow(t, "sbx-1", "key-2")
+			_, err = tm.m.leases.insertHeld(t.Context(), &again, nil, "test", nil)
+			if err == nil || errors.Is(err, errIdempotencyTaken) {
+				t.Fatalf("insertHeld of a taken id with a free key = %v, want an error that is not errIdempotencyTaken", err)
+			}
+			got := rec.failures()
+			if len(got) != 1 || !errors.Is(got[0], gorm.ErrDuplicatedKey) {
+				t.Errorf("a conflict on the id failed %v, want one statement failing with gorm.ErrDuplicatedKey", got)
+			}
+		})
+	})
+}
+
 func TestAcquireConcurrentOnlyOneWins(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm, _ := leaseManager(t, e)
