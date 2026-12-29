@@ -56,6 +56,9 @@ func wantGauge(t *testing.T, reader *sdkmetric.ManualReader, running, suspended,
 	}
 }
 
+// TestRegisterGaugesReportsLatestRound checks that the sandbox gauge reports
+// nothing before the first round and then the running, suspended and destroying
+// counts of the latest successful round, keeping them when a round fails.
 func TestRegisterGaugesReportsLatestRound(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -103,6 +106,8 @@ func TestRegisterGaugesReportsLatestRound(t *testing.T) {
 	})
 }
 
+// TestRegisterGaugesInstrument checks that the sandbox gauge carries the
+// sandbox unit and one point per state: running, suspended and destroying.
 func TestRegisterGaugesInstrument(t *testing.T) {
 	m := &manager{}
 	reader, meter := readerFor(t)
@@ -129,6 +134,8 @@ func TestRegisterGaugesInstrument(t *testing.T) {
 	}
 }
 
+// TestRegisterGaugesUnregister checks that unregistering the gauges stops the
+// sandbox gauge from reporting.
 func TestRegisterGaugesUnregister(t *testing.T) {
 	m := &manager{}
 	reader, meter := readerFor(t)
@@ -146,6 +153,8 @@ func TestRegisterGaugesUnregister(t *testing.T) {
 	}
 }
 
+// TestRegisterGaugesWithoutMeter checks that registering gauges without a meter
+// does nothing and returns neither a registration nor an error.
 func TestRegisterGaugesWithoutMeter(t *testing.T) {
 	m := &manager{}
 	registration, err := m.registerGauges(nil)

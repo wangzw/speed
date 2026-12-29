@@ -261,6 +261,9 @@ func reconcileRowByID(t *testing.T, rows []reconcileRow, id string) reconcileRow
 	return reconcileRow{}
 }
 
+// TestReconcileOnceReadsAllRowsWithoutEncryptedColumns checks that a round
+// reads all tenants' rows and running commands without the encrypted columns,
+// so undecryptable rows are still reconciled, and records the per-state counts.
 func TestReconcileOnceReadsAllRowsWithoutEncryptedColumns(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -336,6 +339,9 @@ func TestReconcileOnceReadsAllRowsWithoutEncryptedColumns(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceJudgesLeaseByDatabaseClock checks that a sandbox counts as
+// leased by the database's clock and not the manager's, so a running lease is
+// honoured and an ended or absent one is not.
 func TestReconcileOnceJudgesLeaseByDatabaseClock(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -363,6 +369,9 @@ func TestReconcileOnceJudgesLeaseByDatabaseClock(t *testing.T) {
 	})
 }
 
+// TestClassifyForReconcile checks which disposition a round picks for chosen
+// combinations of row state, instance presence, running commands, unwritten
+// published list, held lease and deleted tenant.
 func TestClassifyForReconcile(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -400,6 +409,9 @@ func TestClassifyForReconcile(t *testing.T) {
 	}
 }
 
+// TestReconcileOnceObserveFailureFailsRound checks that a failed observation
+// fails the round with a runtime-unavailable error before any other backend
+// call, and the round's duration is still recorded.
 func TestReconcileOnceObserveFailureFailsRound(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -436,6 +448,9 @@ func TestReconcileOnceObserveFailureFailsRound(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceRemovesOrphanInstances checks that a round removes every
+// runtime instance, running or only a record directory, that has no sandbox
+// row, without leasing, and logs each as a warning.
 func TestReconcileOnceRemovesOrphanInstances(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -476,6 +491,9 @@ func TestReconcileOnceRemovesOrphanInstances(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceKeepsInstancesWithRows checks that an instance whose sandbox
+// row exists, in any state and even one created after the round read the table,
+// is never removed as an orphan.
 func TestReconcileOnceKeepsInstancesWithRows(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -505,6 +523,9 @@ func TestReconcileOnceKeepsInstancesWithRows(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceRunsDispositionsConcurrently checks that a round works on
+// exactly the reconcile concurrency limit of sandboxes at the same time, no
+// fewer and no more.
 func TestReconcileOnceRunsDispositionsConcurrently(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		const orphans = 3 * reconcileConcurrency
@@ -558,6 +579,9 @@ func TestReconcileOnceRunsDispositionsConcurrently(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceIsolatesAndLogsFailures checks that one sandbox's failed
+// action neither stops the others nor fails the round and is logged as a
+// warning, while a busy answer is skipped quietly.
 func TestReconcileOnceIsolatesAndLogsFailures(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -597,6 +621,9 @@ func TestReconcileOnceIsolatesAndLogsFailures(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceLogsAtDebugWhileStopping checks that an action cancelled
+// because the loop is stopping is logged at debug level only, never as a
+// warning or an error, and is not counted as done.
 func TestReconcileOnceLogsAtDebugWhileStopping(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -628,6 +655,9 @@ func TestReconcileOnceLogsAtDebugWhileStopping(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceRecordsRoundEnd checks that a finished round records its
+// duration in the histogram and logs a debug line with the duration, the
+// sandbox count and the number of actions taken.
 func TestReconcileOnceRecordsRoundEnd(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)

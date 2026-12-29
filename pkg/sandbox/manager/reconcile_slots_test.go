@@ -57,6 +57,9 @@ func reconcileSeedHeldSlotSandboxes(t *testing.T, tm *testManager) {
 	}
 }
 
+// TestReconcileOnceCorrectsSlotCounts checks that a round rewrites the
+// deployment-wide and per-tenant slot counts to the number of running sandboxes
+// actually present and logs each correction as a warning.
 func TestReconcileOnceCorrectsSlotCounts(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -93,6 +96,8 @@ func TestReconcileOnceCorrectsSlotCounts(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceLeavesMatchingSlotCounts checks that slot counts already
+// equal to the running sandboxes are left unchanged and not logged.
 func TestReconcileOnceLeavesMatchingSlotCounts(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -117,6 +122,8 @@ func TestReconcileOnceLeavesMatchingSlotCounts(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceLeavesMissingSlotRowsAlone checks that a scope with running
+// sandboxes but no slot row gets no row created by the round.
 func TestReconcileOnceLeavesMissingSlotRowsAlone(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -132,6 +139,9 @@ func TestReconcileOnceLeavesMissingSlotRowsAlone(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceChecksSlotsAfterDispositions checks that slot counts are
+// compared after the round's other steps have run, so a sandbox suspended by an
+// earlier step is not counted as running.
 func TestReconcileOnceChecksSlotsAfterDispositions(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -161,6 +171,8 @@ func TestReconcileOnceChecksSlotsAfterDispositions(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceReturnsSlotListingFailure checks that a failure to read the
+// slot table fails the round with that error.
 func TestReconcileOnceReturnsSlotListingFailure(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)

@@ -117,6 +117,9 @@ func driveModule(t *testing.T, e engine, a moduleAssembly, action func(ctx conte
 	})
 }
 
+// TestModuleDescriptor checks the module descriptor: its name, required and
+// optional capabilities, the two capabilities it provides and the four
+// resources it ships.
 func TestModuleDescriptor(t *testing.T) {
 	m := Module()
 	if m.Name != ModuleName {
@@ -190,6 +193,9 @@ func TestModuleDescriptor(t *testing.T) {
 	}
 }
 
+// TestModuleAssembles checks that the module assembles around a runtime, the
+// database and the tenant catalog, and provides the sandbox service and a
+// quiescer.
 func TestModuleAssembles(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		err := driveModule(t, e, moduleAssembly{}, func(_ context.Context, reg *core.Registry) error {
@@ -211,6 +217,9 @@ func TestModuleAssembles(t *testing.T) {
 	})
 }
 
+// TestModuleRequiresProviders checks that assembly fails naming the missing
+// capability when the runtime or the tenant catalog is absent, and with an
+// invalid-config error when the manager's configuration section is empty.
 func TestModuleRequiresProviders(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		noop := func(context.Context, *core.Registry) error { return nil }
@@ -243,6 +252,9 @@ func TestModuleRequiresProviders(t *testing.T) {
 	})
 }
 
+// TestModuleToleratesMissingOptionals checks that the module assembles and
+// still reads the declared setting defaults with any of its optional
+// capabilities absent.
 func TestModuleToleratesMissingOptionals(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		check := func(t *testing.T, a moduleAssembly) {
@@ -426,6 +438,8 @@ func TestModuleMountsItsSettings(t *testing.T) {
 	})
 }
 
+// TestQuiescentWhenReconcileOff checks that a product with reconciliation
+// turned off reports itself quiescent, both bare and assembled.
 func TestQuiescentWhenReconcileOff(t *testing.T) {
 	p := &product{}
 	if !p.Quiescent() {

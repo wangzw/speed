@@ -159,6 +159,9 @@ func wantNoEnsure(t *testing.T, f *resumeFixture) {
 	}
 }
 
+// TestResumeSuspendedSandbox checks that resuming a suspended sandbox takes a
+// slot, ensures the instance from the stored declaration and leaves it running
+// with the ports Ensure returned.
 func TestResumeSuspendedSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -218,6 +221,9 @@ func TestResumeSuspendedSandbox(t *testing.T) {
 	})
 }
 
+// TestResumeEmptyAddressesAreWritten checks that a resume whose Ensure
+// publishes no ports still records an empty published list and does not leave
+// it unwritten.
 func TestResumeEmptyAddressesAreWritten(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -232,6 +238,9 @@ func TestResumeEmptyAddressesAreWritten(t *testing.T) {
 	})
 }
 
+// TestResumeRunningSandboxOnlyEnsures checks that resuming a sandbox that is
+// already running takes no slot and skips the image check, only re-ensuring the
+// instance and refreshing its published ports.
 func TestResumeRunningSandboxOnlyEnsures(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -268,6 +277,9 @@ func TestResumeRunningSandboxOnlyEnsures(t *testing.T) {
 	})
 }
 
+// TestResumeRevalidatesSuspended checks that resuming a suspended sandbox
+// re-validates the image, root user and isolation against the current
+// configuration, refusing with nothing changed, and succeeds once restored.
 func TestResumeRevalidatesSuspended(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -327,6 +339,8 @@ func TestResumeRevalidatesSuspended(t *testing.T) {
 	}
 }
 
+// TestResumeSlotRefusals checks that a quota or capacity refusal from the slot
+// keeper is returned as is and leaves the row suspended without calling Ensure.
 func TestResumeSlotRefusals(t *testing.T) {
 	for _, refusal := range []error{sandbox.ErrQuotaExceeded, sandbox.ErrCapacityExceeded} {
 		t.Run(refusal.Error(), func(t *testing.T) {
@@ -352,6 +366,9 @@ func TestResumeSlotRefusals(t *testing.T) {
 	}
 }
 
+// TestResumeEnsureFailureUndoesOwnTransition checks that a failed Ensure
+// returns the backend's sentinel error or runtime-unavailable and puts the
+// sandbox back to suspended with its slot freed.
 func TestResumeEnsureFailureUndoesOwnTransition(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -397,6 +414,9 @@ func TestResumeEnsureFailureUndoesOwnTransition(t *testing.T) {
 	}
 }
 
+// TestResumeEnsureFailureOnRunningKeepsState checks that a failed Ensure on an
+// already running sandbox returns runtime-unavailable and leaves its state,
+// published ports and slot alone.
 func TestResumeEnsureFailureOnRunningKeepsState(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -425,6 +445,9 @@ func TestResumeEnsureFailureOnRunningKeepsState(t *testing.T) {
 	})
 }
 
+// TestResumeBusyAndLeaseLost checks that a busy lease is returned as
+// sandbox-busy before Ensure runs, and that a lease taken over before it is
+// handed back is reported as sandbox-busy after Ensure ran.
 func TestResumeBusyAndLeaseLost(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("acquire is busy", func(t *testing.T) {
@@ -457,6 +480,9 @@ func TestResumeBusyAndLeaseLost(t *testing.T) {
 	})
 }
 
+// TestResumeCanceledContextUndoes checks that cancelling the caller's context
+// during Ensure returns the cancellation, undoes the transition and frees the
+// slot.
 func TestResumeCanceledContextUndoes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -482,6 +508,9 @@ func TestResumeCanceledContextUndoes(t *testing.T) {
 	})
 }
 
+// TestResumeNotFound checks that resuming an unknown, malformed, another
+// tenant's or destroyed sandbox answers not-found, without calling Ensure or
+// touching the other tenant's row.
 func TestResumeNotFound(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -504,6 +533,9 @@ func TestResumeNotFound(t *testing.T) {
 	})
 }
 
+// TestResumeInTxRejectsUnexpectedState checks that the in-transaction resume
+// step answers not-found for a row that is destroyed or in an unknown state,
+// taking no slot and changing nothing.
 func TestResumeInTxRejectsUnexpectedState(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)
@@ -529,6 +561,9 @@ func TestResumeInTxRejectsUnexpectedState(t *testing.T) {
 	})
 }
 
+// TestResumeReleasesWithCleanupContext checks that the lease is handed back
+// under a fresh context that has a deadline even when the caller's
+// context was cancelled during Ensure, so the resume still completes.
 func TestResumeReleasesWithCleanupContext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newResumeFixture(t, e)

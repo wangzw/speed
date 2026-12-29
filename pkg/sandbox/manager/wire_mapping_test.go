@@ -9,6 +9,8 @@ import (
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 )
 
+// TestRootPathConstantsMatchWire checks that the root package's record,
+// supervisor and generation paths equal the wire package's.
 func TestRootPathConstantsMatchWire(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -25,6 +27,9 @@ func TestRootPathConstantsMatchWire(t *testing.T) {
 	}
 }
 
+// TestRootReasonsMatchWireStatus checks that every command end reason of the
+// root package survives a wire status round trip, and that the destroyed reason
+// is refused on the wire.
 func TestRootReasonsMatchWireStatus(t *testing.T) {
 	finished := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	reasons := []sandbox.Reason{
@@ -55,6 +60,9 @@ func TestRootReasonsMatchWireStatus(t *testing.T) {
 	})
 }
 
+// TestTerminalSizeMatchesWireTTYSize checks that the root terminal size and the
+// wire TTY size have the same fields, so one converts to the other field by
+// field.
 func TestTerminalSizeMatchesWireTTYSize(t *testing.T) {
 	root := reflect.TypeFor[sandbox.TerminalSize]()
 	wired := reflect.TypeFor[wire.TTYSize]()

@@ -159,6 +159,8 @@ func runRequestSent(t *testing.T, sent []byte) wire.RunRequest {
 	return req
 }
 
+// TestRunValidatesSpec checks that Run refuses a malformed command spec as an
+// invalid request before any row is written or the supervisor is called.
 func TestRunValidatesSpec(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -194,6 +196,9 @@ func TestRunValidatesSpec(t *testing.T) {
 	})
 }
 
+// TestRunRejectsOversizeRequest checks that a command whose encoded request
+// exceeds the header limit is refused as an invalid request without a row or a
+// supervisor call.
 func TestRunRejectsOversizeRequest(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -212,6 +217,9 @@ func TestRunRejectsOversizeRequest(t *testing.T) {
 	})
 }
 
+// TestRunRequiresRunningSandbox checks that Run answers a state conflict for a
+// suspended sandbox and not-found for an unknown, another tenant's or destroyed
+// one, without creating a command row or calling the supervisor.
 func TestRunRequiresRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -239,6 +247,9 @@ func TestRunRequiresRunningSandbox(t *testing.T) {
 	})
 }
 
+// TestRunStartsCommand checks that Run records a running command with a version
+// 7 identifier, sends the supervisor a run request carrying the spec and the
+// sandbox's generation, and returns the command.
 func TestRunStartsCommand(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -338,6 +349,9 @@ func TestRunStartsCommand(t *testing.T) {
 	})
 }
 
+// TestRunDefaultTimeout checks that a command without a timeout gets the
+// command-timeout setting as its effective timeout, and that an unreadable
+// setting fails the run before anything is recorded.
 func TestRunDefaultTimeout(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -369,6 +383,9 @@ func TestRunDefaultTimeout(t *testing.T) {
 	})
 }
 
+// TestRunRoundsTimeoutUpToMillisecond checks that a declared timeout is rounded
+// up to whole milliseconds everywhere it is stored or sent, and that repeating
+// the run with the rounded value is the same command.
 func TestRunRoundsTimeoutUpToMillisecond(t *testing.T) {
 	cases := map[string]struct {
 		declared time.Duration
@@ -416,6 +433,9 @@ func TestRunRoundsTimeoutUpToMillisecond(t *testing.T) {
 	})
 }
 
+// TestRunRefreshesAttemptedAtBeforeEachAttempt checks that the command's
+// last-attempt time is set from the database clock just before the request is
+// first written on every attempt, with the same generation each time.
 func TestRunRefreshesAttemptedAtBeforeEachAttempt(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -461,6 +481,9 @@ func TestRunRefreshesAttemptedAtBeforeEachAttempt(t *testing.T) {
 	})
 }
 
+// TestRunReturnsCommandWithError checks that when the supervisor call fails or
+// answers outside the accepted codes, Run returns the error together with the
+// still-running command it recorded.
 func TestRunReturnsCommandWithError(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cases := map[string]struct {
@@ -498,6 +521,9 @@ func TestRunReturnsCommandWithError(t *testing.T) {
 	})
 }
 
+// TestRunStaleGeneration checks that a stale-generation answer from the
+// supervisor is reported as runtime-unavailable together with the running
+// command, and is not logged.
 func TestRunStaleGeneration(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -518,6 +544,9 @@ func TestRunStaleGeneration(t *testing.T) {
 	})
 }
 
+// TestRunIdempotent checks that repeating a run with the same idempotency key
+// returns the same command, re-sending a running one, and that any difference
+// other than the environment is an idempotency conflict.
 func TestRunIdempotent(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -598,6 +627,8 @@ func TestRunIdempotent(t *testing.T) {
 	})
 }
 
+// TestRunConcurrentIdempotentInsert checks that concurrent runs with the same
+// idempotency key all return the one command that was inserted.
 func TestRunConcurrentIdempotentInsert(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)
@@ -630,6 +661,8 @@ func TestRunConcurrentIdempotentInsert(t *testing.T) {
 	})
 }
 
+// TestRunLogsNoCommandContent checks that logging a malformed supervisor reply
+// never includes the command's program, arguments, directory or environment.
 func TestRunLogsNoCommandContent(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRunHarness(t, e)

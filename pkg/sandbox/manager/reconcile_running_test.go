@@ -38,6 +38,9 @@ func reconcileReloadSandbox(t *testing.T, tm *testManager, tenantID tenant.ID, i
 	return row
 }
 
+// TestReconcileOnceRefreshesRunningCommands checks that a round asks the
+// refresher about running sandboxes that have running commands, without
+// encrypted columns or a lease, and skips those without.
 func TestReconcileOnceRefreshesRunningCommands(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)
@@ -79,6 +82,8 @@ func TestReconcileOnceRefreshesRunningCommands(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceLogsRefreshFailure checks that a failed command refresh is
+// logged as a warning for its sandbox, while a busy answer is skipped quietly.
 func TestReconcileOnceLogsRefreshFailure(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)
@@ -109,6 +114,8 @@ func TestReconcileOnceLogsRefreshFailure(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceSkipsRefreshStateConflict checks that a refresh that fails
+// with a state conflict is dropped silently and left for the next round.
 func TestReconcileOnceSkipsRefreshStateConflict(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)
@@ -137,6 +144,9 @@ func TestReconcileOnceSkipsRefreshStateConflict(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceEnsuresUnwrittenPublished checks that a round re-runs Ensure
+// under an exclusive lease for a running sandbox whose published addresses were
+// never written, and stores the ports it returns.
 func TestReconcileOnceEnsuresUnwrittenPublished(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)
@@ -186,6 +196,9 @@ func TestReconcileOnceEnsuresUnwrittenPublished(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceEnsureYieldsToChangedRow checks that the ensure step is
+// skipped, without a failure log, when the row changed between being read and
+// being leased.
 func TestReconcileOnceEnsureYieldsToChangedRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)
@@ -220,6 +233,9 @@ func TestReconcileOnceEnsureYieldsToChangedRow(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceEnsureFailureReleasesLease checks that a failed Ensure hands
+// the lease back, leaves the published addresses unwritten and is logged as a
+// warning without failing the round.
 func TestReconcileOnceEnsureFailureReleasesLease(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)
@@ -253,6 +269,9 @@ func TestReconcileOnceEnsureFailureReleasesLease(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceLeavesWrittenPublishedAlone checks that a running sandbox
+// whose published list is written, even if empty, is neither leased nor
+// ensured.
 func TestReconcileOnceLeavesWrittenPublishedAlone(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileRunningHarness(t, e)

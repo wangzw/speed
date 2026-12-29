@@ -156,6 +156,9 @@ func infoLines(out *lockedBuffer) []string {
 	return lines
 }
 
+// TestStartFailsWithoutEncryptionKey checks that starting fails with an
+// invalid-config error naming the missing encryption key when the database has
+// none, and succeeds when it has one.
 func TestStartFailsWithoutEncryptionKey(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		keyed := newStartProduct(t, e, config{})
@@ -178,6 +181,9 @@ func TestStartFailsWithoutEncryptionKey(t *testing.T) {
 	})
 }
 
+// TestStartDiagnostics checks that start logs exactly one informational line
+// naming the setting concerned when reconciliation is off, root is allowed, or
+// the runtime lacks disk limits or isolation.
 func TestStartDiagnostics(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -217,6 +223,9 @@ func TestStartDiagnostics(t *testing.T) {
 	}
 }
 
+// TestStartQuietWhenFullyConfigured checks that start logs no diagnostic when
+// reconciliation is on, root is not allowed and the runtime supports disk
+// limits and isolation.
 func TestStartQuietWhenFullyConfigured(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newStartProduct(t, e, config{ReconcileInterval: time.Minute})
@@ -229,6 +238,9 @@ func TestStartQuietWhenFullyConfigured(t *testing.T) {
 	})
 }
 
+// TestReconcileLoopRunsAndStops checks that the reconcile loop runs a round at
+// start and then once per interval, and that stop ends the rounds and may be
+// called before start or repeatedly.
 func TestReconcileLoopRunsAndStops(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		interval := time.Minute
@@ -258,6 +270,8 @@ func TestReconcileLoopRunsAndStops(t *testing.T) {
 	})
 }
 
+// TestReconcileOffStartsNoLoop checks that with reconciliation off start
+// creates no loop and no round ever runs.
 func TestReconcileOffStartsNoLoop(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newStartProduct(t, e, config{})
@@ -285,6 +299,9 @@ func (r *countingRegistration) Unregister() error {
 	return nil
 }
 
+// TestStartRegistersGauges checks that start registers the gauges once when a
+// meter is present, returns a registration failure, and registers nothing
+// without a meter.
 func TestStartRegistersGauges(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newStartProduct(t, e, config{})
@@ -320,6 +337,8 @@ func TestStartRegistersGauges(t *testing.T) {
 	})
 }
 
+// TestStopUnregistersGauges checks that stop unregisters the gauges exactly
+// once however often it is called, and tolerates a nil registration.
 func TestStopUnregistersGauges(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newStartProduct(t, e, config{})
@@ -349,6 +368,8 @@ func TestStopUnregistersGauges(t *testing.T) {
 	})
 }
 
+// TestQuiescentTracksARound checks that the product is not quiescent while a
+// reconcile round is in progress and becomes quiescent when it ends.
 func TestQuiescentTracksARound(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newStartProduct(t, e, config{ReconcileInterval: time.Minute})

@@ -72,6 +72,9 @@ func tablesCreate(t *testing.T, database sandboxDatabase, value any) error {
 	return database.session(t).Create(value).Error
 }
 
+// TestMigrationsApply checks that the migrations create the four tables with
+// exactly the expected columns, and that the slot table takes a deployment row
+// and tenant rows but refuses a second deployment row.
 func TestMigrationsApply(t *testing.T) {
 	want := map[string][]string{
 		sandboxesTable: {
@@ -123,6 +126,9 @@ func TestMigrationsApply(t *testing.T) {
 	})
 }
 
+// TestRowCodecs checks that sandbox and command rows round-trip into their
+// caller-facing views, that unwritten and empty published lists stay distinct,
+// and that undecodable columns are internal errors.
 func TestRowCodecs(t *testing.T) {
 	t.Run("sandbox round trip", func(t *testing.T) {
 		forEachEngine(t, func(t *testing.T, e engine) {
@@ -411,6 +417,9 @@ func TestRowCodecs(t *testing.T) {
 	})
 }
 
+// TestIdempotencyIndexesCoverLiveRowsOnly checks that an idempotency key is
+// unique only among live sandboxes and among the commands of one sandbox, so
+// destroyed and keyless rows never collide.
 func TestIdempotencyIndexesCoverLiveRowsOnly(t *testing.T) {
 	keyed := func(t *testing.T, id, key, state string) sandboxRow {
 		t.Helper()
@@ -490,6 +499,9 @@ func TestIdempotencyIndexesCoverLiveRowsOnly(t *testing.T) {
 	})
 }
 
+// TestEncryptedColumnsHoldNoPlaintext checks that sandbox environment variables
+// and command arguments and directories are stored encrypted and read back
+// intact, while the control columns stay plain.
 func TestEncryptedColumnsHoldNoPlaintext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		database := openSandboxDatabase(t, e)
@@ -548,6 +560,9 @@ func TestEncryptedColumnsHoldNoPlaintext(t *testing.T) {
 	})
 }
 
+// TestStatementsFor checks that statements exist only for known dialects, that
+// PostgreSQL locks rows and SQLite does not, and that the database's clock
+// expression yields epoch milliseconds.
 func TestStatementsFor(t *testing.T) {
 	t.Run("unknown dialect", func(t *testing.T) {
 		if _, err := statementsFor(db.Dialect("mysql")); err == nil {
@@ -585,6 +600,9 @@ func TestStatementsFor(t *testing.T) {
 	})
 }
 
+// TestSandboxViewByState checks that a sandbox row's view carries the
+// suspension only while suspended and the published ports only while running,
+// and that a destroyed row has no view.
 func TestSandboxViewByState(t *testing.T) {
 	at := int64(1_700_000_005_000)
 	published := `[{"Port":80,"Protocol":"tcp","Host":"h","HostPort":1}]`
@@ -638,6 +656,9 @@ func TestSandboxViewByState(t *testing.T) {
 	})
 }
 
+// TestFinishCommands checks that finishing commands marks only the named, or
+// all, running commands of one sandbox as finished, leaving other sandboxes,
+// tenants and finished commands alone.
 func TestFinishCommands(t *testing.T) {
 	stmts := func(t *testing.T, database sandboxDatabase) statements {
 		t.Helper()

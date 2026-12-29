@@ -268,6 +268,9 @@ func assertLostWarn(t *testing.T, record map[string]any, commandID, cause string
 	}
 }
 
+// TestRefreshSkipsNonRunningSandbox checks that refresh returns the given rows
+// untouched and does not call the supervisor for a sandbox that is not running
+// or has no running commands.
 func TestRefreshSkipsNonRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRefreshHarness(t, e)
@@ -291,6 +294,9 @@ func TestRefreshSkipsNonRunningSandbox(t *testing.T) {
 	})
 }
 
+// TestRefreshLandsEndedCommands checks that commands the supervisor reports as
+// ended are stored as finished with reason, exit code, OOM flag and finish
+// time, and running ones are left running.
 func TestRefreshLandsEndedCommands(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRefreshHarness(t, e)
@@ -336,6 +342,9 @@ func TestRefreshLandsEndedCommands(t *testing.T) {
 	})
 }
 
+// TestRefreshPastGraceFromDatabase checks that a command counts as past its
+// grace by the last-attempt time in the database against the larger of the
+// start grace and the exec timeout, not by a stale row passed in.
 func TestRefreshPastGraceFromDatabase(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cases := []struct {
@@ -376,6 +385,9 @@ func TestRefreshPastGraceFromDatabase(t *testing.T) {
 	})
 }
 
+// TestRefreshCorrectsFinishedAt checks that a reported finish time before the
+// command started or in the future is replaced by the database's time, while
+// one in between is kept.
 func TestRefreshCorrectsFinishedAt(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRefreshHarness(t, e)
@@ -409,6 +421,9 @@ func TestRefreshCorrectsFinishedAt(t *testing.T) {
 	})
 }
 
+// TestRefreshWarnsOnLost checks that a command reported lost is logged once as
+// a warning without its command line and counted, and that nothing is logged
+// when another writer had finished it.
 func TestRefreshWarnsOnLost(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("lands", func(t *testing.T) {
@@ -457,6 +472,9 @@ func TestRefreshWarnsOnLost(t *testing.T) {
 	})
 }
 
+// TestRefreshLogsLostCause checks that the lost cause is logged as not-started,
+// supervisor-gone or unknown, and that a cause on a command that is not lost is
+// rejected as a malformed reply.
 func TestRefreshLogsLostCause(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, c := range []struct{ given, logged string }{
@@ -508,6 +526,9 @@ func TestRefreshLogsLostCause(t *testing.T) {
 	})
 }
 
+// TestRefreshFirstLanderCounts checks that a command already finished by
+// another writer keeps that result and is not counted again, and that a repeat
+// refresh calls the supervisor no more once nothing is running.
 func TestRefreshFirstLanderCounts(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRefreshHarness(t, e)
@@ -548,6 +569,8 @@ func TestRefreshFirstLanderCounts(t *testing.T) {
 // uuidLike returns a distinct valid command identifier for n.
 func uuidLike(n int) string { return fmt.Sprintf("%08x-0000-7000-8000-000000000000", n) }
 
+// TestRefreshBatchesQueries checks that running commands are queried in batches
+// of at most the wire maximum.
 func TestRefreshBatchesQueries(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newRefreshHarness(t, e)
@@ -573,6 +596,9 @@ func TestRefreshBatchesQueries(t *testing.T) {
 	})
 }
 
+// TestRefreshBatchFitsHeaderLimit checks that a full batch of status queries
+// with the longest identifiers still fits in a header payload, and that one
+// query more is refused by the encoder.
 func TestRefreshBatchFitsHeaderLimit(t *testing.T) {
 	longest := strings.Repeat("a", 255)
 	full := wire.StatusRequest{Commands: make([]wire.StatusQuery, wire.MaxStatusCommands)}
@@ -592,6 +618,9 @@ func TestRefreshBatchFitsHeaderLimit(t *testing.T) {
 	}
 }
 
+// TestRefreshRejectsMismatchedReply checks that a reply with too few or too
+// many answers, an unexpected identifier or a different order is rejected as
+// runtime-unavailable, logged as malformed and lands nothing.
 func TestRefreshRejectsMismatchedReply(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		cases := map[string]func(req wire.StatusRequest) []wire.CommandStatus{
@@ -636,6 +665,9 @@ func TestRefreshRejectsMismatchedReply(t *testing.T) {
 	})
 }
 
+// TestRefreshKeepsRowsWhenCallFails checks that a failed supervisor call
+// returns its error unchanged and keeps the stored rows as they were, with
+// batches answered before the failure staying landed.
 func TestRefreshKeepsRowsWhenCallFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for name, failure := range map[string]error{
@@ -690,6 +722,8 @@ func TestRefreshKeepsRowsWhenCallFails(t *testing.T) {
 	})
 }
 
+// TestRefreshAcrossTenants checks that refresh lands ended commands whatever
+// tenant context the caller has: cross-tenant, none or another tenant's.
 func TestRefreshAcrossTenants(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		contexts := map[string]func(h *refreshHarness) context.Context{

@@ -14,6 +14,9 @@ import (
 	"github.com/vislake/speed/pkg/log"
 )
 
+// TestNewManagerFillsDefaults checks that a manager built from only a dialect
+// gets the real clock, the default logger, that dialect's statements,
+// instruments and every internal seam, for both dialects.
 func TestNewManagerFillsDefaults(t *testing.T) {
 	for _, dialect := range []db.Dialect{db.SQLite, db.Postgres} {
 		t.Run(string(dialect), func(t *testing.T) {
@@ -46,6 +49,8 @@ func TestNewManagerFillsDefaults(t *testing.T) {
 	}
 }
 
+// TestNewManagerKeepsSuppliedDependencies checks that a clock, logger and
+// config the caller supplies are used as given and not replaced by defaults.
 func TestNewManagerKeepsSuppliedDependencies(t *testing.T) {
 	clk := clocktest.New(time.Unix(1_700_000_000, 0))
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -72,6 +77,8 @@ func TestNewManagerKeepsSuppliedDependencies(t *testing.T) {
 	}
 }
 
+// TestNewManagerRejectsUnknownDialect checks that building a manager for a
+// dialect that has no statements fails with an error and returns no manager.
 func TestNewManagerRejectsUnknownDialect(t *testing.T) {
 	m, err := newManager(deps{Dialect: db.Dialect("oracle")})
 	if err == nil {

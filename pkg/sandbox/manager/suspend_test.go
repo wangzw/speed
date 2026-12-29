@@ -175,6 +175,9 @@ func (f *suspendFixture) releaseDurations(t *testing.T, outcome string) uint64 {
 
 func (f *suspendFixture) vacated() []fakeOccupyCall { return f.slots.vacateCalls.all() }
 
+// TestSuspendRunningSandbox checks that suspending an idle running sandbox
+// marks it suspended as requested, clears its published ports, frees its slot
+// and releases the runtime instance.
 func TestSuspendRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -214,6 +217,9 @@ func TestSuspendRunningSandbox(t *testing.T) {
 	})
 }
 
+// TestSuspendRefusesRunningCommands checks that Suspend without force is
+// refused with commands-running while the sandbox has running commands,
+// changing nothing.
 func TestSuspendRefusesRunningCommands(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -243,6 +249,9 @@ func TestSuspendRefusesRunningCommands(t *testing.T) {
 	})
 }
 
+// TestSuspendRefreshesBeforeTransaction checks that Suspend asks the supervisor
+// about running commands before taking the lease, and that a failed ask leaves
+// the stored rows to decide.
 func TestSuspendRefreshesBeforeTransaction(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("the finished command is stored first", func(t *testing.T) {
@@ -285,6 +294,9 @@ func TestSuspendRefreshesBeforeTransaction(t *testing.T) {
 	})
 }
 
+// TestSuspendForceMarksCommandsLost checks that a forced suspend finishes the
+// sandbox's running commands as lost, leaves finished ones alone, logs one
+// warning per lost command without its command line and counts them.
 func TestSuspendForceMarksCommandsLost(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -332,6 +344,8 @@ func TestSuspendForceMarksCommandsLost(t *testing.T) {
 	})
 }
 
+// TestSuspendForceWhenRefreshFails checks that a forced suspend still succeeds
+// and marks the commands lost when the supervisor cannot be asked about them.
 func TestSuspendForceWhenRefreshFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -352,6 +366,9 @@ func TestSuspendForceWhenRefreshFails(t *testing.T) {
 	})
 }
 
+// TestSuspendSuspendedReleasesAgain checks that suspending an already suspended
+// sandbox keeps its row and suspension reason, releases the runtime instance
+// again, and finishes leftover commands only when forced.
 func TestSuspendSuspendedReleasesAgain(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -401,6 +418,9 @@ func TestSuspendSuspendedReleasesAgain(t *testing.T) {
 	})
 }
 
+// TestSuspendReleaseFailure checks that a failed release of the runtime
+// instance is reported as runtime-unavailable while the sandbox stays suspended
+// and the lease is handed back.
 func TestSuspendReleaseFailure(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -434,6 +454,9 @@ func TestSuspendReleaseFailure(t *testing.T) {
 	})
 }
 
+// TestSuspendBusyAndLeaseLost checks that a busy lease, or one taken over
+// before it is handed back, is reported as sandbox-busy: a busy lease leaves
+// the row alone, and a lost one leaves the commands running and logs none lost.
 func TestSuspendBusyAndLeaseLost(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("acquire answers busy", func(t *testing.T) {
@@ -477,6 +500,9 @@ func TestSuspendBusyAndLeaseLost(t *testing.T) {
 	})
 }
 
+// TestSuspendNotFound checks that suspending an unknown, malformed, another
+// tenant's or destroyed sandbox answers not-found without leasing or releasing
+// anything.
 func TestSuspendNotFound(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -509,6 +535,9 @@ func TestSuspendNotFound(t *testing.T) {
 	})
 }
 
+// TestSuspendInTxRejectsUnexpectedState checks that the in-transaction suspend
+// step answers not-found for a destroyed row, writing nothing and freeing no
+// slot.
 func TestSuspendInTxRejectsUnexpectedState(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)
@@ -534,6 +563,9 @@ func TestSuspendInTxRejectsUnexpectedState(t *testing.T) {
 	})
 }
 
+// TestSuspendReleasesWithCleanupContext checks that the lease is handed back
+// under a fresh context that ends at the exec timeout even when the caller's
+// context was cancelled during the release, so the suspend still completes.
 func TestSuspendReleasesWithCleanupContext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newSuspendFixture(t, e)

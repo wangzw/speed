@@ -90,6 +90,9 @@ func reconcileLostLinesByCommand(t *testing.T, h *reconcileHarness) map[string]r
 	return out
 }
 
+// TestReconcileOnceSuspendsRowWhoseInstanceIsGone checks that a round suspends
+// a running sandbox whose instance is gone as instance-lost, freeing its slot
+// and finishing its running commands as lost.
 func TestReconcileOnceSuspendsRowWhoseInstanceIsGone(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -156,6 +159,9 @@ func TestReconcileOnceSuspendsRowWhoseInstanceIsGone(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceSuspendRollsBackWhenVacateFails checks that a failed slot
+// release rolls back the whole suspension of a lost instance, leaving the row
+// and its commands unchanged and logging a failure.
 func TestReconcileOnceSuspendRollsBackWhenVacateFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -206,6 +212,9 @@ func TestReconcileOnceSuspendRollsBackWhenVacateFails(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceSuspendYieldsToNewerGeneration checks that a round leaves a
+// sandbox alone when its row moved to a newer generation after the round read
+// it, so a concurrent change wins over the lost-instance suspension.
 func TestReconcileOnceSuspendYieldsToNewerGeneration(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -243,6 +252,9 @@ func TestReconcileOnceSuspendYieldsToNewerGeneration(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceReleasesRunningInstanceOfSuspendedRow checks that a round
+// releases the instance of a suspended sandbox under an exclusive lease, hands
+// the lease back even on failure, and counts only successes.
 func TestReconcileOnceReleasesRunningInstanceOfSuspendedRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -300,6 +312,9 @@ func TestReconcileOnceReleasesRunningInstanceOfSuspendedRow(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceReleaseYieldsToChangedRow checks that releasing the instance
+// of a suspended sandbox is skipped when its row changed since it was read, by
+// a newer generation or by a resume.
 func TestReconcileOnceReleaseYieldsToChangedRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -331,6 +346,9 @@ func TestReconcileOnceReleaseYieldsToChangedRow(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceClosesCommandsLeftByForcedSuspend checks that a round
+// finishes as lost the running commands of a suspended sandbox, leaving
+// finished ones, rows no longer suspended and later commands alone.
 func TestReconcileOnceClosesCommandsLeftByForcedSuspend(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)
@@ -395,6 +413,9 @@ func TestReconcileOnceClosesCommandsLeftByForcedSuspend(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceLeavesConsistentSandboxesAlone checks that a round changes
+// and logs nothing for a suspended sandbox without an instance and a running
+// one whose instance and addresses exist.
 func TestReconcileOnceLeavesConsistentSandboxesAlone(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e)

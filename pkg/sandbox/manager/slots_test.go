@@ -57,6 +57,9 @@ func slotsWant(t *testing.T, tm *testManager, scope string, want int64) {
 	}
 }
 
+// TestOccupyAndVacate checks that occupying and vacating keep a deployment-wide
+// and a per-tenant running count in step, creating rows on first use, never
+// going below zero and never creating a row on vacate.
 func TestOccupyAndVacate(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := slotsManager(t, e)
@@ -98,6 +101,8 @@ func TestOccupyAndVacate(t *testing.T) {
 	})
 }
 
+// TestOccupyDeploymentLimit checks that an occupation beyond the
+// deployment-wide limit is refused as capacity exceeded and counts nothing.
 func TestOccupyDeploymentLimit(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := slotsManager(t, e)
@@ -117,6 +122,9 @@ func TestOccupyDeploymentLimit(t *testing.T) {
 	})
 }
 
+// TestOccupyTenantLimit checks that an occupation beyond a tenant's limit is
+// refused as quota exceeded without leaving the deployment slot taken, and that
+// other tenants are unaffected.
 func TestOccupyTenantLimit(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := slotsManager(t, e)
@@ -140,6 +148,8 @@ func TestOccupyTenantLimit(t *testing.T) {
 	})
 }
 
+// TestOccupyZeroLimitIsUnlimited checks that a limit of zero means no limit, at
+// both the deployment and the tenant level.
 func TestOccupyZeroLimitIsUnlimited(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := slotsManager(t, e)
@@ -155,6 +165,9 @@ func TestOccupyZeroLimitIsUnlimited(t *testing.T) {
 	})
 }
 
+// TestOccupySettingErrorIsRuntimeUnavailable checks that a failure to read a
+// limit setting is reported as runtime-unavailable wrapping the read error and
+// takes no slot.
 func TestOccupySettingErrorIsRuntimeUnavailable(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		boom := errors.New("settings store down")
@@ -176,6 +189,9 @@ func TestOccupySettingErrorIsRuntimeUnavailable(t *testing.T) {
 	})
 }
 
+// TestOccupyLoweredLimitKeepsRunning checks that lowering a limit below the
+// current count refuses new occupations but leaves the sandboxes already
+// counted as running.
 func TestOccupyLoweredLimitKeepsRunning(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := slotsManager(t, e)
@@ -200,6 +216,9 @@ func TestOccupyLoweredLimitKeepsRunning(t *testing.T) {
 	})
 }
 
+// TestOccupyConcurrentNeverExceedsLimit checks that concurrent occupations
+// across tenants never exceed the deployment limit, with exactly that many
+// succeeding.
 func TestOccupyConcurrentNeverExceedsLimit(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		const (
@@ -243,6 +262,8 @@ func TestOccupyConcurrentNeverExceedsLimit(t *testing.T) {
 	})
 }
 
+// TestOccupyCountedAcrossManagers checks that two managers on the same database
+// share the slot counts, so the deployment limit holds across them.
 func TestOccupyCountedAcrossManagers(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		first := slotsManager(t, e)

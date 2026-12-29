@@ -48,6 +48,9 @@ func reconcileSortedRefs(refs []sandboxRef) []sandboxRef {
 	return out
 }
 
+// TestReconcileOnceDestroysSandboxesOfDeletedTenant checks that a round
+// destroys the unleased sandboxes of a deleted tenant without leasing or
+// refreshing them, and leaves a live tenant's alone.
 func TestReconcileOnceDestroysSandboxesOfDeletedTenant(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		catalog := newReconcileCatalog(map[tenant.ID]tenant.Status{
@@ -116,6 +119,9 @@ func TestReconcileOnceDestroysSandboxesOfDeletedTenant(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceSparesTenantsNotDeleted checks that a round destroys nothing
+// for a tenant the catalog does not know or cannot be asked about, and reports
+// the failed lookup only for a sandbox that is not leased.
 func TestReconcileOnceSparesTenantsNotDeleted(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		const unknownTenant tenant.ID = "gamma"
@@ -155,6 +161,9 @@ func TestReconcileOnceSparesTenantsNotDeleted(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceRemovesTombstones checks that a round removes the leftovers
+// of destroyed sandbox rows that no one holds a lease on, across tenants,
+// without reporting a failure.
 func TestReconcileOnceRemovesTombstones(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e, withCatalog(newReconcileCatalog(nil)))
@@ -180,6 +189,9 @@ func TestReconcileOnceRemovesTombstones(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceCountsFailedTombstoneRemovals checks that a failed tombstone
+// removal is logged as a warning with the number of consecutive failed rounds,
+// which restarts after a success and is dropped once the tombstone is gone.
 func TestReconcileOnceCountsFailedTombstoneRemovals(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e, withCatalog(newReconcileCatalog(nil)))
@@ -254,6 +266,9 @@ func TestReconcileOnceCountsFailedTombstoneRemovals(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceTombstoneFailureWhileStoppingIsQuiet checks that a tombstone
+// removal that fails because the round is stopping is logged at debug level
+// only and is not counted as a failed attempt.
 func TestReconcileOnceTombstoneFailureWhileStoppingIsQuiet(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		h := newReconcileHarness(t, e, withCatalog(newReconcileCatalog(nil)))
@@ -317,6 +332,9 @@ func TestReconcileOnceTombstoneFailureWhileStoppingIsQuiet(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceReportsFailedDestroyOfDeletedTenant checks that a failed
+// destroy for a deleted tenant is logged as a warning and does not fail the
+// round or count as an action.
 func TestReconcileOnceReportsFailedDestroyOfDeletedTenant(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		catalog := newReconcileCatalog(map[tenant.ID]tenant.Status{tablesTestTenant: tenant.StatusDeleted})

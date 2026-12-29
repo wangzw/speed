@@ -52,6 +52,9 @@ func collected(t *testing.T, reader *sdkmetric.ManualReader, name string) metric
 	return metricdata.Metrics{}
 }
 
+// TestInstrumentsWithoutMeter checks that a manager built without a meter can
+// still record every metric without panicking, and that a no-op meter yields
+// the full set of instruments.
 func TestInstrumentsWithoutMeter(t *testing.T) {
 	m, err := newManager(deps{Dialect: db.SQLite})
 	if err != nil {
@@ -75,6 +78,8 @@ func TestInstrumentsWithoutMeter(t *testing.T) {
 	}
 }
 
+// TestInstrumentNames checks the published metric names, units and kinds: three
+// monotonic counters and two histograms measured in seconds.
 func TestInstrumentNames(t *testing.T) {
 	reader, meter := readerFor(t)
 	in, err := newInstruments(meter)
@@ -118,6 +123,9 @@ func TestInstrumentNames(t *testing.T) {
 	}
 }
 
+// TestOutcomeOf checks that an error maps to the outcome label ok, canceled,
+// internal or its sentinel's name, wrapped or not, with a fixed precedence when
+// it matches several.
 func TestOutcomeOf(t *testing.T) {
 	sentinels := map[string]error{
 		"ErrSandboxNotFound":       sandbox.ErrSandboxNotFound,
@@ -199,6 +207,8 @@ func wantAttributes(t *testing.T, got attribute.Set, want ...attribute.KeyValue)
 	}
 }
 
+// TestRecordOperation checks that operation counts are grouped by operation and
+// outcome label.
 func TestRecordOperation(t *testing.T) {
 	m, reader, _ := managerWithMeter(t)
 	ctx := context.Background()
@@ -234,6 +244,8 @@ func TestRecordOperation(t *testing.T) {
 	}
 }
 
+// TestRecordRuntime checks that the elapsed time of a runtime call is recorded
+// in seconds under its operation and outcome.
 func TestRecordRuntime(t *testing.T) {
 	m, reader, clk := managerWithMeter(t)
 	ctx := context.Background()
@@ -260,6 +272,8 @@ func TestRecordRuntime(t *testing.T) {
 		attribute.String("outcome", "ErrRuntimeUnavailable"))
 }
 
+// TestRecordCommandsFinished checks that finished commands are counted per
+// reason and summed across calls, and that a zero count records nothing.
 func TestRecordCommandsFinished(t *testing.T) {
 	m, reader, _ := managerWithMeter(t)
 	ctx := context.Background()

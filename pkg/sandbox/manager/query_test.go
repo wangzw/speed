@@ -126,6 +126,9 @@ func idsOf(list []sandbox.Sandbox) []string {
 	return ids
 }
 
+// TestGetReturnsView checks that Get returns the stored sandbox as a
+// caller-facing view, with the published ports only for a running sandbox and
+// the suspension details only for a suspended one.
 func TestGetReturnsView(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
@@ -190,6 +193,9 @@ func TestGetReturnsView(t *testing.T) {
 	})
 }
 
+// TestGetHidesInvisible checks that Get answers not-found for another tenant's
+// sandbox, a destroyed one and a malformed or unknown ID, and fails with an
+// internal error when no tenant is bound.
 func TestGetHidesInvisible(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
@@ -220,6 +226,9 @@ func TestGetHidesInvisible(t *testing.T) {
 	})
 }
 
+// TestGetAndListIgnoreRuntime checks that Get and List are answered from the
+// database alone, never calling the runtime backend, and are counted as
+// operations by outcome.
 func TestGetAndListIgnoreRuntime(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
@@ -258,6 +267,9 @@ func TestGetAndListIgnoreRuntime(t *testing.T) {
 	})
 }
 
+// TestListFiltersByLabels checks that List returns the tenant's live sandboxes
+// in either state, narrowed by every requested label, without other tenants' or
+// destroyed ones.
 func TestListFiltersByLabels(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
@@ -306,6 +318,8 @@ func TestListFiltersByLabels(t *testing.T) {
 	})
 }
 
+// TestListPagesInIDOrder checks that List pages through a tenant's sandboxes in
+// ID order with a limit and an after cursor, visiting each exactly once.
 func TestListPagesInIDOrder(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
@@ -345,6 +359,9 @@ func TestListPagesInIDOrder(t *testing.T) {
 	})
 }
 
+// TestListPagingSurvivesDestroyedAfter checks that listing after the ID of a
+// sandbox that has since been destroyed still continues from that position,
+// and that a cursor past the last sandbox returns an empty list.
 func TestListPagingSurvivesDestroyedAfter(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
@@ -372,6 +389,9 @@ func TestListPagingSurvivesDestroyedAfter(t *testing.T) {
 	})
 }
 
+// TestListRejectsBadPage checks that List refuses a negative limit and a
+// malformed after cursor as invalid requests, and fails differently when no
+// tenant is bound.
 func TestListRejectsBadPage(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newQueryFixture(t, e)
