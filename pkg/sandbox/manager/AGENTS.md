@@ -46,7 +46,7 @@ file records what a contributor to the package needs and does not restate it.
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |
 | `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile` and `ReadFile` |
 | `stub_lease.go` | the `Destroy` method, `newLeaser`, `newSlotKeeper`, `newDestroyer` |
-| `stub_reconcile.go` | `reconcileState`, `reconcileOnce`, `registerGauges` |
+| `reconcile*.go` | the reconciliation round, one file per area (see Reconciliation) |
 
 The `stub*.go` files hold placeholder bodies that answer `errNotImplemented`,
 one file per area.
@@ -182,6 +182,66 @@ does not collide with it.
   after the first frame: a non-`ok` code is returned directly with no reader,
   and the reader counts the bytes it receives and fails with
   `ErrInvalidRequest` past the limit, whatever size the supervisor reported.
+
+## Reconciliation
+
+`reconcileOnce` runs one round; the steps are in the "对账" section of
+`docs/design/modules/design-sandbox.md` (lines 840-860). It builds no loop of
+its own: the module's loop calls it every `reconcile-interval`, and an error it
+returns is logged by that loop. A round reads the rows first and the backend
+second, and it works under `tenant.CrossTenant`.
+
+| File | Holds |
+|---|---|
+| `reconcile.go` | `reconcileOnce`, `reconcileState`, `classifyForReconcile`, steps 1 to 3 and 9, the dispatch of dispositions and the round summary |
+| `reconcile_lost.go` | steps 4, 5 and 6: instances that are lost, released or left with unfinished commands |
+| `reconcile_destroy.go` | steps 7 and 8: sandboxes of deleted tenants and tombstones |
+| `reconcile_running.go` | step 10: command states and the missing published address |
+| `reconcile_slots.go` | step 11: the slot count check |
+| `reconcile_gauges.go` | `registerGauges`, the `sandbox.sandboxes` gauge |
+
+Each sandbox gets at most one disposition per round, and a sandbox whose lease
+is held is left to the next round. At most 16 dispositions run at the same
+time, and the round returns after all of them finish. One sandbox failing does
+not stop the others and does not make `reconcileOnce` return an error. Three
+things do: a failed read of the rows (step 1), a failed `Observe` (step 2) and a
+failed step 11. When the round's context has ended (the module is stopping),
+step 11 is skipped, and an error it meets because the context ended is logged
+at Debug and not returned.
+
+Each step has an action name. It is the `action` of the
+`sandbox.reconcile.actions` counter, and it is the `operation` field of the
+warning "对账的一次处置失败" (`sandbox_id`, `operation`, `cause`):
+
+| Step | Name |
+|---|---|
+| 4 | `suspend-lost` |
+| 5 | `release` |
+| 6 | `commands-lost` |
+| 7 | `destroy-tenant-deleted` |
+| 8 | `remove-tombstone` |
+| 9 | `remove-orphan` |
+| 10, publishing the address | `ensure-published` |
+| 11 | `slots-corrected` |
+
+The `operation` is `refresh-commands` when step 10 fails to ask for the state of
+a command. Commands that step 4 marks `lost` along with the sandbox are not
+counted again as `commands-lost`. A sandbox whose tenant is deleted takes
+step 7 only. A busy or missing sandbox, a row whose `generation` or state
+changed since it was read, and a command refresh that finds the row no longer
+running (`ErrStateConflict`) are skipped without a log line. A round whose context
+has ended logs at Debug instead of Warn.
+
+A tombstone that cannot be removed logs "墓碑的计算实例连续删不掉" on every
+failure. Its `attempts` is the number of consecutive failures in this process
+and returns to zero when a removal succeeds. A failure after the round's
+context has ended (the module is stopping) logs at Debug, does not count and
+logs no such warning.
+
+To test it, build the manager with `newTestManager` and call `reconcileOnce`
+directly. Case names start with `TestReconcileOnce`, `TestClassifyForReconcile`
+or `TestRegisterGauges`. Run the touched cases by name as described under
+Tests, including against the compose PostgreSQL with the `integration` tag.
 
 ## Tests
 
