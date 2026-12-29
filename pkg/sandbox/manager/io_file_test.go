@@ -1,0 +1,894 @@
+package manager
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/sandbox/internal/wire"
+)
+
+// ioFileCaller closes the request pipe with the error of Send, as the real
+// call closes standard input when it aborts, and delegates to the peer.
+type ioFileCaller struct{ peer *ioPeer }
+
+func (c ioFileCaller) call(ctx context.Context, sb sandboxRow, sc supervisorCall) error {
+	send := sc.Send
+	sc.Send = func(ctx context.Context, w io.Writer) error {
+		err := send(ctx, w)
+		if err != nil {
+			_ = w.(*io.PipeWriter).CloseWithError(err)
+		}
+		return err
+	}
+	return c.peer.call(ctx, sb, sc)
+}
+
+type ioFileEnv struct {
+	m     *manager
+	ctx   context.Context
+	other context.Context
+	peer  *ioPeer
+	logs  *bytes.Buffer
+}
+
+// ioNewFileEnv builds a manager over a running sandbox "sbx-run" and a
+// suspended one "sbx-sus" of the test tenant.
+func ioNewFileEnv(t *testing.T, e engine, fileLimit int64, caller func(*ioPeer) supervisorCaller, script ioPeerScript) *ioFileEnv {
+	t.Helper()
+	database := openSandboxDatabase(t, e)
+	tun := newFakeTunables()
+	tun.FileLimit = fileLimit
+	m, err := newManager(deps{
+		DB: database.DB(), Dialect: database.Dialect(), Runtime: &fakeRuntime{}, Tunables: tun,
+	})
+	if err != nil {
+		t.Fatalf("building the manager: %v", err)
+	}
+	logs := &bytes.Buffer{}
+	m.logger = slog.New(slog.NewJSONHandler(logs, nil))
+	for _, id := range []string{"sbx-run", "sbx-sus"} {
+		row := tablesSandboxRow(t, id, tablesDeclaration())
+		row.IdempotencyKey = nil
+		if id == "sbx-sus" {
+			row.State = rowStateSuspended
+		}
+		if err := tablesCreate(t, database, &row); err != nil {
+			t.Fatalf("seeding sandbox %s: %v", id, err)
+		}
+	}
+	peer := &ioPeer{script: script}
+	if caller == nil {
+		caller = func(p *ioPeer) supervisorCaller { return ioFileCaller{peer: p} }
+	}
+	m.caller = caller(peer)
+	return &ioFileEnv{
+		m: m, peer: peer, logs: logs,
+		ctx:   database.enter(t, string(tablesTestTenant)),
+		other: database.enter(t, "other"),
+	}
+}
+
+func ioFileContent(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte('a' + (i*7+i/251)%26)
+	}
+	return b
+}
+
+// ioPeerWriteFile reads a write-file request and answers code after the end
+// frame.
+func ioPeerWriteFile(code wire.Code) ioPeerScript {
+	return func(c *ioPeerConn) error {
+		var req wire.WriteFileRequest
+		if err := c.readHeader(&req); err != nil {
+			return err
+		}
+		for {
+			f, err := c.read()
+			if err != nil {
+				return err
+			}
+			if f.Kind == wire.KindEnd {
+				if err := c.replyHeader(wire.WriteFileResponse{Code: code}); err != nil {
+					return err
+				}
+				return c.replyEnd()
+			}
+		}
+	}
+}
+
+// ioPeerWriteFileEarly answers code right after the header and hangs up
+// without reading the content.
+func ioPeerWriteFileEarly(code wire.Code) ioPeerScript {
+	return func(c *ioPeerConn) error {
+		var req wire.WriteFileRequest
+		if err := c.readHeader(&req); err != nil {
+			return err
+		}
+		if err := c.replyHeader(wire.WriteFileResponse{Code: code}); err != nil {
+			return err
+		}
+		if err := c.replyEnd(); err != nil {
+			return err
+		}
+		c.hangUp()
+		return nil
+	}
+}
+
+// ioPeerWriteFileAfterContent reads the whole content, then answers code and
+// hangs up before the end frame.
+func ioPeerWriteFileAfterContent(code wire.Code) ioPeerScript {
+	return func(c *ioPeerConn) error {
+		var req wire.WriteFileRequest
+		if err := c.readHeader(&req); err != nil {
+			return err
+		}
+		for got := int64(0); got < req.Size; {
+			f, err := c.read()
+			if err != nil {
+				return err
+			}
+			got += int64(len(f.Payload))
+		}
+		if err := c.replyHeader(wire.WriteFileResponse{Code: code}); err != nil {
+			return err
+		}
+		if err := c.replyEnd(); err != nil {
+			return err
+		}
+		c.hangUp()
+		return nil
+	}
+}
+
+// ioFileRequest splits what a write-file peer received.
+func ioFileRequest(t *testing.T, peer *ioPeer) (req wire.WriteFileRequest, data []byte, kinds string) {
+	t.Helper()
+	frames, _ := peer.snapshot()
+	for i, f := range frames {
+		kinds += string(rune(f.Kind))
+		switch f.Kind {
+		case wire.KindHeader:
+			if i != 0 {
+				t.Errorf("frame %d is a second header", i)
+			}
+			if err := wire.DecodeMessage(f.Payload, &req); err != nil {
+				t.Fatalf("decoding the request header: %v", err)
+			}
+		case wire.KindData:
+			if len(f.Payload) > wire.MaxDataPayload {
+				t.Errorf("data frame %d has %d bytes, over %d", i, len(f.Payload), wire.MaxDataPayload)
+			}
+			data = append(data, f.Payload...)
+		}
+	}
+	return req, data, kinds
+}
+
+func ioFileSubs(peer *ioPeer) []string {
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	return append([]string(nil), peer.subs...)
+}
+
+func TestWriteFileFramesAndEnd(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, size := range []int{3*wire.MaxDataPayload + 100, 0} {
+			env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
+			content := ioFileContent(size)
+			if err := env.m.WriteFile(env.ctx, "sbx-run", "/work/out.bin", bytes.NewReader(content), int64(size)); err != nil {
+				t.Fatalf("size %d: WriteFile: %v", size, err)
+			}
+			req, data, kinds := ioFileRequest(t, env.peer)
+			if req.Path != "/work/out.bin" || req.Size != int64(size) || req.Limit != 1<<20 {
+				t.Errorf("size %d: header = %+v", size, req)
+			}
+			if !bytes.Equal(data, content) {
+				t.Errorf("size %d: the peer received %d bytes that differ from the content", size, len(data))
+			}
+			wantKinds := "H" + strings.Repeat("D", (size+wire.MaxDataPayload-1)/wire.MaxDataPayload) + "E"
+			if kinds != wantKinds {
+				t.Errorf("size %d: request kinds = %q, want %q", size, kinds, wantKinds)
+			}
+			if subs := ioFileSubs(env.peer); len(subs) != 1 || subs[0] != "write-file" {
+				t.Errorf("subcommands = %v", subs)
+			}
+		}
+	})
+}
+
+func TestWriteFileSizeMismatch(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		cases := []struct {
+			name string
+			have int
+			size int64
+		}{
+			{"shorter", 5, 10},
+			{"shorter by whole frames", wire.MaxDataPayload, 2*int64(wire.MaxDataPayload) + 1},
+			{"longer", 10, 5},
+			{"longer by a byte at a frame boundary", wire.MaxDataPayload + 1, int64(wire.MaxDataPayload)},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
+				err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(ioFileContent(c.have)), c.size)
+				if !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Fatalf("WriteFile = %v, want ErrInvalidRequest", err)
+				}
+				if _, _, kinds := ioFileRequest(t, env.peer); strings.Contains(kinds, "E") {
+					t.Errorf("request kinds = %q, an end frame was written", kinds)
+				}
+			})
+		}
+	})
+}
+
+// ioCancelReader cancels the context on its first Read.
+type ioCancelReader struct {
+	cancel context.CancelFunc
+	r      io.Reader
+}
+
+func (c *ioCancelReader) Read(p []byte) (int, error) {
+	c.cancel()
+	return c.r.Read(p)
+}
+
+func TestWriteFileReaderError(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("source fails", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
+			boom := errors.New("source failed")
+			r := io.MultiReader(bytes.NewReader(ioFileContent(100)), iotest.ErrReader(boom))
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", r, 200)
+			if !errors.Is(err, boom) {
+				t.Fatalf("WriteFile = %v, want the error of the source", err)
+			}
+			if _, _, kinds := ioFileRequest(t, env.peer); strings.Contains(kinds, "E") {
+				t.Errorf("request kinds = %q, an end frame was written", kinds)
+			}
+		})
+		t.Run("context ends", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
+			ctx, cancel := context.WithCancel(env.ctx)
+			defer cancel()
+			r := &ioCancelReader{cancel: cancel, r: bytes.NewReader(ioFileContent(3 * wire.MaxDataPayload))}
+			err := env.m.WriteFile(ctx, "sbx-run", "/f", r, 3*int64(wire.MaxDataPayload))
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("WriteFile = %v, want an error wrapping context.Canceled", err)
+			}
+			if _, _, kinds := ioFileRequest(t, env.peer); strings.Contains(kinds, "E") {
+				t.Errorf("request kinds = %q, an end frame was written", kinds)
+			}
+		})
+	})
+}
+
+func TestWriteFileCodes(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		want := map[wire.Code]error{
+			wire.CodeOK:              nil,
+			wire.CodeNotFound:        sandbox.ErrFileNotFound,
+			wire.CodeNotRegular:      sandbox.ErrRuntimeUnavailable,
+			wire.CodeIsDirectory:     sandbox.ErrInvalidRequest,
+			wire.CodePermission:      sandbox.ErrInvalidRequest,
+			wire.CodeTooLarge:        sandbox.ErrInvalidRequest,
+			wire.CodeMountTarget:     sandbox.ErrInvalidRequest,
+			wire.CodeInvalid:         sandbox.ErrInvalidRequest,
+			wire.CodeStaleGeneration: sandbox.ErrRuntimeUnavailable,
+			wire.CodeFinished:        sandbox.ErrRuntimeUnavailable,
+		}
+		for code, sentinel := range want {
+			t.Run(string(code), func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(code))
+				err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+				if sentinel == nil && err != nil || sentinel != nil && !errors.Is(err, sentinel) {
+					t.Fatalf("WriteFile = %v, want %v", err, sentinel)
+				}
+			})
+		}
+
+		t.Run("no response header", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error {
+				for {
+					f, err := c.read()
+					if err != nil {
+						return err
+					}
+					if f.Kind == wire.KindEnd {
+						return nil
+					}
+				}
+			})
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
+			}
+		})
+
+		t.Run("header without an end frame", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error {
+				for {
+					f, err := c.read()
+					if err != nil {
+						return err
+					}
+					if f.Kind == wire.KindEnd {
+						return c.replyHeader(wire.WriteFileResponse{Code: wire.CodeOK})
+					}
+				}
+			})
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
+			}
+		})
+
+		t.Run("a data frame answers", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error {
+				if _, err := c.read(); err != nil {
+					return err
+				}
+				return c.replyOutput(0, []byte("x"))
+			})
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
+			}
+			ioExpectMalformedWarn(t, env.logs)
+		})
+	})
+}
+
+func ioExpectMalformedWarn(t *testing.T, logs *bytes.Buffer) {
+	t.Helper()
+	var rec map[string]any
+	if err := json.NewDecoder(logs).Decode(&rec); err != nil {
+		t.Fatalf("no log record: %v", err)
+	}
+	if rec["level"] != "WARN" || rec["cause"] != "malformed" || rec["sandbox_id"] != "sbx-run" {
+		t.Errorf("log record = %v, want a malformed warning of sbx-run", rec)
+	}
+	if _, leaked := rec["path"]; leaked {
+		t.Errorf("log record carries the path: %v", rec)
+	}
+}
+
+func TestWriteFilePeerAnswersEarly(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		want := map[wire.Code]error{
+			wire.CodeNotFound:    sandbox.ErrFileNotFound,
+			wire.CodeIsDirectory: sandbox.ErrInvalidRequest,
+			wire.CodePermission:  sandbox.ErrInvalidRequest,
+			wire.CodeTooLarge:    sandbox.ErrInvalidRequest,
+			wire.CodeMountTarget: sandbox.ErrInvalidRequest,
+			wire.CodeInvalid:     sandbox.ErrInvalidRequest,
+			wire.CodeOK:          sandbox.ErrRuntimeUnavailable,
+		}
+		content := ioFileContent(4 * wire.MaxDataPayload)
+		scripts := []struct {
+			name   string
+			script func(wire.Code) ioPeerScript
+		}{
+			{"before the content", ioPeerWriteFileEarly},
+			{"after the content", ioPeerWriteFileAfterContent},
+		}
+		for _, sc := range scripts {
+			for code, sentinel := range want {
+				t.Run(sc.name+"/"+string(code), func(t *testing.T) {
+					env := ioNewFileEnv(t, e, 1<<20, nil, sc.script(code))
+					err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), int64(len(content)))
+					if !errors.Is(err, sentinel) {
+						t.Fatalf("WriteFile = %v, want %v", err, sentinel)
+					}
+					if errors.Is(err, io.ErrClosedPipe) {
+						t.Errorf("WriteFile = %v, the write error leaked", err)
+					}
+					env.peer.expectSendReturnedNil(t)
+				})
+			}
+		}
+	})
+}
+
+// ioFileReinvoke makes the first attempt swallow the header and the first
+// data frame and then fail, and calls Send a second time.
+type ioFileReinvoke struct {
+	t      *testing.T
+	second [][]byte
+}
+
+func (c *ioFileReinvoke) call(ctx context.Context, _ sandboxRow, sc supervisorCall) error {
+	pr, pw := io.Pipe()
+	swallowed := make(chan []wire.Frame, 1)
+	go func() {
+		var got []wire.Frame
+		for range 2 {
+			f, err := wire.ReadFrame(pr, wire.MaxDataPayload)
+			if err != nil {
+				break
+			}
+			got = append(got, f)
+		}
+		_ = pr.CloseWithError(io.ErrClosedPipe)
+		swallowed <- got
+	}()
+	if err := sc.Send(ctx, pw); err != nil {
+		c.t.Errorf("the first attempt: Send = %v, want nil after the peer hung up", err)
+	}
+	if got := <-swallowed; len(got) != 2 {
+		c.t.Errorf("the first attempt delivered %d frames, want header and one data frame", len(got))
+	}
+
+	pr2, pw2 := io.Pipe()
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for {
+			f, err := wire.ReadFrame(pr2, wire.MaxDataPayload)
+			if err != nil {
+				return
+			}
+			c.second = append(c.second, []byte{byte(f.Kind)})
+		}
+	}()
+	err := sc.Send(ctx, pw2)
+	_ = pw2.Close()
+	<-drained
+	return err
+}
+
+func TestWriteFileReinvokedAfterConsumingContentFails(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		re := &ioFileReinvoke{t: t}
+		env := ioNewFileEnv(t, e, 1<<20, func(*ioPeer) supervisorCaller { return re }, nil)
+		content := ioFileContent(3 * wire.MaxDataPayload)
+		err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), int64(len(content)))
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
+		}
+		if len(re.second) != 0 {
+			t.Errorf("the second attempt wrote %d frames, want none, in particular no end frame", len(re.second))
+		}
+	})
+}
+
+// ioFileHeaderFailsOnce fails the header write of the first attempt, then
+// runs the peer.
+type ioFileHeaderFailsOnce struct{ peer *ioPeer }
+
+func (c ioFileHeaderFailsOnce) call(ctx context.Context, sb sandboxRow, sc supervisorCall) error {
+	pr, pw := io.Pipe()
+	_ = pr.CloseWithError(io.ErrClosedPipe)
+	if err := sc.Send(ctx, pw); err == nil {
+		return errors.New("Send hid a failed header write")
+	}
+	return ioFileCaller(c).call(ctx, sb, sc)
+}
+
+func TestWriteFileReinvokedAfterFailedHeaderSucceeds(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller { return ioFileHeaderFailsOnce{peer: p} },
+			ioPeerWriteFile(wire.CodeOK))
+		content := ioFileContent(1000)
+		if err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), 1000); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		if _, data, kinds := ioFileRequest(t, env.peer); !bytes.Equal(data, content) || kinds != "HDE" {
+			t.Errorf("the retry delivered %d bytes in %q", len(data), kinds)
+		}
+	})
+}
+
+// ioFileHeaderSwallowedOnce makes the first attempt take the header and then
+// fail, as a backend that reports no supervisor after reading it, and runs
+// the peer on the second.
+type ioFileHeaderSwallowedOnce struct {
+	t    *testing.T
+	peer *ioPeer
+}
+
+func (c ioFileHeaderSwallowedOnce) call(ctx context.Context, sb sandboxRow, sc supervisorCall) error {
+	pr, pw := io.Pipe()
+	attempt, endAttempt := context.WithCancel(ctx)
+	sent := make(chan error, 1)
+	go func() { sent <- sc.Send(attempt, pw) }()
+	if _, err := wire.ReadFrame(pr, wire.MaxDataPayload); err != nil {
+		c.t.Errorf("reading the header: %v", err)
+	}
+	_ = pr.CloseWithError(io.ErrClosedPipe)
+	endAttempt()
+	if err := <-sent; err != nil {
+		c.t.Errorf("the first attempt: Send = %v, want nil after the peer hung up", err)
+	}
+	return ioFileCaller{peer: c.peer}.call(ctx, sb, sc)
+}
+
+func TestWriteFileEmptyRetriedAfterSwallowedHeader(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller { return ioFileHeaderSwallowedOnce{t: t, peer: p} },
+			ioPeerWriteFile(wire.CodeOK))
+		if err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(nil), 0); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		if req, data, kinds := ioFileRequest(t, env.peer); req.Size != 0 || len(data) != 0 || kinds != "HE" {
+			t.Errorf("the retry delivered %+v with %d bytes in %q, want size 0 in %q", req, len(data), kinds, "HE")
+		}
+	})
+}
+
+func ioRejectCases(env *ioFileEnv, call func(ctx context.Context, id string) error) []struct {
+	name string
+	got  error
+	want error
+} {
+	return []struct {
+		name string
+		got  error
+		want error
+	}{
+		{"missing sandbox", call(env.ctx, "sbx-none"), sandbox.ErrSandboxNotFound},
+		{"suspended sandbox", call(env.ctx, "sbx-sus"), sandbox.ErrStateConflict},
+		{"other tenant", call(env.other, "sbx-run"), sandbox.ErrSandboxNotFound},
+	}
+}
+
+func TestWriteFileRejects(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 100, nil, ioPeerWriteFile(wire.CodeOK))
+		invalid := []struct {
+			name string
+			path string
+			size int64
+		}{
+			{"relative path", "rel/file", 1},
+			{"empty path", "", 1},
+			{"path with NUL", "/a\x00b", 1},
+			{"negative size", "/f", -1},
+			{"size over the limit", "/f", 101},
+		}
+		for _, c := range invalid {
+			err := env.m.WriteFile(env.ctx, "sbx-run", c.path, strings.NewReader("x"), c.size)
+			if !errors.Is(err, sandbox.ErrInvalidRequest) {
+				t.Errorf("%s: WriteFile = %v, want ErrInvalidRequest", c.name, err)
+			}
+		}
+		for _, c := range ioRejectCases(env, func(ctx context.Context, id string) error {
+			return env.m.WriteFile(ctx, id, "/f", strings.NewReader("x"), 1)
+		}) {
+			if !errors.Is(c.got, c.want) {
+				t.Errorf("%s: WriteFile = %v, want %v", c.name, c.got, c.want)
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Errorf("rejected requests called the supervisor: %v", subs)
+		}
+	})
+}
+
+func TestWriteFileNilReader(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 100, nil, ioPeerWriteFile(wire.CodeOK))
+		for _, id := range []string{"sbx-none", "sbx-run"} {
+			for _, size := range []int64{0, 5} {
+				err := env.m.WriteFile(env.ctx, id, "/f", nil, size)
+				if !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Errorf("sandbox %s, size %d: WriteFile = %v, want ErrInvalidRequest before any lookup", id, size, err)
+				}
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Errorf("a nil reader called the supervisor: %v", subs)
+		}
+	})
+}
+
+// ioPeerReadFile reads a read-file request and answers with code, size and
+// the data in frames of chunk bytes. It ends the response unless hold is
+// set, in which case it blocks until the call is cancelled and reports that
+// on cancelled.
+func ioPeerReadFile(code wire.Code, size int64, data []byte, chunk int, hold bool, cancelled chan<- struct{}) ioPeerScript {
+	return func(c *ioPeerConn) error {
+		if hold {
+			defer func() {
+				if c.ctx.Err() != nil {
+					close(cancelled)
+				}
+			}()
+		}
+		var req wire.ReadFileRequest
+		if err := c.readHeader(&req); err != nil {
+			return err
+		}
+		if _, err := c.read(); err != nil {
+			return err
+		}
+		if err := c.replyHeader(wire.ReadFileResponse{Code: code, Size: size}); err != nil {
+			return err
+		}
+		for len(data) > 0 {
+			n := min(chunk, len(data))
+			if err := c.reply(wire.KindData, data[:n]); err != nil {
+				return err
+			}
+			data = data[n:]
+		}
+		if hold {
+			<-c.ctx.Done()
+			return c.ctx.Err()
+		}
+		return c.replyEnd()
+	}
+}
+
+func TestReadFileStreamsBytes(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		content := ioFileContent(3*wire.MaxDataPayload + 17)
+		env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerReadFile(wire.CodeOK, int64(len(content)), content, wire.MaxDataPayload, false, nil))
+		rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/work/in.bin")
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		got, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("reading: %v", err)
+		}
+		if !bytes.Equal(got, content) {
+			t.Errorf("read %d bytes that differ from the %d the supervisor sent", len(got), len(content))
+		}
+		if err := rc.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+		frames, _ := env.peer.snapshot()
+		var req wire.ReadFileRequest
+		if len(frames) != 2 || frames[1].Kind != wire.KindEnd || wire.DecodeMessage(frames[0].Payload, &req) != nil {
+			t.Fatalf("request frames = %+v", frames)
+		}
+		if req.Path != "/work/in.bin" || req.Limit != 1<<20 {
+			t.Errorf("request header = %+v", req)
+		}
+	})
+}
+
+func TestReadFileFirstFrameErrors(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		want := map[wire.Code]error{
+			wire.CodeNotFound:    sandbox.ErrFileNotFound,
+			wire.CodeNotRegular:  sandbox.ErrInvalidRequest,
+			wire.CodeIsDirectory: sandbox.ErrInvalidRequest,
+			wire.CodePermission:  sandbox.ErrInvalidRequest,
+			wire.CodeTooLarge:    sandbox.ErrInvalidRequest,
+			wire.CodeInvalid:     sandbox.ErrInvalidRequest,
+			wire.CodeMountTarget: sandbox.ErrRuntimeUnavailable,
+		}
+		for code, sentinel := range want {
+			t.Run(string(code), func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerReadFile(code, 0, nil, 1, false, nil))
+				rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+				if rc != nil || !errors.Is(err, sentinel) {
+					t.Fatalf("ReadFile = %v, %v, want no reader and %v", rc, err, sentinel)
+				}
+			})
+		}
+
+		t.Run("size over the limit", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 100, nil, ioPeerReadFile(wire.CodeOK, 101, nil, 1, false, nil))
+			rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+			if rc != nil || !errors.Is(err, sandbox.ErrInvalidRequest) {
+				t.Fatalf("ReadFile = %v, %v, want no reader and ErrInvalidRequest", rc, err)
+			}
+		})
+
+		t.Run("no response", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(*ioPeerConn) error { return nil })
+			rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+			if rc != nil || !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("ReadFile = %v, %v, want no reader and ErrRuntimeUnavailable", rc, err)
+			}
+		})
+
+		t.Run("end frame first", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error { return c.replyEnd() })
+			rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+			if rc != nil || !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("ReadFile = %v, %v, want no reader and ErrRuntimeUnavailable", rc, err)
+			}
+			ioExpectMalformedWarn(t, env.logs)
+		})
+
+		t.Run("first frame is not a header", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error { return c.reply(wire.KindData, []byte("x")) })
+			rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+			if rc != nil || !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("ReadFile = %v, %v, want no reader and ErrRuntimeUnavailable", rc, err)
+			}
+			ioExpectMalformedWarn(t, env.logs)
+		})
+
+		t.Run("header twice", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error {
+				for range 2 {
+					if err := c.replyHeader(wire.ReadFileResponse{Code: wire.CodeOK, Size: 1}); err != nil {
+						return err
+					}
+				}
+				return c.replyEnd()
+			})
+			rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+			if err != nil {
+				t.Fatalf("ReadFile: %v", err)
+			}
+			defer rc.Close()
+			if _, err := io.ReadAll(rc); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("Read = %v, want ErrRuntimeUnavailable", err)
+			}
+			ioExpectMalformedWarn(t, env.logs)
+		})
+	})
+}
+
+func TestReadFilePeerAnswersEarly(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		early := func(code wire.Code, data []byte) ioPeerScript {
+			return func(c *ioPeerConn) error {
+				var req wire.ReadFileRequest
+				if err := c.readHeader(&req); err != nil {
+					return err
+				}
+				c.hangUp()
+				if err := c.replyHeader(wire.ReadFileResponse{Code: code, Size: int64(len(data))}); err != nil {
+					return err
+				}
+				if len(data) > 0 {
+					if err := c.reply(wire.KindData, data); err != nil {
+						return err
+					}
+				}
+				return c.replyEnd()
+			}
+		}
+		want := map[wire.Code]error{
+			wire.CodeNotFound:    sandbox.ErrFileNotFound,
+			wire.CodeNotRegular:  sandbox.ErrInvalidRequest,
+			wire.CodeIsDirectory: sandbox.ErrInvalidRequest,
+			wire.CodePermission:  sandbox.ErrInvalidRequest,
+			wire.CodeTooLarge:    sandbox.ErrInvalidRequest,
+			wire.CodeInvalid:     sandbox.ErrInvalidRequest,
+		}
+		for code, sentinel := range want {
+			t.Run(string(code), func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 1<<20, nil, early(code, nil))
+				rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+				if rc != nil || !errors.Is(err, sentinel) || errors.Is(err, io.ErrClosedPipe) {
+					t.Fatalf("ReadFile = %v, %v, want no reader and %v", rc, err, sentinel)
+				}
+				env.peer.expectSendReturnedNil(t)
+			})
+		}
+		t.Run("ok", func(t *testing.T) {
+			env := ioNewFileEnv(t, e, 1<<20, nil, early(wire.CodeOK, []byte("early bytes")))
+			rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+			if err != nil {
+				t.Fatalf("ReadFile: %v", err)
+			}
+			got, err := io.ReadAll(rc)
+			if err != nil || string(got) != "early bytes" {
+				t.Fatalf("read %q, %v", got, err)
+			}
+			_ = rc.Close()
+			env.peer.expectSendReturnedNil(t)
+		})
+	})
+}
+
+func TestReadFileLimitOnActualBytes(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		cancelled := make(chan struct{})
+		content := ioFileContent(150)
+		env := ioNewFileEnv(t, e, 100, nil, ioPeerReadFile(wire.CodeOK, 50, content, 50, true, cancelled))
+		rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		defer rc.Close()
+		got, err := io.ReadAll(rc)
+		if !errors.Is(err, sandbox.ErrInvalidRequest) {
+			t.Fatalf("Read = %v, want ErrInvalidRequest", err)
+		}
+		if len(got) > 100 {
+			t.Errorf("read %d bytes, over the limit 100", len(got))
+		}
+		select {
+		case <-cancelled:
+		case <-time.After(coretest.Scale(5 * time.Second)):
+			t.Fatal("the call was not cancelled")
+		}
+		if _, err := rc.Read(make([]byte, 1)); !errors.Is(err, sandbox.ErrInvalidRequest) {
+			t.Errorf("Read after the failure = %v, want the same error", err)
+		}
+	})
+}
+
+func TestReadFileTruncated(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 1<<20, nil, func(c *ioPeerConn) error {
+			if err := c.replyHeader(wire.ReadFileResponse{Code: wire.CodeOK, Size: 10}); err != nil {
+				return err
+			}
+			return c.reply(wire.KindData, []byte("abcd"))
+		})
+		rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		defer rc.Close()
+		got, err := io.ReadAll(rc)
+		if string(got) != "abcd" || !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("read %q, %v, want the delivered bytes and ErrRuntimeUnavailable", got, err)
+		}
+	})
+}
+
+func TestReadFileClose(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		cancelled := make(chan struct{})
+		env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerReadFile(wire.CodeOK, 1, []byte("x"), 1, true, cancelled))
+		rc, err := env.m.ReadFile(env.ctx, "sbx-run", "/f")
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		if err := rc.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		select {
+		case <-cancelled:
+		case <-time.After(coretest.Scale(5 * time.Second)):
+			t.Fatal("Close returned before the call saw its cancellation")
+		}
+		if err := rc.Close(); err != nil {
+			t.Errorf("second Close: %v", err)
+		}
+		if _, err := rc.Read(make([]byte, 1)); err == nil {
+			t.Error("Read after Close succeeded")
+		}
+	})
+}
+
+func TestReadFileRejects(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerReadFile(wire.CodeOK, 0, nil, 1, false, nil))
+		for _, p := range []string{"rel/file", "", "/a\x00b"} {
+			if rc, err := env.m.ReadFile(env.ctx, "sbx-run", p); rc != nil || !errors.Is(err, sandbox.ErrInvalidRequest) {
+				t.Errorf("ReadFile(%q) = %v, %v, want ErrInvalidRequest", p, rc, err)
+			}
+		}
+		for _, c := range ioRejectCases(env, func(ctx context.Context, id string) error {
+			rc, err := env.m.ReadFile(ctx, id, "/f")
+			if rc != nil {
+				_ = rc.Close()
+			}
+			return err
+		}) {
+			if !errors.Is(c.got, c.want) {
+				t.Errorf("%s: ReadFile = %v, want %v", c.name, c.got, c.want)
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Errorf("rejected requests called the supervisor: %v", subs)
+		}
+	})
+}
