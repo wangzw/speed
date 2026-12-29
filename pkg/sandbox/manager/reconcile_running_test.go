@@ -1,0 +1,273 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/tenant"
+)
+
+var reconcileRunningSupervisors = map[string][]byte{"amd64": []byte("supervisor-program")}
+
+func newReconcileRunningHarness(t *testing.T, e engine) *reconcileHarness {
+	t.Helper()
+	return newReconcileHarness(t, e, withConfig(config{Supervisors: reconcileRunningSupervisors}))
+}
+
+// reconcileWritePublished stores the published column of a seeded row.
+func reconcileWritePublished(t *testing.T, tm *testManager, tenantID tenant.ID, id, text string) {
+	t.Helper()
+	err := tm.seeded(t).Exec(`UPDATE `+sandboxesTable+` SET published = ? WHERE tenant_id = ? AND id = ?`,
+		text, string(tenantID), id).Error
+	if err != nil {
+		t.Fatalf("writing published of %s: %v", id, err)
+	}
+}
+
+// reconcileReloadSandbox reads a seeded row back.
+func reconcileReloadSandbox(t *testing.T, tm *testManager, tenantID tenant.ID, id string) sandboxRow {
+	t.Helper()
+	var row sandboxRow
+	if err := tm.seeded(t).Where("tenant_id = ? AND id = ?", string(tenantID), id).Take(&row).Error; err != nil {
+		t.Fatalf("reading %s: %v", id, err)
+	}
+	return row
+}
+
+func TestReconcileOnceRefreshesRunningCommands(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "with-cmds", rowStateRunning)
+		seedReconcileSandbox(t, h.testManager, reconcileOtherTenant, "no-cmds", rowStateRunning)
+		reconcileWritePublished(t, h.testManager, tablesTestTenant, "with-cmds", "[]")
+		reconcileWritePublished(t, h.testManager, reconcileOtherTenant, "no-cmds", "[]")
+		seedReconcileCommand(t, h.testManager, tablesTestTenant, "with-cmds", "cmd-1")
+		seedReconcileCommand(t, h.testManager, tablesTestTenant, "with-cmds", "cmd-2")
+		reconcileObserving(h.testManager, []string{"with-cmds", "no-cmds"})
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		calls := h.refresher.refreshCalls.all()
+		if len(calls) != 1 {
+			t.Fatalf("refresh was called %d times, want once (a sandbox without running commands is not asked about)", len(calls))
+		}
+		got := calls[0]
+		if got.Sandbox.ID != "with-cmds" || got.Sandbox.TenantID != tablesTestTenant || got.Sandbox.Generation != 3 {
+			t.Errorf("refresh got sandbox %+v, want with-cmds of %s at generation 3", got.Sandbox, tablesTestTenant)
+		}
+		if got.Sandbox.Env != "" {
+			t.Errorf("refresh got encrypted columns in the sandbox row: %+v", got.Sandbox)
+		}
+		var ids []string
+		for _, c := range got.Running {
+			ids = append(ids, c.ID)
+			if c.Argv != "" || c.Dir != "" {
+				t.Errorf("refresh got encrypted columns in command %s: %+v", c.ID, c)
+			}
+		}
+		if !reflect.DeepEqual(ids, []string{"cmd-1", "cmd-2"}) {
+			t.Errorf("refresh got commands %v, want cmd-1 and cmd-2", ids)
+		}
+		if got := len(h.leaser.acquireCalls.all()); got != 0 {
+			t.Errorf("refreshing acquired %d leases, want none", got)
+		}
+	})
+}
+
+func TestReconcileOnceLogsRefreshFailure(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		for _, id := range []string{"down", "busy"} {
+			seedReconcileSandbox(t, h.testManager, tablesTestTenant, id, rowStateRunning)
+			reconcileWritePublished(t, h.testManager, tablesTestTenant, id, "[]")
+			seedReconcileCommand(t, h.testManager, tablesTestTenant, id, "cmd-"+id)
+		}
+		reconcileObserving(h.testManager, []string{"down", "busy"})
+		h.refresher.refreshFn = func(_ context.Context, sb sandboxRow, _ []commandRow) ([]commandRow, error) {
+			if sb.ID == "down" {
+				return nil, fmt.Errorf("asking: %w", sandbox.ErrRuntimeUnavailable)
+			}
+			return nil, fmt.Errorf("asking: %w", sandbox.ErrSandboxBusy)
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		failures := h.logs.withMessage(t, reconcileFailureMessage)
+		if len(failures) != 1 {
+			t.Fatalf("failure lines = %+v, want exactly one (a busy answer is skipped quietly)", failures)
+		}
+		line := failures[0]
+		if line.Level != "WARN" || line.Fields["sandbox_id"] != "down" || line.Fields["operation"] != "refresh-commands" {
+			t.Errorf("failure line = %+v, want a Warn for down, operation refresh-commands", line)
+		}
+	})
+}
+
+func TestReconcileOnceSkipsRefreshStateConflict(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "moved", rowStateRunning)
+		reconcileWritePublished(t, h.testManager, tablesTestTenant, "moved", "[]")
+		seedReconcileCommand(t, h.testManager, tablesTestTenant, "moved", "cmd-moved")
+		reconcileObserving(h.testManager, []string{"moved"})
+		h.refresher.refreshFn = func(context.Context, sandboxRow, []commandRow) ([]commandRow, error) {
+			return nil, fmt.Errorf("refreshing under the lease: %w", sandbox.ErrStateConflict)
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if n := len(h.refresher.refreshCalls.all()); n != 1 {
+			t.Fatalf("refresh was called %d times, want once, or the case proves nothing", n)
+		}
+		if lines := h.logs.withMessage(t, reconcileFailureMessage); len(lines) != 0 {
+			t.Errorf("failure lines = %+v, want none: a row that changed state is left for the next round", lines)
+		}
+		for _, line := range h.logs.lines(t) {
+			if line.Level == "WARN" || line.Level == "ERROR" {
+				t.Errorf("line %+v, want no Warn or Error", line)
+			}
+		}
+	})
+}
+
+func TestReconcileOnceEnsuresUnwrittenPublished(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "fresh", rowStateRunning)
+		reconcileObserving(h.testManager, []string{"fresh"})
+		ports := []sandbox.PublishedPort{{Port: 8080, Protocol: "tcp", Host: "127.0.0.1", HostPort: 40001}}
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			return ports, nil
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		acquires := h.leaser.acquireCalls.all()
+		if len(acquires) != 1 || acquires[0].Mode != leaseExclusive || acquires[0].Op != reconcileStepEnsurePublished ||
+			acquires[0].Ref != (sandboxRef{TenantID: string(tablesTestTenant), ID: "fresh"}) {
+			t.Fatalf("acquire calls = %+v, want one exclusive ensure-published of fresh", acquires)
+		}
+		ensures := h.runtime.ensureCalls.all()
+		if len(ensures) != 1 {
+			t.Fatalf("Ensure was called %d times, want once", len(ensures))
+		}
+		if ensures[0].SandboxID != "fresh" || ensures[0].Generation != 4 ||
+			!reflect.DeepEqual(ensures[0].Supervisor, reconcileRunningSupervisors) {
+			t.Errorf("Ensure got %+v, want fresh at generation 4 with the configured supervisors", ensures[0])
+		}
+		row := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "fresh")
+		if row.Published == nil {
+			t.Fatal("published is still NULL")
+		}
+		decoded, err := decodeColumnValue[[]sandbox.PublishedPort]("fresh", "published", *row.Published)
+		if err != nil || !reflect.DeepEqual(decoded, ports) {
+			t.Errorf("published = %q (%v), want %+v", *row.Published, err, ports)
+		}
+		if row.Generation != 5 {
+			t.Errorf("generation = %d, want 5 (acquire and release each add one)", row.Generation)
+		}
+		if got := h.actionCount(t, reconcileStepEnsurePublished); got != 1 {
+			t.Errorf("ensure-published actions = %d, want 1", got)
+		}
+		if got := h.runtimeCalls(t, "ensure"); got != 1 {
+			t.Errorf("ensure was recorded %d times, want 1", got)
+		}
+		if got := len(h.logs.withMessage(t, reconcileFailureMessage)); got != 0 {
+			t.Errorf("%d failure lines, want none", got)
+		}
+	})
+}
+
+func TestReconcileOnceEnsureYieldsToChangedRow(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "moved", rowStateRunning)
+		reconcileObserving(h.testManager, []string{"moved"})
+		inner := h.runtime.observeFn
+		h.runtime.observeFn = func(ctx context.Context) ([]sandbox.Observed, error) {
+			err := h.seeded(t).Exec(`UPDATE `+sandboxesTable+` SET generation = 9 WHERE tenant_id = ? AND id = ?`,
+				string(tablesTestTenant), "moved").Error
+			if err != nil {
+				return nil, err
+			}
+			return inner(ctx)
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if got := len(h.runtime.ensureCalls.all()); got != 0 {
+			t.Errorf("Ensure was called %d times for a row that changed, want none", got)
+		}
+		row := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "moved")
+		if row.Published != nil || row.Generation != 9 {
+			t.Errorf("row after the round = published %v, generation %d, want NULL and 9", row.Published, row.Generation)
+		}
+		if got := len(h.logs.withMessage(t, reconcileFailureMessage)); got != 0 {
+			t.Errorf("%d failure lines, want none (a changed row is left for the next round)", got)
+		}
+		if got := h.actionCount(t, reconcileStepEnsurePublished); got != 0 {
+			t.Errorf("ensure-published actions = %d, want 0", got)
+		}
+	})
+}
+
+func TestReconcileOnceEnsureFailureReleasesLease(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "broken", rowStateRunning)
+		reconcileObserving(h.testManager, []string{"broken"})
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+			return nil, errors.New("boom")
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce = %v, want nil", err)
+		}
+		if got := len(h.leaser.releaseCalls.all()); got != 1 {
+			t.Errorf("Release was called %d times, want once", got)
+		}
+		row := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "broken")
+		if row.Published != nil {
+			t.Errorf("published = %q, want NULL after a failed Ensure", *row.Published)
+		}
+		failures := h.logs.withMessage(t, reconcileFailureMessage)
+		if len(failures) != 1 {
+			t.Fatalf("failure lines = %+v, want one", failures)
+		}
+		line := failures[0]
+		if line.Level != "WARN" || line.Fields["sandbox_id"] != "broken" || line.Fields["operation"] != reconcileStepEnsurePublished {
+			t.Errorf("failure line = %+v, want a Warn for broken, operation ensure-published", line)
+		}
+		if got := h.actionCount(t, reconcileStepEnsurePublished); got != 0 {
+			t.Errorf("ensure-published actions = %d, want 0", got)
+		}
+	})
+}
+
+func TestReconcileOnceLeavesWrittenPublishedAlone(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "empty", rowStateRunning)
+		reconcileWritePublished(t, h.testManager, tablesTestTenant, "empty", "[]")
+		reconcileObserving(h.testManager, []string{"empty"})
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if got := len(h.leaser.acquireCalls.all()); got != 0 {
+			t.Errorf("acquire was called %d times for an empty published list, want none", got)
+		}
+		if got := len(h.runtime.ensureCalls.all()); got != 0 {
+			t.Errorf("Ensure was called %d times, want none", got)
+		}
+	})
+}
