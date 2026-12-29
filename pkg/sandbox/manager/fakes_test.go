@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"sync"
@@ -536,9 +537,10 @@ type fakeCallRecord struct {
 // fakeCaller is a supervisorCaller that plays the concurrency contract of
 // call: Send writes into a pipe a reader drains while Recv receives Reply in
 // order, and call returns after both have returned. An error from either side
-// aborts the call and is returned unchanged, Send's first. callFn, when set,
-// replaces all of that after the call is recorded. Set the fields before the
-// fake is shared between goroutines.
+// aborts the call and is returned unchanged, Send's first, except an error from
+// Send that wraps the error of the ended attempt's context: that is not the
+// call's error. callFn, when set, replaces all of that after the call is
+// recorded. Set the fields before the fake is shared between goroutines.
 type fakeCaller struct {
 	// Reply is the frames Recv receives, in order.
 	Reply  []frame
@@ -585,12 +587,16 @@ func (f *fakeCaller) call(ctx context.Context, sb sandboxRow, c supervisorCall) 
 	attemptCtx, endAttempt := context.WithCancel(ctx)
 	defer endAttempt()
 	sendErr := make(chan error, 1)
+	sendEnded := false
 	go func() {
 		var err error
 		if c.Send != nil {
 			err = c.Send(attemptCtx, pw)
 		}
-		if err != nil {
+		if ctxErr := attemptCtx.Err(); err != nil && ctxErr != nil && errors.Is(err, ctxErr) {
+			sendEnded = true
+		}
+		if err != nil && !sendEnded {
 			stop()
 		}
 		sendErr <- err
@@ -610,7 +616,7 @@ func (f *fakeCaller) call(ctx context.Context, sb sandboxRow, c supervisorCall) 
 	rec.Sent = sent.Bytes()
 	f.mu.Unlock()
 
-	if sendResult != nil {
+	if sendResult != nil && !sendEnded {
 		return sendResult
 	}
 	return recvErr
@@ -769,6 +775,9 @@ func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 	return tm
 }
 
+// TestFakeRuntimeRecordsAndScripts checks that the fake runtime answers zero
+// values until a method is scripted, then answers as scripted, and records
+// every call, concurrent ones included.
 func TestFakeRuntimeRecordsAndScripts(t *testing.T) {
 	ctx := t.Context()
 	var r fakeRuntime
@@ -856,6 +865,8 @@ func TestFakeRuntimeRecordsAndScripts(t *testing.T) {
 	}
 }
 
+// TestFakeTunablesAnswerAsSet checks that the fake tunables answer the values
+// and errors set on them, zero when unset, and record each read in order.
 func TestFakeTunablesAnswerAsSet(t *testing.T) {
 	ctx := t.Context()
 	var zero fakeTunables
@@ -939,6 +950,9 @@ func storedSandbox(t *testing.T, tm *testManager, id string) (sandboxRow, error)
 	return row, err
 }
 
+// TestFakeLeaserRunsInTxInRealTransaction checks that the fake leaser runs
+// inTx in a real database transaction that keeps its writes or rolls them back
+// on error, and writes no row or lease column of its own.
 func TestFakeLeaserRunsInTxInRealTransaction(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := newTestManager(t, e)
@@ -1011,6 +1025,9 @@ func TestFakeLeaserRunsInTxInRealTransaction(t *testing.T) {
 	})
 }
 
+// TestFakeLeaserInsertHeld checks that insertHeld writes the sandbox and label
+// rows with the held lease, and writes nothing when inTx fails or the insert is
+// scripted to fail.
 func TestFakeLeaserInsertHeld(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := newTestManager(t, e)
@@ -1087,6 +1104,9 @@ func TestFakeLeaserInsertHeld(t *testing.T) {
 	})
 }
 
+// TestFakeLeaserGenerations checks that the fake leaser moves the stored
+// generation on acquire and on release as the real one does, refuses a second
+// release, and cancels the lease context on release or loss.
 func TestFakeLeaserGenerations(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := newTestManager(t, e)
@@ -1158,6 +1178,9 @@ func TestFakeLeaserGenerations(t *testing.T) {
 	})
 }
 
+// TestFakeLeaserReleaseChecksHolderAndGeneration checks that releasing a lease
+// that was taken over, by generation or by holder, answers ErrSandboxBusy
+// without running inTx, and that a release whose inTx deleted the row succeeds.
 func TestFakeLeaserReleaseChecksHolderAndGeneration(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := newTestManager(t, e)
@@ -1224,6 +1247,9 @@ func TestFakeLeaserReleaseChecksHolderAndGeneration(t *testing.T) {
 	})
 }
 
+// TestFakeLeaserRecordsReleaseContext checks that the recorded release context
+// is the one the caller passed, deadline and values included, whether or not
+// the release function is scripted.
 func TestFakeLeaserRecordsReleaseContext(t *testing.T) {
 	type ctxKey struct{}
 	forEachEngine(t, func(t *testing.T, e engine) {
@@ -1268,6 +1294,9 @@ func TestFakeLeaserRecordsReleaseContext(t *testing.T) {
 	})
 }
 
+// TestFakeLeaserAcquireNotFound checks that acquiring a missing row or a
+// tombstone answers ErrSandboxNotFound with no lease and no inTx run, while a
+// takeover still takes a tombstone.
 func TestFakeLeaserAcquireNotFound(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := newTestManager(t, e)
@@ -1311,6 +1340,9 @@ func TestFakeLeaserAcquireNotFound(t *testing.T) {
 	})
 }
 
+// TestFakeSeamsRecordAndScript checks that the fake slot keeper, destroyer,
+// refresher and caller record their calls and answer as scripted, and that the
+// fake caller runs Send and Recv concurrently.
 func TestFakeSeamsRecordAndScript(t *testing.T) {
 	ctx := t.Context()
 	boom := errors.New("boom")
@@ -1464,6 +1496,65 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 	})
 }
 
+// TestFakeCallerIgnoresSendErrorOfEndedAttempt checks that call does not return
+// a Send error that wraps the ended attempt's context error, and returns a Send
+// error that has nothing to do with that context unchanged.
+func TestFakeCallerIgnoresSendErrorOfEndedAttempt(t *testing.T) {
+	ctx := t.Context()
+	waitThenFail := func(fail func(ctx context.Context) error) func(context.Context, io.Writer) error {
+		return func(ctx context.Context, _ io.Writer) error {
+			<-ctx.Done()
+			return fail(ctx)
+		}
+	}
+
+	t.Run("wrapped context error", func(t *testing.T) {
+		f := &fakeCaller{Reply: []frame{{Kind: 2}}}
+		received := 0
+		err := f.call(ctx, sandboxRow{}, supervisorCall{
+			Send: waitThenFail(func(ctx context.Context) error {
+				return fmt.Errorf("waiting for the reply: %w", ctx.Err())
+			}),
+			Recv: func(frame) error { received++; return nil },
+		})
+		if err != nil {
+			t.Errorf("call = %v, want nil: Recv succeeded and Send only reported the ended attempt", err)
+		}
+		if received != 1 {
+			t.Errorf("Recv got %d frames, want 1", received)
+		}
+	})
+
+	t.Run("Recv error stands", func(t *testing.T) {
+		f := &fakeCaller{Reply: []frame{{Kind: 2}}}
+		recvBoom := errors.New("recv boom")
+		err := f.call(ctx, sandboxRow{}, supervisorCall{
+			Send: waitThenFail(func(ctx context.Context) error {
+				return fmt.Errorf("waiting for the reply: %w", ctx.Err())
+			}),
+			Recv: func(frame) error { return recvBoom },
+		})
+		if err != recvBoom { //nolint:errorlint // identity comparison: the fake must return the scripted error itself
+			t.Errorf("call = %v, want Recv's error unchanged", err)
+		}
+	})
+
+	t.Run("unrelated error", func(t *testing.T) {
+		f := &fakeCaller{Reply: []frame{{Kind: 2}}}
+		boom := errors.New("boom")
+		err := f.call(ctx, sandboxRow{}, supervisorCall{
+			Send: waitThenFail(func(context.Context) error { return boom }),
+			Recv: func(frame) error { return nil },
+		})
+		if err != boom { //nolint:errorlint // identity comparison: the fake must return the scripted error itself
+			t.Errorf("call = %v, want Send's error unchanged", err)
+		}
+	})
+}
+
+// TestNewTestManagerSwapsSeams checks that newTestManager installs the doubles
+// for every seam and applies each option, and that withRealSeam keeps a seam's
+// real implementation.
 func TestNewTestManagerSwapsSeams(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		tm := newTestManager(t, e)
