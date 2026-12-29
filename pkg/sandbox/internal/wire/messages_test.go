@@ -256,20 +256,27 @@ func TestStatusResponseFitsHeaderLimit(t *testing.T) {
 	if p, err := json.Marshal(id); err != nil || len(p) != maxCommandIDLen+2 {
 		t.Fatalf("the longest legal ID encodes to %d bytes, want %d", len(p), maxCommandIDLen+2)
 	}
-	finished := time.Date(2026, 12, 29, 10, 0, 0, 999999999, time.UTC)
+	finished := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 	for name, c := range map[string]CommandStatus{
 		"lost with the longest cause": {ID: id, LostCause: LostCauseSupervisorGone, Status: &Status{
-			Reason: "lost", FinishedAt: finished, StdoutLength: 1<<63 - 1, StderrLength: 1<<63 - 1,
+			Reason: "lost", ExitCode: 255, FinishedAt: finished, StdoutLength: 1<<63 - 1, StderrLength: 1<<63 - 1,
 		}},
 		"cancelled": {ID: id, Status: &Status{
 			Reason: "cancelled", ExitCode: 255, FinishedAt: finished,
-			StdoutLength: 1<<63 - 1, StderrLength: 1<<63 - 1, OOMKilled: true,
+			StdoutLength: 1<<63 - 1, StderrLength: 1<<63 - 1,
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp := StatusResponse{}
 			for range MaxStatusCommands {
 				resp.Commands = append(resp.Commands, c)
+			}
+			one, err := EncodeMessage(StatusResponse{Commands: []CommandStatus{c}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(one) >= 512 {
+				t.Fatalf("one command status encodes to %d bytes, want under 512", len(one))
 			}
 			p, err := EncodeMessage(resp)
 			if err != nil {

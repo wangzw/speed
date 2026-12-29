@@ -54,9 +54,10 @@ watching a running command. Two groups of formats follow from that.
 
 One subcommand is one file. The file defines the handler and registers it from
 `init` with `register`, naming a `wire.Sub...` constant. `register` panics on
-a name outside the ten subcommands or on a second registration. Tests do not
-register in the global table; to check a real registration, use
-`registered(sub)`.
+a name outside the ten subcommands or on a second registration. Tests never
+register in the real global table: a check of `registered` swaps in a
+stand-in table and restores the real one on cleanup. To check a real
+registration, use `registered(sub)`.
 
 `dispatch` answers three exit codes itself, written to standard error without
 the command ID or any request content:

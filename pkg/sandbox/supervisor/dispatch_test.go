@@ -79,6 +79,15 @@ func TestDispatchMissingArguments(t *testing.T) {
 			t.Errorf("%s: standard error %q echoes the command ID", name, stderr)
 		}
 	}
+
+	code, stderr := entryRun(t, table, string(wire.SubIdle), "stray-argument")
+	if code != exitBadArguments {
+		t.Errorf("idle with an extra argument: exit code = %d, want %d", code, exitBadArguments)
+	}
+	entryOneLine(t, stderr)
+	if !strings.Contains(stderr, `"idle"`) || strings.Contains(stderr, "stray-argument") {
+		t.Errorf("idle with an extra argument: standard error %q, want it to name idle and not the argument", stderr)
+	}
 }
 
 func TestDispatchExitCodesAreDistinct(t *testing.T) {

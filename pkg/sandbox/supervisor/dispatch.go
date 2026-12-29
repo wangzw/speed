@@ -78,7 +78,10 @@ func (t handlerTable) has(sub wire.Subcommand) bool {
 func (t handlerTable) dispatch(ctx context.Context, args []string, inv invocation) int {
 	sub, id, err := wire.ParseArgs(args)
 	subArg := ""
-	if len(args) > 1 {
+	switch {
+	case len(args) > 0 && args[0] == string(wire.SubIdle):
+		subArg = string(wire.SubIdle)
+	case len(args) > 1:
 		subArg = args[1]
 	}
 	switch {
