@@ -587,7 +587,7 @@ func TestInterruptedStatementsRaceCloseRollbackAndConnectionRelease(t *testing.T
 		if err := handle.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").Error; err != nil {
 			t.Fatalf("creating the table: %v", err)
 		}
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			txCtx, cancelTx := context.WithCancel(context.Background())
 			tx, err := pool.BeginTx(txCtx, nil)
 			if err != nil {
@@ -630,7 +630,7 @@ func TestInterruptedStatementsRaceCloseRollbackAndConnectionRelease(t *testing.T
 		if err := handle.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").Error; err != nil {
 			t.Fatalf("creating the table: %v", err)
 		}
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			txCtx, cancelTx := context.WithCancel(context.Background())
 			tx, err := pool.BeginTx(txCtx, nil)
 			if err != nil {
@@ -675,7 +675,7 @@ func TestInterruptedStatementsRaceCloseRollbackAndConnectionRelease(t *testing.T
 		const probeName = "speed_302_cancel_race_close"
 		probe := newCyclingProbe(t, probeName)
 		dir := t.TempDir()
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			handle, pool := openSingleConnection(t, filepath.Join(dir, fmt.Sprintf("race-close-%d.db", i)))
 			if err := handle.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").Error; err != nil {
 				t.Fatalf("iteration %d: creating the table: %v", i, err)
@@ -714,7 +714,7 @@ func TestInterruptedStatementsRaceCloseRollbackAndConnectionRelease(t *testing.T
 		if err := handle.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY)").Error; err != nil {
 			t.Fatalf("creating the table: %v", err)
 		}
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			cycle := probe.arm()
 			queryErr := make(chan error, 1)
 			connectionErr := make(chan error, 1)
@@ -908,7 +908,7 @@ func TestEndedTransactionRefusesWritesOnEveryStatementPath(t *testing.T) {
 func sqliteHandleOf(t *testing.T, driverConn any) uintptr {
 	t.Helper()
 	v := reflect.ValueOf(driverConn)
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		switch v.Kind() {
 		case reflect.Interface, reflect.Pointer:
 			v = v.Elem()

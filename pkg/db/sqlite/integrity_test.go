@@ -266,7 +266,7 @@ func createHotJournalFixture(t *testing.T, dir string) string {
 	if err != nil {
 		fail("beginning the hot-journal transaction: %v", err)
 	}
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if _, err = tx.Exec("INSERT INTO held (id, body) VALUES (?, zeroblob(4096))", i); err != nil {
 			_ = tx.Rollback()
 			fail("writing row %d of the hot-journal fixture: %v", i, err)
@@ -483,8 +483,7 @@ func TestCheckIntegrityShortFile(t *testing.T) {
 			if !strings.Contains(err.Error(), path) {
 				t.Errorf("error %v does not name the database path %s", err, path)
 			}
-			var sqliteErr *moderncsqlite.Error
-			if errors.As(err, &sqliteErr) {
+			if _, ok := errors.AsType[*moderncsqlite.Error](err); ok {
 				t.Errorf("error %v carries a *moderncsqlite.Error; a short file is rejected before SQLite opens it", err)
 			}
 			requireIntegrityDirectoryUnchanged(t, dir, before, "")
@@ -555,8 +554,7 @@ func TestCheckIntegrityShortFile(t *testing.T) {
 		}
 		err := CheckIntegrity(t.Context(), path)
 		requireOnlySentinel(t, err, ErrCorrupt)
-		var sqliteErr *moderncsqlite.Error
-		if !errors.As(err, &sqliteErr) {
+		if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 			t.Errorf("error %v does not carry a *moderncsqlite.Error; a 100-byte file reaches SQLite", err)
 		} else if sqliteErr.Code() != sqlite3.SQLITE_NOTADB {
 			t.Errorf("SQLite error code is %d, want SQLITE_NOTADB (%d)", sqliteErr.Code(), sqlite3.SQLITE_NOTADB)
@@ -614,8 +612,7 @@ func TestCheckIntegrityUnsupportedFileFormat(t *testing.T) {
 	if !strings.Contains(err.Error(), path) {
 		t.Errorf("error %v does not name the database path %s", err, path)
 	}
-	var sqliteErr *moderncsqlite.Error
-	if !errors.As(err, &sqliteErr) {
+	if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 		t.Errorf("error %v does not carry a *moderncsqlite.Error", err)
 	} else if sqliteErr.Code()&0xff != sqlite3.SQLITE_ERROR {
 		t.Errorf("SQLite primary error code is %d, want SQLITE_ERROR (%d)", sqliteErr.Code()&0xff, sqlite3.SQLITE_ERROR)
@@ -952,8 +949,7 @@ func TestCheckIntegrityNotADatabase(t *testing.T) {
 	if !strings.Contains(err.Error(), path) {
 		t.Errorf("error %v does not name the database path %s", err, path)
 	}
-	var sqliteErr *moderncsqlite.Error
-	if !errors.As(err, &sqliteErr) {
+	if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 		t.Errorf("error %v does not carry a *moderncsqlite.Error", err)
 	} else if sqliteErr.Code() != sqlite3.SQLITE_NOTADB {
 		t.Errorf("SQLite error code is %d, want SQLITE_NOTADB (%d)", sqliteErr.Code(), sqlite3.SQLITE_NOTADB)
@@ -970,8 +966,7 @@ func TestCheckIntegrityUnreadable(t *testing.T) {
 		if !strings.Contains(err.Error(), path) {
 			t.Errorf("error %v does not name the missing path %s", err, path)
 		}
-		var pathErr *fs.PathError
-		if !errors.As(err, &pathErr) {
+		if _, ok := errors.AsType[*fs.PathError](err); !ok {
 			t.Errorf("error %v does not carry a *fs.PathError", err)
 		}
 	})
@@ -1341,7 +1336,7 @@ func TestCheckIntegrityCorruptProblemsCappedAtTen(t *testing.T) {
 // TestClassifyIOErrorExtendedCodes checks that every SQLITE_IOERR extended code maps to ErrIO
 // and to no other sentinel.
 func TestClassifyIOErrorExtendedCodes(t *testing.T) {
-	for subcode := 0; subcode < 256; subcode++ {
+	for subcode := range 256 {
 		code := sqlite3.SQLITE_IOERR | subcode<<8
 		sentinel := sentinelForCode(code)
 		if !errors.Is(sentinel, ErrIO) {
@@ -1429,8 +1424,7 @@ func TestClassifyFileErrors(t *testing.T) {
 				t.Errorf("error %v does not name the path %s", err, path)
 			}
 			if c.pathErr {
-				var pathErr *fs.PathError
-				if !errors.As(err, &pathErr) {
+				if _, ok := errors.AsType[*fs.PathError](err); !ok {
 					t.Errorf("error %v does not carry the *fs.PathError", err)
 				}
 			}
@@ -1464,8 +1458,7 @@ func TestClassifyReadOnlyRollbackOnHotJournal(t *testing.T) {
 		t.Fatal("reading a database beside a hot journal through mode=ro succeeded, want SQLite's refusal")
 	}
 	requireOnlySentinel(t, err, ErrHotJournal)
-	var sqliteErr *moderncsqlite.Error
-	if !errors.As(err, &sqliteErr) {
+	if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 		t.Errorf("error %v does not carry a *moderncsqlite.Error", err)
 	} else if sqliteErr.Code() != sqlite3.SQLITE_READONLY_ROLLBACK {
 		t.Errorf("SQLite error code is %d, want SQLITE_READONLY_ROLLBACK (%d)", sqliteErr.Code(), sqlite3.SQLITE_READONLY_ROLLBACK)

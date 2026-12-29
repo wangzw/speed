@@ -316,12 +316,10 @@ func TestLockDatabaseConcurrentHoldersShareAndRelease(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range holders {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			releases[i], acquireErrs[i] = sqlite.LockDatabase(db)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -345,16 +343,14 @@ func TestLockDatabaseConcurrentHoldersShareAndRelease(t *testing.T) {
 	releaseErrs := make([]error, holders)
 	start = make(chan struct{})
 	for i := range holders {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			if err := releases[i](); err != nil {
 				releaseErrs[i] = err
 				return
 			}
 			releaseErrs[i] = releases[i]()
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -1045,8 +1041,7 @@ func TestLockDatabaseWrapsFailuresThatAreNotInUse(t *testing.T) {
 		if errors.Is(err, sqlite.ErrDatabaseInUse) {
 			t.Errorf("LockDatabase(%q) gave %v, want a failure that does not wrap ErrDatabaseInUse", dsn, err)
 		}
-		var pathErr *os.PathError
-		if !errors.As(err, &pathErr) {
+		if _, ok := errors.AsType[*os.PathError](err); !ok {
 			t.Errorf("LockDatabase(%q) gave %v, want it to wrap the cause of the failed creation", dsn, err)
 		}
 	})

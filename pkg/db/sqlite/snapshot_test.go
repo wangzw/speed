@@ -364,8 +364,7 @@ func requireSnapshotRefusesShortSource(t *testing.T, want error, data []byte, si
 	if !strings.Contains(err.Error(), source) {
 		t.Errorf("error %v does not name the database path %s", err, source)
 	}
-	var sqliteErr *moderncsqlite.Error
-	if errors.As(err, &sqliteErr) {
+	if _, ok := errors.AsType[*moderncsqlite.Error](err); ok {
 		t.Errorf("error %v carries a *moderncsqlite.Error; a short file is rejected before SQLite opens it", err)
 	}
 	requireIntegrityDirectoryUnchanged(t, sourceDir, before, "")
@@ -432,8 +431,7 @@ func TestSnapshotShortFileSource(t *testing.T) {
 		}
 		err := Snapshot(t.Context(), source, target)
 		requireOnlySentinel(t, err, ErrCorrupt)
-		var sqliteErr *moderncsqlite.Error
-		if !errors.As(err, &sqliteErr) {
+		if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 			t.Errorf("error %v does not carry a *moderncsqlite.Error; a 100-byte file reaches SQLite", err)
 		} else if sqliteErr.Code() != sqlite3.SQLITE_NOTADB {
 			t.Errorf("SQLite error code is %d, want SQLITE_NOTADB (%d)", sqliteErr.Code(), sqlite3.SQLITE_NOTADB)
@@ -499,8 +497,7 @@ func TestSnapshotUnsupportedFileFormat(t *testing.T) {
 	if !strings.Contains(err.Error(), source) {
 		t.Errorf("error %v does not name the database path %s", err, source)
 	}
-	var sqliteErr *moderncsqlite.Error
-	if !errors.As(err, &sqliteErr) {
+	if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 		t.Errorf("error %v does not carry a *moderncsqlite.Error", err)
 	} else if sqliteErr.Code()&0xff != sqlite3.SQLITE_ERROR {
 		t.Errorf("SQLite primary error code is %d, want SQLITE_ERROR (%d)", sqliteErr.Code()&0xff, sqlite3.SQLITE_ERROR)
@@ -704,7 +701,7 @@ func TestSnapshotIsConsistentUnderWrites(t *testing.T) {
 		writerErr := make(chan error, 1)
 		go func() {
 			defer close(finished)
-			for batch := 0; batch < maxBatches; batch++ {
+			for batch := range maxBatches {
 				select {
 				case <-stop:
 					writerErr <- nil
@@ -716,7 +713,7 @@ func TestSnapshotIsConsistentUnderWrites(t *testing.T) {
 					writerErr <- fmt.Errorf("beginning batch %d: %w", batch, err)
 					return
 				}
-				for row := 0; row < rowsPerBatch; row++ {
+				for row := range rowsPerBatch {
 					if _, err := tx.Exec("INSERT INTO entries (batch, body) VALUES (?, zeroblob(4096))", batch); err != nil {
 						_ = tx.Rollback()
 						writerErr <- fmt.Errorf("writing row %d of batch %d: %w", row, batch, err)
@@ -845,7 +842,7 @@ func TestSnapshotRollbackJournalWriterWaitsForCopy(t *testing.T) {
 	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
 		t.Fatalf("beginning the writer transaction: %v", err)
 	}
-	for row := 0; row < rowsPerBatch; row++ {
+	for row := range rowsPerBatch {
 		if _, err := conn.ExecContext(t.Context(), "INSERT INTO entries (batch, body) VALUES (?, zeroblob(?))", batches, bodySize); err != nil {
 			t.Fatalf("writing row %d of the pending batch: %v", row, err)
 		}
@@ -1005,7 +1002,7 @@ func TestSnapshotConcurrentCallsAreIndependent(t *testing.T) {
 		results := make(chan error, 2)
 		go func() { results <- Snapshot(ctx, source, targetA) }()
 		go func() { results <- Snapshot(ctx, source, targetB) }()
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			if err := <-results; err != nil {
 				t.Errorf("concurrent Snapshot returned %v", err)
 			}
@@ -1021,10 +1018,10 @@ func TestSnapshotConcurrentCallsAreIndependent(t *testing.T) {
 		const calls = 4
 		ctx := t.Context()
 		results := make(chan error, calls)
-		for i := 0; i < calls; i++ {
+		for range calls {
 			go func() { results <- Snapshot(ctx, source, target) }()
 		}
-		for i := 0; i < calls; i++ {
+		for range calls {
 			if err := <-results; err != nil {
 				t.Errorf("concurrent Snapshot returned %v", err)
 			}
@@ -1606,8 +1603,7 @@ func TestSnapshotReportsSourceFailures(t *testing.T) {
 		if !strings.Contains(err.Error(), source) {
 			t.Errorf("error %v does not name the missing path %s", err, source)
 		}
-		var pathErr *fs.PathError
-		if !errors.As(err, &pathErr) {
+		if _, ok := errors.AsType[*fs.PathError](err); !ok {
 			t.Errorf("error %v does not carry a *fs.PathError", err)
 		}
 		if got := readIntegrityFile(t, target); !bytes.Equal(got, old) {
@@ -1637,8 +1633,7 @@ func TestSnapshotReportsSourceFailures(t *testing.T) {
 		if !strings.Contains(err.Error(), source) {
 			t.Errorf("error %v does not name the database path %s", err, source)
 		}
-		var sqliteErr *moderncsqlite.Error
-		if !errors.As(err, &sqliteErr) {
+		if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 			t.Errorf("error %v does not carry a *moderncsqlite.Error", err)
 		} else if sqliteErr.Code() != sqlite3.SQLITE_NOTADB {
 			t.Errorf("SQLite error code is %d, want SQLITE_NOTADB (%d)", sqliteErr.Code(), sqlite3.SQLITE_NOTADB)

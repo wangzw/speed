@@ -226,15 +226,13 @@ func classify(path string, err error) error {
 	if isUnreachablePath(err) {
 		return fmt.Errorf("%w: %s: %w", ErrUnreadable, path, err)
 	}
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		if pathErr.Op == "read" {
 			return fmt.Errorf("%w: %s: %w", ErrIO, path, err)
 		}
 		return fmt.Errorf("%w: %s: %w", ErrUnreadable, path, err)
 	}
-	var sqliteErr *moderncsqlite.Error
-	if errors.As(err, &sqliteErr) {
+	if sqliteErr, ok := errors.AsType[*moderncsqlite.Error](err); ok {
 		if sentinel := sentinelForCode(sqliteErr.Code()); sentinel != nil {
 			return fmt.Errorf("%w: %s: %w", sentinel, path, err)
 		}

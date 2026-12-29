@@ -47,8 +47,7 @@ func TestMaxBindVariablesMatchesSQLite(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a statement binding %d values ran, and SQLite's limit is %d", limit+1, limit)
 	}
-	var refusal *moderncsqlite.Error
-	if !errors.As(err, &refusal) {
+	if _, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 		t.Errorf("a statement binding %d values gave %v, want SQLite's own error", limit+1, err)
 	}
 	if !strings.Contains(err.Error(), "too many SQL variables") {
