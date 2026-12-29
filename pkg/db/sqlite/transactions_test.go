@@ -482,8 +482,7 @@ func sqliteExecError(t *testing.T, statement string) error {
 	if err == nil {
 		t.Fatalf("SQLite accepted %q, want it refused", statement)
 	}
-	var refusal *moderncsqlite.Error
-	if !errors.As(err, &refusal) {
+	if _, ok := errors.AsType[*moderncsqlite.Error](err); !ok {
 		t.Fatalf("%q failed with %v (%T), want *moderncsqlite.Error", statement, err, err)
 	}
 	return err
@@ -672,7 +671,7 @@ func TestABeginEndedByTheContextLeavesNoTransactionBehind(t *testing.T) {
 
 	ctx := context.Background()
 	ended := 0
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		tx, err := holder.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatalf("iteration %d: beginning the holder: %v", i, err)
@@ -738,5 +737,191 @@ func TestALocatorWithATxlockTheDriverDoesNotKnowIsNotOpened(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), `unknown _txlock "eventually"`) {
 			t.Errorf("a connection on %q gave %v, want the _txlock refused", parameters, err)
 		}
+	}
+}
+
+// legacyStmt answers the deprecated driver.Stmt methods and their Context
+// counterparts the same way, so a wrapper that moves between the two is seen
+// only through what it does around the call. Like modernc's statement, Exec and
+// Query number their arguments from 1 and hand them to the Context methods, and
+// those record what they receive unchanged.
+type legacyStmt struct {
+	result driver.Result
+	rows   driver.Rows
+	err    error
+	during func()
+	calls  int
+	args   []driver.NamedValue
+}
+
+func (*legacyStmt) Close() error  { return nil }
+func (*legacyStmt) NumInput() int { return -1 }
+
+func (s *legacyStmt) Exec(args []driver.Value) (driver.Result, error) {
+	return s.ExecContext(context.Background(), numberedValues(args))
+}
+
+func (s *legacyStmt) Query(args []driver.Value) (driver.Rows, error) {
+	return s.QueryContext(context.Background(), numberedValues(args))
+}
+
+func (s *legacyStmt) ExecContext(_ context.Context, args []driver.NamedValue) (driver.Result, error) {
+	err := s.run(args)
+	return s.result, err
+}
+
+func (s *legacyStmt) QueryContext(_ context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	err := s.run(args)
+	return s.rows, err
+}
+
+func (s *legacyStmt) run(args []driver.NamedValue) error {
+	s.calls++
+	s.args = args
+	if s.during != nil {
+		s.during()
+	}
+	return s.err
+}
+
+func numberedValues(values []driver.Value) []driver.NamedValue {
+	out := make([]driver.NamedValue, len(values))
+	for i, v := range values {
+		out[i] = driver.NamedValue{Ordinal: i + 1, Value: v}
+	}
+	return out
+}
+
+type closeFailureRows struct{ err error }
+
+func (closeFailureRows) Columns() []string         { return nil }
+func (r closeFailureRows) Close() error            { return r.err }
+func (closeFailureRows) Next([]driver.Value) error { return io.EOF }
+
+// TestZeroResultStmtLegacyMethodsMatchTheContextMethods holds Exec and Query to what ExecContext
+// and QueryContext do: refuse an ended transaction before the statement runs, settle a transaction
+// SQLite ended during it, give a statement that executes nothing a zero result, and track the rows
+// a query returns.
+func TestZeroResultStmtLegacyMethodsMatchTheContextMethods(t *testing.T) {
+	failure := errors.New("the statement failed")
+	closeFailure := errors.New("the result set failed on close")
+	args := []driver.Value{int64(7), "x"}
+	wantArgs := []driver.NamedValue{{Ordinal: 1, Value: int64(7)}, {Ordinal: 2, Value: "x"}}
+	calls := []struct {
+		name  string
+		exec  func(zeroResultStmt) (driver.Result, error)
+		query func(zeroResultStmt) (driver.Rows, error)
+	}{
+		{
+			"legacy",
+			func(z zeroResultStmt) (driver.Result, error) { return z.Exec(args) },
+			func(z zeroResultStmt) (driver.Rows, error) { return z.Query(args) },
+		},
+		{
+			"context",
+			func(z zeroResultStmt) (driver.Result, error) {
+				return z.ExecContext(context.Background(), numberedValues(args))
+			},
+			func(z zeroResultStmt) (driver.Rows, error) {
+				return z.QueryContext(context.Background(), numberedValues(args))
+			},
+		},
+	}
+	cases := []struct {
+		name           string
+		result         driver.Result
+		err            error
+		endedBefore    bool
+		rollbackDuring bool
+		wantCalls      int
+		wantAffected   int64
+		wantEnded      error
+	}{
+		{name: "a statement that executes nothing", wantCalls: 1},
+		{name: "a statement that changes rows", result: driver.RowsAffected(3), wantCalls: 1, wantAffected: 3},
+		{name: "a failing statement", err: failure, wantCalls: 1},
+		{
+			name: "a transaction SQLite already ended", endedBefore: true,
+			wantEnded: errTransactionEndedBySQLite,
+		},
+		{
+			name: "a transaction SQLite ends during the statement", rollbackDuring: true, wantCalls: 1,
+			wantEnded: errTransactionEndedBySQLite,
+		},
+		{
+			name: "a failing statement that ends the transaction", err: failure, rollbackDuring: true, wantCalls: 1,
+			wantEnded: failure,
+		},
+	}
+	newStmt := func(rows driver.Rows, c int) (zeroResultStmt, *legacyStmt, *transactionConn) {
+		conn := &transactionConn{txOpen: true}
+		if cases[c].endedBefore {
+			conn.txEnded = errTransactionEndedBySQLite
+		}
+		stub := &legacyStmt{result: cases[c].result, rows: rows, err: cases[c].err}
+		if cases[c].rollbackDuring {
+			stub.during = conn.sqliteRolledBack
+		}
+		return zeroResultStmt{statementWithContext: stub, conn: conn}, stub, conn
+	}
+	checkSettled := func(t *testing.T, c int, err error, stub *legacyStmt, conn *transactionConn) {
+		t.Helper()
+		want := cases[c].err
+		if cases[c].endedBefore {
+			want = errTransactionEndedBySQLite
+		}
+		if !errors.Is(err, want) {
+			t.Errorf("the call returned %v, want %v", err, want)
+		}
+		if stub.calls != cases[c].wantCalls {
+			t.Errorf("the statement ran %d times, want %d", stub.calls, cases[c].wantCalls)
+		}
+		if stub.calls == 1 && !slices.Equal(stub.args, wantArgs) {
+			t.Errorf("the statement received %v, want %v", stub.args, wantArgs)
+		}
+		if wantEnded := cases[c].wantEnded; !errors.Is(conn.txEnded, wantEnded) {
+			t.Errorf("the transaction was left ended by %v, want %v", conn.txEnded, wantEnded)
+		}
+	}
+	for _, call := range calls {
+		for c := range cases {
+			t.Run(call.name+"/exec/"+cases[c].name, func(t *testing.T) {
+				z, stub, conn := newStmt(nil, c)
+				result, err := call.exec(z)
+				checkSettled(t, c, err, stub, conn)
+				if err != nil || cases[c].endedBefore {
+					return
+				}
+				if result == nil {
+					t.Fatalf("the call returned a nil result, want one that reports %d rows", cases[c].wantAffected)
+				}
+				if got, _ := result.RowsAffected(); got != cases[c].wantAffected {
+					t.Errorf("the result reports %d rows affected, want %d", got, cases[c].wantAffected)
+				}
+			})
+			t.Run(call.name+"/query/"+cases[c].name, func(t *testing.T) {
+				z, stub, conn := newStmt(closeFailureRows{}, c)
+				rows, err := call.query(z)
+				checkSettled(t, c, err, stub, conn)
+				if err == nil && rows == nil {
+					t.Errorf("the call returned no rows")
+				}
+			})
+		}
+		t.Run(call.name+"/query/rows ended by SQLite", func(t *testing.T) {
+			conn := &transactionConn{txOpen: true}
+			stub := &legacyStmt{rows: closeFailureRows{err: closeFailure}}
+			rows, err := call.query(zeroResultStmt{statementWithContext: stub, conn: conn})
+			if err != nil {
+				t.Fatalf("the query failed: %v", err)
+			}
+			conn.sqliteRolledBack()
+			if got := rows.Close(); !errors.Is(got, closeFailure) {
+				t.Fatalf("closing the rows returned %v, want %v", got, closeFailure)
+			}
+			if !errors.Is(conn.txEnded, closeFailure) {
+				t.Errorf("the transaction was left ended by %v, want the failure of the rows closed after SQLite ended it", conn.txEnded)
+			}
+		})
 	}
 }

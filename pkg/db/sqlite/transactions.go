@@ -285,13 +285,7 @@ type zeroResultStmt struct {
 }
 
 func (s zeroResultStmt) Exec(args []driver.Value) (driver.Result, error) {
-	if err := s.conn.refuseEndedTransaction(); err != nil {
-		return nil, err
-	}
-	s.conn.statementStarted()
-	result, err := s.statementWithContext.Exec(args)
-	s.conn.statementEnded(err)
-	return normalizeResult(result, err)
+	return s.ExecContext(context.Background(), namedArguments(args))
 }
 
 func (s zeroResultStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -305,13 +299,17 @@ func (s zeroResultStmt) ExecContext(ctx context.Context, args []driver.NamedValu
 }
 
 func (s zeroResultStmt) Query(args []driver.Value) (driver.Rows, error) {
-	if err := s.conn.refuseEndedTransaction(); err != nil {
-		return nil, err
+	return s.QueryContext(context.Background(), namedArguments(args))
+}
+
+// namedArguments numbers positional arguments from 1, the way database/sql
+// hands them to the Context methods.
+func namedArguments(args []driver.Value) []driver.NamedValue {
+	named := make([]driver.NamedValue, len(args))
+	for i, arg := range args {
+		named[i] = driver.NamedValue{Ordinal: i + 1, Value: arg}
 	}
-	s.conn.statementStarted()
-	rows, err := s.statementWithContext.Query(args)
-	s.conn.statementEnded(err)
-	return s.conn.trackRows(rows, err)
+	return named
 }
 
 func (s zeroResultStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
