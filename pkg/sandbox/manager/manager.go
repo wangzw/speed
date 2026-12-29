@@ -30,7 +30,7 @@ type manager struct {
 	inst     instruments
 	catalog  tenant.Catalog
 	// recon is what reconciliation keeps between rounds; its zero value is ready.
-	recon reconcileState //nolint:unused // the field has no reader in this package
+	recon reconcileState
 
 	leases    leaser
 	slots     slotKeeper
