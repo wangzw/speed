@@ -20,13 +20,15 @@ func TestResizeRelaysCodes(t *testing.T) {
 		t.Run(string(code), func(t *testing.T) {
 			r := queryNewRecord(t, "c1")
 			r.Claim()
-			var mu sync.Mutex
-			var got wire.CtlRequest
+			// The handler answers before it hands the request over, so the call can return first.
+			reqs := make(chan wire.CtlRequest, 1)
 			queryListenCtl(t, r.Dir(), func(conn net.Conn) {
 				req := queryReplyHeader(t, conn, code)
-				mu.Lock()
-				got = req
-				mu.Unlock()
+				select {
+				case reqs <- req:
+				default:
+					t.Errorf("fake ctl: another request %+v", req)
+				}
 			})
 			c := inputStart(t, inputTestResize, r)
 			c.sendHeader(wire.ResizeRequest{TTY: resizeTestSize})
@@ -35,10 +37,13 @@ func TestResizeRelaysCodes(t *testing.T) {
 			if exit != 0 || resp.Code != code {
 				t.Fatalf("answer = %+v, exit %d, want %q", resp, exit, code)
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			if got.Op != wire.CtlResize || got.TTY != resizeTestSize {
-				t.Fatalf("ctl request = %+v", got)
+			select {
+			case got := <-reqs:
+				if got.Op != wire.CtlResize || got.TTY != resizeTestSize {
+					t.Fatalf("ctl request = %+v", got)
+				}
+			case <-time.After(coretest.Scale(10 * time.Second)):
+				t.Fatal("the fake ctl never handed over its request")
 			}
 		})
 	}

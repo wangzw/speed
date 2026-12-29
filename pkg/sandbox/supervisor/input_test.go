@@ -224,13 +224,15 @@ func inputDecodeAck(t *testing.T, f wire.Frame) int64 {
 func TestInputForwardsFramesWithAcks(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
-	var mu sync.Mutex
-	var received []byte
+	// The handler answers before it hands the data over, so the call can return first.
+	received := make(chan []byte, 1)
 	queryListenCtl(t, r.Dir(), func(conn net.Conn) {
 		got := inputCtlAcker(t, conn, wire.CodeOK, 1)
-		mu.Lock()
-		received = got
-		mu.Unlock()
+		select {
+		case received <- got:
+		default:
+			t.Errorf("fake ctl: another connection received %q", got)
+		}
 	})
 	c := inputStart(t, inputTestInput, r)
 	c.sendHeader(wire.InputRequest{})
@@ -246,10 +248,13 @@ func TestInputForwardsFramesWithAcks(t *testing.T) {
 	if code != 0 || resp.Code != wire.CodeOK || resp.Written != 9 {
 		t.Fatalf("answer = %+v, exit %d", resp, code)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if string(received) != "abcdefghi" {
-		t.Fatalf("ctl received %q", received)
+	select {
+	case got := <-received:
+		if string(got) != "abcdefghi" {
+			t.Fatalf("ctl received %q", got)
+		}
+	case <-time.After(coretest.Scale(10 * time.Second)):
+		t.Fatal("the fake ctl never handed over what it received")
 	}
 }
 
