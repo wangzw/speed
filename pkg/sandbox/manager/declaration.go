@@ -1,0 +1,210 @@
+package manager
+
+import (
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/vislake/speed/pkg/sandbox"
+)
+
+// completeDeclaration validates d against the configuration and the backend's
+// capabilities and returns it in the form that is stored and compared: the
+// image completed by normalizeImage and an empty port protocol written as tcp.
+// Mounts, Target and SubPath included, are kept as declared. Mounts and a
+// non-empty Ports are copies; an empty Ports is returned as given. The error
+// wraps sandbox.ErrInvalidRequest, sandbox.ErrImageNotAllowed or
+// sandbox.ErrMountNotAllowed and never carries an environment value. Whether a
+// mount source is declared, or a path exists, is for the backend to decide.
+func completeDeclaration(d sandbox.Declaration, cfg config, caps sandbox.Capabilities) (sandbox.Declaration, error) {
+	image, err := normalizeImage(d.Image)
+	if err != nil {
+		return sandbox.Declaration{}, err
+	}
+	if !cfg.Images.allows(image) {
+		return sandbox.Declaration{}, fmt.Errorf("%w: image %q", sandbox.ErrImageNotAllowed, image)
+	}
+	d.Image = image
+
+	if !cfg.AllowRoot && (d.User.UID == 0 || d.User.GID == 0) {
+		return sandbox.Declaration{}, fmt.Errorf("%w: user %d:%d runs as root and allow-root is off",
+			sandbox.ErrInvalidRequest, d.User.UID, d.User.GID)
+	}
+	if err = checkDeclaredMounts(d.Mounts); err != nil {
+		return sandbox.Declaration{}, err
+	}
+	if d.Ports, err = completeDeclaredPorts(d.Ports); err != nil {
+		return sandbox.Declaration{}, err
+	}
+	if err = checkDeclaredLimits(d.Limits); err != nil {
+		return sandbox.Declaration{}, err
+	}
+	if d.Isolated && !caps.Isolation {
+		return sandbox.Declaration{}, fmt.Errorf("%w: the backend does not provide isolation", sandbox.ErrInvalidRequest)
+	}
+	for key := range d.Labels {
+		if key == "" {
+			return sandbox.Declaration{}, fmt.Errorf("%w: a label has an empty key", sandbox.ErrInvalidRequest)
+		}
+	}
+	for key := range d.Env {
+		if key == "" {
+			return sandbox.Declaration{}, fmt.Errorf("%w: an environment variable has an empty name", sandbox.ErrInvalidRequest)
+		}
+	}
+	d.Mounts = slices.Clone(d.Mounts)
+	return d, nil
+}
+
+// checkDeclaredMounts judges targets by their path.Clean form: they must be
+// absolute, distinct, not the root, and not equal to, inside or above the
+// reserved directories. A target may lie inside another mount.
+func checkDeclaredMounts(mounts []sandbox.Mount) error {
+	seen := make(map[string]struct{}, len(mounts))
+	for i, m := range mounts {
+		if !path.IsAbs(m.Target) {
+			return fmt.Errorf("%w: mounts[%d] target %q is not an absolute path", sandbox.ErrInvalidRequest, i, m.Target)
+		}
+		target := path.Clean(m.Target)
+		if target == "/" {
+			return fmt.Errorf("%w: mounts[%d] target is the root directory", sandbox.ErrInvalidRequest, i)
+		}
+		for _, reserved := range []string{sandbox.RecordDir, sandbox.SupervisorDir} {
+			if pathWithin(target, reserved) || pathWithin(reserved, target) {
+				return fmt.Errorf("%w: mounts[%d] target %q overlaps %s", sandbox.ErrInvalidRequest, i, m.Target, reserved)
+			}
+		}
+		if _, dup := seen[target]; dup {
+			return fmt.Errorf("%w: mounts[%d] target %q is declared twice", sandbox.ErrInvalidRequest, i, m.Target)
+		}
+		seen[target] = struct{}{}
+		if err := checkDeclaredSubPath(i, m.SubPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pathWithin reports whether the clean absolute path p is dir or lies inside it.
+func pathWithin(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+// checkDeclaredSubPath rejects an absolute sub path and one whose ".." leaves
+// the source's root; a ".." that stays inside the root is fine.
+func checkDeclaredSubPath(index int, sub string) error {
+	if path.IsAbs(sub) {
+		return fmt.Errorf("%w: mounts[%d] sub path %q is absolute", sandbox.ErrInvalidRequest, index, sub)
+	}
+	depth := 0
+	for part := range strings.SplitSeq(sub, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			depth--
+			if depth < 0 {
+				return fmt.Errorf("%w: mounts[%d] sub path %q leaves the source", sandbox.ErrMountNotAllowed, index, sub)
+			}
+		default:
+			depth++
+		}
+	}
+	return nil
+}
+
+// completeDeclaredPorts checks the ports and returns a copy whose empty
+// protocols are tcp.
+func completeDeclaredPorts(ports []sandbox.Port) ([]sandbox.Port, error) {
+	if len(ports) == 0 {
+		return ports, nil
+	}
+	out := make([]sandbox.Port, len(ports))
+	seen := make(map[sandbox.Port]struct{}, len(ports))
+	for i, p := range ports {
+		if p.Port == 0 {
+			return nil, fmt.Errorf("%w: ports[%d] has port 0", sandbox.ErrInvalidRequest, i)
+		}
+		switch p.Protocol {
+		case "":
+			p.Protocol = sandbox.TCP
+		case sandbox.TCP, sandbox.UDP:
+		default:
+			return nil, fmt.Errorf("%w: ports[%d] protocol %q is not tcp or udp", sandbox.ErrInvalidRequest, i, p.Protocol)
+		}
+		if _, dup := seen[p]; dup {
+			return nil, fmt.Errorf("%w: ports[%d] %d/%s is declared twice", sandbox.ErrInvalidRequest, i, p.Port, p.Protocol)
+		}
+		seen[p] = struct{}{}
+		out[i] = p
+	}
+	return out, nil
+}
+
+func checkDeclaredLimits(l sandbox.Limits) error {
+	for name, v := range map[string]int64{
+		"cpu": l.CPUMillis, "memory": l.MemoryBytes, "pids": l.PIDs, "disk": l.DiskBytes,
+	} {
+		if v < 0 {
+			return fmt.Errorf("%w: the %s limit is negative", sandbox.ErrInvalidRequest, name)
+		}
+	}
+	return nil
+}
+
+// sameStoredDeclaration reports whether the stored row and its label rows
+// hold the declaration d, which completeDeclaration has already completed.
+// Env is not compared, and limits are compared as declared. A stored column
+// that does not decode is an internal error.
+func sameStoredDeclaration(row sandboxRow, labels []labelRow, d sandbox.Declaration) (bool, error) {
+	stored, err := row.decodeDeclaration()
+	if err != nil {
+		return false, err
+	}
+	declaredLimits, err := decodeColumnValue[sandbox.Limits](row.ID, "declared_limits", row.DeclaredLimits)
+	if err != nil {
+		return false, err
+	}
+	storedLabels := make(map[string]string, len(labels))
+	for _, l := range labels {
+		storedLabels[l.Key] = l.Value
+	}
+	return row.Image == d.Image &&
+		stored.user == d.User &&
+		slices.Equal(stored.mounts, d.Mounts) &&
+		slices.EqualFunc(stored.ports, d.Ports, samePortOnWire) &&
+		declaredLimits == d.Limits &&
+		row.Isolated == d.Isolated &&
+		maps.Equal(storedLabels, d.Labels), nil
+}
+
+func samePortOnWire(a, b sandbox.Port) bool {
+	return a.Port == b.Port && portProtocol(a) == portProtocol(b)
+}
+
+func portProtocol(p sandbox.Port) sandbox.Protocol {
+	if p.Protocol == "" {
+		return sandbox.TCP
+	}
+	return p.Protocol
+}
+
+// revalidateStoredDeclaration checks a suspended row against the current
+// configuration and capabilities before it runs again: the image must still
+// be allowed, allow-root must still admit its user, and an isolated sandbox
+// needs a backend that still provides isolation. The error wraps the sentinel
+// Create answers for the same fault.
+func revalidateStoredDeclaration(row sandboxRow, cfg config, caps sandbox.Capabilities) error {
+	if !cfg.Images.allows(row.Image) {
+		return fmt.Errorf("%w: image %q", sandbox.ErrImageNotAllowed, row.Image)
+	}
+	if !cfg.AllowRoot && (row.UID == 0 || row.GID == 0) {
+		return fmt.Errorf("%w: user %d:%d runs as root and allow-root is off",
+			sandbox.ErrInvalidRequest, row.UID, row.GID)
+	}
+	if row.Isolated && !caps.Isolation {
+		return fmt.Errorf("%w: the backend does not provide isolation", sandbox.ErrInvalidRequest)
+	}
+	return nil
+}
