@@ -1,0 +1,117 @@
+# sandbox/supervisor
+
+`supervisor` is a `package main` program, not a library. A deployer builds it
+and `sandbox.manager` places it inside each sandbox, where it starts, feeds,
+observes and cancels the commands the sandbox runs. The manager calls it once
+per operation through `Runtime.Exec`, and a backend runs `idle` as the compute
+instance's main process. The design is
+`docs/design/modules/design-sandbox.md`, "Supervising a command" (lines
+750-766) for the subcommands, and line 476 for the fact that the calling
+convention is internal, with `idle` as the one exception. This file states only
+what a change inside the package has to respect.
+
+## Boundaries
+
+- Every source file builds on Linux only (`//go:build linux`), so the program
+  is never compiled for another platform (design line 496).
+- The package imports the standard library, `golang.org/x/sys/unix` and
+  `pkg/sandbox/internal/wire`, and nothing else. `deps_test.go` checks it.
+- `sandbox.manager` imports `wire` on every platform, so `wire` stays free of
+  Linux-only code outside its `*_linux.go` files. Linux-specific code that the
+  supervisor alone uses belongs in `*_linux.go` files here or in `wire`.
+- The program is statically linked and runs in an image with no shell or C
+  library (design line 409), so it must not call out to external programs.
+
+## The wire package
+
+`pkg/sandbox/internal/wire` is not a capability directory and not a shared unit
+under `pkg/internal/`, so it has no `AGENTS.md` of its own; this section covers
+it. It holds the calling convention both sides compile against: the invocation
+arguments and subcommands, the frames exchanged over standard input and
+output, the request and response headers, the record directory's paths and file
+formats, the `ctl` socket messages and two Linux helpers. It imports no other
+package of this module, so the manager and the supervisor never depend on each
+other. A change to it is a change to both sides.
+
+## Compatibility of the record directory
+
+The supervisor that created a compute instance can be older than the one the
+manager now ships, and a supervisor process of an older version may still be
+watching a running command. Two groups of formats follow from that.
+
+- The layout and formats listed at design line 768 never change: the command
+  directory's location and name, the names of `boot`, `claim` and `status` and
+  what their presence means, the content of `boot`, and the content of a
+  `status` whose reason is `lost`. The format of `workdir` never changes
+  either. Neither do the names of the `stdout` and `stderr` stream directories
+  or the segment name format inside them, an offset as a zero-padded decimal
+  of 19 digits.
+- Every other format, and the `ctl` protocol, must stay compatible with each
+  version still in use, so that commands an older supervisor started can still
+  be queried, read, written and cancelled.
+
+## Adding a subcommand
+
+One subcommand is one file. The file defines the handler and registers it from
+`init` with `register`, naming a `wire.Sub...` constant. `register` panics on
+a name outside the ten subcommands or on a second registration. Tests do not
+register in the global table; to check a real registration, use
+`registered(sub)`.
+
+`dispatch` answers three exit codes itself, written to standard error without
+the command ID or any request content:
+
+| Exit code | Cause |
+|---|---|
+| 64 | the first argument is not `wire.Version` |
+| 65 | the subcommand is unknown or has no handler |
+| 66 | the arguments do not fit the subcommand |
+
+All three stay below 126 and 128, which a command's own exit code and a death
+by signal may use (see `dispatch.go`). A handler returns the program's exit
+code, and the codes the manager reads are the contract in `wire`.
+
+## Building it
+
+The deployer builds one copy per architecture from the same module version as
+the business program, and gives each path to `sandbox.manager` under
+`supervisor`, keyed by `GOARCH` (design lines 427 and 464):
+
+```sh
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go -C pkg build -o supervisor-amd64 ./sandbox/supervisor
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C pkg build -o supervisor-arm64 ./sandbox/supervisor
+```
+
+From a module that depends on this one, name the package by its import path:
+
+```sh
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o supervisor-amd64 github.com/vislake/speed/pkg/sandbox/supervisor
+```
+
+The manager names the program's path inside a sandbox by the digest of the
+file's content, so the path is not configured.
+
+## Running it
+
+From the repository root, over every module in the workspace:
+
+```sh
+make build
+make test
+make test-race
+make lint
+make check
+```
+
+CI runs the segments of `make check` as parallel jobs. On this package and its
+`wire` dependency alone:
+
+```sh
+go -C pkg build ./sandbox/...
+go -C pkg test ./sandbox/supervisor/... ./sandbox/internal/wire/...
+go -C pkg test -race ./sandbox/supervisor/... ./sandbox/internal/wire/...
+env -C pkg golangci-lint run ./sandbox/...
+```
+
+Run `golangci-lint` from inside `pkg`: handed an absolute path from outside the
+module it prints zero issues without loading the packages.
