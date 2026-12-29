@@ -1,0 +1,419 @@
+package docker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+
+	"github.com/vislake/speed/pkg/sandbox"
+)
+
+// defaultRegistryHost is the registry an image reference without a host belongs to.
+const defaultRegistryHost = "docker.io"
+
+// Ensure makes the sandbox's container run and returns its published ports as the daemon has
+// bound them for this start.
+//
+// A container that runs only gets the supervisor program put in, and its mounts are not judged
+// again. One that exists but does not run has its mount sources checked as for a creation; one of
+// those that was never started and whose main process is not the instance's current supervisor is
+// removed and made again, keeping the record volume. It is then prepared by
+// prepareContainerForStart, which inspects it, resolves its mount targets (never started) or
+// compares them with the record (started before) and only then puts anything into it, and is
+// started. A container that does not exist is made first: every mount source must be
+// declared and its volume must exist bound to the configured root, the image is pulled by the pull
+// policy and must be a Linux image, the instance must carry a supervisor program for its
+// architecture, and then the record volume and the container are made, with the fixed
+// configuration of containerSpec. An existing container is not made again when the configuration
+// changed.
+//
+// A refusal of the daemon that names a mount's sub-path comes back wrapping
+// sandbox.ErrMountNotAllowed, from the first archive-get before the start as well as from the
+// start, and so does its refusal to lay a mount below a level that is no longer a directory.
+// A pull the daemon answered with an error wraps sandbox.ErrImageUnusable, one that failed without
+// an answer wraps sandbox.ErrRuntimeUnavailable. Every other failure of the daemon wraps
+// sandbox.ErrRuntimeUnavailable.
+func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
+	name := containerName(r.deployment, inst.SandboxID)
+	res, err := r.calls.ContainerInspect(ctx, inst.SandboxID, name)
+	var arch string
+	var neverStarted bool
+	switch {
+	case err == nil && res.Container.State != nil && res.Container.State.Running:
+		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
+			return nil, err
+		}
+		if err = r.placeSupervisorIntoRunningContainer(ctx, name, inst, arch); err != nil {
+			return nil, err
+		}
+		return r.publishedPorts(inst, res.Container)
+	case err == nil:
+		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
+			return nil, err
+		}
+		if err = r.checkMountSources(ctx, inst); err != nil {
+			return nil, err
+		}
+		neverStarted = neverStartedState(res.Container.State)
+		if neverStarted {
+			if arch, err = r.replaceStaleContainer(ctx, inst, name, res.Container.Config, arch); err != nil {
+				return nil, err
+			}
+		}
+	case errdefs.IsNotFound(err):
+		if arch, err = r.createContainer(ctx, inst, name); err != nil {
+			return nil, err
+		}
+		neverStarted = true
+	default:
+		return nil, err
+	}
+
+	mounts := r.compareMountTargets
+	if neverStarted {
+		mounts = r.prepareMountTargets
+	}
+	if err = r.prepareContainerForStart(ctx, name, inst, arch, mounts); err != nil {
+		return nil, err
+	}
+	if err = r.calls.ContainerStart(ctx, inst.SandboxID, name); err != nil {
+		return nil, err
+	}
+	res, err = r.calls.ContainerInspect(ctx, inst.SandboxID, name)
+	if err != nil {
+		return nil, err
+	}
+	return r.publishedPorts(inst, res.Container)
+}
+
+// neverStartedState reports whether the container's state holds no start time.
+func neverStartedState(s *container.State) bool {
+	if s == nil || s.StartedAt == "" {
+		return true
+	}
+	started, err := time.Parse(time.RFC3339Nano, s.StartedAt)
+	return err == nil && started.IsZero()
+}
+
+// createContainer makes the record volume and the container of a sandbox that has none, after the
+// checks Ensure describes, and returns the architecture of the image.
+func (r *dockerRuntime) createContainer(ctx context.Context, inst sandbox.Instance, name string) (string, error) {
+	if err := r.checkMountSources(ctx, inst); err != nil {
+		return "", err
+	}
+	image, err := r.ensureImage(ctx, inst)
+	if err != nil {
+		return "", err
+	}
+	if image.Os != "linux" {
+		return "", fmt.Errorf("%w: the image is not a Linux image", sandbox.ErrImageUnusable)
+	}
+	digest, err := supervisorDigest(inst, image.Architecture)
+	if err != nil {
+		return "", err
+	}
+	spec, err := r.containerSpec(inst, name, digest)
+	if err != nil {
+		return "", err
+	}
+	if _, err = r.calls.VolumeCreate(ctx, inst.SandboxID, client.VolumeCreateOptions{
+		Name:   recordVolumeName(r.deployment, inst.SandboxID),
+		Labels: sandboxLabels(r.deployment, inst.SandboxID),
+	}); err != nil {
+		return "", err
+	}
+	if _, err = r.calls.ContainerCreate(ctx, inst.SandboxID, spec); err != nil {
+		return "", err
+	}
+	return image.Architecture, nil
+}
+
+// supervisorDigest is the hex SHA-256 of the instance's supervisor program for arch, or
+// sandbox.ErrSupervisorUnavailable when it has none.
+func supervisorDigest(inst sandbox.Instance, arch string) (string, error) {
+	program := inst.Supervisor[arch]
+	if len(program) == 0 {
+		return "", fmt.Errorf("%w: the instance has no supervisor program for the architecture of the image", sandbox.ErrSupervisorUnavailable)
+	}
+	sum := sha256.Sum256(program)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// replaceStaleContainer removes a never-started container whose main process is not the instance's
+// current supervisor for arch and makes it again by createContainer, keeping the record volume.
+// A container whose main process is current is left as it is. It returns the
+// architecture of the image the container now has.
+func (r *dockerRuntime) replaceStaleContainer(ctx context.Context, inst sandbox.Instance, name string, cfg *container.Config, arch string) (string, error) {
+	digest, err := supervisorDigest(inst, arch)
+	if err != nil {
+		return "", err
+	}
+	if cfg != nil && slices.Equal(cfg.Entrypoint, []string{sandbox.SupervisorPath(digest), "idle"}) {
+		return arch, nil
+	}
+	if err = r.calls.ContainerRemove(ctx, inst.SandboxID, name, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+		return "", err
+	}
+	return r.createContainer(ctx, inst, name)
+}
+
+// checkMountSources refuses an instance that mounts a source the configuration does not declare,
+// or whose volume is missing or bound to another directory than the configured root. The daemon
+// would make an empty volume of a missing name when the container is created, so the volumes are
+// looked at first. Nothing is made.
+func (r *dockerRuntime) checkMountSources(ctx context.Context, inst sandbox.Instance) error {
+	used := map[string]struct{}{}
+	for _, m := range inst.Mounts {
+		if _, ok := r.mountRoots[m.Source]; !ok {
+			return fmt.Errorf("%w: the mount source %q is not declared", sandbox.ErrMountNotAllowed, m.Source)
+		}
+		used[m.Source] = struct{}{}
+	}
+	for _, source := range slices.Sorted(maps.Keys(used)) {
+		volume, err := sourceVolumeName(r.deployment, source)
+		if err != nil {
+			return fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err)
+		}
+		res, err := r.calls.VolumeInspect(ctx, inst.SandboxID, volume)
+		if errdefs.IsNotFound(err) {
+			return fmt.Errorf("%w: the volume of the mount source %q does not exist", sandbox.ErrMountNotAllowed, source)
+		}
+		if err != nil {
+			return err
+		}
+		if res.Volume.Options[sourceDeviceOption] != r.mountRoots[source] {
+			return fmt.Errorf("%w: the volume of the mount source %q is not bound to its configured root", sandbox.ErrMountNotAllowed, source)
+		}
+	}
+	return nil
+}
+
+// ensureImage makes the image available by the pull policy and returns what the daemon holds of
+// it: "missing" pulls only an image that is not there, "always" pulls before every creation.
+func (r *dockerRuntime) ensureImage(ctx context.Context, inst sandbox.Instance) (client.ImageInspectResult, error) {
+	if r.cfg.Pull != pullAlways {
+		res, err := r.calls.ImageInspect(ctx, inst.SandboxID, inst.Image)
+		if err == nil {
+			return res, nil
+		}
+		if !errdefs.IsNotFound(err) {
+			return client.ImageInspectResult{}, err
+		}
+	}
+	if err := r.pullImage(ctx, inst); err != nil {
+		return client.ImageInspectResult{}, err
+	}
+	return r.calls.ImageInspect(ctx, inst.SandboxID, inst.Image)
+}
+
+// pullImage pulls the image with the credential of the registry the reference names, if the
+// configuration holds one. A pull the daemon answered with an error is told from one that failed
+// without an answer: the first wraps sandbox.ErrImageUnusable, the second keeps
+// sandbox.ErrRuntimeUnavailable.
+func (r *dockerRuntime) pullImage(ctx context.Context, inst sandbox.Instance) error {
+	opts := client.ImagePullOptions{}
+	host := registryHost(inst.Image)
+	if cred, ok := r.cfg.Registries[host]; ok {
+		auth, err := json.Marshal(map[string]string{"username": cred.Username, "password": cred.Password, "serveraddress": host})
+		if err != nil {
+			return err
+		}
+		opts.RegistryAuth = base64.URLEncoding.EncodeToString(auth)
+	}
+	err := r.calls.PullImage(ctx, inst.SandboxID, inst.Image, opts)
+	if err == nil {
+		return nil
+	}
+	if _, answered := causeOf(err); answered {
+		return fmt.Errorf("%w: pulling the image: %w", sandbox.ErrImageUnusable, withoutUnavailable(err))
+	}
+	return err
+}
+
+// withoutUnavailable is err without the sandbox.ErrRuntimeUnavailable that calls wrapped it in,
+// so the caller wraps it in another sentinel and the two stay apart.
+func withoutUnavailable(err error) error {
+	multi, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return err
+	}
+	var rest []error
+	for _, e := range multi.Unwrap() {
+		if !errors.Is(e, sandbox.ErrRuntimeUnavailable) {
+			rest = append(rest, e)
+		}
+	}
+	if len(rest) == 0 {
+		return errors.New("the daemon refused")
+	}
+	return errors.Join(rest...)
+}
+
+// registryHost is the registry host of an image reference: the part before the first "/" when it
+// looks like a host, otherwise Docker Hub.
+func registryHost(ref string) string {
+	first, _, found := strings.Cut(ref, "/")
+	if found && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		return first
+	}
+	return defaultRegistryHost
+}
+
+// imageArchitecture is the architecture of a Linux image in the GOARCH spelling.
+func (r *dockerRuntime) imageArchitecture(ctx context.Context, sandboxID, image string) (string, error) {
+	res, err := r.calls.ImageInspect(ctx, sandboxID, image)
+	if err != nil {
+		return "", err
+	}
+	if res.Os != "linux" {
+		return "", fmt.Errorf("%w: the image is not a Linux image", sandbox.ErrImageUnusable)
+	}
+	return res.Architecture, nil
+}
+
+// containerSpec is the creation request of a sandbox's container with its fixed configuration:
+// the supervisor's idle command as main process under the daemon's init, the run identity as
+// uid:gid, no capability, no new privileges, no log, and only the declared mounts and the record
+// volume. The image's working directory is left as it is.
+func (r *dockerRuntime) containerSpec(inst sandbox.Instance, name, digest string) (client.ContainerCreateOptions, error) {
+	init := true
+	exposed := network.PortSet{}
+	bindings := network.PortMap{}
+	hostIP, err := netip.ParseAddr(r.cfg.PublishAddress)
+	if err != nil {
+		return client.ContainerCreateOptions{}, invalidConfig(publishAddressItem, "is not an IP address")
+	}
+	for _, p := range inst.Ports {
+		port, ok := network.PortFrom(p.Port, network.IPProtocol(portProtocol(p.Protocol)))
+		if !ok {
+			return client.ContainerCreateOptions{}, fmt.Errorf("%w: port %d has no protocol", sandbox.ErrInvalidRequest, p.Port)
+		}
+		exposed[port] = struct{}{}
+		bindings[port] = []network.PortBinding{{HostIP: hostIP}}
+	}
+
+	mounts := make([]mount.Mount, 0, len(inst.Mounts)+1)
+	for _, m := range inst.Mounts {
+		volume, err := sourceVolumeName(r.deployment, m.Source)
+		if err != nil {
+			return client.ContainerCreateOptions{}, fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err)
+		}
+		mounts = append(mounts, mount.Mount{
+			Type:          mount.TypeVolume,
+			Source:        volume,
+			Target:        m.Target,
+			ReadOnly:      m.ReadOnly,
+			VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: m.SubPath},
+		})
+	}
+	mounts = append(mounts, mount.Mount{
+		Type:   mount.TypeVolume,
+		Source: recordVolumeName(r.deployment, inst.SandboxID),
+		Target: sandbox.RecordDir,
+	})
+
+	env := make([]string, 0, len(inst.Env))
+	for _, k := range slices.Sorted(maps.Keys(inst.Env)) {
+		env = append(env, k+"="+inst.Env[k])
+	}
+
+	netName := r.cfg.Network
+	if inst.Isolated {
+		netName = r.cfg.IsolatedNetwork
+	}
+	host := &container.HostConfig{
+		Init:         &init,
+		CapDrop:      []string{"ALL"},
+		SecurityOpt:  []string{"no-new-privileges"},
+		Privileged:   false,
+		LogConfig:    container.LogConfig{Type: "none"},
+		NetworkMode:  container.NetworkMode(netName),
+		Mounts:       mounts,
+		PortBindings: bindings,
+	}
+	host.Memory = inst.Limits.MemoryBytes
+	host.NanoCPUs = inst.Limits.CPUMillis * 1_000_000
+	if inst.Limits.PIDs > 0 {
+		host.PidsLimit = &inst.Limits.PIDs
+	}
+	if r.cfg.DiskLimit && inst.Limits.DiskBytes > 0 {
+		host.StorageOpt = map[string]string{"size": strconv.FormatInt(inst.Limits.DiskBytes, 10)}
+	}
+	return client.ContainerCreateOptions{
+		Name: name,
+		Config: &container.Config{
+			User:         strconv.FormatUint(uint64(inst.User.UID), 10) + ":" + strconv.FormatUint(uint64(inst.User.GID), 10),
+			Image:        inst.Image,
+			Env:          env,
+			ExposedPorts: exposed,
+			Entrypoint:   []string{sandbox.SupervisorPath(digest), "idle"},
+			Labels:       sandboxLabels(r.deployment, inst.SandboxID),
+		},
+		HostConfig: host,
+	}, nil
+}
+
+func portProtocol(p sandbox.Protocol) sandbox.Protocol {
+	if p == "" {
+		return sandbox.TCP
+	}
+	return p
+}
+
+// publishedPorts reads the instance's ports off an inspected container, where the daemon has put
+// the host side it allocated for the current start.
+func (r *dockerRuntime) publishedPorts(inst sandbox.Instance, info container.InspectResponse) ([]sandbox.PublishedPort, error) {
+	if len(inst.Ports) == 0 {
+		return nil, nil
+	}
+	var bound network.PortMap
+	if info.NetworkSettings != nil {
+		bound = info.NetworkSettings.Ports
+	}
+	out := make([]sandbox.PublishedPort, 0, len(inst.Ports))
+	for _, p := range inst.Ports {
+		proto := portProtocol(p.Protocol)
+		key, _ := network.PortFrom(p.Port, network.IPProtocol(proto))
+		pp, ok := firstBinding(bound[key])
+		if !ok {
+			return nil, fmt.Errorf("%w: port %d/%s has no host port bound", sandbox.ErrRuntimeUnavailable, p.Port, proto)
+		}
+		host := r.cfg.PublishAddress
+		if pp.ip.IsValid() {
+			host = pp.ip.String()
+		}
+		out = append(out, sandbox.PublishedPort{Port: p.Port, Protocol: proto, Host: host, HostPort: pp.port})
+	}
+	return out, nil
+}
+
+type hostBinding struct {
+	ip   netip.Addr
+	port uint16
+}
+
+func firstBinding(bs []network.PortBinding) (hostBinding, bool) {
+	for _, b := range bs {
+		port, err := strconv.ParseUint(b.HostPort, 10, 16)
+		if err == nil && port != 0 {
+			return hostBinding{ip: b.HostIP, port: uint16(port)}, true
+		}
+	}
+	return hostBinding{}, false
+}
