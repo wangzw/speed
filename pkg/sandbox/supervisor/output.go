@@ -46,11 +46,13 @@ func init() { register(wire.SubOutput, outputHandler) }
 //
 // Reading starts in the segment that holds the requested offset. When the requested offset is
 // before the oldest byte left, or segments in front are removed while the call reads, the call
-// continues at the next byte that exists and the frame offsets show the jump. Only sealed
-// segments (wire.Sealed) are deleted: those wholly before the position, each one right after it
-// is written out, and the last one once the status is written. Delivery counts as the write; no
-// acknowledgement is waited for. Entries that are not regular files with a canonical segment name
-// are ignored, and a segment that cannot be opened is treated as removed.
+// continues at the next byte that exists and the frame offsets show the jump. When bytes at the
+// end of the stream are gone, a data frame without bytes whose offset is the total length in the
+// status comes before the end frame. Only sealed segments (wire.Sealed) are deleted: those wholly
+// before the position, each one right after it is written out, and the last one once the status
+// is written. Delivery counts as the write; no acknowledgement is waited for. Entries that are not
+// regular files with a canonical segment name are ignored, and a segment that cannot be opened is
+// treated as removed.
 //
 // Without Follow the call ends at the end of the data present. With Follow it waits, polling
 // every outputPollInterval, until the command's status exists and nothing is left to deliver. A
@@ -113,6 +115,8 @@ type outputPass struct {
 	busy bool
 	// statusWritten: the command's status was readable before the segments were listed.
 	statusWritten bool
+	// length is the total length of the requested stream in that status; zero without one.
+	length int64
 	// progress: bytes were delivered or the position moved.
 	progress bool
 }
@@ -131,12 +135,12 @@ func (c *outputCall) run() error {
 		case p.busy:
 		case p.missing:
 			if !c.req.Follow {
-				return c.end()
+				return c.end(p)
 			}
 		case !c.req.Follow:
-			return c.end()
+			return c.end(p)
 		case p.statusWritten && !p.progress:
-			return c.end()
+			return c.end(p)
 		}
 		if p.progress {
 			continue
@@ -170,9 +174,16 @@ func (c *outputCall) wait() error {
 	}
 }
 
-func (c *outputCall) end() error {
+func (c *outputCall) end(p outputPass) error {
 	if c.ctx.Err() != nil {
 		return errOutputGone
+	}
+	if p.statusWritten && c.pos < p.length {
+		payload := wire.EncodeOutputChunk(p.length, nil)
+		if err := wire.WriteFrame(c.inv.Stdout, wire.Frame{Kind: wire.KindData, Payload: payload}); err != nil {
+			return errOutputWrite
+		}
+		c.pos = p.length
 	}
 	if err := wire.WriteFrame(c.inv.Stdout, wire.Frame{Kind: wire.KindEnd}); err != nil {
 		return errOutputWrite
@@ -210,7 +221,12 @@ func (c *outputCall) pass() (outputPass, error) {
 		}
 	}
 	// The status is read before the segments are listed: when it exists they are final.
-	_, p.statusWritten, _ = lostReadStatus(dir)
+	st, written, _ := lostReadStatus(dir)
+	p.statusWritten = written
+	p.length = st.StdoutLength
+	if c.req.Stream == wire.StderrDir {
+		p.length = st.StderrLength
+	}
 	segs, err := streamSegList(dir, c.req.Stream)
 	if err != nil {
 		return p, errOutputRead

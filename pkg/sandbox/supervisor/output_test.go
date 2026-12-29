@@ -286,24 +286,70 @@ func TestOutputFollowsToStatusLength(t *testing.T) {
 	}
 }
 
+// TestOutputGapJumpsToLength checks that an answer whose stream lost its tail ends with an empty
+// data frame at the total length of that stream, directly before the end frame.
 func TestOutputGapJumpsToLength(t *testing.T) {
+	encode := func(chunks []outputChunk) []byte {
+		var b bytes.Buffer
+		for _, c := range chunks {
+			payload := wire.EncodeOutputChunk(c.off, c.data)
+			if err := wire.WriteFrame(&b, wire.Frame{Kind: wire.KindData, Payload: payload}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := wire.WriteFrame(&b, wire.Frame{Kind: wire.KindEnd}); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	const stdoutLen, stderrLen = 10, 9
+	cases := []struct {
+		name   string
+		stream string
+		offset int64
+		want   []outputChunk
+	}{
+		{"stdout from 0", wire.StdoutDir, 0, []outputChunk{{0, []byte("abc")}, {stdoutLen, nil}}},
+		{"stdout from 5", wire.StdoutDir, 5, []outputChunk{{stdoutLen, nil}}},
+		{"stdout from 10", wire.StdoutDir, 10, nil},
+		{"stdout from 12", wire.StdoutDir, 12, nil},
+		{"stderr from 0", wire.StderrDir, 0, []outputChunk{{0, []byte("wxyz")}, {stderrLen, nil}}},
+		{"stderr from 6", wire.StderrDir, 6, []outputChunk{{stderrLen, nil}}},
+		{"stderr from 9", wire.StderrDir, 9, nil},
+	}
+	for _, follow := range []bool{false, true} {
+		for _, tc := range cases {
+			r := queryNewRecord(t, "c1")
+			r.Claim()
+			r.Segment(wire.StdoutDir, 0, []byte("abc"))
+			r.Segment(wire.StderrDir, 0, []byte("wxyz"))
+			r.Status(wire.Status{Reason: "exited", FinishedAt: outputFinished, StdoutLength: stdoutLen, StderrLength: stderrLen})
+			o := outputStart(t, r, wire.OutputRequest{Stream: tc.stream, Offset: tc.offset, Follow: follow})
+			if code := o.wait(); code != 0 {
+				t.Fatalf("%s, follow %v: exit = %d", tc.name, follow, code)
+			}
+			if got, want := o.out.snapshot(), encode(tc.want); !bytes.Equal(got, want) {
+				t.Fatalf("%s, follow %v: answer = % x, want % x", tc.name, follow, got, want)
+			}
+		}
+	}
+}
+
+// TestOutputStderrGapLeavesStdoutAlone checks that a stream that lost nothing gets no empty frame
+// while the other stream of the same command did.
+func TestOutputStderrGapLeavesStdoutAlone(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
 	r.Segment(wire.StdoutDir, 0, []byte("abc"))
-	r.Status(wire.Status{Reason: "exited", FinishedAt: outputFinished, StdoutLength: 10})
-	for _, offset := range []int64{0, 5, 10, 12} {
-		o := outputStart(t, r, wire.OutputRequest{Stream: wire.StdoutDir, Offset: offset, Follow: true})
-		if code := o.wait(); code != 0 {
-			t.Fatalf("offset %d: exit = %d", offset, code)
-		}
-		a := o.answer()
-		want := 0
-		if offset == 0 {
-			want = 1
-		}
-		if !a.ended || len(a.chunks) != want {
-			t.Fatalf("offset %d: answer = %+v", offset, a)
-		}
+	r.Segment(wire.StderrDir, 0, []byte("wxyz"))
+	r.Status(wire.Status{Reason: "exited", FinishedAt: outputFinished, StdoutLength: 3, StderrLength: 9})
+	a := outputReadAll(t, r, wire.OutputRequest{Stream: wire.StdoutDir})
+	if len(a.chunks) != 1 || a.chunks[0].off != 0 || string(a.chunks[0].data) != "abc" {
+		t.Fatalf("stdout chunks = %+v", a.chunks)
+	}
+	a = outputReadAll(t, r, wire.OutputRequest{Stream: wire.StderrDir})
+	if len(a.chunks) != 2 || a.chunks[1].off != 9 || len(a.chunks[1].data) != 0 {
+		t.Fatalf("stderr chunks = %+v", a.chunks)
 	}
 }
 

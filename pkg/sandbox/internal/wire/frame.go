@@ -18,7 +18,8 @@ const (
 	// KindHeader carries a request or response header: a strictly decoded JSON object.
 	KindHeader Kind = 'H'
 	// KindData carries bytes: input, file content, or output. An output payload starts with
-	// the 8-byte big-endian offset of its first byte.
+	// the 8-byte big-endian offset of its first byte. It may carry no bytes; the offset is then
+	// the reader's next position.
 	KindData Kind = 'D'
 	// KindAck confirms an input frame. The payload is the number of bytes written so far,
 	// a non-negative int64 as 8 bytes big-endian. The count starts at 0 on every ctl
