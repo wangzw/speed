@@ -15,6 +15,8 @@ import (
 
 var resizeTestSize = wire.TTYSize{Rows: 30, Cols: 100}
 
+// TestResizeRelaysCodes checks that a resize call passes the new terminal size to the ctl socket
+// and relays the code of its reply.
 func TestResizeRelaysCodes(t *testing.T) {
 	for _, code := range []wire.Code{wire.CodeOK, wire.CodeNoTTY, wire.CodeInvalid, wire.CodeFinished} {
 		t.Run(string(code), func(t *testing.T) {
@@ -49,6 +51,8 @@ func TestResizeRelaysCodes(t *testing.T) {
 	}
 }
 
+// TestResizeCtlDropsFinished checks that a resize whose ctl connection drops once the command has a
+// status answers finished, and that without a status it fails after its time budget.
 func TestResizeCtlDropsFinished(t *testing.T) {
 	t.Run("status exists", func(t *testing.T) {
 		r := queryNewRecord(t, "c1")
@@ -111,6 +115,8 @@ func resizeTestDropper(t *testing.T, r *queryRecord, n int, status *wire.Status)
 	})
 }
 
+// TestResizeCtlDropsStatusLater checks that a resize whose ctl connection keeps being dropped
+// judges the command again after each drop and answers finished once the status appears.
 func TestResizeCtlDropsStatusLater(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -129,6 +135,8 @@ func TestResizeCtlDropsStatusLater(t *testing.T) {
 	}
 }
 
+// TestResizeStopsOnStdinDisconnect checks that a resize call waiting for the ctl reply closes the
+// connection and fails when its caller disconnects.
 func TestResizeStopsOnStdinDisconnect(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -150,6 +158,8 @@ func TestResizeStopsOnStdinDisconnect(t *testing.T) {
 	inputWantEOF(t, res)
 }
 
+// TestResizeDialStopsOnStdinDisconnect checks that a resize call still waiting to reach the ctl
+// socket stops and fails when its caller disconnects.
 func TestResizeDialStopsOnStdinDisconnect(t *testing.T) {
 	r := inputUnsettledRecord(t)
 	c := inputStart(t, inputTestResize, r)
@@ -159,6 +169,9 @@ func TestResizeDialStopsOnStdinDisconnect(t *testing.T) {
 	c.failed()
 }
 
+// TestResizeWithoutCtl checks that when the ctl socket cannot be reached a resize call answers from
+// the record: finished for a command with a status or a vanished supervisor, which it also settles
+// as lost, and no-TTY for one that was never claimed or never existed.
 func TestResizeWithoutCtl(t *testing.T) {
 	exited := wire.Status{Reason: "exited", FinishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	for name, tc := range map[string]struct {
@@ -194,6 +207,8 @@ func TestResizeWithoutCtl(t *testing.T) {
 	}
 }
 
+// TestResizeUnsettledFailsWithinInjectedBudget checks that a resize call for a command whose state
+// never settles fails once the injected time budget is used up, not after the default one.
 func TestResizeUnsettledFailsWithinInjectedBudget(t *testing.T) {
 	r := inputUnsettledRecord(t)
 	timing := lostTiming{Total: coretest.Scale(50 * time.Millisecond), Interval: coretest.Scale(5 * time.Millisecond)}
@@ -207,6 +222,8 @@ func TestResizeUnsettledFailsWithinInjectedBudget(t *testing.T) {
 	}
 }
 
+// TestResizeRejectsBadRequest checks that a resize call whose request is followed by a frame other
+// than the end frame fails.
 func TestResizeRejectsBadRequest(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	c := inputStart(t, inputTestResize, r)

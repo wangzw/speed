@@ -37,6 +37,8 @@ func TestSupervisorDependencies(t *testing.T) {
 	}
 }
 
+// TestSupervisorDependencyGuardReports checks that the dependency guard accepts the allowed import
+// paths and the program itself and reports every other module path.
 func TestSupervisorDependencyGuardReports(t *testing.T) {
 	for pkg, want := range map[string]bool{
 		"io":                false,

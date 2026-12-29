@@ -221,6 +221,9 @@ func inputDecodeAck(t *testing.T, f wire.Frame) int64 {
 	return n
 }
 
+// TestInputForwardsFramesWithAcks checks that an input call forwards each data frame to the
+// command's ctl socket, acknowledges it to the caller with the running byte total, and answers with
+// the total written after the end frame.
 func TestInputForwardsFramesWithAcks(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -258,6 +261,8 @@ func TestInputForwardsFramesWithAcks(t *testing.T) {
 	}
 }
 
+// TestInputWrittenFromCtl checks that the byte counts an input call acknowledges and answers come
+// from the ctl socket's replies, counted per connection, and not from the data frames it forwarded.
 func TestInputWrittenFromCtl(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -280,6 +285,9 @@ func TestInputWrittenFromCtl(t *testing.T) {
 	}
 }
 
+// TestInputClosesOnSecondConnection checks that an input call asked to close the input sends the
+// close on a second ctl connection after the data, relays that reply's code with the bytes written,
+// and closes even when no data was sent but not after a refused input.
 func TestInputClosesOnSecondConnection(t *testing.T) {
 	for _, closeCode := range []wire.Code{wire.CodeOK, wire.CodeNoInput, wire.CodeInvalid, wire.CodeFinished} {
 		t.Run(string(closeCode), func(t *testing.T) {
@@ -373,6 +381,8 @@ func TestInputClosesOnSecondConnection(t *testing.T) {
 	})
 }
 
+// TestInputRelaysRefusalCodes checks that a no-input or finished refusal from the ctl socket is
+// relayed as the call's answer, whether it comes at the end frame or in place of an ack.
 func TestInputRelaysRefusalCodes(t *testing.T) {
 	for _, code := range []wire.Code{wire.CodeNoInput, wire.CodeFinished} {
 		t.Run("at the end frame "+string(code), func(t *testing.T) {
@@ -412,6 +422,9 @@ func TestInputRelaysRefusalCodes(t *testing.T) {
 	}
 }
 
+// TestInputWithoutCtl checks that when the command's ctl socket cannot be reached an input call
+// answers from the record: finished for a command with a status or a vanished supervisor, which it
+// also settles as lost, and no input for one that was never claimed or never existed.
 func TestInputWithoutCtl(t *testing.T) {
 	exited := wire.Status{Reason: "exited", FinishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	for name, tc := range map[string]struct {
@@ -448,6 +461,8 @@ func TestInputWithoutCtl(t *testing.T) {
 	}
 }
 
+// TestInputAbandonsOnStdinDisconnect checks that an input call whose caller disappears before the
+// end frame closes the ctl connection without sending an end frame and fails.
 func TestInputAbandonsOnStdinDisconnect(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -474,6 +489,8 @@ func TestInputAbandonsOnStdinDisconnect(t *testing.T) {
 	c.failed()
 }
 
+// TestInputClosesCtlWhenAckWithheld checks that an input call waiting for an ack that never comes
+// closes the ctl connection and fails when its caller disconnects.
 func TestInputClosesCtlWhenAckWithheld(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -507,6 +524,8 @@ func inputWaitClosed(t *testing.T, ch <-chan struct{}) {
 	}
 }
 
+// TestInputCtlDropsFinished checks that when the ctl connection drops because the command ended,
+// the input call answers finished with the bytes acknowledged so far.
 func TestInputCtlDropsFinished(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -536,6 +555,8 @@ func TestInputCtlDropsFinished(t *testing.T) {
 	}
 }
 
+// TestInputCtlDropsMidRequest checks that an input call fails when the ctl connection drops right
+// after the header, before the first ack or before the reply, while the command has no status.
 func TestInputCtlDropsMidRequest(t *testing.T) {
 	for name, drop := range map[string]func(*testing.T, queryFrames){
 		"before the first ack":   func(t *testing.T, q queryFrames) { q.read(t) },
@@ -572,6 +593,8 @@ func inputUnsettledRecord(t *testing.T) *queryRecord {
 	return r
 }
 
+// TestInputUnsettledFailsWithinInjectedBudget checks that an input call for a command whose state
+// never settles fails once the injected time budget is used up, not after the default one.
 func TestInputUnsettledFailsWithinInjectedBudget(t *testing.T) {
 	r := inputUnsettledRecord(t)
 	timing := lostTiming{Total: coretest.Scale(50 * time.Millisecond), Interval: coretest.Scale(5 * time.Millisecond)}
@@ -603,6 +626,8 @@ func inputWantEOF(t *testing.T, res <-chan error) {
 	}
 }
 
+// TestInputCloseStopsOnStdinDisconnect checks that an input call waiting for the reply to its close
+// request stops, closing the ctl connection, and fails when its caller disconnects.
 func TestInputCloseStopsOnStdinDisconnect(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -633,6 +658,8 @@ func TestInputCloseStopsOnStdinDisconnect(t *testing.T) {
 	inputWantEOF(t, res)
 }
 
+// TestInputReplyWaitStopsOnStdinDisconnect checks that an input call waiting for the reply to the
+// end frame stops, closing the ctl connection, and fails when its caller disconnects.
 func TestInputReplyWaitStopsOnStdinDisconnect(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -654,6 +681,8 @@ func TestInputReplyWaitStopsOnStdinDisconnect(t *testing.T) {
 	inputWantEOF(t, res)
 }
 
+// TestInputDialStopsOnStdinDisconnect checks that an input call still waiting to reach the
+// command's ctl socket stops and fails when its caller disconnects.
 func TestInputDialStopsOnStdinDisconnect(t *testing.T) {
 	r := inputUnsettledRecord(t)
 	c := inputStart(t, inputTestInput, r)
@@ -670,6 +699,8 @@ type inputPeeked struct {
 
 func (p inputPeeked) Read(b []byte) (int, error) { return p.r.Read(b) }
 
+// TestInputRelaysFrameSentDuringDial checks that a data frame the caller sends while the call is
+// still trying to reach the ctl socket is kept and forwarded once the socket comes up.
 func TestInputRelaysFrameSentDuringDial(t *testing.T) {
 	r := inputUnsettledRecord(t)
 	c := inputStart(t, inputTestInput, r)
@@ -698,6 +729,8 @@ func TestInputRelaysFrameSentDuringDial(t *testing.T) {
 	}
 }
 
+// TestInputRejectsBadRequest checks that an input call whose first frame is not a request header
+// fails.
 func TestInputRejectsBadRequest(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	c := inputStart(t, inputTestInput, r)

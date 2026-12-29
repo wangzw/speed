@@ -124,6 +124,8 @@ func cancelTestListen(t *testing.T, r *queryRecord) *cancelTestOps {
 	return ops
 }
 
+// TestCancelThroughCtl checks that a cancel call reaches a running command through its ctl socket,
+// once per call and repeatably, and leaves the status file to the supervisor that owns the command.
 func TestCancelThroughCtl(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -140,6 +142,8 @@ func TestCancelThroughCtl(t *testing.T) {
 	}
 }
 
+// TestCancelCtlDropsStatusPresent checks that a cancel call succeeds when the ctl connection is
+// dropped after the command has already written its status.
 func TestCancelCtlDropsStatusPresent(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -171,6 +175,8 @@ func cancelTestDropper(t *testing.T, r *queryRecord, n int, status *wire.Status)
 	})
 }
 
+// TestCancelCtlDropsStatusLater checks that a cancel call whose ctl connection keeps being dropped
+// judges the command again after each drop and succeeds once the status appears.
 func TestCancelCtlDropsStatusLater(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -184,6 +190,9 @@ func TestCancelCtlDropsStatusLater(t *testing.T) {
 	}
 }
 
+// TestCancelCtlDropsWithoutStatusFailsAfterBudget checks that a cancel call whose ctl connection is
+// dropped and never produces a status retries until its time budget is used up and then fails
+// without writing any frame.
 func TestCancelCtlDropsWithoutStatusFailsAfterBudget(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -199,6 +208,8 @@ func TestCancelCtlDropsWithoutStatusFailsAfterBudget(t *testing.T) {
 	}
 }
 
+// TestCancelFinishedIsOK checks that cancelling a command that has already finished succeeds and
+// leaves its recorded status unchanged.
 func TestCancelFinishedIsOK(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -213,6 +224,9 @@ func TestCancelFinishedIsOK(t *testing.T) {
 	}
 }
 
+// TestCancelBeforeStartWritesCancelled checks that cancelling a command that never started claims
+// it and records a cancelled status, so a later start cannot run it, and that repeating the cancel
+// is still successful.
 func TestCancelBeforeStartWritesCancelled(t *testing.T) {
 	for name, withDir := range map[string]bool{"no command directory": false, "directory without claim": true} {
 		t.Run(name, func(t *testing.T) {
@@ -251,6 +265,8 @@ func TestCancelBeforeStartWritesCancelled(t *testing.T) {
 	}
 }
 
+// TestCancelLosesClaimRace checks that a cancel which loses the claim to a starting run delivers
+// the cancel through that run's ctl socket and writes no status itself.
 func TestCancelLosesClaimRace(t *testing.T) {
 	root := t.TempDir()
 	r := &queryRecord{t: t, Root: root, ID: "c1"}
@@ -280,6 +296,8 @@ func TestCancelLosesClaimRace(t *testing.T) {
 	}
 }
 
+// TestCancelMonitorGoneWritesLost checks that cancelling a command whose supervisor process has
+// vanished settles it as lost with the output length recorded so far.
 func TestCancelMonitorGoneWritesLost(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -301,6 +319,8 @@ func cancelTestBudget(t *testing.T) *lostBudget {
 	return b
 }
 
+// TestCancelClaimWithoutStatusLaterLost checks that a command which was claimed but whose cancelled
+// status could not be written is later reported as lost because its supervisor is gone.
 func TestCancelClaimWithoutStatusLaterLost(t *testing.T) {
 	root := t.TempDir()
 	r := &queryRecord{t: t, Root: root, ID: "c1"}
@@ -331,6 +351,8 @@ func TestCancelClaimWithoutStatusLaterLost(t *testing.T) {
 	}
 }
 
+// TestCancelBeforeStartKeepsExistingStatus checks that a cancel never overwrites a status that
+// another caller settled between the claim and the cancelled status.
 func TestCancelBeforeStartKeepsExistingStatus(t *testing.T) {
 	root := t.TempDir()
 	r := &queryRecord{t: t, Root: root, ID: "c1"}
@@ -352,6 +374,8 @@ func TestCancelBeforeStartKeepsExistingStatus(t *testing.T) {
 	lostNoTempFiles(t, r)
 }
 
+// TestCancelUnconfirmedFailsCall checks that a cancel call that cannot confirm the command's state
+// fails with a one-line error that does not name the record, and writes no status.
 func TestCancelUnconfirmedFailsCall(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -370,6 +394,8 @@ func TestCancelUnconfirmedFailsCall(t *testing.T) {
 	}
 }
 
+// TestCancelRejectsBadRequest checks that a cancel call whose request header cannot be decoded
+// fails without writing any output.
 func TestCancelRejectsBadRequest(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	exit := cancelHandler(context.Background(), invocation{

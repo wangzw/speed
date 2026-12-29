@@ -206,6 +206,9 @@ func ctlServeCall(t *testing.T, dir string, req wire.CtlRequest) wire.CtlRespons
 	return ctlServeReadReply(t, conn, req.Op)
 }
 
+// TestCtlServeLongRecordPath checks that the ctl server listens on a socket under a record
+// directory whose path exceeds the Unix socket path limit, and that a second listener on the same
+// directory is refused.
 func TestCtlServeLongRecordPath(t *testing.T) {
 	dir := ctlServeDir(t, true)
 	if len(dir) <= 108 {
@@ -220,6 +223,8 @@ func TestCtlServeLongRecordPath(t *testing.T) {
 	}
 }
 
+// TestCtlServeProbeConnection checks that a connection that sends nothing, whether it closes at
+// once or stays open, neither reaches the control nor holds up other requests.
 func TestCtlServeProbeConnection(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	fake := newCtlServeFake()
@@ -240,6 +245,9 @@ func TestCtlServeProbeConnection(t *testing.T) {
 	}
 }
 
+// TestCtlServeInputAcksEachFrame checks that an input call acknowledges every data frame with the
+// running byte total, passes the data to the command's standard input in order, and replies with
+// the total written once the end frame arrives.
 func TestCtlServeInputAcksEachFrame(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	fake := newCtlServeFake()
@@ -279,6 +287,9 @@ func TestCtlServeInputAcksEachFrame(t *testing.T) {
 	}
 }
 
+// TestCtlServeInputAbandonsOnDisconnect checks that an input write blocked on the command is
+// abandoned when the client closes its side, and that the abandoned frame is neither recorded as
+// written nor answered.
 func TestCtlServeInputAbandonsOnDisconnect(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	fake := newCtlServeFake()
@@ -327,6 +338,9 @@ func TestCtlServeInputAbandonsOnDisconnect(t *testing.T) {
 	}
 }
 
+// TestCtlServeCodesPerOp checks that each ctl operation answers with the code its control returns,
+// that a resize with a zero dimension is refused as invalid without reaching the control, and that
+// cancel and discard are idempotent.
 func TestCtlServeCodesPerOp(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	fake := newCtlServeFake()
@@ -406,6 +420,9 @@ func TestCtlServeCodesPerOp(t *testing.T) {
 	}
 }
 
+// TestCtlServeRejectsMalformedHeader checks that a request that is malformed, whether in its
+// header, its frame kinds or its missing end frame, is answered as invalid and never reaches the
+// control.
 func TestCtlServeRejectsMalformedHeader(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	fake := newCtlServeFake()
@@ -450,6 +467,8 @@ func TestCtlServeRejectsMalformedHeader(t *testing.T) {
 	}
 }
 
+// TestCtlServeOneRequestPerConnection checks that a connection serves exactly one request, so a
+// second request sent on it is ignored and the connection is closed after the reply.
 func TestCtlServeOneRequestPerConnection(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	fake := newCtlServeFake()
@@ -480,6 +499,9 @@ func TestCtlServeOneRequestPerConnection(t *testing.T) {
 	}
 }
 
+// TestCtlServeQueuesUntilServing checks that connections made before the control is attached wait
+// unanswered and are served once serving begins, and that closing the server without ever serving
+// closes them unanswered.
 func TestCtlServeQueuesUntilServing(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	s := ctlServeStart(t, dir, nil)
@@ -514,6 +536,8 @@ func TestCtlServeQueuesUntilServing(t *testing.T) {
 	}
 }
 
+// TestCtlServeCloseRemovesSocket checks that closing the ctl server twice removes the socket file,
+// refuses further connections and frees the directory for a new listener.
 func TestCtlServeCloseRemovesSocket(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	s := ctlServeStart(t, dir, newCtlServeFake())
@@ -548,6 +572,9 @@ func ctlServeAcceptError(errno syscall.Errno) error {
 	return &net.OpError{Op: "accept", Net: "unix", Err: os.NewSyscallError("accept4", errno)}
 }
 
+// TestCtlServeAcceptRetriesTransientErrors checks that transient accept errors such as running out
+// of file descriptors are retried with a growing delay until a connection is served, and that
+// closing the server does not wait out that delay.
 func TestCtlServeAcceptRetriesTransientErrors(t *testing.T) {
 	dir := ctlServeDir(t, false)
 	s := ctlServeStart(t, dir, nil)

@@ -162,6 +162,9 @@ func lostNoTempFiles(t *testing.T, r *queryRecord) {
 
 var lostGoneProc = wire.Proc{SessionID: 4194000, Marker: queryHelperMarker + "=nobody"}
 
+// TestLostDecisionTable checks the verdict on a command from its record: its status when there is
+// one, running while its ctl socket accepts, not started without a claim, and lost with the stream
+// lengths once its supervisor is gone, replacing a status that does not decode.
 func TestLostDecisionTable(t *testing.T) {
 	exited := wire.Status{Reason: "exited", ExitCode: 3, FinishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), StdoutLength: 9}
 
@@ -258,6 +261,8 @@ func TestLostDecisionTable(t *testing.T) {
 	})
 }
 
+// TestLostSettlesWithoutProc checks that a claimed command with no process record is settled as
+// lost with the supervisor-gone cause and its output length.
 func TestLostSettlesWithoutProc(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -276,6 +281,8 @@ func TestLostSettlesWithoutProc(t *testing.T) {
 	lostNoTempFiles(t, r)
 }
 
+// TestLostWriteKeepsExistingStatus checks that writing the lost status keeps a status that decodes,
+// replaces one that does not, and fails without touching a status that is a symbolic link.
 func TestLostWriteKeepsExistingStatus(t *testing.T) {
 	cancelled := wire.Status{Reason: "cancelled", FinishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 
@@ -324,6 +331,8 @@ func TestLostWriteKeepsExistingStatus(t *testing.T) {
 	})
 }
 
+// TestLostClaimDirMode checks that the commands directory and the command directory claiming
+// creates grant no permission beyond 0750.
 func TestLostClaimDirMode(t *testing.T) {
 	root := t.TempDir()
 	dir, created, err := lostClaim(root, "c1")
@@ -342,6 +351,9 @@ func TestLostClaimDirMode(t *testing.T) {
 	}
 }
 
+// TestLostKillsTaggedSession checks that settling a command as lost kills the processes of its
+// recorded session that carry its marker, and spares unmarked processes of that session and marked
+// processes of other sessions.
 func TestLostKillsTaggedSession(t *testing.T) {
 	marker := queryHelperMarker + "=tagged"
 	leader := lostStartHelper(t, "leader", marker)
@@ -376,6 +388,9 @@ func TestLostKillsTaggedSession(t *testing.T) {
 	}
 }
 
+// TestLostUnconfirmedWritesNothing checks that a command whose supervisor cannot be confirmed gone,
+// because of an exhausted budget, an unreadable or linked process record, or a claim or status that
+// cannot be opened, is judged running and gets no status.
 func TestLostUnconfirmedWritesNothing(t *testing.T) {
 	cases := map[string]func(t *testing.T, r *queryRecord) time.Duration{
 		"budget used up without a proc": func(*testing.T, *queryRecord) time.Duration { return 0 },
@@ -440,6 +455,9 @@ func TestLostUnconfirmedWritesNothing(t *testing.T) {
 	})
 }
 
+// TestLostStatusMatchesWireFormat checks that the lost status file has the exact wire encoding with
+// an exit code of zero, the recorded stream lengths, a UTC finish time of now and mode 0644
+// whatever the umask.
 func TestLostStatusMatchesWireFormat(t *testing.T) {
 	writeFileTestUmask(t, 0o022)
 	r := queryNewRecord(t, "c1")
@@ -484,6 +502,8 @@ func TestLostStatusMatchesWireFormat(t *testing.T) {
 	lostNoTempFiles(t, r)
 }
 
+// TestLostClaimIsExclusive checks that only the first claim of a command creates it and a later
+// claim is told it already exists.
 func TestLostClaimIsExclusive(t *testing.T) {
 	root := t.TempDir()
 	dir, created, err := lostClaim(root, "c1")
@@ -501,6 +521,8 @@ func TestLostClaimIsExclusive(t *testing.T) {
 	_ = dir.Close()
 }
 
+// TestLostDefaultTimingFitsExecTimeout checks that the default time budget for judging a command
+// ends before the 30-second exec timeout of the call that carries it.
 func TestLostDefaultTimingFitsExecTimeout(t *testing.T) {
 	const execTimeout = 30 * time.Second
 	if lostDefaultTiming.Total <= 0 || lostDefaultTiming.Total >= execTimeout || lostDefaultTiming.Interval <= 0 ||
@@ -509,6 +531,8 @@ func TestLostDefaultTimingFitsExecTimeout(t *testing.T) {
 	}
 }
 
+// TestLostDecideUsesCtlProbe checks that with the default timing a command whose ctl socket accepts
+// connections is judged running.
 func TestLostDecideUsesCtlProbe(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()

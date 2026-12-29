@@ -210,6 +210,9 @@ func finishWaitStatusOf(p *startHelperProc) syscall.WaitStatus {
 	return p.Cmd.ProcessState.Sys().(syscall.WaitStatus)
 }
 
+// TestFinishTerminateEscalates checks that a cancel sends SIGTERM to the session first and SIGKILL
+// only after the grace period for processes that ignore it, and that a process that obeys SIGTERM
+// is not killed.
 func TestFinishTerminateEscalates(t *testing.T) {
 	grace := 300 * time.Millisecond
 
@@ -246,6 +249,8 @@ func TestFinishTerminateEscalates(t *testing.T) {
 	})
 }
 
+// TestFinishRepeatedCancelKeepsGrace checks that repeated cancel or timeout requests neither move
+// the kill deadline nor send SIGTERM again.
 func TestFinishRepeatedCancelKeepsGrace(t *testing.T) {
 	f, clock, log := finishFake(t, finishConfig{Session: 1, Grace: 10 * time.Second}, func() []int { return []int{7} })
 
@@ -268,6 +273,8 @@ func TestFinishRepeatedCancelKeepsGrace(t *testing.T) {
 	}
 }
 
+// TestFinishTimeoutTerminates checks that an expired timeout terminates the session with SIGTERM
+// and records the end as a timeout, and that a zero timeout arms no timer and sends no signal.
 func TestFinishTimeoutTerminates(t *testing.T) {
 	t.Run("expiry terminates the session", func(t *testing.T) {
 		p := startHelper(t, "start-sleep", startHelperOptions{NewSession: true})
@@ -297,6 +304,9 @@ func TestFinishTimeoutTerminates(t *testing.T) {
 	})
 }
 
+// TestFinishClearsSessionAfterLeader checks that after the leader exits the supervisor waits out
+// the grace period, kills what remains of the session and records the leader's exit, and that only
+// two consecutive empty looks at the session end the wait.
 func TestFinishClearsSessionAfterLeader(t *testing.T) {
 	t.Run("a background process is killed after the grace", func(t *testing.T) {
 		grace := 300 * time.Millisecond
@@ -348,6 +358,8 @@ func TestFinishClearsSessionAfterLeader(t *testing.T) {
 	})
 }
 
+// TestFinishSparesOtherSessions checks that ending one command's session leaves the processes of
+// another session untouched.
 func TestFinishSparesOtherSessions(t *testing.T) {
 	brA, rA, wA := finishPipe(t)
 	a := startHelper(t, "finish-leader-bg", startHelperOptions{NewSession: true, Stdout: wA})
@@ -377,6 +389,8 @@ func TestFinishSparesOtherSessions(t *testing.T) {
 	}
 }
 
+// TestFinishKeepsEarlierKillDeadline checks that when the leader exits after a cancel the SIGKILL
+// still comes at the deadline the cancel set, not a fresh grace period from the exit.
 func TestFinishKeepsEarlierKillDeadline(t *testing.T) {
 	killed := false
 	var log *finishSignalLog
@@ -402,6 +416,8 @@ func TestFinishKeepsEarlierKillDeadline(t *testing.T) {
 	}
 }
 
+// TestFinishReasonTable checks how the end reason and exit code are derived from the leader's exit
+// or signal, whether a timeout or cancel came first, and whether the out-of-memory counter rose.
 func TestFinishReasonTable(t *testing.T) {
 	at := time.Unix(1_700_000_000, 0)
 	early, late := -time.Second, time.Second
@@ -452,6 +468,9 @@ func TestFinishReasonTable(t *testing.T) {
 	}
 }
 
+// TestFinishOOMCount checks that the out-of-memory kill counter is read from the cgroup events file
+// and is unknown when the file is missing or malformed, and that a rise marks the status
+// OOM-killed, with reason oom only when the leader died of SIGKILL.
 func TestFinishOOMCount(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
@@ -512,6 +531,8 @@ func TestFinishOOMCount(t *testing.T) {
 	})
 }
 
+// TestFinishStatusRetriesUntilWritten checks that a status file that cannot be written is retried
+// at the retry interval until it succeeds, and that the stored status equals the one returned.
 func TestFinishStatusRetriesUntilWritten(t *testing.T) {
 	statusPath := filepath.Join(t.TempDir(), wire.StatusFile)
 	failures := 0
@@ -552,6 +573,9 @@ func TestFinishStatusRetriesUntilWritten(t *testing.T) {
 	}
 }
 
+// TestFinishClosesCtlAfterStatus checks that finishing drains the output, takes the stream lengths,
+// writes the status and only then closes the ctl socket, so no caller sees a closed socket without
+// a status.
 func TestFinishClosesCtlAfterStatus(t *testing.T) {
 	var events []string
 	statusPath := filepath.Join(t.TempDir(), wire.StatusFile)
@@ -583,6 +607,9 @@ func TestFinishClosesCtlAfterStatus(t *testing.T) {
 	}
 }
 
+// TestLiveSessionMembersSkipsZombies checks that a zombie does not count as a live member of its
+// session, so a session holding only a zombie ends at once without a wait or a SIGKILL, while a
+// running process still counts.
 func TestLiveSessionMembersSkipsZombies(t *testing.T) {
 	br, r, w := finishPipe(t)
 	parent := startHelper(t, "finish-zombie-parent", startHelperOptions{NewSession: true, Stdout: w})

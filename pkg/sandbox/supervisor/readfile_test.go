@@ -88,6 +88,9 @@ func readFileTestWrite(t *testing.T, path string, data []byte) {
 	}
 }
 
+// TestReadFileCodes checks that reading a file answers with the code for its kind, ok for regular
+// and empty files, not-regular for links and pipes, is-directory, not-found and invalid for a
+// relative path, and that a refusal carries no data.
 func TestReadFileCodes(t *testing.T) {
 	dir := t.TempDir()
 	regular := filepath.Join(dir, "regular")
@@ -141,6 +144,8 @@ func TestReadFileCodes(t *testing.T) {
 	}
 }
 
+// TestReadFileLimit checks that a file larger than the requested limit is refused as too large and
+// a file of exactly the limit is returned in full.
 func TestReadFileLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file")
 	readFileTestWrite(t, path, []byte("0123456789"))
@@ -163,6 +168,8 @@ func TestReadFileLimit(t *testing.T) {
 	}
 }
 
+// TestReadFileStreamsInFrames checks that a large file is returned intact in data frames that stay
+// within the payload limit, followed by an end frame.
 func TestReadFileStreamsInFrames(t *testing.T) {
 	data := make([]byte, 3*wire.MaxDataPayload+17)
 	if _, err := rand.Read(data); err != nil {
@@ -213,6 +220,9 @@ func (s *readFileTestShrinker) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// TestReadFileTruncatedDuringRead checks that a file that shrinks while it is being read fails the
+// call with a one-line diagnostic that does not name the path, and that no end frame is written for
+// the short data.
 func TestReadFileTruncatedDuringRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shrinking")
 	readFileTestWrite(t, path, make([]byte, 2*wire.MaxDataPayload))
@@ -236,6 +246,9 @@ func TestReadFileTruncatedDuringRead(t *testing.T) {
 	}
 }
 
+// TestReadFileErrnoMapping checks how open and read errors map to answer codes: missing paths to
+// not-found, permission errors to permission, directories to is-directory and non-regular files to
+// not-regular, with other errors left unmapped.
 func TestReadFileErrnoMapping(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

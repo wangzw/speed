@@ -113,6 +113,8 @@ func statusAssertNoCommandDir(t *testing.T, root, id string) {
 	}
 }
 
+// TestStatusFinishedFromFile checks that a command with a status file is reported as finished with
+// exactly that status and no lost cause.
 func TestStatusFinishedFromFile(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	want := wire.Status{Reason: "exited", ExitCode: 3, FinishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), StdoutLength: 7, StderrLength: 2}
@@ -124,6 +126,9 @@ func TestStatusFinishedFromFile(t *testing.T) {
 	}
 }
 
+// TestStatusSingleCommandErrorsStayRunning checks that a command whose record cannot be judged,
+// because its status is a link or its process record does not decode, is reported as running
+// without failing the call or the other commands in it.
 func TestStatusSingleCommandErrorsStayRunning(t *testing.T) {
 	bad := queryNewRecord(t, "bad")
 	bad.Claim()
@@ -155,6 +160,9 @@ func TestStatusSingleCommandErrorsStayRunning(t *testing.T) {
 	}
 }
 
+// TestStatusRetryBudgetSharedPerCall checks that all commands of one status call share a single
+// retry budget, so once the first command has used it up the next is reported running and left
+// unwritten.
 func TestStatusRetryBudgetSharedPerCall(t *testing.T) {
 	root := t.TempDir()
 	for _, id := range []string{"c1", "c2"} {
@@ -180,6 +188,8 @@ func TestStatusRetryBudgetSharedPerCall(t *testing.T) {
 	}
 }
 
+// TestStatusRunningWhenCtlAccepts checks that a command whose ctl socket accepts connections is
+// reported as running even past the grace period, and that no status is written for it.
 func TestStatusRunningWhenCtlAccepts(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -200,6 +210,8 @@ func TestStatusRunningWhenCtlAccepts(t *testing.T) {
 	}
 }
 
+// TestStatusRereadsAfterCtlRefused checks that when the ctl socket refuses, the status file is read
+// once more, so a status written in the meantime is reported as it is and not as lost.
 func TestStatusRereadsAfterCtlRefused(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -215,6 +227,9 @@ func TestStatusRereadsAfterCtlRefused(t *testing.T) {
 	}
 }
 
+// TestStatusPastGraceClaimsLost checks that a command that never started and is past its grace
+// period is claimed and settled as lost with the not-started cause, and that a second call returns
+// the stored status without a cause.
 func TestStatusPastGraceClaimsLost(t *testing.T) {
 	root := t.TempDir()
 	got := statusOne(t, statusFastEnv(), root, wire.StatusQuery{ID: "c1", PastGrace: true})
@@ -243,6 +258,8 @@ func TestStatusPastGraceClaimsLost(t *testing.T) {
 	}
 }
 
+// TestStatusWithinGraceLeavesNoTrace checks that a command that has not started, still within its
+// grace period, is reported as running and leaves no command directory or claim behind.
 func TestStatusWithinGraceLeavesNoTrace(t *testing.T) {
 	root := t.TempDir()
 	got := statusOne(t, statusFastEnv(), root, wire.StatusQuery{ID: "c1"})
@@ -261,6 +278,8 @@ func TestStatusWithinGraceLeavesNoTrace(t *testing.T) {
 	}
 }
 
+// TestStatusLosesClaimRaceToStart checks that when a start claims the command while status is
+// trying to, the command is reported as running and status writes nothing.
 func TestStatusLosesClaimRaceToStart(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	var attempts int
@@ -283,6 +302,8 @@ func TestStatusLosesClaimRaceToStart(t *testing.T) {
 	}
 }
 
+// TestStatusMonitorGone checks that a claimed command whose supervisor has vanished is reported as
+// lost with the supervisor-gone cause and the stream lengths recorded so far.
 func TestStatusMonitorGone(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -299,6 +320,8 @@ func TestStatusMonitorGone(t *testing.T) {
 	}
 }
 
+// TestStatusMonitorGoneWithoutProc checks that a claimed command with no process record is reported
+// as lost with the supervisor-gone cause and that the same status is stored.
 func TestStatusMonitorGoneWithoutProc(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -315,6 +338,8 @@ func TestStatusMonitorGoneWithoutProc(t *testing.T) {
 	}
 }
 
+// TestStatusSegmentEndOverflowCapped checks that a segment whose end would overflow 64 bits gives a
+// lost status with the output length capped at the largest value.
 func TestStatusSegmentEndOverflowCapped(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -333,6 +358,8 @@ func TestStatusSegmentEndOverflowCapped(t *testing.T) {
 	}
 }
 
+// TestStatusClaimKeepsConcurrentStatus checks that a status another caller writes between the claim
+// and the lost status is kept and reported, with no lost cause.
 func TestStatusClaimKeepsConcurrentStatus(t *testing.T) {
 	root := t.TempDir()
 	cancelled := wire.Status{Reason: "cancelled", FinishedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
@@ -358,6 +385,8 @@ func TestStatusClaimKeepsConcurrentStatus(t *testing.T) {
 	}
 }
 
+// TestStatusStopsAfterHangup checks that a status call whose caller hangs up while a command is
+// being judged fails without writing a response and does not examine the remaining commands.
 func TestStatusStopsAfterHangup(t *testing.T) {
 	root := t.TempDir()
 	queryNewRecordAt(t, root, "first").Claim()
@@ -386,6 +415,9 @@ func TestStatusStopsAfterHangup(t *testing.T) {
 	statusAssertNoCommandDir(t, root, "never")
 }
 
+// TestStatusManyCommands checks that a status call answers several commands in the order asked,
+// each with the running state and lost cause that fits its record, and leaves no directory for an
+// unknown command.
 func TestStatusManyCommands(t *testing.T) {
 	root := t.TempDir()
 	ended := queryNewRecordAt(t, root, "ended")
@@ -418,6 +450,9 @@ func TestStatusManyCommands(t *testing.T) {
 	statusAssertNoCommandDir(t, root, "unknown")
 }
 
+// TestStatusRejectsTooManyQueries checks that a status call is refused with a failure and no
+// response when it asks about too many commands or none, sends a malformed header or lacks the end
+// frame.
 func TestStatusRejectsTooManyQueries(t *testing.T) {
 	root := t.TempDir()
 	var req wire.StatusRequest
@@ -451,6 +486,9 @@ func TestStatusRejectsTooManyQueries(t *testing.T) {
 	statusAssertNoCommandDir(t, root, "c1")
 }
 
+// TestStatusReportsLostCause checks that the lost cause is set only for commands this call itself
+// settled as lost, and not for running commands or for statuses that were already there or written
+// in the meantime.
 func TestStatusReportsLostCause(t *testing.T) {
 	root := t.TempDir()
 	rereads := queryNewRecordAt(t, root, "reread")

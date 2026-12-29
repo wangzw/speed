@@ -197,6 +197,8 @@ func outputLive(t *testing.T, r *queryRecord) {
 	queryListenCtl(t, r.Dir(), func(net.Conn) {})
 }
 
+// TestOutputReadsFromOffset checks that a read starts at the requested offset and deletes the
+// sealed segments it has delivered or skipped but keeps the unsealed last one.
 func TestOutputReadsFromOffset(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Segment(wire.StdoutDir, 0, []byte("aaaa"))
@@ -214,6 +216,8 @@ func TestOutputReadsFromOffset(t *testing.T) {
 	}
 }
 
+// TestOutputKeepsUnsealedSegment checks that reading a stream repeatedly returns the same bytes and
+// never deletes the unsealed last segment while the command may still write to it.
 func TestOutputKeepsUnsealedSegment(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Segment(wire.StdoutDir, 0, []byte("abc"))
@@ -228,6 +232,9 @@ func TestOutputKeepsUnsealedSegment(t *testing.T) {
 	}
 }
 
+// TestOutputDeletesSealedSegmentsOnly checks that a read splits a full segment into frames that
+// stay within the payload limit and are contiguous in offset, deletes the sealed segment
+// afterwards, and deletes the last segment only once the status marks the stream complete.
 func TestOutputDeletesSealedSegmentsOnly(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	full := bytes.Repeat([]byte("0123456789abcdef"), wire.SegmentSize/16)
@@ -264,6 +271,9 @@ func TestOutputDeletesSealedSegmentsOnly(t *testing.T) {
 	}
 }
 
+// TestOutputFollowsToStatusLength checks that a following read delivers bytes as they are appended
+// and ends only when the command's status appears and the stream's recorded length has been
+// delivered.
 func TestOutputFollowsToStatusLength(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	outputLive(t, r)
@@ -355,6 +365,9 @@ func TestOutputStderrGapLeavesStdoutAlone(t *testing.T) {
 	}
 }
 
+// TestOutputOffsetJumps checks that a read jumps forward when the next segment starts past the end
+// of what it has delivered, both for an offset that is already deleted and while following when
+// the segments in front are removed.
 func TestOutputOffsetJumps(t *testing.T) {
 	t.Run("oldest byte is after the offset", func(t *testing.T) {
 		r := queryNewRecord(t, "c1")
@@ -396,6 +409,9 @@ func (w *outputCancelWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// TestOutputStopsOnStdinDisconnect checks that a read whose caller disconnects stops with a failure
+// and no end frame, and neither deletes nor delivers segments afterwards, including between a
+// sealed segment's last frame and its deletion.
 func TestOutputStopsOnStdinDisconnect(t *testing.T) {
 	t.Run("while following", func(t *testing.T) {
 		r := queryNewRecord(t, "c1")
@@ -438,6 +454,8 @@ func TestOutputStopsOnStdinDisconnect(t *testing.T) {
 	})
 }
 
+// TestOutputSecondReaderWaits checks that a second reader of the same stream waits until the first
+// reader has finished and then reads the bytes that are still there.
 func TestOutputSecondReaderWaits(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	outputLive(t, r)
@@ -460,6 +478,9 @@ func TestOutputSecondReaderWaits(t *testing.T) {
 	}
 }
 
+// TestOutputUnstartedCommand checks that reading a command that has not started returns nothing
+// when not following, and waits without ending or writing a status when following, until the
+// command appears and finishes.
 func TestOutputUnstartedCommand(t *testing.T) {
 	t.Run("no command directory without follow", func(t *testing.T) {
 		r := &queryRecord{t: t, Root: t.TempDir(), ID: "c1"}
@@ -502,6 +523,9 @@ func TestOutputUnstartedCommand(t *testing.T) {
 	})
 }
 
+// TestOutputMonitorGoneWritesLost checks that a following read of a command whose supervisor is
+// gone settles it as lost, delivers the bytes that remain, ends normally and deletes the last
+// segment.
 func TestOutputMonitorGoneWritesLost(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -527,6 +551,8 @@ func TestOutputMonitorGoneWritesLost(t *testing.T) {
 	}
 }
 
+// TestOutputIgnoresHostileEntries checks that a read delivers only the genuine segment files of a
+// stream and skips symbolic links, named pipes, directories and oddly named entries.
 func TestOutputIgnoresHostileEntries(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Segment(wire.StdoutDir, 0, []byte("abc"))
@@ -556,6 +582,8 @@ type outputFailingWriter struct{}
 
 func (outputFailingWriter) Write([]byte) (int, error) { return 0, syscall.EPIPE }
 
+// TestOutputStopsWhenPeerGone checks that when the output cannot be written to the caller the read
+// fails, deletes no segment it did not deliver and does not name the record in its diagnostic.
 func TestOutputStopsWhenPeerGone(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Segment(wire.StdoutDir, 0, []byte("aa"))
@@ -573,6 +601,8 @@ func TestOutputStopsWhenPeerGone(t *testing.T) {
 	}
 }
 
+// TestOutputStreamsIndependent checks that reading stderr while stdout is being followed deletes
+// nothing of either stream and does not disturb the follower.
 func TestOutputStreamsIndependent(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	outputLive(t, r)

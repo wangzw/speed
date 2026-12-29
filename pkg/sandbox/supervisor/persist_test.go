@@ -35,6 +35,8 @@ func persistNames(t *testing.T, dir string) []string {
 	return names
 }
 
+// TestPersistWriteReplacesAtomically checks that persisting a file replaces an existing target or
+// creates a new one and leaves no temporary file behind.
 func TestPersistWriteReplacesAtomically(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "status")
@@ -60,6 +62,9 @@ func TestPersistWriteReplacesAtomically(t *testing.T) {
 	}
 }
 
+// TestPersistWriteFailureKeepsTarget checks that a persist whose write or rename fails reports the
+// error, leaves the old target content intact and leaves no temporary file, and that a missing
+// directory is an error.
 func TestPersistWriteFailureKeepsTarget(t *testing.T) {
 	injected := errors.New("injected")
 	cases := map[string]persistWriteHooks{
@@ -95,6 +100,9 @@ func TestPersistWriteFailureKeepsTarget(t *testing.T) {
 	})
 }
 
+// TestPersistTempNamesAreNotRecordNames checks that the temporary names persisting uses follow the
+// documented format, are unique, and can never be mistaken for a record file name or a segment
+// name.
 func TestPersistTempNamesAreNotRecordNames(t *testing.T) {
 	fixed := map[string]bool{
 		wire.CommandsDir: true, wire.BootFile: true, wire.ClaimFile: true, wire.StatusFile: true,
@@ -129,6 +137,9 @@ func TestPersistTempNamesAreNotRecordNames(t *testing.T) {
 	}
 }
 
+// TestPersistCreateExclusive checks that exclusive creation makes an empty file only the first
+// time, reports an existing file or symbolic link as already existing without following it, and
+// fails in a missing directory.
 func TestPersistCreateExclusive(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "claim")
@@ -177,6 +188,9 @@ func persistWithin(t *testing.T, f func()) {
 	}
 }
 
+// TestPersistReadGeneration checks that the boot generation file is accepted only as a plain
+// non-negative decimal number that fits in 64 bits, and that a missing file, a named pipe or a
+// symbolic link is rejected.
 func TestPersistReadGeneration(t *testing.T) {
 	dir := t.TempDir()
 	valid := map[string]int64{"0": 0, "7": 7, "1234567890": 1234567890, "9223372036854775807": 9223372036854775807}
@@ -231,6 +245,9 @@ func TestPersistReadGeneration(t *testing.T) {
 	}
 }
 
+// TestPersistReadWorkDir checks that the recorded working directory is returned when it is a valid
+// absolute path, that a missing file falls back to the root directory and is reported as not found,
+// and that an invalid file, a named pipe or a symbolic link falls back to it but is reported found.
 func TestPersistReadWorkDir(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, wire.WorkDirFile)

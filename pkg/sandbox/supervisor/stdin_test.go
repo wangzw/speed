@@ -11,6 +11,8 @@ import (
 	"github.com/vislake/speed/pkg/core/coretest"
 )
 
+// TestStdinDisconnectCancels checks that the context is cancelled when standard input reaches its
+// end, and not while stray bytes arrive or the pipe is merely quiet.
 func TestStdinDisconnectCancels(t *testing.T) {
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pw.Close() })
@@ -37,6 +39,7 @@ func TestStdinDisconnectCancels(t *testing.T) {
 	}
 }
 
+// TestStdinReadErrorCancels checks that a read error on standard input cancels the context.
 func TestStdinReadErrorCancels(t *testing.T) {
 	pr, pw := io.Pipe()
 	ctx, stop := cancelOnStdinHangup(context.Background(), pr)

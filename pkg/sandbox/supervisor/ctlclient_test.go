@@ -15,6 +15,8 @@ import (
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 )
 
+// TestCtlCallRoundTrip checks that a ctl call sends one request per connection, returns the
+// server's reply and closes the connection after the reply.
 func TestCtlCallRoundTrip(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	dir := r.Dir()
@@ -51,6 +53,8 @@ func TestCtlCallRoundTrip(t *testing.T) {
 	}
 }
 
+// TestCtlCallBrokenConnection checks that a peer that hangs up in the middle of a request is
+// reported as a broken call and not as an unreachable one.
 func TestCtlCallBrokenConnection(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	dir := r.Dir()
@@ -68,6 +72,9 @@ func TestCtlCallBrokenConnection(t *testing.T) {
 	}
 }
 
+// TestCtlProbe checks that probing a ctl socket reports false without an error when the socket is
+// missing or nobody listens, true when a listener accepts it without receiving any bytes, and an
+// error other than unreachable when the context is cancelled.
 func TestCtlProbe(t *testing.T) {
 	ctx := context.Background()
 	r := queryNewRecord(t, "c1")
@@ -115,6 +122,8 @@ func TestCtlProbe(t *testing.T) {
 	}
 }
 
+// TestCtlCallLongRecordPath checks that a ctl call reaches a socket whose path is longer than the
+// Unix socket path limit.
 func TestCtlCallLongRecordPath(t *testing.T) {
 	root := queryDeepRoot(t)
 	r := queryNewRecordAt(t, root, "c1")
@@ -129,6 +138,8 @@ func TestCtlCallLongRecordPath(t *testing.T) {
 	}
 }
 
+// TestCtlCallRejectsUnexpectedCode checks that a ctl reply carrying a code that is not valid for
+// the operation fails with a plain protocol error and not as a broken or unreachable call.
 func TestCtlCallRejectsUnexpectedCode(t *testing.T) {
 	for name, code := range map[string]wire.Code{
 		"not a code":           "bogus",

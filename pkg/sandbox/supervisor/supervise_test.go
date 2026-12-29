@@ -357,6 +357,9 @@ func superviseTestValue(output, name string) string {
 
 func superviseTestAlive(pid int) bool { return !finishProcessGone(pid) }
 
+// TestSuperviseEnvAndDir checks that a supervised command runs in the requested working directory,
+// or else the recorded one, with the inherited environment overridden by the request's, without the
+// supervisor's role variable, and with a marker variable that the request cannot forge.
 func TestSuperviseEnvAndDir(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -410,6 +413,9 @@ func TestSuperviseEnvAndDir(t *testing.T) {
 	}
 }
 
+// TestSuperviseProcFindsLeader checks that the process record names the command's first process as
+// the leader of its own session, and that scanning that session for the recorded marker finds
+// exactly that process.
 func TestSuperviseProcFindsLeader(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	fx.start("proc", superviseTestRequest("start-cmd-sleep", nil))
@@ -435,6 +441,8 @@ func TestSuperviseProcFindsLeader(t *testing.T) {
 	}
 }
 
+// TestSuperviseNullStdin checks that a command started without a standard input pipe reads end of
+// file from /dev/null.
 func TestSuperviseNullStdin(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	fx.start("nullin", superviseTestRequest("start-cmd-stdin-read", nil))
@@ -445,6 +453,8 @@ func TestSuperviseNullStdin(t *testing.T) {
 	}
 }
 
+// TestSuperviseStdinPipe checks that a command started with a standard input pipe receives the
+// bytes written through ctl input calls in order and sees end of file after a close.
 func TestSuperviseStdinPipe(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	req := superviseTestRequest("start-cmd-stdin-read", nil)
@@ -475,6 +485,9 @@ func TestSuperviseStdinPipe(t *testing.T) {
 	}
 }
 
+// TestSuperviseTerminal checks that a command started with a terminal runs in the foreground of a
+// pseudo-terminal of the requested size that resizes on request, merges its output into stdout and
+// refuses a close of the input.
 func TestSuperviseTerminal(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	req := superviseTestRequest("start-cmd-tty", nil)
@@ -503,6 +516,9 @@ func TestSuperviseTerminal(t *testing.T) {
 	}
 }
 
+// TestSuperviseClaimTakenAbandons checks that a start whose claim was already taken is reported as
+// abandoned, so its first process is ended and the command never runs, with no ctl socket and no
+// status left behind.
 func TestSuperviseClaimTakenAbandons(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	const id = "taken"
@@ -541,6 +557,8 @@ func TestSuperviseClaimTakenAbandons(t *testing.T) {
 	}
 }
 
+// TestSuperviseExitCodes127And126 checks that a command that cannot be executed ends with exit code
+// 127 when the program is missing and 126 for every other cause, with the reason on standard error.
 func TestSuperviseExitCodes127And126(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	plain := filepath.Join(t.TempDir(), "plain")
@@ -584,6 +602,9 @@ func TestSuperviseExitCodes127And126(t *testing.T) {
 	}
 }
 
+// TestSuperviseCancelAndTimeout checks that a cancel and a timeout end a command with the cancelled
+// and timeout reasons by SIGTERM, and that a command that ignores SIGTERM is killed after the grace
+// period.
 func TestSuperviseCancelAndTimeout(t *testing.T) {
 	fx := newSuperviseFixture(t)
 
@@ -611,6 +632,8 @@ func TestSuperviseCancelAndTimeout(t *testing.T) {
 	}
 }
 
+// TestSuperviseClearsSession checks that a command's status appears only after the processes it
+// left in its session have been ended.
 func TestSuperviseClearsSession(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	fx.start("clears", superviseTestRequest("start-cmd-background", nil))
@@ -644,6 +667,8 @@ func superviseTestEscape(t *testing.T, fx *superviseFixture, id, hold string) in
 	return esc
 }
 
+// TestSuperviseSetsidSurvives checks that a process that has moved to a session of its own outlives
+// the command, because only the command's session is cleared.
 func TestSuperviseSetsidSurvives(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	esc := superviseTestEscape(t, fx, "escape", "0")
@@ -655,6 +680,8 @@ func TestSuperviseSetsidSurvives(t *testing.T) {
 	}
 }
 
+// TestSuperviseEscapedWriterDoesNotBlock checks that a process outside the command's session that
+// keeps the output pipe open does not stop the command from finishing.
 func TestSuperviseEscapedWriterDoesNotBlock(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	esc := superviseTestEscape(t, fx, "writer", "1")
@@ -663,6 +690,9 @@ func TestSuperviseEscapedWriterDoesNotBlock(t *testing.T) {
 	}
 }
 
+// TestSuperviseUnreadOutputDoesNotBlock checks that a command that writes more output than the
+// record may hold, with nobody reading it, still runs to its end, counts every byte and keeps no
+// more than the record limit.
 func TestSuperviseUnreadOutputDoesNotBlock(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	const total = 5 << 20
@@ -690,6 +720,9 @@ func TestSuperviseUnreadOutputDoesNotBlock(t *testing.T) {
 	}
 }
 
+// TestSuperviseNoOutputAndDiscard checks that a command run without output capture stores no
+// segments but counts its output, and that discarding a running command's output deletes the stored
+// segments, stops storing more and keeps counting.
 func TestSuperviseNoOutputAndDiscard(t *testing.T) {
 	fx := newSuperviseFixture(t)
 
@@ -725,6 +758,9 @@ func TestSuperviseNoOutputAndDiscard(t *testing.T) {
 	}
 }
 
+// TestSuperviseCtlWaitsForClaim checks that a request arriving on the ctl socket before the start
+// has taken its claim is held unanswered until the claim exists and is then served, here a cancel
+// that ends the command as cancelled.
 func TestSuperviseCtlWaitsForClaim(t *testing.T) {
 	fx := newSuperviseFixture(t)
 	const id = "waits"

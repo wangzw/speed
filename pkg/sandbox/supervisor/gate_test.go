@@ -13,6 +13,8 @@ import (
 	"testing"
 )
 
+// TestGateExitCodeForErrno checks that a program that cannot be found maps to exit code 127 and
+// every other failure to start it maps to 126.
 func TestGateExitCodeForErrno(t *testing.T) {
 	cases := []struct {
 		name string
@@ -39,6 +41,9 @@ func TestGateExitCodeForErrno(t *testing.T) {
 	}
 }
 
+// TestGateExecReportsCause checks that a failed exec gives exit code 126 or 127 and a one-line
+// message naming the cause, whether a missing working directory, a missing program, a missing
+// interpreter or a permission error.
 func TestGateExecReportsCause(t *testing.T) {
 	// gateExec changes the process's directory; t.Chdir restores it afterwards.
 	t.Chdir(t.TempDir())
@@ -83,6 +88,9 @@ func TestGateExecReportsCause(t *testing.T) {
 	}
 }
 
+// TestGatePathLookup checks that the program is looked up on the PATH of the command's own
+// environment, taking the first runnable file, skipping directories, reporting a permission error
+// only when nothing runnable exists, and not searching a name that contains a slash.
 func TestGatePathLookup(t *testing.T) {
 	plain, runnable, runnable2 := t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(dir, name string, mode os.FileMode) string {

@@ -105,6 +105,8 @@ func writeFileTestPut(t *testing.T, path string, data []byte) wire.Code {
 	return code
 }
 
+// TestWriteFileCreatesWithMode checks that writing a new file stores the bytes in full, including
+// an empty file, with the mode 0666 reduced by the umask, and leaves no temporary file.
 func TestWriteFileCreatesWithMode(t *testing.T) {
 	data := make([]byte, 2*wire.MaxDataPayload+5)
 	if _, err := rand.Read(data); err != nil {
@@ -144,6 +146,9 @@ func TestWriteFileCreatesWithMode(t *testing.T) {
 	}
 }
 
+// TestWriteFileReplacesFileAndSymlink checks that writing to an existing path replaces the file
+// with a new one using the umask-derived mode, and replaces a symbolic link itself without writing
+// to its target.
 func TestWriteFileReplacesFileAndSymlink(t *testing.T) {
 	writeFileTestUmask(t, 0o022)
 	dir := t.TempDir()
@@ -198,6 +203,9 @@ func TestWriteFileReplacesFileAndSymlink(t *testing.T) {
 	}
 }
 
+// TestWriteFileCodes checks that a write the request or the path rules out, a relative or directory
+// path, a missing parent or a size above the limit, is refused with its own code and changes
+// nothing, and how open errors map to codes.
 func TestWriteFileCodes(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -247,6 +255,9 @@ func TestWriteFileCodes(t *testing.T) {
 	}
 }
 
+// TestWriteFileSizeMismatchKeepsTarget checks that a write that carries fewer or more bytes than
+// the request declared is refused as invalid and leaves the existing target and directory
+// unchanged.
 func TestWriteFileSizeMismatchKeepsTarget(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -273,6 +284,8 @@ func TestWriteFileSizeMismatchKeepsTarget(t *testing.T) {
 	}
 }
 
+// TestWriteFileMissingEndFrameKeepsTarget checks that a write whose data is complete but whose end
+// frame never arrives fails with no answer and leaves the target unchanged.
 func TestWriteFileMissingEndFrameKeepsTarget(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -300,6 +313,8 @@ func TestWriteFileMissingEndFrameKeepsTarget(t *testing.T) {
 	}
 }
 
+// TestWriteFileMountTargetMapping checks that a rename that fails because the target is busy is
+// reported as a mount target and other rename errors map to their own codes or to none.
 func TestWriteFileMountTargetMapping(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -336,6 +351,8 @@ func writeFileTestRun(ctx context.Context, t *testing.T) (pw *io.PipeWriter, don
 	return pw, ch, out, errOut
 }
 
+// TestWriteFileEarlyRejection checks that a request that can be refused from its header alone is
+// answered at once, without waiting for data, and leaves nothing in the directory.
 func TestWriteFileEarlyRejection(t *testing.T) {
 	dir := t.TempDir()
 	for name, req := range map[string]wire.WriteFileRequest{
@@ -367,6 +384,8 @@ func TestWriteFileEarlyRejection(t *testing.T) {
 	}
 }
 
+// TestWriteFileCancelRemovesTemporaryFile checks that cancelling a write in progress stops the
+// handler with a failure and removes the temporary file, so the target never appears.
 func TestWriteFileCancelRemovesTemporaryFile(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -394,6 +413,8 @@ func TestWriteFileCancelRemovesTemporaryFile(t *testing.T) {
 	}
 }
 
+// TestWriteFileSignalAfterCreatingTemporaryFile checks that a SIGTERM arriving right after the
+// temporary file was created still stops the write and removes the file.
 func TestWriteFileSignalAfterCreatingTemporaryFile(t *testing.T) {
 	arrived := make(chan os.Signal, 1)
 	signal.Notify(arrived, syscall.SIGTERM)

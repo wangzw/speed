@@ -26,6 +26,9 @@ func entryOneLine(t *testing.T, stderr string) {
 	}
 }
 
+// TestDispatchUnknownSubcommand checks that a subcommand that is not in the set, has no handler, or
+// is idle called with a version is refused with its own exit code and a one-line message that names
+// the subcommand.
 func TestDispatchUnknownSubcommand(t *testing.T) {
 	table := handlerTable{}
 	table.add(wire.SubStatus, func(context.Context, invocation) int { return 0 })
@@ -46,6 +49,9 @@ func TestDispatchUnknownSubcommand(t *testing.T) {
 	}
 }
 
+// TestDispatchVersionMismatch checks that a missing or different calling-convention version is
+// refused with its own exit code and a one-line message that names the version and never the
+// command ID.
 func TestDispatchVersionMismatch(t *testing.T) {
 	for _, args := range [][]string{{"0", "status"}, {"", "run", "c1"}, {}} {
 		code, stderr := entryRun(t, handlerTable{}, args...)
@@ -60,6 +66,9 @@ func TestDispatchVersionMismatch(t *testing.T) {
 	}
 }
 
+// TestDispatchMissingArguments checks that a missing subcommand, a missing, surplus or path-like
+// command ID, and an argument given to idle are refused with the bad-arguments exit code and a
+// one-line message that does not echo the argument.
 func TestDispatchMissingArguments(t *testing.T) {
 	table := handlerTable{}
 	table.add(wire.SubRun, func(context.Context, invocation) int { return 0 })
@@ -90,6 +99,8 @@ func TestDispatchMissingArguments(t *testing.T) {
 	}
 }
 
+// TestDispatchExitCodesAreDistinct checks that the exit codes the dispatcher reserves for its own
+// failures are distinct and clear of 0, of the shell's 126 and 127, and of the signal range.
 func TestDispatchExitCodesAreDistinct(t *testing.T) {
 	codes := []int{exitVersionMismatch, exitUnknownSubcommand, exitBadArguments}
 	for i, c := range codes {
@@ -99,6 +110,9 @@ func TestDispatchExitCodesAreDistinct(t *testing.T) {
 	}
 }
 
+// TestDispatchCallsHandler checks that dispatch hands the registered handler the caller's context,
+// root, command ID and the three standard streams, returns the handler's exit code, and runs idle
+// without a version or a command ID.
 func TestDispatchCallsHandler(t *testing.T) {
 	var got invocation
 	var gotCtx context.Context
@@ -135,6 +149,8 @@ func TestDispatchCallsHandler(t *testing.T) {
 	}
 }
 
+// TestRegisterTwicePanics checks that registering a subcommand twice, a name outside the set or a
+// nil handler panics.
 func TestRegisterTwicePanics(t *testing.T) {
 	table := handlerTable{}
 	h := func(context.Context, invocation) int { return 0 }
@@ -170,6 +186,8 @@ func TestRegistered(t *testing.T) {
 	}
 }
 
+// TestHandlerTableReportsRegistration checks that a handler table reports a subcommand as present
+// only after it is added, and that a name outside the set is never reported as registered.
 func TestHandlerTableReportsRegistration(t *testing.T) {
 	table := handlerTable{}
 	if table.has(wire.SubDiscard) {

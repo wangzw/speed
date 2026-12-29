@@ -72,6 +72,9 @@ func captureTestPattern(n int) []byte {
 	return p
 }
 
+// TestCaptureWritesSegments checks that captured stdout and stderr are stored as fixed-size
+// segments named by their byte offset, that the segments concatenate back to the written bytes, and
+// that the stream lengths count every byte.
 func TestCaptureWritesSegments(t *testing.T) {
 	root := t.TempDir()
 	cmd := captureTestLayout(t, root, "c1")
@@ -133,6 +136,8 @@ func captureTestEqualNames(a, b []string) bool {
 	return true
 }
 
+// TestCaptureSealsWhenFull checks that a segment that has reached the segment size is left
+// untouched and sealed, and that the next write starts a new segment.
 func TestCaptureSealsWhenFull(t *testing.T) {
 	root := t.TempDir()
 	cmd := captureTestLayout(t, root, "c1")
@@ -159,6 +164,9 @@ func TestCaptureSealsWhenFull(t *testing.T) {
 	}
 }
 
+// TestCaptureReopensAfterDrop checks that when a disk write fails the bytes are dropped but still
+// counted in the stream length, no empty segment remains, and later writes continue in a new
+// segment at the right offset.
 func TestCaptureReopensAfterDrop(t *testing.T) {
 	root := t.TempDir()
 	cmd := captureTestLayout(t, root, "c1")
@@ -203,6 +211,9 @@ func TestCaptureReopensAfterDrop(t *testing.T) {
 	}
 }
 
+// TestCaptureReclaimsOldestSealed checks that a full output budget is made room for by deleting the
+// oldest sealed segments of finished commands, ordered by modification time and then by offset, and
+// never an unsealed segment or the stream's own.
 func TestCaptureReclaimsOldestSealed(t *testing.T) {
 	root := t.TempDir()
 	limit := int64(wire.SegmentSize + 200)
@@ -254,6 +265,8 @@ func TestCaptureReclaimsOldestSealed(t *testing.T) {
 	}
 }
 
+// TestCaptureKeepsStreamDirectories checks that capture, reclaiming and discarding remove segment
+// files only and never replace or remove the stream directories themselves.
 func TestCaptureKeepsStreamDirectories(t *testing.T) {
 	root := t.TempDir()
 	limit := int64(wire.SegmentSize + 10)
@@ -292,6 +305,9 @@ func TestCaptureKeepsStreamDirectories(t *testing.T) {
 	}
 }
 
+// TestCaptureDropsWhenNothingSealed checks that when the budget is full and no sealed segment can
+// be reclaimed the output is dropped but still counted, and that writing resumes once a segment
+// becomes reclaimable.
 func TestCaptureDropsWhenNothingSealed(t *testing.T) {
 	root := t.TempDir()
 	limit := int64(wire.SegmentSize + 100)
@@ -330,6 +346,8 @@ func TestCaptureDropsWhenNothingSealed(t *testing.T) {
 	}
 }
 
+// TestCaptureNoOutputCountsLength checks that a command run without output capture stores nothing
+// but still counts the bytes of each stream.
 func TestCaptureNoOutputCountsLength(t *testing.T) {
 	root := t.TempDir()
 	cmd := captureTestLayout(t, root, "c1")
@@ -351,6 +369,8 @@ func TestCaptureNoOutputCountsLength(t *testing.T) {
 	}
 }
 
+// TestCaptureDiscard checks that discarding removes the stored segments and stops storing later
+// output while the stream lengths keep counting it.
 func TestCaptureDiscard(t *testing.T) {
 	root := t.TempDir()
 	cmd := captureTestLayout(t, root, "c1")
@@ -379,6 +399,8 @@ func TestCaptureDiscard(t *testing.T) {
 	}
 }
 
+// TestCaptureMissingStreamDirectory checks that a stream directory that was removed or replaced by
+// a symbolic link is not recreated or written through, while the output is still counted.
 func TestCaptureMissingStreamDirectory(t *testing.T) {
 	root := t.TempDir()
 	cmd := captureTestLayout(t, root, "c1")
@@ -413,6 +435,9 @@ func TestCaptureMissingStreamDirectory(t *testing.T) {
 	}
 }
 
+// TestCaptureIgnoresHostileEntries checks that symbolic links, named pipes, directories and oddly
+// named files in a record are neither deleted, counted nor followed when reclaiming or writing, and
+// that a missing commands directory is reported as not existing.
 func TestCaptureIgnoresHostileEntries(t *testing.T) {
 	t.Run("reclaim", func(t *testing.T) {
 		root := t.TempDir()

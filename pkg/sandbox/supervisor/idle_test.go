@@ -87,6 +87,8 @@ func idleExists(path string) bool {
 	return err == nil
 }
 
+// TestIdleWritesWorkDir checks that idle records its working directory in the record directory at
+// start-up, where the later calls read it.
 func TestIdleWritesWorkDir(t *testing.T) {
 	f := idleNewFixture(t, "3")
 	f.settle(t)
@@ -103,6 +105,9 @@ func TestIdleWritesWorkDir(t *testing.T) {
 	}
 }
 
+// TestIdleMarksPreviousBootLost checks that at start-up idle settles every unfinished command of an
+// earlier boot as lost, whether or not it had been claimed, and claims the unclaimed ones so a late
+// start cannot run them.
 func TestIdleMarksPreviousBootLost(t *testing.T) {
 	for _, claimed := range []bool{false, true} {
 		f := idleNewFixture(t, "5")
@@ -122,6 +127,8 @@ func TestIdleMarksPreviousBootLost(t *testing.T) {
 	}
 }
 
+// TestIdleLostStatusFields checks that the lost status idle writes has no exit code, no OOM flag, a
+// UTC finish time of now, and output lengths computed from the command's valid segments only.
 func TestIdleLostStatusFields(t *testing.T) {
 	f := idleNewFixture(t, "2")
 	dir := f.command(t, "c1", "1")
@@ -153,6 +160,8 @@ func TestIdleLostStatusFields(t *testing.T) {
 	}
 }
 
+// TestIdleLeavesCurrentAndUnbooted checks that idle leaves alone commands of the current boot, of a
+// later boot, and those whose boot record is missing or malformed.
 func TestIdleLeavesCurrentAndUnbooted(t *testing.T) {
 	f := idleNewFixture(t, "5")
 	same := f.command(t, "same", "5")
@@ -167,6 +176,8 @@ func TestIdleLeavesCurrentAndUnbooted(t *testing.T) {
 	}
 }
 
+// TestIdleKeepsExistingStatus checks that idle keeps the status of a command that already finished
+// and creates no claim for it.
 func TestIdleKeepsExistingStatus(t *testing.T) {
 	f := idleNewFixture(t, "5")
 	dir := f.command(t, "done", "1")
@@ -184,6 +195,9 @@ func TestIdleKeepsExistingStatus(t *testing.T) {
 	}
 }
 
+// TestIdleWithoutGeneration checks that without a boot generation idle examines no command, reports
+// it in one newline-terminated diagnostic line, still writes the working directory, and adds a
+// separate line if that fails.
 func TestIdleWithoutGeneration(t *testing.T) {
 	f := idleNewFixture(t, "")
 	dir := f.command(t, "old", "1")
@@ -215,6 +229,8 @@ func TestIdleWithoutGeneration(t *testing.T) {
 	}
 }
 
+// TestIdleSkipsHostileEntries checks that idle ignores symbolic links, plain files and
+// non-canonical names in the commands directory and still settles the valid commands after them.
 func TestIdleSkipsHostileEntries(t *testing.T) {
 	f := idleNewFixture(t, "5")
 	commands := filepath.Join(f.root, wire.CommandsDir)
@@ -242,6 +258,8 @@ func TestIdleSkipsHostileEntries(t *testing.T) {
 	}
 }
 
+// TestIdleKeepsWaitingAndStopsOnSIGTERM checks that after its start-up work idle keeps running as
+// the instance's main process until it receives SIGTERM, and then exits.
 func TestIdleKeepsWaitingAndStopsOnSIGTERM(t *testing.T) {
 	f := idleNewFixture(t, "5")
 	dir := f.command(t, "old", "1")

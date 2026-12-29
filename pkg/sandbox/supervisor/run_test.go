@@ -219,6 +219,9 @@ func runTestSpawned(root string) bool {
 	return err == nil
 }
 
+// TestRunRejectsStaleGeneration checks that a run call carrying a boot generation older than the
+// current one is answered stale-generation without creating anything or starting a supervisor,
+// while the current or a newer generation is accepted.
 func TestRunRejectsStaleGeneration(t *testing.T) {
 	f := newRunFixture(t, runTestStarted, 5)
 	res := f.run(t, runTestRequest(t, runTestValidRequest(4), true))
@@ -240,6 +243,8 @@ func TestRunRejectsStaleGeneration(t *testing.T) {
 	}
 }
 
+// TestRunExistingDirectoryIsNoop checks that a run call for a command whose directory already
+// exists answers ok without starting a supervisor or changing the directory.
 func TestRunExistingDirectoryIsNoop(t *testing.T) {
 	f := newRunFixture(t, runTestStarted, 1)
 	if err := os.MkdirAll(wire.CommandDir(f.root, runTestID), 0o750); err != nil {
@@ -258,6 +263,9 @@ func TestRunExistingDirectoryIsNoop(t *testing.T) {
 	}
 }
 
+// TestRunCreatesStreamDirectoriesAndBoot checks that a run call creates the stdout and stderr
+// directories and a boot record with the generation read from the file, with or without a terminal,
+// and leaves the claim to the supervisor.
 func TestRunCreatesStreamDirectoriesAndBoot(t *testing.T) {
 	for _, tty := range []*wire.TTYSize{nil, {Rows: 24, Cols: 80}} {
 		f := newRunFixture(t, runTestAbandon, 7)
@@ -287,6 +295,9 @@ func TestRunCreatesStreamDirectoriesAndBoot(t *testing.T) {
 	}
 }
 
+// TestRunResolvesWorkDir checks that the command's working directory is the one in the request,
+// else the one recorded in the workdir file, else the root directory when that record is not an
+// absolute path.
 func TestRunResolvesWorkDir(t *testing.T) {
 	tests := []struct {
 		name, dir, workdir, want string
@@ -317,6 +328,9 @@ func TestRunResolvesWorkDir(t *testing.T) {
 	}
 }
 
+// TestRunWaitsForWorkDir checks that a run call without a working directory polls for the workdir
+// file for a bounded time, uses it when it appears and falls back to the root directory when it
+// does not.
 func TestRunWaitsForWorkDir(t *testing.T) {
 	for _, appearsAfter := range []int{3, 0} {
 		f := newRunFixture(t, runTestAbandon, 1)
@@ -346,6 +360,8 @@ func TestRunWaitsForWorkDir(t *testing.T) {
 	}
 }
 
+// TestRunAnswersOKOnReport checks that a run call answers ok once the supervisor reports that it
+// started or abandoned the command.
 func TestRunAnswersOKOnReport(t *testing.T) {
 	for _, mode := range []string{runTestStarted, runTestAbandon} {
 		f := newRunFixture(t, mode, 1)
@@ -356,6 +372,8 @@ func TestRunAnswersOKOnReport(t *testing.T) {
 	}
 }
 
+// TestRunMissingReportIsCallFailure checks that a supervisor that exits without reporting fails the
+// run call with no frames, leaving the boot record and no claim.
 func TestRunMissingReportIsCallFailure(t *testing.T) {
 	f := newRunFixture(t, runTestSilent, 1)
 	res := f.run(t, runTestRequest(t, runTestValidRequest(1), true))
@@ -370,6 +388,8 @@ func TestRunMissingReportIsCallFailure(t *testing.T) {
 	}
 }
 
+// TestRunCallFailuresHideRequest checks that every way a run call can fail leaves standard error
+// with one line that holds no request content and starts no supervisor.
 func TestRunCallFailuresHideRequest(t *testing.T) {
 	secretReq := runTestValidRequest(1)
 	secretReq.Argv = []string{"/bin/" + runTestSecret, runTestSecret}
@@ -416,6 +436,8 @@ func TestRunCallFailuresHideRequest(t *testing.T) {
 	})
 }
 
+// TestRunRequestStaysOffArgsAndEnv checks that the request reaches the supervisor through its plan
+// and never through its command line or environment, where other processes could read it.
 func TestRunRequestStaysOffArgsAndEnv(t *testing.T) {
 	f := newRunFixture(t, runTestStarted, 1)
 	req := runTestValidRequest(1)
@@ -446,6 +468,8 @@ func TestRunRequestStaysOffArgsAndEnv(t *testing.T) {
 	}
 }
 
+// TestRunDetachesFromCaller checks that the supervisor started by a run call does not hold the
+// caller's pipes, so the caller can finish, and that it keeps running in a session of its own.
 func TestRunDetachesFromCaller(t *testing.T) {
 	f := newRunFixture(t, runTestStarted, 1)
 	var out, errb bytes.Buffer
@@ -490,6 +514,9 @@ func TestRunDetachesFromCaller(t *testing.T) {
 	}
 }
 
+// TestRunSupervisorEntryReports checks that the supervisor entry point decodes its plan, hands it
+// to the body, passes the body's first report on to the caller and returns the body's exit code,
+// and that an unusable plan fails without running the body.
 func TestRunSupervisorEntryReports(t *testing.T) {
 	plan := runSupervisorPlan{Root: "/r", CommandID: "c", Dir: "/d", Request: runTestValidRequest(1)}
 	payload, err := wire.EncodeHeader(plan)
@@ -519,6 +546,8 @@ func TestRunSupervisorEntryReports(t *testing.T) {
 	}
 }
 
+// TestRunLeaderEntryWaitsForRelease checks that the leader entry point runs the command only after
+// the release byte arrives and fails without running it when the input ends before that.
 func TestRunLeaderEntryWaitsForRelease(t *testing.T) {
 	spec := runLeaderSpec{Argv: []string{"a", "b"}, Env: []string{"K=V"}, Dir: "/w"}
 	var released bytes.Buffer

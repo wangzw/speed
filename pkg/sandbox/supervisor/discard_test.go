@@ -39,6 +39,9 @@ func discardTestSegments(t *testing.T, r *queryRecord) []string {
 	return names
 }
 
+// TestDiscardThroughCtl checks that a discard call reaches a running command through its ctl
+// socket, once per call and repeatably, and leaves the deletion of segments to the supervisor that
+// owns the command.
 func TestDiscardThroughCtl(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -56,6 +59,9 @@ func TestDiscardThroughCtl(t *testing.T) {
 	}
 }
 
+// TestDiscardCtlDropsDeletesDirectly checks that when the ctl connection is dropped after the
+// command has settled the discard call deletes the segments itself, and that without a status it
+// fails after its time budget and keeps them.
 func TestDiscardCtlDropsDeletesDirectly(t *testing.T) {
 	t.Run("status present", func(t *testing.T) {
 		r := queryNewRecord(t, "c1")
@@ -93,6 +99,9 @@ func TestDiscardCtlDropsDeletesDirectly(t *testing.T) {
 	})
 }
 
+// TestDiscardCtlDropsStatusLater checks that a discard call whose ctl connection keeps being
+// dropped judges the command again after each drop and deletes the segments once the status
+// appears.
 func TestDiscardCtlDropsStatusLater(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	r.Claim()
@@ -129,6 +138,9 @@ func discardTestHostile(t *testing.T, r *queryRecord, name string, fifo bool) {
 	}
 }
 
+// TestDiscardUnreachableDeletesOnEitherRecord checks that a command whose ctl socket is unreachable
+// is judged finished by either a readable status or a readable claim, so its segments are deleted
+// even when the other record cannot be opened.
 func TestDiscardUnreachableDeletesOnEitherRecord(t *testing.T) {
 	exited := wire.Status{Reason: "exited", FinishedAt: time.Unix(1700000000, 0).UTC()}
 	for name, setup := range map[string]func(t *testing.T, r *queryRecord){
@@ -156,6 +168,9 @@ func TestDiscardUnreachableDeletesOnEitherRecord(t *testing.T) {
 	}
 }
 
+// TestDiscardUnreachableUnjudgeableRecord checks that when neither the claim nor the status can be
+// opened, or the claim cannot be opened and there is no status, the discard call fails (keeping the
+// segments in the first case), and that it deletes nothing for a command that has no claim.
 func TestDiscardUnreachableUnjudgeableRecord(t *testing.T) {
 	t.Run("neither record can be opened", func(t *testing.T) {
 		r := queryNewRecord(t, "c1")
@@ -196,6 +211,9 @@ func TestDiscardUnreachableUnjudgeableRecord(t *testing.T) {
 	})
 }
 
+// TestDiscardWithoutMonitorDeletesSegments checks that discarding a command that has a claim or a
+// status but no live supervisor deletes its regular segment files and leaves symbolic links, named
+// pipes and foreign names alone, and that repeating the call succeeds.
 func TestDiscardWithoutMonitorDeletesSegments(t *testing.T) {
 	for name, setup := range map[string]func(r *queryRecord){
 		"claim only": func(r *queryRecord) { r.Claim() },
@@ -246,6 +264,8 @@ func TestDiscardWithoutMonitorDeletesSegments(t *testing.T) {
 	}
 }
 
+// TestDiscardUnstartedIsNoop checks that discarding a command that never started succeeds without
+// creating a command directory or a claim and without touching existing segments.
 func TestDiscardUnstartedIsNoop(t *testing.T) {
 	t.Run("no command directory", func(t *testing.T) {
 		root := t.TempDir()

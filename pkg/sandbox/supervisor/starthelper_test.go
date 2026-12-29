@@ -161,6 +161,9 @@ func startLiveMembers(sid int) []int {
 	return live
 }
 
+// TestStartHelperRunsInNewSession checks that the test helper starts a process in a session of its
+// own, makes its marker visible to session scans, and leaves no process of that session behind once
+// stopped.
 func TestStartHelperRunsInNewSession(t *testing.T) {
 	marker := "SPEED_START_MARKER=" + t.Name()
 	p := startHelper(t, "start-sleep", startHelperOptions{NewSession: true, Marker: marker})

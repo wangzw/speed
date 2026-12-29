@@ -12,6 +12,9 @@ import (
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 )
 
+// TestStreamSegmentsIgnoreHostileEntries checks that listing a stream's segments returns only
+// well-named regular files in offset order, with their end offset, and an empty list for a missing
+// or linked stream directory.
 func TestStreamSegmentsIgnoreHostileEntries(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	dir := r.Dir()
@@ -72,6 +75,8 @@ func TestStreamSegmentsIgnoreHostileEntries(t *testing.T) {
 	}
 }
 
+// TestStreamSegEndCapsOverflow checks that the end offset of a stream saturates at the largest
+// 64-bit value instead of overflowing.
 func TestStreamSegEndCapsOverflow(t *testing.T) {
 	for _, last := range []streamSeg{
 		{Offset: math.MaxInt64, Size: 1},

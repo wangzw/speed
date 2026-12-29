@@ -8,6 +8,8 @@ import (
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 )
 
+// TestQuerySubcommandsAreRegistered checks that every subcommand the manager calls to query or
+// drive a command has a handler registered in the program's real table.
 func TestQuerySubcommandsAreRegistered(t *testing.T) {
 	for _, sub := range []wire.Subcommand{
 		wire.SubStatus,
