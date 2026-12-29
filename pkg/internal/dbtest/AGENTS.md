@@ -52,8 +52,9 @@ of its own is a unit of its own under the `pkg` module's `internal/`.
 
 ## Running it
 
-It is exercised through its callers, the packages whose tests import it, which
-`grep -rl --include='*_test.go' pkg/internal/dbtest pkg` lists:
+The package holds tests of its own, and the packages whose tests import it
+exercise it too; `grep -rl --include='*_test.go' pkg/internal/dbtest pkg` lists
+them:
 
 ```
 go -C pkg test ./db/sqlite/... ./tenant/... ./settings/... ./ratelimit/... ./audit/... ./event/outbox/...
