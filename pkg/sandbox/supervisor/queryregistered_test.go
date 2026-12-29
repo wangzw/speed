@@ -1,0 +1,28 @@
+//go:build linux
+
+package main
+
+import (
+	"testing"
+
+	"github.com/vislake/speed/pkg/sandbox/internal/wire"
+)
+
+func TestQuerySubcommandsAreRegistered(t *testing.T) {
+	for _, sub := range []wire.Subcommand{
+		wire.SubStatus,
+		wire.SubCancel,
+		wire.SubOutput,
+		wire.SubDiscard,
+		wire.SubInput,
+		wire.SubResize,
+		wire.SubReadFile,
+		wire.SubWriteFile,
+	} {
+		t.Run(string(sub), func(t *testing.T) {
+			if !registered(sub) {
+				t.Errorf("subcommand %q has no registered handler", sub)
+			}
+		})
+	}
+}
