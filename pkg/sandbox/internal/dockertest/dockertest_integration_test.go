@@ -28,6 +28,8 @@ func pullImage(t *testing.T, c *client.Client) {
 	}
 }
 
+// TestArchIsAGOARCH checks against the host daemon that Arch reports a GOARCH spelling matching the
+// architecture of the image the daemon pulls.
 func TestArchIsAGOARCH(t *testing.T) {
 	t.Parallel()
 	got := Arch(t)
@@ -47,6 +49,9 @@ func TestArchIsAGOARCH(t *testing.T) {
 	}
 }
 
+// TestDeploymentCleanupRemovesLabelledObjects checks against the host daemon that when the test
+// ends its deployment's containers, volumes and networks are removed and another deployment's
+// objects are left alone.
 func TestDeploymentCleanupRemovesLabelledObjects(t *testing.T) {
 	t.Parallel()
 	c := Client(t)

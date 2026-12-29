@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+// TestCommandDir checks the path of a command's directory below a record directory and the fixed
+// generation path.
 func TestCommandDir(t *testing.T) {
 	t.Parallel()
 	got := CommandDir("/rec", "cmd-1")
@@ -20,6 +22,8 @@ func TestCommandDir(t *testing.T) {
 	}
 }
 
+// TestSegmentNames checks that segment names survive formatting and parsing, sort in offset order
+// and that any other spelling is refused.
 func TestSegmentNames(t *testing.T) {
 	t.Parallel()
 	offsets := []int64{0, 1, SegmentSize, 3 * SegmentSize, 1<<63 - 1}
@@ -47,6 +51,8 @@ func TestSegmentNames(t *testing.T) {
 	}
 }
 
+// TestSealed checks that a segment is sealed exactly when it has reached the segment size, a later
+// segment exists or a write to it has been seen.
 func TestSealed(t *testing.T) {
 	t.Parallel()
 	for _, size := range []int64{0, SegmentSize - 1, SegmentSize, SegmentSize + 1} {

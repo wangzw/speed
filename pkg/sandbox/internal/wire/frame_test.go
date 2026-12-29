@@ -8,6 +8,9 @@ import (
 	"testing"
 )
 
+// TestFrameRoundTrip checks that frames of every kind survive writing and reading in sequence, that
+// the end of input at a frame boundary is io.EOF and that the wire form of a frame is a kind byte,
+// a length and the payload.
 func TestFrameRoundTrip(t *testing.T) {
 	frames := []Frame{
 		{KindHeader, []byte(`{"a":1}`)},
@@ -41,6 +44,9 @@ func TestFrameRoundTrip(t *testing.T) {
 	}
 }
 
+// TestFrameRejectsOversizeAndTruncation checks that a payload over the limit is refused as
+// ErrOversize without being read, that an unknown kind or non-empty end frame is ErrMalformed on
+// read and write, and that input cut inside a frame is io.ErrUnexpectedEOF.
 func TestFrameRejectsOversizeAndTruncation(t *testing.T) {
 	// A header that claims a huge payload over a reader that holds only the header: the
 	// payload must not be read, so the error is ErrOversize rather than an unexpected EOF.
@@ -93,6 +99,8 @@ func TestFrameRejectsOversizeAndTruncation(t *testing.T) {
 	}
 }
 
+// TestDecodeHeaderIsStrict checks that decoding a header accepts exactly one JSON object of the
+// expected shape and refuses unknown fields, trailing content, other types and truncated documents.
 func TestDecodeHeaderIsStrict(t *testing.T) {
 	type hdr struct {
 		A int    `json:"a"`

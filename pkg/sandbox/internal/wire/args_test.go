@@ -24,6 +24,8 @@ var argsCases = []struct {
 	{SubIdle, "", []string{"idle"}},
 }
 
+// TestArgsRoundTrip checks that every subcommand's argument vector parses back to the same
+// subcommand and command ID, and that valid command IDs up to the length limit are accepted.
 func TestArgsRoundTrip(t *testing.T) {
 	if len(argsCases) != 10 {
 		t.Fatalf("the cases cover %d subcommands, want all 10", len(argsCases))
@@ -48,6 +50,9 @@ func TestArgsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestParseArgsRejects checks that an argument vector with a wrong version, an unknown subcommand,
+// a missing or extra argument, or a command ID outside the allowed characters and length is refused
+// with the matching error.
 func TestParseArgsRejects(t *testing.T) {
 	cases := []struct {
 		name string

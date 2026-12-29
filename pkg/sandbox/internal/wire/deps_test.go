@@ -32,6 +32,9 @@ func TestWireDependencies(t *testing.T) {
 	}
 }
 
+// TestWireDependencyGuardReports checks that the dependency check flags exactly the packages
+// outside the standard library and golang.org/x/sys/unix, so that TestWireDependencies can be
+// trusted.
 func TestWireDependencyGuardReports(t *testing.T) {
 	for pkg, want := range map[string]bool{
 		"io":                                   false,

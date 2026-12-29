@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// TestSessionMembers checks that the members of a process session are found by session leader,
+// optionally narrowed to processes whose environment holds an exact marker, and that the test
+// process is not among them.
 func TestSessionMembers(t *testing.T) {
 	const marker = sessionHelperMarker + "=alpha"
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
@@ -119,6 +122,8 @@ func TestSessionMembers(t *testing.T) {
 	}
 }
 
+// TestParseStatSession checks that the session number is read from a process stat line whatever the
+// process name holds, and that a malformed line is an error.
 func TestParseStatSession(t *testing.T) {
 	cases := []struct {
 		name, stat string

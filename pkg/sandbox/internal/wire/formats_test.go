@@ -8,6 +8,9 @@ import (
 
 var finishedAt = time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)
 
+// TestStatusFormat checks that a command status survives encoding and decoding for every reason and
+// any time zone, and that a status with an unknown or empty reason, an out-of-range exit code or
+// length, a zero time, or malformed, extended or mistyped JSON is refused.
 func TestStatusFormat(t *testing.T) {
 	t.Parallel()
 	for _, reason := range []string{"exited", "timeout", "cancelled", "oom", "lost"} {
@@ -53,6 +56,8 @@ func TestStatusFormat(t *testing.T) {
 	}
 }
 
+// TestBootFormat checks that the boot value survives encoding and decoding and that anything but a
+// plain non-negative decimal number is refused.
 func TestBootFormat(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int64{0, 1, 42, 1<<63 - 1} {
@@ -68,6 +73,8 @@ func TestBootFormat(t *testing.T) {
 	}
 }
 
+// TestProcFormat checks that the process record survives encoding and decoding and that any
+// deviation from its exact two-line form, such as a bad session number or marker, is refused.
 func TestProcFormat(t *testing.T) {
 	t.Parallel()
 	in := Proc{SessionID: 4242, Marker: "speed-cmd-0123abcd"}
@@ -99,8 +106,8 @@ func TestProcFormat(t *testing.T) {
 	}
 }
 
-// The bytes below are the formats that never change between versions. A change
-// that makes this test fail breaks supervisors of other versions.
+// TestFixedFormatsAreStable checks the bytes of the formats that never change between versions,
+// since a change that makes it fail breaks supervisors of other versions.
 func TestFixedFormatsAreStable(t *testing.T) {
 	t.Parallel()
 	if got := string(EncodeBoot(1234567890123)); got != "1234567890123" {

@@ -34,6 +34,8 @@ func openWithin(t *testing.T, path string, flag int) openResult {
 	}
 }
 
+// TestOpenRegularRefusesSymlinkAndFifo checks that opening a symbolic link, a named pipe or a
+// directory for reading or writing fails with ErrNotRegular without blocking.
 func TestOpenRegularRefusesSymlinkAndFifo(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -73,6 +75,8 @@ func TestOpenRegularRefusesSymlinkAndFifo(t *testing.T) {
 	}
 }
 
+// TestOpenRegularAcceptsRegularFile checks that a regular file opens for reading and creation, and
+// that a missing file fails with the not-exist error rather than ErrNotRegular.
 func TestOpenRegularAcceptsRegularFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plain")
 	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {

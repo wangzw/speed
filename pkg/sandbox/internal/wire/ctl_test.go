@@ -7,6 +7,8 @@ import (
 
 var ctlTestOps = []CtlOp{CtlInput, CtlClose, CtlResize, CtlCancel, CtlDiscard}
 
+// TestCtlRequestRoundTrip checks that every control operation's request survives encoding and
+// decoding, a resize keeping its terminal size.
 func TestCtlRequestRoundTrip(t *testing.T) {
 	for _, op := range ctlTestOps {
 		req := CtlRequest{Op: op}
@@ -27,6 +29,9 @@ func TestCtlRequestRoundTrip(t *testing.T) {
 	}
 }
 
+// TestCtlRequestRejects checks that decoding refuses a control request with an unknown or missing
+// operation, an invalid or misplaced terminal size, an unknown field or trailing content, and that
+// encoding refuses an unknown operation or a resize without a size.
 func TestCtlRequestRejects(t *testing.T) {
 	cases := map[string]string{
 		"unknown op":         `{"op":"kill","tty":{"rows":0,"cols":0}}`,
@@ -54,6 +59,9 @@ func TestCtlRequestRejects(t *testing.T) {
 	}
 }
 
+// TestCtlResponseRoundTrip checks that every control response survives encoding and decoding, and
+// that a response with an unknown code, a negative or misplaced written count, an unknown field or
+// trailing content is refused.
 func TestCtlResponseRoundTrip(t *testing.T) {
 	cases := []struct {
 		op   CtlOp
@@ -107,6 +115,8 @@ func TestCtlResponseRoundTrip(t *testing.T) {
 	}
 }
 
+// TestCtlResponseCodesPerOp checks that each control operation encodes and decodes only the
+// response codes it may answer with, and that the error names the operation.
 func TestCtlResponseCodesPerOp(t *testing.T) {
 	allCodes := []Code{
 		CodeOK, CodeNotFound, CodeNotRegular, CodeIsDirectory, CodePermission, CodeTooLarge,

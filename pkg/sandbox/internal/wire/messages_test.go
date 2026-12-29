@@ -56,6 +56,7 @@ func runWith(mod func(*RunRequest)) RunRequest {
 	return r
 }
 
+// TestMessagesRoundTrip checks that every message type survives encoding and decoding unchanged.
 func TestMessagesRoundTrip(t *testing.T) {
 	for _, tc := range msgTestCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +75,8 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}
 }
 
+// TestMessagesRejectUnknownFields checks that decoding any message type, including the status
+// nested in a status response, refuses unknown fields and trailing content.
 func TestMessagesRejectUnknownFields(t *testing.T) {
 	for _, tc := range msgTestCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,6 +108,9 @@ func TestMessagesRejectUnknownFields(t *testing.T) {
 	})
 }
 
+// TestMessagesRejectMissingFields checks that decoding a message refuses a payload that lacks a
+// required field, or a command status that does not hold exactly one of running and a complete
+// status.
 func TestMessagesRejectMissingFields(t *testing.T) {
 	for name, tc := range map[string]struct {
 		payload string
@@ -141,6 +147,8 @@ func TestMessagesRejectMissingFields(t *testing.T) {
 	}
 }
 
+// TestMessagesRejectOutOfRange checks that encoding refuses messages with out-of-range or malformed
+// values, and that decoding refuses negative, zero or oversized numbers.
 func TestMessagesRejectOutOfRange(t *testing.T) {
 	tooLong := strings.Repeat("x", maxCommandIDLen+1)
 	var queries []StatusQuery
@@ -206,6 +214,8 @@ func TestMessagesRejectOutOfRange(t *testing.T) {
 	}
 }
 
+// TestCodeSetIsClosed checks that the response codes are exactly the twelve listed, each valid, and
+// that any other or non-string code is refused on validation, decoding and encoding.
 func TestCodeSetIsClosed(t *testing.T) {
 	all := []Code{
 		CodeOK, CodeNotFound, CodeNotRegular, CodeIsDirectory, CodePermission, CodeTooLarge,
@@ -243,6 +253,9 @@ func TestCodeSetIsClosed(t *testing.T) {
 	}
 }
 
+// TestStatusResponseFitsHeaderLimit checks that a status response holding the most commands, each
+// with the longest ID, cause and largest values, still fits in a header frame, so a status query
+// can never overflow it.
 func TestStatusResponseFitsHeaderLimit(t *testing.T) {
 	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 	for i := 0; i < len(charset); i++ {
@@ -296,6 +309,8 @@ func TestStatusResponseFitsHeaderLimit(t *testing.T) {
 	}
 }
 
+// TestCommandStatusLostCause checks that the lost cause is present only on a lost command status
+// and only with a known value, on encoding and decoding.
 func TestCommandStatusLostCause(t *testing.T) {
 	lost := &Status{Reason: "lost", FinishedAt: msgTestFinished}
 	for _, cause := range []string{"", LostCauseNotStarted, LostCauseSupervisorGone} {
@@ -340,6 +355,8 @@ func TestCommandStatusLostCause(t *testing.T) {
 	}
 }
 
+// TestAckPayload checks that an acknowledgement offset survives encoding and decoding as eight
+// big-endian bytes and that any other length or a negative offset is refused.
 func TestAckPayload(t *testing.T) {
 	for _, n := range []int64{0, 1, 65536, 1<<63 - 1} {
 		got, err := DecodeAck(EncodeAck(n))
@@ -363,6 +380,8 @@ func TestAckPayload(t *testing.T) {
 	}
 }
 
+// TestOutputChunkPayload checks that an output chunk survives encoding and decoding as a big-endian
+// offset followed by the data and that a short payload or negative offset is refused.
 func TestOutputChunkPayload(t *testing.T) {
 	for _, tc := range []struct {
 		offset int64

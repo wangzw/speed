@@ -13,6 +13,8 @@ const idlePackage = "../../docker/testdata/idle"
 
 var deploymentValue = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// TestDeploymentNamesAreValidAndDistinct checks that generated deployment names carry the fixed
+// prefix, are valid deployment values within the length limit and are never handed out twice.
 func TestDeploymentNamesAreValidAndDistinct(t *testing.T) {
 	seen := map[string]bool{}
 	for range 200 {
@@ -30,6 +32,8 @@ func TestDeploymentNamesAreValidAndDistinct(t *testing.T) {
 	}
 }
 
+// TestBuildLinuxProducesALinuxExecutable checks that BuildLinux yields a statically linked 64-bit
+// Linux executable for the requested architecture.
 func TestBuildLinuxProducesALinuxExecutable(t *testing.T) {
 	for arch, machine := range map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64} {
 		t.Run(arch, func(t *testing.T) {
@@ -52,6 +56,8 @@ func TestBuildLinuxProducesALinuxExecutable(t *testing.T) {
 	}
 }
 
+// TestGoArchSpellings checks that the architecture names a daemon reports map to GOARCH spellings
+// and that an unknown name is not mapped.
 func TestGoArchSpellings(t *testing.T) {
 	for reported, want := range map[string]string{"x86_64": "amd64", "aarch64": "arm64", "armv7l": "arm", "s390x": "s390x"} {
 		if got, ok := goArch(reported); !ok || got != want {
