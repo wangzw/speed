@@ -14,11 +14,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/moby/moby/client"
-
-	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 // Image is the multi-architecture image the tests run, pinned by the digest of its index: busybox
@@ -43,9 +40,7 @@ func Client(t testing.TB) *client.Client {
 		t.Fatalf("cannot build a Docker client from the environment: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), coretest.Scale(30*time.Second))
-	defer cancel()
-	if _, err := c.Ping(ctx, client.PingOptions{}); err != nil {
+	if _, err := c.Ping(t.Context(), client.PingOptions{}); err != nil {
 		t.Fatalf("cannot reach the Docker daemon (DOCKER_HOST=%q, empty means the local unix socket): %v",
 			os.Getenv("DOCKER_HOST"), err)
 	}
@@ -60,9 +55,7 @@ func newClient() (*client.Client, error) {
 func Arch(t testing.TB) string {
 	t.Helper()
 	c := Client(t)
-	ctx, cancel := context.WithTimeout(context.Background(), coretest.Scale(30*time.Second))
-	defer cancel()
-	info, err := c.Info(ctx, client.InfoOptions{})
+	info, err := c.Info(t.Context(), client.InfoOptions{})
 	if err != nil {
 		t.Fatalf("cannot read the daemon's architecture (DOCKER_HOST=%q): %v", os.Getenv("DOCKER_HOST"), err)
 	}
@@ -121,8 +114,7 @@ func removeDeployment(t testing.TB, name string) {
 		return
 	}
 	defer func() { _ = c.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), coretest.Scale(2*time.Minute))
-	defer cancel()
+	ctx := context.WithoutCancel(t.Context())
 	filter := make(client.Filters).Add("label", DeploymentLabel+"="+name)
 
 	containers, err := c.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filter})
@@ -167,18 +159,12 @@ func BuildLinux(t testing.TB, pkg, arch string) []byte {
 	if err != nil {
 		t.Fatalf("finding the go tool: %v", err)
 	}
-	limit := coretest.Scale(5 * time.Minute)
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
 	var output bytes.Buffer
-	cmd := exec.CommandContext(ctx, goTool, "build", "-o", filepath.Join(dir, "binary"), pkg) //nolint:gosec // G204: the package and architecture come from the calling test, not from input.
+	cmd := exec.CommandContext(t.Context(), goTool, "build", "-o", filepath.Join(dir, "binary"), pkg) //nolint:gosec // G204: the package and architecture come from the calling test, not from input.
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err = cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			t.Fatalf("building %s for linux/%s took longer than %v\n%s", pkg, arch, limit, output.String())
-		}
 		t.Fatalf("building %s for linux/%s: %v\n%s", pkg, arch, err, output.String())
 	}
 	root, err := os.OpenRoot(dir)
