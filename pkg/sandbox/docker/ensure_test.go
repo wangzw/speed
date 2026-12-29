@@ -1,0 +1,1106 @@
+package docker
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/jsonstream"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/api/types/registry"
+	"github.com/moby/moby/api/types/volume"
+	"github.com/moby/moby/client"
+
+	"github.com/vislake/speed/pkg/sandbox"
+)
+
+const (
+	ensureNeverStarted = "0001-01-01T00:00:00Z"
+	ensureStartedAt    = "2026-12-29T10:00:00Z"
+	ensureEnvSecret    = "env-value-that-must-not-be-logged"
+	ensureImageName    = "registry.example.com/team/app:1"
+)
+
+// ensureWorld is a fake daemon that keeps one container the way a daemon would: Ensure's creation
+// and start calls change what the next inspection answers. It sits on a prestartWorld for the
+// archive calls and is configured with one mount source, "src", bound to /srv/src.
+type ensureWorld struct {
+	*prestartWorld
+	cfg  moduleConfig
+	logs *logCapture
+
+	current      *container.InspectResponse
+	nextPort     int
+	imagePresent bool
+	imageOS      string
+	imageArch    string
+}
+
+func newEnsureWorld(t *testing.T, edit func(*moduleConfig)) *ensureWorld {
+	t.Helper()
+	w := &ensureWorld{prestartWorld: newPrestartWorld(t), nextPort: 40000, imagePresent: true, imageOS: "linux", imageArch: "amd64"}
+	w.cfg = validConfig()
+	w.cfg.DiskLimit = true
+	w.cfg.MountSources = map[string]string{"src": "/srv/src"}
+	if edit != nil {
+		edit(&w.cfg)
+	}
+	checked, err := w.cfg.validate()
+	if err != nil {
+		t.Fatalf("the configuration of this case is refused: %v", err)
+	}
+	logger, logs := newLogCapture()
+	w.logs = logs
+	w.rt = newConfiguredRuntime(w.d, &w.cfg, checked, logger)
+
+	w.d.on("ContainerInspect", func(fakeCall) (any, error) {
+		if w.current == nil {
+			return nil, errNoSuchObject
+		}
+		return client.ContainerInspectResult{Container: *w.current}, nil
+	})
+	w.d.on("ImageInspect", func(fakeCall) (any, error) {
+		if !w.imagePresent {
+			return nil, errNoSuchObject
+		}
+		return client.ImageInspectResult{Os: w.imageOS, Architecture: w.imageArch}, nil
+	})
+	w.d.on("ImagePull", func(fakeCall) (any, error) {
+		w.imagePresent = true
+		return nil, nil
+	})
+	w.d.on("VolumeInspect", func(c fakeCall) (any, error) {
+		name := c.Args[0].(string)
+		for source, root := range w.cfg.MountSources {
+			if name == "speed-prod-src-"+source {
+				return client.VolumeInspectResult{Volume: volume.Volume{Options: map[string]string{"device": root}}}, nil
+			}
+		}
+		return nil, errNoSuchObject
+	})
+	w.d.on("ContainerCreate", func(c fakeCall) (any, error) {
+		opts := c.Args[0].(client.ContainerCreateOptions)
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateCreated, StartedAt: ensureNeverStarted},
+			Config:     opts.Config,
+			HostConfig: opts.HostConfig,
+		}
+		return client.ContainerCreateResult{ID: "container-1"}, nil
+	})
+	w.d.on("ContainerStart", func(fakeCall) (any, error) {
+		w.current.State = &container.State{Status: container.StateRunning, Running: true, StartedAt: ensureStartedAt}
+		ports := network.PortMap{}
+		keys := slices.SortedFunc(mapKeys(w.current.HostConfig.PortBindings), func(a, b network.Port) int { return int(a.Num()) - int(b.Num()) })
+		for _, k := range keys {
+			ports[k] = []network.PortBinding{{HostIP: w.current.HostConfig.PortBindings[k][0].HostIP, HostPort: strconv.Itoa(w.nextPort)}}
+			w.nextPort++
+		}
+		w.current.NetworkSettings = &container.NetworkSettings{Ports: ports}
+		return nil, nil
+	})
+	return w
+}
+
+func mapKeys[K comparable, V any](m map[K]V) func(func(K) bool) {
+	return func(yield func(K) bool) {
+		for k := range m {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+// stop turns the kept container into a stopped one that was started before.
+func (w *ensureWorld) stop() {
+	w.current.State = &container.State{Status: container.StateExited, StartedAt: ensureStartedAt}
+	w.current.NetworkSettings = &container.NetworkSettings{}
+}
+
+func (w *ensureWorld) ensure(inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
+	return w.rt.Ensure(w.t.Context(), inst)
+}
+
+func (w *ensureWorld) created() client.ContainerCreateOptions {
+	w.t.Helper()
+	calls := w.d.received("ContainerCreate")
+	if len(calls) != 1 {
+		w.t.Fatalf("%d containers were created, want 1", len(calls))
+	}
+	return calls[0].Args[0].(client.ContainerCreateOptions)
+}
+
+func (w *ensureWorld) instance() sandbox.Instance {
+	inst := w.prestartWorld.instance()
+	inst.Image = ensureImageName
+	return inst
+}
+
+func TestEnsureCreatesWithTheFixedConfig(t *testing.T) {
+	w := newEnsureWorld(t, nil)
+	inst := w.instance()
+	inst.Env = map[string]string{"B": ensureEnvSecret, "A": "1"}
+	if _, err := w.ensure(inst); err != nil {
+		t.Fatal(err)
+	}
+	opts := w.created()
+	cfg, host := opts.Config, opts.HostConfig
+
+	if opts.Name != "speed-prod-"+testSandbox {
+		t.Errorf("name = %q", opts.Name)
+	}
+	if cfg.Image != ensureImageName || cfg.User != "1000:1001" {
+		t.Errorf("image %q, user %q", cfg.Image, cfg.User)
+	}
+	wantMain := []string{sandbox.SupervisorPath(prestartDigest(prestartProgram)), "idle"}
+	if !slices.Equal(cfg.Entrypoint, wantMain) || len(cfg.Cmd) != 0 {
+		t.Errorf("entrypoint %v and command %v, want %v and none", cfg.Entrypoint, cfg.Cmd, wantMain)
+	}
+	if cfg.WorkingDir != "" {
+		t.Errorf("working directory %q overrides the image's", cfg.WorkingDir)
+	}
+	if want := []string{"A=1", "B=" + ensureEnvSecret}; !slices.Equal(cfg.Env, want) {
+		t.Errorf("env = %v", cfg.Env)
+	}
+	wantLabels := map[string]string{"speed.sandbox.deployment": "prod", "speed.sandbox.id": testSandbox}
+	if fmt.Sprint(cfg.Labels) != fmt.Sprint(wantLabels) {
+		t.Errorf("labels = %v", cfg.Labels)
+	}
+	if host.Init == nil || !*host.Init {
+		t.Errorf("init = %v", host.Init)
+	}
+	if !slices.Equal(host.CapDrop, []string{"ALL"}) || len(host.CapAdd) != 0 {
+		t.Errorf("capabilities dropped %v, added %v", host.CapDrop, host.CapAdd)
+	}
+	if !slices.Equal(host.SecurityOpt, []string{"no-new-privileges"}) || host.Privileged {
+		t.Errorf("security options %v, privileged %v", host.SecurityOpt, host.Privileged)
+	}
+	if host.LogConfig.Type != "none" {
+		t.Errorf("log driver %q", host.LogConfig.Type)
+	}
+	if host.NetworkMode != "speed-sandbox" {
+		t.Errorf("network %q", host.NetworkMode)
+	}
+	if host.AutoRemove || host.RestartPolicy.Name != "" {
+		t.Errorf("auto-remove %v, restart policy %q", host.AutoRemove, host.RestartPolicy.Name)
+	}
+
+	vols := w.d.received("VolumeCreate")
+	if len(vols) != 1 {
+		t.Fatalf("%d volumes created, want the record volume", len(vols))
+	}
+	vopts := vols[0].Args[0].(client.VolumeCreateOptions)
+	if vopts.Name != "speed-prod-"+testSandbox+"-record" || fmt.Sprint(vopts.Labels) != fmt.Sprint(wantLabels) {
+		t.Errorf("record volume %q with labels %v", vopts.Name, vopts.Labels)
+	}
+	if len(host.Mounts) != 1 || host.Mounts[0].Source != vopts.Name || host.Mounts[0].Target != sandbox.RecordDir || host.Mounts[0].Type != mount.TypeVolume {
+		t.Errorf("mounts = %+v, want the record volume only", host.Mounts)
+	}
+
+	t.Run("an isolated instance joins the isolated network", func(t *testing.T) {
+		iso := newEnsureWorld(t, nil)
+		inst := iso.instance()
+		inst.Isolated = true
+		if _, err := iso.ensure(inst); err != nil {
+			t.Fatal(err)
+		}
+		if got := iso.created().HostConfig.NetworkMode; got != "speed-sandbox-isolated" {
+			t.Errorf("network %q", got)
+		}
+	})
+	t.Run("the order of the calls is look, check, make, prepare, start, read", func(t *testing.T) {
+		var order []string
+		for _, c := range w.d.calls {
+			if n := len(order); n == 0 || order[n-1] != c.Method {
+				order = append(order, c.Method)
+			}
+		}
+		want := []string{"ContainerInspect", "ImageInspect", "VolumeCreate", "ContainerCreate"}
+		if !slices.Equal(order[:4], want) || order[len(order)-2] != "ContainerStart" || order[len(order)-1] != "ContainerInspect" {
+			t.Errorf("calls = %v", order)
+		}
+	})
+	t.Run("nothing secret reaches the log", func(t *testing.T) {
+		text := w.logs.text()
+		for _, leak := range []string{ensureEnvSecret, ensureImageName, "/srv/src"} {
+			if strings.Contains(text, leak) {
+				t.Errorf("the log holds %q", leak)
+			}
+		}
+	})
+}
+
+func TestEnsureMapsMountsPortsAndLimits(t *testing.T) {
+	w := newEnsureWorld(t, func(c *moduleConfig) { c.PublishAddress = "127.0.0.2" })
+	mountFS{}.dir("/work", "/ro").install(w.d)
+	inst := w.instance()
+	inst.Mounts = []sandbox.Mount{
+		{Source: "src", SubPath: "a/b", Target: "/work"},
+		{Source: "src", Target: "/ro", ReadOnly: true},
+	}
+	inst.Ports = []sandbox.Port{{Port: 8080}, {Port: 53, Protocol: sandbox.UDP}}
+	inst.Limits = sandbox.Limits{CPUMillis: 1500, MemoryBytes: 256 << 20, PIDs: 64, DiskBytes: 1 << 30}
+	if _, err := w.ensure(inst); err != nil {
+		t.Fatal(err)
+	}
+	opts := w.created()
+	host := opts.HostConfig
+
+	want := []mount.Mount{
+		{Type: mount.TypeVolume, Source: "speed-prod-src-src", Target: "/work", VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: "a/b"}},
+		{Type: mount.TypeVolume, Source: "speed-prod-src-src", Target: "/ro", ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}},
+	}
+	if len(host.Mounts) != 3 {
+		t.Fatalf("mounts = %+v", host.Mounts)
+	}
+	for i, m := range want {
+		got := host.Mounts[i]
+		if got.Type != m.Type || got.Source != m.Source || got.Target != m.Target || got.ReadOnly != m.ReadOnly || got.VolumeOptions.NoCopy != m.VolumeOptions.NoCopy || got.VolumeOptions.Subpath != m.VolumeOptions.Subpath || len(got.VolumeOptions.Labels) != 0 {
+			t.Errorf("mount %d = %+v (%+v), want %+v (%+v)", i, got, got.VolumeOptions, m, m.VolumeOptions)
+		}
+	}
+	if host.Mounts[2].Target != sandbox.RecordDir {
+		t.Errorf("the last mount is %+v, want the record volume", host.Mounts[2])
+	}
+
+	tcp, udp := network.MustParsePort("8080/tcp"), network.MustParsePort("53/udp")
+	for _, p := range []network.Port{tcp, udp} {
+		if _, ok := opts.Config.ExposedPorts[p]; !ok {
+			t.Errorf("port %v is not exposed", p)
+		}
+		b := host.PortBindings[p]
+		if len(b) != 1 || b[0].HostIP != netip.MustParseAddr("127.0.0.2") || b[0].HostPort != "" {
+			t.Errorf("binding of %v = %+v, want the publish address and a port the daemon allocates", p, b)
+		}
+	}
+	if len(host.PortBindings) != 2 {
+		t.Errorf("%d bindings", len(host.PortBindings))
+	}
+
+	if host.NanoCPUs != 1_500_000_000 || host.Memory != 256<<20 || host.PidsLimit == nil || *host.PidsLimit != 64 {
+		t.Errorf("cpu %d, memory %d, pids %v", host.NanoCPUs, host.Memory, host.PidsLimit)
+	}
+	if host.StorageOpt["size"] != strconv.Itoa(1<<30) || len(host.StorageOpt) != 1 {
+		t.Errorf("storage options = %v", host.StorageOpt)
+	}
+
+	t.Run("limits of zero are not set", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		h := w.created().HostConfig
+		if h.NanoCPUs != 0 || h.Memory != 0 || h.PidsLimit != nil || h.StorageOpt != nil {
+			t.Errorf("cpu %d, memory %d, pids %v, storage %v", h.NanoCPUs, h.Memory, h.PidsLimit, h.StorageOpt)
+		}
+	})
+	t.Run("the disk limit is ignored when it is off", func(t *testing.T) {
+		w := newEnsureWorld(t, func(c *moduleConfig) { c.DiskLimit = false })
+		inst := w.instance()
+		inst.Limits.DiskBytes = 1 << 30
+		if _, err := w.ensure(inst); err != nil {
+			t.Fatal(err)
+		}
+		if h := w.created().HostConfig; h.StorageOpt != nil {
+			t.Errorf("storage options %v with the disk limit off", h.StorageOpt)
+		}
+	})
+}
+
+func TestEnsureOnARunningContainerOnlyPlacesTheSupervisor(t *testing.T) {
+	w := newEnsureWorld(t, nil)
+	inst := w.instance()
+	inst.Ports = []sandbox.Port{{Port: 8080}}
+	if _, err := w.ensure(inst); err != nil {
+		t.Fatal(err)
+	}
+	creates, starts := len(w.d.received("ContainerCreate")), len(w.d.received("ContainerStart"))
+	w.d.calls = nil
+	w.puts, w.getList = nil, nil
+
+	ports, err := w.ensure(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.d.received("ContainerCreate"))+len(w.d.received("ContainerStart")) != 0 || creates != 1 || starts != 1 {
+		t.Errorf("a running container was made or started again")
+	}
+	for _, m := range []string{"ContainerStatPath", "ContainerDiff", "VolumeInspect", "ImagePull", "VolumeCreate"} {
+		if n := len(w.d.received(m)); n != 0 {
+			t.Errorf("%d %s calls on a running container", n, m)
+		}
+	}
+	if len(w.puts) != 1 || w.puts[0].Dest != sandbox.SupervisorDir && w.puts[0].Dest != "/" {
+		t.Errorf("archives put: %+v, want the supervisor only", w.puts)
+	}
+	for _, p := range w.puts {
+		for _, e := range p.Entries {
+			if e.Name == "generation" {
+				t.Errorf("a generation was written into a running container")
+			}
+		}
+	}
+	if len(ports) != 1 || ports[0].HostPort != 40000 {
+		t.Errorf("ports = %+v", ports)
+	}
+}
+
+func TestEnsureStartsAStoppedContainer(t *testing.T) {
+	t.Run("one that was never started has its targets resolved and recorded", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		mountFS{}.dir("/work").install(w.d)
+		inst := w.instance()
+		inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/work"}}
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateCreated, StartedAt: ensureNeverStarted},
+			Config:     &container.Config{Entrypoint: ensureCurrentEntrypoint()},
+			HostConfig: &container.HostConfig{},
+		}
+		if _, err := w.ensure(inst); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(w.d.received("ContainerCreate")); n != 0 {
+			t.Errorf("%d containers created over an existing one", n)
+		}
+		if n := len(w.d.received("ContainerStart")); n != 1 {
+			t.Errorf("%d starts", n)
+		}
+		recorded := false
+		for _, p := range w.puts {
+			for _, e := range p.Entries {
+				recorded = recorded || strings.HasSuffix(e.Name, "/mount-targets")
+			}
+		}
+		if !recorded {
+			t.Errorf("the resolution was not recorded: %+v", w.puts)
+		}
+		var gotGeneration bool
+		for _, p := range w.puts {
+			for _, e := range p.Entries {
+				gotGeneration = gotGeneration || (e.Name == "generation" && e.Body == "7")
+			}
+		}
+		if !gotGeneration {
+			t.Errorf("the generation was not written before the start")
+		}
+	})
+
+	t.Run("one that was started before is compared with its record", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateExited, StartedAt: ensureStartedAt},
+			HostConfig: &container.HostConfig{},
+		}
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrMountNotAllowed) {
+			t.Fatalf("Ensure without a record = %v, want ErrMountNotAllowed", err)
+		}
+		if n := len(w.d.received("ContainerStart")); n != 0 {
+			t.Errorf("a container with no record was started")
+		}
+		w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatalf("Ensure with a record: %v", err)
+		}
+		if n := len(w.d.received("ContainerStart")); n != 1 {
+			t.Errorf("%d starts", n)
+		}
+		if n := len(w.d.received("ContainerDiff")); n != 0 {
+			t.Errorf("a started container had its diff read")
+		}
+	})
+
+	t.Run("the supervisor goes in before the start", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		w.stop()
+		w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		w.d.calls = nil
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		var firstStart, lastPut int
+		for i, c := range w.d.calls {
+			switch c.Method {
+			case "ContainerStart":
+				firstStart = i
+			case "CopyToContainer":
+				lastPut = i
+			}
+		}
+		if lastPut > firstStart || firstStart == 0 {
+			t.Errorf("the last archive put is call %d, the start call %d", lastPut, firstStart)
+		}
+	})
+}
+
+// ensureCurrentEntrypoint is the main process of a container made for the test instance on amd64.
+func ensureCurrentEntrypoint() []string {
+	return []string{sandbox.SupervisorPath(prestartDigest(prestartProgram)), "idle"}
+}
+
+// TestEnsureChecksTheMountSourcesOfAnExistingContainer checks that a stopped container whose
+// instance mounts an undeclared source is not started, and that a running one is not disturbed.
+func TestEnsureChecksTheMountSourcesOfAnExistingContainer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    container.ContainerState
+		startedAt string
+	}{
+		{"one that was never started", container.StateCreated, ensureNeverStarted},
+		{"one that was started before", container.StateExited, ensureStartedAt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, nil)
+			w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+			inst := w.instance()
+			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/work"}, {Source: "gone", Target: "/gone"}}
+			w.current = &container.InspectResponse{
+				Image:      "sha256:the-image",
+				State:      &container.State{Status: tc.status, StartedAt: tc.startedAt},
+				Config:     &container.Config{Entrypoint: ensureCurrentEntrypoint()},
+				HostConfig: &container.HostConfig{},
+			}
+			_, err := w.ensure(inst)
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) || !strings.Contains(err.Error(), `"gone"`) {
+				t.Fatalf("Ensure = %v, want ErrMountNotAllowed naming the source", err)
+			}
+			for _, m := range []string{"ContainerStart", "ContainerRemove", "ContainerCreate", "CopyToContainer"} {
+				if n := len(w.d.received(m)); n != 0 {
+					t.Errorf("%d %s calls for an undeclared source", n, m)
+				}
+			}
+
+			w.current.State = &container.State{Status: container.StateRunning, Running: true, StartedAt: ensureStartedAt}
+			w.current.NetworkSettings = &container.NetworkSettings{}
+			if _, err := w.ensure(inst); err != nil {
+				t.Fatalf("Ensure on the running container = %v", err)
+			}
+			if n := len(w.d.received("ContainerStart")); n != 0 {
+				t.Errorf("%d starts of a running container", n)
+			}
+		})
+	}
+}
+
+// TestEnsureMakesAgainANeverStartedContainerWithAnOldSupervisor checks that a never-started
+// container whose main process is an earlier supervisor is removed and made again with the record
+// volume kept, and that one started before is not.
+func TestEnsureMakesAgainANeverStartedContainerWithAnOldSupervisor(t *testing.T) {
+	old := []string{sandbox.SupervisorPath(prestartDigest([]byte("an earlier supervisor program"))), "idle"}
+	existing := func(w *ensureWorld, startedAt string) {
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateCreated, StartedAt: startedAt},
+			Config:     &container.Config{Entrypoint: old},
+			HostConfig: &container.HostConfig{},
+		}
+		w.d.on("ContainerRemove", func(fakeCall) (any, error) {
+			w.current = nil
+			return nil, nil
+		})
+	}
+
+	w := newEnsureWorld(t, nil)
+	existing(w, ensureNeverStarted)
+	if _, err := w.ensure(w.instance()); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, c := range w.d.calls {
+		if c.Method == "ContainerRemove" || c.Method == "ContainerCreate" || c.Method == "ContainerStart" {
+			order = append(order, c.Method)
+		}
+	}
+	if want := []string{"ContainerRemove", "ContainerCreate", "ContainerStart"}; !slices.Equal(order, want) {
+		t.Fatalf("calls = %v, want %v", order, want)
+	}
+	remove := w.d.received("ContainerRemove")[0]
+	if remove.Args[0] != prestartContainer || remove.Args[1].(client.ContainerRemoveOptions).RemoveVolumes {
+		t.Errorf("removed %v with %+v", remove.Args[0], remove.Args[1])
+	}
+	if got := w.created().Config.Entrypoint; !slices.Equal(got, ensureCurrentEntrypoint()) {
+		t.Errorf("entrypoint of the new container = %v, want %v", got, ensureCurrentEntrypoint())
+	}
+	if n := len(w.d.received("VolumeRemove")); n != 0 {
+		t.Errorf("%d volumes removed", n)
+	}
+
+	t.Run("one that was started before is not removed", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		existing(w, ensureStartedAt)
+		w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(w.d.received("ContainerRemove")) + len(w.d.received("ContainerCreate")); n != 0 {
+			t.Errorf("%d removals and creations of a container started before", n)
+		}
+		if n := len(w.d.received("ContainerStart")); n != 1 {
+			t.Errorf("%d starts", n)
+		}
+	})
+	t.Run("one with no supervisor for its architecture is not removed", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		existing(w, ensureNeverStarted)
+		w.imageArch = "riscv64"
+		if _, err := w.ensure(w.instance()); !errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+			t.Fatalf("Ensure = %v, want ErrSupervisorUnavailable", err)
+		}
+		if n := len(w.d.received("ContainerRemove")); n != 0 {
+			t.Errorf("%d removals", n)
+		}
+	})
+}
+
+func TestEnsurePullPolicy(t *testing.T) {
+	cases := []struct {
+		name    string
+		pull    string
+		present bool
+		pulls   int
+	}{
+		{"missing and present", pullMissing, true, 0},
+		{"missing and absent", pullMissing, false, 1},
+		{"always and present", pullAlways, true, 1},
+		{"always and absent", pullAlways, false, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, func(c *moduleConfig) { c.Pull = tc.pull })
+			w.imagePresent = tc.present
+			if _, err := w.ensure(w.instance()); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(w.d.received("ImagePull")); n != tc.pulls {
+				t.Errorf("%d pulls, want %d", n, tc.pulls)
+			}
+		})
+	}
+	t.Run("always pulls before every creation and not for a container that exists", func(t *testing.T) {
+		w := newEnsureWorld(t, func(c *moduleConfig) { c.Pull = pullAlways })
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		w.stop()
+		w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		if _, err := w.ensure(w.instance()); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(w.d.received("ImagePull")); n != 1 {
+			t.Errorf("%d pulls over one creation and one restart", n)
+		}
+	})
+}
+
+func TestEnsureUsesTheMatchingRegistryCredentials(t *testing.T) {
+	edit := func(c *moduleConfig) {
+		c.Pull = pullAlways
+		c.Registries = map[string]registryConfig{
+			"registry.example.com": {Username: "alice", Password: "pw-private"},
+			"docker.io":            {Username: "hub", Password: "pw-hub"},
+			"other.example.com":    {Username: "bob", Password: "pw-other"},
+		}
+	}
+	decode := func(t *testing.T, w *ensureWorld) registry.AuthConfig {
+		t.Helper()
+		pulls := w.d.received("ImagePull")
+		if len(pulls) != 1 {
+			t.Fatalf("%d pulls", len(pulls))
+		}
+		raw := pulls[0].Args[1].(client.ImagePullOptions).RegistryAuth
+		if raw == "" {
+			return registry.AuthConfig{}
+		}
+		body, err := base64.URLEncoding.DecodeString(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var auth registry.AuthConfig
+		if err := json.Unmarshal(body, &auth); err != nil {
+			t.Fatal(err)
+		}
+		return auth
+	}
+	for _, tc := range []struct{ name, image, user, server string }{
+		{"a named registry", ensureImageName, "alice", "registry.example.com"},
+		{"a registry with a port", "other.example.com/app", "bob", "other.example.com"},
+		{"docker hub, by a plain name", "busybox:1", "hub", "docker.io"},
+		{"docker hub, by a user name", "someone/app", "hub", "docker.io"},
+		{"a registry with no entry", "unknown.example.com/app", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, edit)
+			inst := w.instance()
+			inst.Image = tc.image
+			if _, err := w.ensure(inst); err != nil {
+				t.Fatal(err)
+			}
+			auth := decode(t, w)
+			if auth.Username != tc.user || auth.ServerAddress != tc.server {
+				t.Errorf("credential for %q = %+v, want user %q at %q", tc.image, auth, tc.user, tc.server)
+			}
+			text := w.logs.text()
+			for _, leak := range []string{"pw-private", "pw-hub", "pw-other", "alice", tc.image} {
+				if strings.Contains(text, leak) {
+					t.Errorf("the log holds %q", leak)
+				}
+			}
+		})
+	}
+}
+
+func TestEnsureRefusesAnUndeclaredMountSource(t *testing.T) {
+	w := newEnsureWorld(t, nil)
+	inst := w.instance()
+	inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}, {Source: "elsewhere", Target: "/b"}}
+	_, err := w.ensure(inst)
+	if !errors.Is(err, sandbox.ErrMountNotAllowed) || !strings.Contains(err.Error(), `"elsewhere"`) {
+		t.Fatalf("Ensure = %v, want ErrMountNotAllowed naming the source", err)
+	}
+	for _, m := range []string{"ContainerCreate", "VolumeCreate", "ImagePull", "VolumeInspect", "ImageInspect"} {
+		if n := len(w.d.received(m)); n != 0 {
+			t.Errorf("%d %s calls for an undeclared source", n, m)
+		}
+	}
+}
+
+func TestEnsureChecksEachMountSourceVolumeBeforeCreate(t *testing.T) {
+	two := func(c *moduleConfig) { c.MountSources = map[string]string{"src": "/srv/src", "cache": "/srv/cache"} }
+	for _, tc := range []struct {
+		name  string
+		setup func(w *ensureWorld)
+	}{
+		{"a volume that does not exist", func(w *ensureWorld) {
+			w.d.fail("VolumeInspect", errNoSuchObject)
+		}},
+		{"a volume bound to another directory", func(w *ensureWorld) {
+			w.d.on("VolumeInspect", func(fakeCall) (any, error) {
+				return client.VolumeInspectResult{Volume: volume.Volume{Options: map[string]string{"device": "/srv/other"}}}, nil
+			})
+		}},
+		{"a volume with no options", func(w *ensureWorld) {
+			w.d.on("VolumeInspect", func(fakeCall) (any, error) { return client.VolumeInspectResult{}, nil })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, two)
+			tc.setup(w)
+			inst := w.instance()
+			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}}
+			_, err := w.ensure(inst)
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) {
+				t.Fatalf("Ensure = %v, want ErrMountNotAllowed", err)
+			}
+			if strings.Contains(err.Error(), "/srv/") {
+				t.Errorf("the error names a root directory: %v", err)
+			}
+			for _, m := range []string{"ContainerCreate", "VolumeCreate", "VolumeRemove", "ImagePull"} {
+				if n := len(w.d.received(m)); n != 0 {
+					t.Errorf("%d %s calls after a refused volume", n, m)
+				}
+			}
+		})
+	}
+	t.Run("each source used is looked at once", func(t *testing.T) {
+		w := newEnsureWorld(t, two)
+		mountFS{}.dir("/a", "/b", "/c").install(w.d)
+		inst := w.instance()
+		inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}, {Source: "cache", Target: "/b"}, {Source: "src", SubPath: "x", Target: "/c"}}
+		if _, err := w.ensure(inst); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, c := range w.d.received("VolumeInspect") {
+			names = append(names, c.Args[0].(string))
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, []string{"speed-prod-src-cache", "speed-prod-src-src"}) {
+			t.Errorf("volumes looked at: %v", names)
+		}
+	})
+	t.Run("a failed look-up is a runtime failure", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.d.fail("VolumeInspect", errors.New("connection refused"))
+		inst := w.instance()
+		inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}}
+		if _, err := w.ensure(inst); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Ensure = %v, want ErrRuntimeUnavailable", err)
+		}
+	})
+}
+
+func TestEnsureRefusesANonLinuxImage(t *testing.T) {
+	w := newEnsureWorld(t, nil)
+	w.imageOS = "windows"
+	_, err := w.ensure(w.instance())
+	if !errors.Is(err, sandbox.ErrImageUnusable) {
+		t.Fatalf("Ensure = %v, want ErrImageUnusable", err)
+	}
+	for _, m := range []string{"ContainerCreate", "VolumeCreate"} {
+		if n := len(w.d.received(m)); n != 0 {
+			t.Errorf("%d %s calls for a non-Linux image", n, m)
+		}
+	}
+
+	t.Run("an image of an architecture the instance has no supervisor for", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.imageArch = "riscv64"
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+			t.Fatalf("Ensure = %v, want ErrSupervisorUnavailable", err)
+		}
+		for _, m := range []string{"ContainerCreate", "VolumeCreate"} {
+			if n := len(w.d.received(m)); n != 0 {
+				t.Errorf("%d %s calls without a supervisor", n, m)
+			}
+		}
+	})
+}
+
+func TestEnsureMapsAPullFailureToImageUnusable(t *testing.T) {
+	t.Run("an answer of the daemon", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.imagePresent = false
+		w.d.on("ImagePull", func(fakeCall) (any, error) { return nil, fmt.Errorf("pull access denied: %w", errdefs.ErrNotFound) })
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrImageUnusable) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Ensure = %v, want ErrImageUnusable alone", err)
+		}
+		if !errors.Is(err, errdefs.ErrNotFound) {
+			t.Errorf("the daemon's error is lost: %v", err)
+		}
+		if n := len(w.d.received("ContainerCreate")); n != 0 {
+			t.Errorf("a container was made after a failed pull")
+		}
+	})
+	t.Run("a failure with no answer", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.imagePresent = false
+		w.d.on("ImagePull", func(fakeCall) (any, error) { return nil, errors.New("dial unix: connection refused") })
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) || errors.Is(err, sandbox.ErrImageUnusable) {
+			t.Fatalf("Ensure = %v, want ErrRuntimeUnavailable alone", err)
+		}
+	})
+	t.Run("an error the daemon reported inside the answer stream", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.imagePresent = false
+		w.d.on("ImagePull", func(fakeCall) (any, error) {
+			return &fakePull{err: &jsonstream.Error{Message: "no matching manifest for linux/amd64 in the manifest list entries"}}, nil
+		})
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrImageUnusable) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Ensure = %v, want ErrImageUnusable alone", err)
+		}
+		var pulls int
+		for _, rec := range w.logs.records(t) {
+			if rec["operation"] != "image-pull" {
+				continue
+			}
+			pulls++
+			if cause := rec["cause"]; cause == "transport" || cause == "connection" || cause == "canceled" || cause == "deadline-exceeded" {
+				t.Errorf("the pull's record has the no-answer cause %v", cause)
+			}
+		}
+		if pulls != 1 {
+			t.Errorf("%d image-pull records", pulls)
+		}
+	})
+	t.Run("a failure of the answer stream", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.imagePresent = false
+		w.d.on("ImagePull", func(fakeCall) (any, error) { return &fakePull{err: errors.New("unexpected EOF")}, nil })
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) || errors.Is(err, sandbox.ErrImageUnusable) {
+			t.Fatalf("Ensure = %v, want ErrRuntimeUnavailable alone", err)
+		}
+	})
+}
+
+func TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed(t *testing.T) {
+	inst := func(w *ensureWorld) sandbox.Instance {
+		i := w.instance()
+		i.Mounts = []sandbox.Mount{{Source: "src", SubPath: "link", Target: "/work"}}
+		return i
+	}
+	t.Run("from the first archive-get", func(t *testing.T) {
+		for _, text := range []string{"cannot access path /x", "path concatenation escapes the base directory"} {
+			w := newEnsureWorld(t, nil)
+			w.d.fail("ContainerStatPath", errStatWithoutText)
+			w.d.fail("CopyFromContainer", daemonAnswer(text, errdefs.ErrInternal))
+			_, err := w.ensure(inst(w))
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed", text, err)
+			}
+			if n := len(w.d.received("ContainerStart")); n != 0 {
+				t.Errorf("%q: the container was started", text)
+			}
+		}
+	})
+	t.Run("an archive-stat failure, which carries no text, stays a runtime failure", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.d.fail("ContainerStatPath", errStatWithoutText)
+		_, err := w.ensure(inst(w))
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) || errors.Is(err, sandbox.ErrMountNotAllowed) {
+			t.Errorf("Ensure = %v, want ErrRuntimeUnavailable", err)
+		}
+	})
+	t.Run("from the start", func(t *testing.T) {
+		for _, tc := range []struct {
+			text string
+			kind error
+		}{
+			{"cannot access path /x", errdefs.ErrNotFound},
+			{"path concatenation escapes the base directory", errdefs.ErrInvalidArgument},
+		} {
+			w := newEnsureWorld(t, nil)
+			mountFS{}.dir("/work").install(w.d)
+			w.d.fail("ContainerStart", fmt.Errorf("%s: %w", tc.text, tc.kind))
+			_, err := w.ensure(inst(w))
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed", tc.text, err)
+			}
+		}
+	})
+	t.Run("from the creation of the container", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.d.fail("ContainerCreate", fmt.Errorf("subpath must be a relative path within the volume: %w", errdefs.ErrInvalidArgument))
+		_, err := w.ensure(inst(w))
+		if !errors.Is(err, sandbox.ErrMountNotAllowed) {
+			t.Errorf("Ensure = %v, want ErrMountNotAllowed", err)
+		}
+	})
+	t.Run("any other start failure is a runtime failure", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.d.fail("ContainerStart", fmt.Errorf("OCI runtime create failed: %w", errdefs.ErrInternal))
+		_, err := w.ensure(w.instance())
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) || errors.Is(err, sandbox.ErrMountNotAllowed) {
+			t.Errorf("Ensure = %v, want ErrRuntimeUnavailable", err)
+		}
+	})
+}
+
+// ensureWorkRecord is the record of a target /work that is a directory of the image.
+const ensureWorkRecord = `{"/work":{"resolved":"/work","levels":[{"path":"/work","kind":"dir"}]}}`
+
+// ensureStates sets up each existing state Ensure starts from on a fresh world.
+var ensureStates = []struct {
+	name  string
+	setup func(w *ensureWorld)
+}{
+	{"a container that does not exist", func(*ensureWorld) {}},
+	{"one that was never started", func(w *ensureWorld) {
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateCreated, StartedAt: ensureNeverStarted},
+			Config:     &container.Config{Entrypoint: ensureCurrentEntrypoint()},
+			HostConfig: &container.HostConfig{},
+		}
+	}},
+	{"one that was never started, made with an earlier supervisor", func(w *ensureWorld) {
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateCreated, StartedAt: ensureNeverStarted},
+			Config:     &container.Config{Entrypoint: []string{sandbox.SupervisorPath(prestartDigest([]byte("earlier"))), "idle"}},
+			HostConfig: &container.HostConfig{},
+		}
+		w.d.on("ContainerRemove", func(fakeCall) (any, error) {
+			w.current = nil
+			return nil, nil
+		})
+	}},
+	{"one that was started before", func(w *ensureWorld) {
+		w.current = &container.InspectResponse{
+			Image:      "sha256:the-image",
+			State:      &container.State{Status: container.StateExited, StartedAt: ensureStartedAt},
+			Config:     &container.Config{Entrypoint: ensureCurrentEntrypoint()},
+			HostConfig: &container.HostConfig{},
+		}
+		w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: ensureWorkRecord}}
+	}},
+}
+
+// TestEnsureMakesItsFirstArchiveCallAnArchiveGet checks that the first archive call on every path
+// to a start is an archive-get, whose failure carries the daemon's text, and not an archive-stat.
+func TestEnsureMakesItsFirstArchiveCallAnArchiveGet(t *testing.T) {
+	for _, st := range ensureStates {
+		t.Run(st.name, func(t *testing.T) {
+			w := newEnsureWorld(t, nil)
+			mountFS{}.dir("/work").install(w.d)
+			st.setup(w)
+			inst := w.instance()
+			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/work"}}
+			if _, err := w.ensure(inst); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range w.d.calls {
+				switch c.Method {
+				case "CopyFromContainer":
+					return
+				case "ContainerStatPath", "CopyToContainer":
+					t.Fatalf("the first archive call is %s", c.Method)
+				}
+			}
+			t.Fatal("no archive call was made")
+		})
+	}
+}
+
+// TestEnsureInspectsBeforeItWritesAnything checks that a supervisor directory that is not a
+// directory is refused before anything, the mount target record included, is put into the container.
+func TestEnsureInspectsBeforeItWritesAnything(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry tarEntry
+		stat  func(mountFS)
+	}{
+		{"a regular file", tarEntry{Name: ".speed-sandbox", Mode: 0o644}, func(m mountFS) { m.file(sandbox.SupervisorDir) }},
+		{"a symbolic link", tarEntry{Name: ".speed-sandbox", Linkname: "/tmp"}, func(m mountFS) { m.link(sandbox.SupervisorDir, "/tmp") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, nil)
+			fsys := mountFS{}.dir("/work", "/tmp")
+			tc.stat(fsys)
+			fsys.install(w.d)
+			w.files[sandbox.SupervisorDir] = []tarEntry{tc.entry}
+			w.d.fail("CopyToContainer", errdefs.ErrInvalidArgument)
+			inst := w.instance()
+			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/work"}}
+			_, err := w.ensure(inst)
+			if !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("Ensure = %v, want ErrImageUnusable", err)
+			}
+			if n := len(w.d.received("CopyToContainer")); n != 0 {
+				t.Errorf("%d archives were put before the refusal", n)
+			}
+		})
+	}
+}
+
+// TestEnsureRefusesASubPathAtTheInspection checks that a sub-path refusal answered to the
+// inspection's archive-get of the root stops Ensure before anything is put into the container.
+func TestEnsureRefusesASubPathAtTheInspection(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		kind error
+	}{
+		{"Error response from daemon: cannot access path /v/_data/missing: lstat /v/_data/missing: no such file or directory", errdefs.ErrInternal},
+		{"Error response from daemon: path concatenation escapes the base directory, base: /v/_data, subpath: link", errdefs.ErrInvalidArgument},
+		{"Error response from daemon: subpath must be a relative path within the volume", errdefs.ErrInvalidArgument},
+	} {
+		w := newEnsureWorld(t, nil)
+		mountFS{}.dir("/work").install(w.d)
+		get := w.d.handlers["CopyFromContainer"]
+		w.d.on("CopyFromContainer", func(c fakeCall) (any, error) {
+			if c.Args[1].(client.CopyFromContainerOptions).SourcePath == "/" {
+				return nil, daemonAnswer(tc.text, tc.kind)
+			}
+			return get(c)
+		})
+		inst := w.instance()
+		inst.Mounts = []sandbox.Mount{{Source: "src", SubPath: "link", Target: "/work"}}
+		_, err := w.ensure(inst)
+		if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed alone", tc.text, err)
+		}
+		if n := len(w.d.received("CopyToContainer")) + len(w.d.received("ContainerStart")); n != 0 {
+			t.Errorf("%q: %d archive puts and starts followed the refusal", tc.text, n)
+		}
+	}
+}
+
+// TestEnsureNamesTheTargetOfALevelNoLongerADirectory checks that the daemon's refusal to lay a
+// mount below a level that is no longer a directory is answered with ErrMountNotAllowed naming the
+// target, whichever archive call meets it first.
+func TestEnsureNamesTheTargetOfALevelNoLongerADirectory(t *testing.T) {
+	for _, st := range ensureStates[1:] {
+		t.Run(st.name, func(t *testing.T) {
+			w := newEnsureWorld(t, nil)
+			st.setup(w)
+			w.d.fail("ContainerStatPath", errStatWithoutText)
+			w.d.fail("CopyFromContainer", daemonAnswer("Error response from daemon: lstat /var/lib/docker/rootfs/overlayfs/abc/mnt-swap/mid/data: not a directory", errdefs.ErrInternal))
+			inst := w.instance()
+			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/mnt-swap/mid/data"}}
+			_, err := w.ensure(inst)
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Fatalf("Ensure = %v, want ErrMountNotAllowed alone", err)
+			}
+			if !strings.Contains(err.Error(), `mount target "/mnt-swap/mid/data"`) {
+				t.Errorf("the error %q does not name the target", err)
+			}
+			if n := len(w.d.received("CopyToContainer")) + len(w.d.received("ContainerStart")); n != 0 {
+				t.Errorf("%d archive puts and starts followed the refusal", n)
+			}
+		})
+	}
+}
+
+func TestEnsureReturnsThePublishedPorts(t *testing.T) {
+	w := newEnsureWorld(t, func(c *moduleConfig) { c.PublishAddress = "127.0.0.2" })
+	inst := w.instance()
+	inst.Ports = []sandbox.Port{{Port: 8080}, {Port: 53, Protocol: sandbox.UDP}}
+	first, err := w.ensure(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []sandbox.PublishedPort{
+		{Port: 8080, Protocol: sandbox.TCP, Host: "127.0.0.2", HostPort: 40001},
+		{Port: 53, Protocol: sandbox.UDP, Host: "127.0.0.2", HostPort: 40000},
+	}
+	if !slices.Equal(first, want) {
+		t.Errorf("ports = %+v, want %+v", first, want)
+	}
+
+	t.Run("every start reads the ports again", func(t *testing.T) {
+		w.stop()
+		w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		second, err := w.ensure(inst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second[0].HostPort != 40003 || second[1].HostPort != 40002 {
+			t.Errorf("ports after the restart = %+v", second)
+		}
+	})
+	t.Run("no port, no ports", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		got, err := w.ensure(w.instance())
+		if err != nil || len(got) != 0 {
+			t.Errorf("Ensure = %v, %v", got, err)
+		}
+	})
+	t.Run("a port the daemon has bound nothing for is a failure", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.d.on("ContainerStart", func(fakeCall) (any, error) {
+			w.current.State = &container.State{Running: true, StartedAt: ensureStartedAt}
+			return nil, nil
+		})
+		inst := w.instance()
+		inst.Ports = []sandbox.Port{{Port: 8080}}
+		if _, err := w.ensure(inst); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Errorf("Ensure = %v, want ErrRuntimeUnavailable", err)
+		}
+	})
+}
+
+func TestTheBackendImplementsRuntime(t *testing.T) {
+	var rt sandbox.Runtime = &dockerRuntime{}
+	if rt.Name() != ModuleName {
+		t.Errorf("Name = %q", rt.Name())
+	}
+}
