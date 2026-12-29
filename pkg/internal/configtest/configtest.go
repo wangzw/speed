@@ -15,7 +15,6 @@ import (
 	"github.com/vislake/speed/pkg/core"
 )
 
-// sensitiveNoticePrefix starts the line the loader writes for each sensitive item it knows.
 const sensitiveNoticePrefix = "config: sensitive item "
 
 // Reader builds the real configuration loader over a JSON primary source holding body, with the

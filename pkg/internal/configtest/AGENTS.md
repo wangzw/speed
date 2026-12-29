@@ -56,4 +56,5 @@ go -C pkg test ./internal/configtest/...
 ```
 
 The package holds a test of its own for temporary paths carrying `#`, `%` or
-`?`, and one for each way the diagnostics are checked; the carrier cases that call `Reader` exercise it over their own sections.
+`?`, and one for each way the diagnostics are checked; the carrier cases that
+call `Reader` exercise it over their own sections.
