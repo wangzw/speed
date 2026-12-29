@@ -18,12 +18,12 @@ import (
 func TestCtlCallRoundTrip(t *testing.T) {
 	r := queryNewRecord(t, "c1")
 	dir := r.Dir()
+	reads := make(chan error, 3)
 	srv := queryListenCtl(t, dir, func(conn net.Conn) {
 		queryReplyHeader(t, conn, wire.CodeOK)
 		// One connection carries one request: the client closes after the reply.
-		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-			t.Errorf("read after the reply = %v, want EOF", err)
-		}
+		_, err := conn.Read(make([]byte, 1))
+		reads <- err
 	})
 	ctx := context.Background()
 	for _, op := range []wire.CtlOp{wire.CtlCancel, wire.CtlDiscard} {
@@ -38,6 +38,16 @@ func TestCtlCallRoundTrip(t *testing.T) {
 	}
 	if got := srv.Accepted(); got != 3 {
 		t.Fatalf("connections accepted = %d, want 3", got)
+	}
+	for range 3 {
+		select {
+		case err := <-reads:
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("read after the reply = %v, want EOF", err)
+			}
+		case <-time.After(coretest.Scale(10 * time.Second)):
+			t.Fatal("a ctl handler never finished reading after the reply")
+		}
 	}
 }
 
