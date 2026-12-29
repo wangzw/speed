@@ -147,6 +147,20 @@ func ctlServeSendFrame(t *testing.T, conn net.Conn, f wire.Frame) {
 	}
 }
 
+// ctlServeSendFrameUnlessClosed sends f and reports whether the server had already closed the
+// connection. Any other write error fails the test.
+func ctlServeSendFrameUnlessClosed(t *testing.T, conn net.Conn, f wire.Frame) (closed bool) {
+	t.Helper()
+	err := wire.WriteFrame(conn, f)
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	if err != nil {
+		t.Fatalf("write frame: %v", err)
+	}
+	return false
+}
+
 func ctlServeSendRequest(t *testing.T, conn net.Conn, req wire.CtlRequest) {
 	t.Helper()
 	p, err := wire.EncodeHeader(req)
@@ -368,7 +382,8 @@ func TestCtlServeCodesPerOp(t *testing.T) {
 	for _, zero := range []wire.TTYSize{{Rows: 0, Cols: 80}, {Rows: 24, Cols: 0}} {
 		conn := ctlServeDial(t, dir)
 		ctlServeSendRequest(t, conn, wire.CtlRequest{Op: wire.CtlResize, TTY: zero})
-		ctlServeSendFrame(t, conn, wire.Frame{Kind: wire.KindEnd})
+		// The server rejects the size from the header alone and may close before the end frame.
+		ctlServeSendFrameUnlessClosed(t, conn, wire.Frame{Kind: wire.KindEnd})
 		if got := ctlServeReadReply(t, conn, wire.CtlResize); got.Code != wire.CodeInvalid {
 			t.Errorf("resize to %+v answered %q, want invalid", zero, got.Code)
 		}
@@ -449,12 +464,8 @@ func TestCtlServeOneRequestPerConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []wire.Frame{{Kind: wire.KindHeader, Payload: discard}, {Kind: wire.KindEnd}} {
-		err := wire.WriteFrame(conn, f)
-		if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+		if ctlServeSendFrameUnlessClosed(t, conn, f) {
 			break
-		}
-		if err != nil {
-			t.Fatalf("write frame: %v", err)
 		}
 	}
 	if resp := ctlServeReadReply(t, conn, wire.CtlCancel); resp.Code != wire.CodeOK {
