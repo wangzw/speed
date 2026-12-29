@@ -4,7 +4,8 @@ The agent sandbox capability: a caller declares an isolated compute instance,
 runs commands in it, streams their input and output, moves files in and out, and
 suspends, resumes or destroys it. The root package is the interface package. It
 carries the contract types, the two interfaces, the sentinels, the in-instance
-path constants and the audit event type names, and it registers no module.
+path constants and the audit event type names. It registers no module of its
+own: it carries the factory a backend registers through.
 
 ## What the root package holds
 
@@ -21,6 +22,12 @@ path constants and the audit event type names, and it registers no module.
 - **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath` and
   `SupervisorPath` live in `paths.go`. `SupervisorPath` only concatenates the
   digest of one supervisor program into its path.
+- **`Spec` and `NewModule`** in `module.go` are the factory a backend module is
+  built with. A backend subpackage fills a `Spec` (module name, configuration
+  namespace and prototype, items, stance, secrets, `Open`) and registers what
+  `NewModule` returns; the module delivers `Runtime` exclusively and takes
+  `log.Logger` as an optional dependency. `New` registers the secrets as
+  redaction rules before it calls `Open`.
 - **The audit event type names** `EventSandboxCreated` and
   `EventSandboxDestroyed` live in `events.go`. The capability does not publish
   them; the host does.
@@ -29,7 +36,8 @@ The capability mounts no HTTP route, exports no MCP tool and declares no
 permission point.
 
 `sandbox.manager` lives in `pkg/sandbox/manager` and has an `AGENTS.md` of its
-own. For the supervisor program, read `pkg/sandbox/supervisor/AGENTS.md`.
+own. The Docker backend lives in `pkg/sandbox/docker` and has an `AGENTS.md` of
+its own. For the supervisor program, read `pkg/sandbox/supervisor/AGENTS.md`.
 
 ## Boundaries
 
@@ -39,6 +47,9 @@ own. For the supervisor program, read `pkg/sandbox/supervisor/AGENTS.md`.
   client (`github.com/moby/`) and nothing from `pkg/db`, `pkg/tenant`,
   `pkg/http` or `pkg/authz`; a backend binds its client in the subpackage that
   deploys on it. `deps_test.go` holds this.
+- **A backend registers through `NewModule`**, not through a module of its own
+  making, so every backend delivers `Runtime` the same way and two backends
+  enabled at once fail the startup.
 - **The types, the two interfaces, the sentinels and the constants are the
   contract with a caller and a backend.** Adding a method, changing a signature
   or renaming a field is incompatible for every implementation and caller.
