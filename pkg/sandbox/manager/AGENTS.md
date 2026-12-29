@@ -39,8 +39,12 @@ file records what a contributor to the package needs and does not restate it.
 | `models.go` | the row types, their views and the column encoding, `migrations` |
 | `statements.go` | `statements`, `statementsFor`, `finishCommands` |
 | `images.go` | `normalizeImage`, `imagePolicy`, `parseImagePolicy` |
+| `declaration.go` | the validation and completion of a declaration, the same-key comparison and the re-validation of a stored row before it resumes |
+| `query.go` | the `Get` and `List` methods, the read of one live sandbox and the grouped read of label rows |
+| `suspend.go` | the `Suspend` method |
+| `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, and the steps `Create` shares under a held lease: the `Ensure` call, the write of the published addresses and the row update |
+| `create.go` | the `Create` method, its limit defaults, idempotency-key handling and the undo of a failed start |
 | `stub.go` | `errNotImplemented` |
-| `stub_lifecycle.go` | the `Create`, `Get`, `List`, `Suspend` and `Resume` methods |
 | `stub_commands.go` | the `Run`, `Command`, `Commands`, `Cancel`, `Resize` and `DiscardOutput` methods, `newCommandRefresher`, `newSupervisorCaller` |
 | `io_target.go` | the lookup of a command or sandbox row for the I/O methods |
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |
