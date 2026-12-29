@@ -9,6 +9,7 @@
 | 编号 | 名称 | 是什么 | 地址 | 版本 |
 |---|---|---|---|---|
 | REF-bcp47 | BCP 47: Tags for Identifying Languages | IETF 当前最佳实践（RFC 5646 与 RFC 4647），定义语言标签的语法与匹配 | <https://www.rfc-editor.org/info/bcp47/> | — |
+| REF-docker-engine-api | Docker Engine API | Docker 守护进程的 HTTP API 参考，规定容器、exec、镜像、网络与卷各端点的请求与应答 | <https://docs.docker.com/reference/api/engine/version/v1.57/> | v1.57 |
 | REF-fips-140-3 | FIPS 140-3: Security Requirements for Cryptographic Modules | 美国联邦信息处理标准，规定密码模块的安全要求 | <https://csrc.nist.gov/pubs/fips/140-3/final> | 140-3 |
 | REF-iana-http-authschemes | IANA Hypertext Transfer Protocol (HTTP) Authentication Scheme Registry | IANA 登记表，列出已登记的 HTTP 认证方案名 | <https://www.iana.org/assignments/http-authschemes/> | — |
 | REF-iana-ipv4-special-registry | IANA IPv4 Special-Purpose Address Registry | IANA 登记表，列出 IPv4 特殊用途地址块及其可路由、可全局到达等属性 | <https://www.iana.org/assignments/iana-ipv4-special-registry/> | 2026-10-11 |
@@ -18,6 +19,7 @@
 | REF-iso8601 | ISO 8601: Date and time format | 国际标准，定义日期与时间的表示格式 | <https://www.iso.org/iso-8601-date-and-time-format.html> | — |
 | REF-itu-t-e164 | ITU-T Recommendation E.164: The international public telecommunication numbering plan | 国际电信联盟建议书，定义国际公共电话号码的编号格式 | <https://www.itu.int/rec/T-REC-E.164> | — |
 | REF-json-schema | JSON Schema | 描述与校验 JSON 数据结构的规范 | <https://json-schema.org/specification> | 2020-12 |
+| REF-linux-cgroup-v2 | Control Group v2 | Linux 内核文档，规定 cgroup v2 的接口文件，含 `memory.events` 及其 `oom_kill` 计数 | <https://docs.kernel.org/admin-guide/cgroup-v2.html> | — |
 | REF-mcp | Model Context Protocol Specification | 规定 LLM 应用与外部工具、数据源之间的协议，含传输、工具调用与基于 OAuth 的授权 | <https://modelcontextprotocol.io/specification/2026-07-28> | 2026-07-28 |
 | REF-mcp-events | MCP Events Extension | MCP 的官方扩展 `io.modelcontextprotocol/events`，规定客户端怎样列出与订阅事件、服务器怎样送达事件，处于 Beta 阶段 | <https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx> | 537c03d |
 | REF-ndjson | NDJSON: Newline Delimited JSON | 以换行符分隔 JSON 文本的流式格式规范 | <https://github.com/ndjson/ndjson-spec> | — |
@@ -166,6 +168,7 @@
 | REF-micronaut | Micronaut | JVM 上的应用框架，以命名的过滤器阶段排序 HTTP 过滤器 | <https://micronaut.io/> | — |
 | REF-minio-go | MinIO Go Client SDK | 兼容 Amazon S3 的对象存储 Go 客户端，含预签名地址 | <https://github.com/minio/minio-go> | v7 |
 | REF-mise | mise | 开发工具链版本管理与环境加载工具 | <https://mise.jdx.dev/> | — |
+| REF-moby | Moby | Docker Engine 的开源实现，含守护进程与 Go 客户端模块 `github.com/moby/moby/client` | <https://github.com/moby/moby> | client v0.6.4 |
 | REF-modernc-sqlite | modernc.org/sqlite | 不依赖 cgo 的 SQLite `database/sql` 驱动 | <https://pkg.go.dev/modernc.org/sqlite> | v1 |
 | REF-mui | Material UI | 实现 Material Design 的 React 组件库，含主题与本地化 | <https://mui.com/material-ui/> | v9 |
 | REF-nats | NATS | 开源消息系统，含提供持久流、键值存储与拉取消费的 JetStream | <https://nats.io/> | — |

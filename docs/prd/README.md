@@ -1,6 +1,6 @@
 # starters/demo：需求文档
 
-这套文档规定 starters/demo 对使用者的行为义务。demo 是本仓库可运行、可拷走的 SaaS 骨架，把 `pkg/` 的模块装配成一个可部署给终端用户的程序；文档从系统外部描述它必须做到什么，覆盖登录与注册、账户与安全、程序化访问、服务账户、租户与成员、租户管理、平台运营、通知、界面偏好、部署运维。
+这套文档规定 starters/demo 对使用者的行为义务。demo 是本仓库可运行、可拷走的 SaaS 骨架，把 `pkg/` 的模块装配成一个可部署给终端用户的程序；文档从系统外部描述它必须做到什么，覆盖登录与注册、账户与安全、程序化访问、服务账户、租户与成员、租户管理、平台运营、通知、界面偏好、部署运维；另含提供给使用者所写业务模块的能力 agent 沙箱，demo 自身不装配它。
 
 ## 索引
 
@@ -40,6 +40,8 @@
 | 让 agent 经 MCP 调用组织内的操作 | [让 agent 经 MCP 调用组织内的操作](journeys/journey-agent-calls-tools.md) |
 | 让 agent 在收到站内信时继续工作 | [让 agent 在收到站内信时继续工作](journeys/journey-agent-receives-notifications.md) |
 | 为第三方工具开一个服务账户并交付密钥 | [为第三方工具开一个服务账户并交付密钥](journeys/journey-service-account-for-tool.md) |
+| 在沙箱里完成一项跨越重启的长时间工作 | [在沙箱里完成一项跨越重启的长时间工作](journeys/journey-sandbox-long-running-work.md) |
+| 与沙箱里的交互式程序协作 | [与沙箱里的交互式程序协作并访问它开的服务](journeys/journey-sandbox-interactive-program.md) |
 
 ### 能力
 
@@ -56,6 +58,7 @@
 | 平台运营 | [平台运营](features/prd-platform-admin.md) |
 | 平台设置与授权 | [平台设置与授权](features/prd-platform-config.md) |
 | 通知 | [通知](features/prd-notifications.md) |
+| agent 沙箱 | [agent 沙箱](features/prd-sandbox.md) |
 | 防滥用 | [防滥用](features/prd-abuse.md) |
 | 界面偏好 | [界面偏好](features/prd-presentation.md) |
 | 部署与运维 | [部署与运维](features/prd-deployment.md) |

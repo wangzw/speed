@@ -83,6 +83,7 @@ flowchart TD
 | 一个模块如何按提交顺序处理另一个模块的事实，每个只处理一次 | 写入方在写入的事务里向日志流追加，读者在自己的事务里认领读者位置、读取、写下结果并提交新位置 | [changelog](modules/changelog/design-changelog.md) |
 | agent 如何以与 HTTP 调用相同的准入调用接口操作 | operation 声明导出为工具，MCP 模块从契约片段生成工具，工具调用经进程内分派在目标端点的整条链上重放 | [mcp](modules/design-mcp.md)、[http](modules/http/design-http.md) |
 | agent 如何在工具调用之外得知新的事件，断线期间的事件如何补上 | 模块声明 MCP 事件并登记能按位置读取的来源，MCP 模块以一个已有读取接口的答复决定能否订阅，再从来源读出事件写在订阅的应答流上 | [mcp](modules/design-mcp.md) |
+| 业务后端如何让 agent 的命令在隔离环境里执行，并在自身重启之后查到结果 | 沙箱与命令各落一行记录，计算实例经后端接口建立并可重建，命令由注入沙箱的监督程序监督、结果写在沙箱内的文件里 | [sandbox](modules/design-sandbox.md) |
 
 ### 装配与驱动
 
@@ -274,7 +275,7 @@ graph TD
   cli["命令行参数与环境变量"]
   primary[("主配置源<br/>文件或远程配置中心")]
   client["外部调用方"]
-  backend[("外部后端<br/>数据库、键值存储、对象存储")]
+  backend[("外部后端<br/>数据库、键值存储、对象存储、容器运行时")]
   remote[("外部身份与消息服务<br/>企业 IdP、社交登录提供方、短信厂商")]
 
   subgraph proc["宿主进程"]
@@ -373,6 +374,8 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 **隔离的覆盖面同样是装配的结果，不是框架的承诺**。按租户过滤由租户模块声明的一条插件承担，它只装在数据库模块自己构造的句柄上；承担它的模块不被装配时，遗漏过滤不会被任何一层拦下（[ADR-db-plugin-scope](../adr/adr-db-plugin-scope.md)），判据与失效形态见 [tenant](modules/tenant/design-tenant.md)。宿主为数据库实现预置的实例不是数据库模块的产物时，数据库模块在 `Migrate` 拒收它，启动失败；拒收之前的取用不经过这道检查，推进不到 `Migrate` 的驱动全程如此，更深的驱动里先于它执行的回调同样如此；拒收只核对来历，出自数据库模块 `New` 的实例，句柄带着那次 `New` 收取的插件，与本次运行的启用集不一定相同（[ADR-db-supplied-instance-refusal](../adr/adr-db-supplied-instance-refusal.md)、[ADR-supplied-instance](../adr/adr-supplied-instance.md)，见 [db](modules/design-db.md)）。
 
 **审计的覆盖面同样是装配与配置的结果，不是框架的承诺**。审计的各条捕获通路分别依赖在场的模块，以及配置里点名的类型与请求模式。类型名与端名都没有点名时，任一条通路缺席都不会被任何一层拦下，也不进启动诊断；点了名而对应的模块取不到，则是启动失败（[audit](modules/audit/design-audit.md)）。
+
+**沙箱的隔离强度同样是装配与部署的结果，不是框架的承诺**。沙箱里执行的是不受信任的命令，隔离由装配的后端与部署者的配置共同给出：Docker 后端以非特权、去掉全部 capability 的容器承载沙箱，与主机共享内核；出站网络不受限，沙箱之间缺省互通、声明了隔离的除外，能挂进沙箱的内容不出部署者声明的各个挂载源，一个挂载源之内不再隔离。阻断沙箱对主机所在内网的访问、限制挂载目录的用量都不在任何模块之内（[sandbox](modules/design-sandbox.md) 的装配契约与非保证）。
 
 **请求路径的 panic 兜底是这条取向的一处例外：它是入口模块的承诺**。兜底层由 [http](modules/http/design-http.md) 内建、每端唯一，不装任何别的模块的进程同样有它。判据是这条能力不需要任何产生于依赖图上层的概念：不要身份、不要租户、不要执行变更的一方，只要接住一次调用并写出一次错误响应（结构由默认的 `application/problem+json` 或已交付的 `ErrorResponder` 决定，[REF-rfc9457](../references.md)），这里的“执行变更的一方”泛指发出调用的一方，与[认证](modules/authn/design-authn.md)身份上的实际操作者不是同一个概念，该文术语表有界定。因而按横切归属的判据落在持有拦截点的模块（[ADR-http-recovery](../adr/adr-http-recovery.md)、[ADR-http-errors](../adr/adr-http-errors.md)）。宿主为入口模块预置的实例不是它的产物时，这份承诺不随之而来，那个实例怎样对外提供服务由预置的一方负责（见 [http](modules/http/design-http.md)）。
 
@@ -484,6 +487,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [jobs](modules/jobs/design-jobs.md) | 部分实现 |
 | [notification](modules/notification/design-notification.md) | 已实现 |
 | [objectstore](modules/design-objectstore.md) | 已实现 |
+| [sandbox](modules/design-sandbox.md) | 未实现 |
 | [feature](modules/design-feature.md) | 已实现 |
 | [ops](modules/design-ops.md) | 已实现 |
 | [mcp](modules/design-mcp.md) | 已实现 |

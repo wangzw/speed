@@ -456,6 +456,15 @@
 | [对象存储记下调用方给的名字，入口规整一次后回显](adr-objectstore-object-name.md) |
 | [业务前端经直连地址读写对象字节，铸址归元数据面，后端把能否铸址声明为可选能力](adr-objectstore-direct-access.md) |
 
+## 沙箱
+
+| 记录 |
+|---|
+| [沙箱只有运行与挂起两个状态，挂起与恢复之间只承诺保留挂载的内容与命令没有读走的输出](adr-sandbox-lifecycle.md) |
+| [沙箱里的命令由注入沙箱的监督程序监督，输出与退出状态写在沙箱内的文件里](adr-sandbox-command-supervision.md) |
+| [沙箱的挂载经部署者声明的挂载源，不收任意主机路径](adr-sandbox-mount-sources.md) |
+| [沙箱里命令的输出只交付一次，没有读走的部分按沙箱设总量上限，到上限时删最早的](adr-sandbox-output-delivery.md) |
+
 ## 宿主
 
 | 记录 |
