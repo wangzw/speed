@@ -1,18 +1,6 @@
 package manager
 
-import (
-	"context"
-
-	"gorm.io/gorm"
-)
-
-type stubSlots struct{}
-
-func newSlotKeeper(*manager) slotKeeper { return stubSlots{} }
-
-func (stubSlots) occupy(context.Context, *gorm.DB, string) error { return errNotImplemented }
-
-func (stubSlots) vacate(*gorm.DB, string) error { return errNotImplemented }
+import "context"
 
 type stubDestroyer struct{}
 
