@@ -1,0 +1,179 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/vislake/speed/pkg/clock"
+	hostconfig "github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/loop"
+	"github.com/vislake/speed/pkg/observability"
+	"github.com/vislake/speed/pkg/quiesce"
+	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/settings"
+	"github.com/vislake/speed/pkg/tenant"
+)
+
+func init() { core.ProcessRegistry.Register(Module()) }
+
+var (
+	_ sandbox.Sandboxes = (*product)(nil)
+	_ quiesce.Quiescer  = (*product)(nil)
+)
+
+// Module is the descriptor a host registers. The runtime, the database and
+// the tenant roster are required; settings, clock, metrics and logging are
+// optional.
+func Module() core.Module {
+	return core.Module{
+		Name: ModuleName,
+		Requires: []core.Requirement{
+			{Token: (*sandbox.Runtime)(nil)},
+			{Token: (*db.Database)(nil)},
+			{Token: (*tenant.Catalog)(nil)},
+			{Token: (*settings.Store)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
+			{Token: (*observability.MeterProvider)(nil), Optional: true},
+			{Token: (*log.Logger)(nil), Optional: true},
+		},
+		Provides: []core.Provision{
+			{Token: (*sandbox.Sandboxes)(nil), Exclusive: true},
+			{Token: (*quiesce.Quiescer)(nil)},
+		},
+		Resources: []any{
+			schema(),
+			settingsSchema(),
+			messageCatalog,
+			db.Migrations{FS: migrations},
+		},
+
+		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
+			reader, err := configReaderOf(reg)
+			if err != nil {
+				return core.Enablement{}, err
+			}
+			if _, err := readConfig(reader); err != nil {
+				return core.Enablement{}, err
+			}
+			return core.Enablement{State: core.StateEnabled}, nil
+		},
+
+		New: func(_ context.Context, reg *core.Registry) (any, error) {
+			return newProduct(reg)
+		},
+	}
+}
+
+// product is the instance the module delivers: the manager plus the
+// reconciliation loop whose state the module reports as quiescence.
+type product struct {
+	*manager
+
+	// reconcile is nil while the loop is not running, including when
+	// reconciliation is turned off.
+	reconcile *loop.Loop
+}
+
+// Quiescent reports whether the module has no work in flight; with no
+// reconciliation loop running it always does.
+func (p *product) Quiescent() bool {
+	if p.reconcile == nil {
+		return true
+	}
+	return p.reconcile.Quiescent()
+}
+
+func configReaderOf(reg *core.Registry) (hostconfig.Reader, error) {
+	reader, err := core.Resolve[hostconfig.Reader](reg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: taking up the configuration reader: %w", ModuleName, err)
+	}
+	return reader, nil
+}
+
+func optionalProvider[T any](reg *core.Registry, what string) (value T, found bool, err error) {
+	value, err = core.Resolve[T](reg)
+	switch {
+	case err == nil:
+		return value, true, nil
+	case errors.Is(err, core.ErrMissingProvider):
+		var zero T
+		return zero, false, nil
+	default:
+		var zero T
+		return zero, false, fmt.Errorf("%s: taking up %s: %w", ModuleName, what, err)
+	}
+}
+
+func newProduct(reg *core.Registry) (*product, error) {
+	reader, err := configReaderOf(reg)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := readConfig(reader)
+	if err != nil {
+		return nil, err
+	}
+	runtime, err := core.Resolve[sandbox.Runtime](reg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: taking up the runtime: %w", ModuleName, err)
+	}
+	database, err := core.Resolve[db.Database](reg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: taking up the database: %w", ModuleName, err)
+	}
+	roster, err := core.Resolve[tenant.Catalog](reg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: taking up the tenant catalog: %w", ModuleName, err)
+	}
+	store, _, err := optionalProvider[settings.Store](reg, "the settings store")
+	if err != nil {
+		return nil, err
+	}
+	clk, _, err := optionalProvider[clock.Clock](reg, "the clock")
+	if err != nil {
+		return nil, err
+	}
+	provider, hasProvider, err := optionalProvider[observability.MeterProvider](reg, "the meter provider")
+	if err != nil {
+		return nil, err
+	}
+	delivered, hasLogger, err := optionalProvider[log.Logger](reg, "the logger")
+	if err != nil {
+		return nil, err
+	}
+
+	var logger *slog.Logger
+	tunableLogger := log.Default()
+	if hasLogger {
+		logger = delivered.Named(ModuleName)
+		tunableLogger = logger
+	}
+	var meter metric.Meter
+	if hasProvider {
+		meter = provider.Meter(meterName)
+	}
+
+	m, err := newManager(deps{
+		DB:       database.DB(),
+		Dialect:  database.Dialect(),
+		Runtime:  runtime,
+		Tunables: newSettingsTunables(store, tunableLogger),
+		Config:   cfg,
+		Clock:    clk,
+		Logger:   logger,
+		Meter:    meter,
+		Catalog:  roster,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &product{manager: m}, nil
+}
