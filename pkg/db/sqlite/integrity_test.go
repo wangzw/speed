@@ -20,6 +20,8 @@ import (
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 var integritySentinels = []error{ErrCorrupt, ErrIO, ErrUnreadable, ErrHotJournal}
@@ -1585,48 +1587,59 @@ func createLargeIntegrityDatabase(t *testing.T, path string, rows, bodySize int)
 	)
 }
 
-// processReadBytes returns the bytes this process has read, from rchar in /proc/self/io.
-// The calling test must not call t.Parallel: rchar counts the whole process, and Go runs
-// no other test while a sequential top-level test runs.
-func processReadBytes(t *testing.T) int64 {
-	t.Helper()
+// processReadBytes returns the bytes this process has read, from rchar in /proc/self/io; the
+// error wraps fs.ErrNotExist where the platform has no such file. It does not touch a
+// testing.T, so a goroutine other than the test's may call it. The calling test must not call
+// t.Parallel: rchar counts the whole process, and Go runs no other test while a sequential
+// top-level test runs.
+func processReadBytes() (int64, error) {
 	data, err := os.ReadFile("/proc/self/io")
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			t.Skip("no /proc/self/io on this platform")
-		}
-		t.Fatalf("reading /proc/self/io: %v", err)
+		return 0, fmt.Errorf("reading /proc/self/io: %w", err)
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		value, ok := strings.CutPrefix(line, "rchar:")
 		if !ok {
 			continue
 		}
 		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		if err != nil {
-			t.Fatalf("parsing rchar in /proc/self/io: %v", err)
+			return 0, fmt.Errorf("parsing rchar in /proc/self/io: %w", err)
+		}
+		return n, nil
+	}
+	return 0, fmt.Errorf("/proc/self/io has no rchar line: %q", data)
+}
+
+// TestCheckIntegrityCanceledDuringCheck checks that a deadline expiring mid-check stops a long
+// integrity_check with the context's error and no descriptor left behind, reading less than
+// half of what an uncanceled check still had to read when the deadline expired.
+func TestCheckIntegrityCanceledDuringCheck(t *testing.T) {
+	// The large database keeps SQLite's default page size.
+	const defaultPageSize = 4096
+	readBytes := func(t *testing.T) int64 {
+		t.Helper()
+		n, err := processReadBytes()
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Skip("no /proc/self/io on this platform")
+		}
+		if err != nil {
+			t.Fatal(err)
 		}
 		return n
 	}
-	t.Fatalf("/proc/self/io has no rchar line: %q", data)
-	return 0
-}
 
-// TestCheckIntegrityCanceledDuringCheck checks that canceling the context stops a long
-// integrity_check before it has done half the work of an uncanceled one, with the context's
-// error and no descriptor left behind.
-func TestCheckIntegrityCanceledDuringCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "large.db")
 	createStart := time.Now()
 	createLargeIntegrityDatabase(t, path, 10000, 8192)
 	t.Logf("created the large database in %v", time.Since(createStart))
 
-	readBefore := processReadBytes(t)
+	readBefore := readBytes(t)
 	fullStart := time.Now()
 	if err := CheckIntegrity(t.Context(), path); err != nil {
 		t.Fatalf("CheckIntegrity on the large database returned %v", err)
 	}
-	fullRead := processReadBytes(t) - readBefore
+	fullRead := readBytes(t) - readBefore
 	full := time.Since(fullStart)
 	t.Logf("full integrity check took %v and read %d bytes", full, fullRead)
 
@@ -1639,28 +1652,108 @@ func TestCheckIntegrityCanceledDuringCheck(t *testing.T) {
 			fullRead, info.Size())
 	}
 
-	for _, divisor := range []int{40, 8} {
+	readBefore = readBytes(t)
+	expired, cancelExpired := context.WithTimeout(t.Context(), 0)
+	err = CheckIntegrity(expired, path)
+	cancelExpired()
+	expiredRead := readBytes(t) - readBefore
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CheckIntegrity with an expired deadline returned %v, want context.DeadlineExceeded", err)
+	}
+	t.Logf("integrity check with an expired deadline read %d bytes", expiredRead)
+
+	// Most of the bytes are read early in the check, more so under the race detector, so the
+	// bytes read by a fraction of the full time are no measure of progress; only the bytes read
+	// after the deadline are judged, against what remained at the deadline. A trial whose deadline
+	// expired before the check read past the expired-deadline baseline plus two pages is retried:
+	// opening the database reads its header and first page before the walk starts.
+	const maxTrials = 5
+	threshold := expiredRead + 2*defaultPageSize
+	for _, divisor := range []int{40, 16} {
 		t.Run(fmt.Sprintf("deadline full/%d", divisor), func(t *testing.T) {
+			type sample struct {
+				read int64
+				err  error
+			}
+			type trialResult struct {
+				took              time.Duration
+				readByDeadline    int64
+				readAfterDeadline int64
+			}
 			timeout := full / time.Duration(divisor)
-			readBefore := processReadBytes(t)
-			ctx, cancel := context.WithTimeout(t.Context(), timeout)
-			defer cancel()
-			started := time.Now()
-			err := CheckIntegrity(ctx, path)
-			read := processReadBytes(t) - readBefore
-			took := time.Since(started)
-			t.Logf("integrity check with a %v deadline took %v and read %d bytes (%.1f%% of %d)",
-				timeout, took, read, 100*float64(read)/float64(fullRead), fullRead)
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("CheckIntegrity canceled mid-check returned %v, want context.DeadlineExceeded", err)
+			runTrial := func() trialResult {
+				readBefore := readBytes(t)
+				ctx, cancel := context.WithTimeout(t.Context(), timeout)
+				defer cancel()
+				atDeadline := make(chan sample, 1)
+				context.AfterFunc(ctx, func() {
+					read, err := processReadBytes()
+					atDeadline <- sample{read, err}
+				})
+				result := make(chan error, 1)
+				started := time.Now()
+				go func() { result <- CheckIntegrity(ctx, path) }()
+				guard := time.NewTimer(coretest.Scale(30 * time.Second))
+				defer guard.Stop()
+				var err error
+				select {
+				case err = <-result:
+				case <-guard.C:
+					t.Fatalf("CheckIntegrity with a %v deadline did not return", timeout)
+				}
+				took := time.Since(started)
+				readEnd := readBytes(t)
+				var deadlineSample sample
+				select {
+				case deadlineSample = <-atDeadline:
+				case <-guard.C:
+					t.Fatalf("the read count was not sampled when the %v deadline expired", timeout)
+				}
+				if deadlineSample.err != nil {
+					t.Fatalf("sampling the read count at the deadline: %v", deadlineSample.err)
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("CheckIntegrity canceled mid-check returned %v, want context.DeadlineExceeded", err)
+				}
+				requireNoSentinel(t, err)
+				if !strings.Contains(err.Error(), path) {
+					t.Errorf("error %v does not name the database path %s", err, path)
+				}
+				return trialResult{
+					took:              took,
+					readByDeadline:    deadlineSample.read - readBefore,
+					readAfterDeadline: readEnd - deadlineSample.read,
+				}
 			}
-			requireNoSentinel(t, err)
-			if !strings.Contains(err.Error(), path) {
-				t.Errorf("error %v does not name the database path %s", err, path)
+
+			var discarded []int64
+			var trial trialResult
+			for {
+				trial = runTrial()
+				if trial.readByDeadline > threshold {
+					break
+				}
+				discarded = append(discarded, trial.readByDeadline)
+				t.Logf("discarded trial %d: the %v deadline expired after CheckIntegrity had read %d bytes, not beyond the %d-byte threshold (expired-deadline read %d plus two %d-byte pages)",
+					len(discarded), timeout, trial.readByDeadline, threshold, expiredRead, defaultPageSize)
+				if len(discarded) == maxTrials {
+					t.Fatalf("%s: in all %d trials the %v deadline expired before CheckIntegrity read beyond the %d-byte threshold; read by the deadline: %v",
+						t.Name(), maxTrials, timeout, threshold, discarded)
+				}
 			}
-			if read >= fullRead/2 {
-				t.Errorf("CheckIntegrity with a %v deadline read %d bytes, at least half of the %d bytes an uncanceled check reads; it took %v, and an uncanceled check takes %v",
-					timeout, read, fullRead, took, full)
+
+			remaining := fullRead - trial.readByDeadline
+			remainingShare := float64(remaining) / float64(fullRead)
+			t.Logf("divisor %d: deadline %v, took %v, fullRead %d, read by the deadline %d, read after the deadline %d, remaining at the deadline %d (%.1f%% of fullRead), read after / remaining %.4f",
+				divisor, timeout, trial.took, fullRead, trial.readByDeadline, trial.readAfterDeadline, remaining, 100*remainingShare,
+				float64(trial.readAfterDeadline)/float64(remaining))
+			if remaining*4 < fullRead {
+				t.Fatalf("the full/%d deadline expired after CheckIntegrity had read %d of the %d bytes an uncanceled check reads, leaving %.1f%%, under a quarter: the deadline is too late to tell a check that stops from one that runs to the end",
+					divisor, trial.readByDeadline, fullRead, 100*remainingShare)
+			}
+			if trial.readAfterDeadline*2 >= remaining {
+				t.Errorf("CheckIntegrity read %d bytes after its %v deadline, at least half of the %d bytes an uncanceled check still had to read; it had read %d of %d by the deadline and took %v",
+					trial.readAfterDeadline, timeout, remaining, trial.readByDeadline, fullRead, trial.took)
 			}
 			requireNoDescriptorFor(t, path, path+"-wal", path+"-shm", path+"-journal")
 		})
