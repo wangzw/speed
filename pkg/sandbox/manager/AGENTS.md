@@ -42,7 +42,9 @@ file records what a contributor to the package needs and does not restate it.
 | `stub.go` | `errNotImplemented` |
 | `stub_lifecycle.go` | the `Create`, `Get`, `List`, `Suspend` and `Resume` methods |
 | `stub_commands.go` | the `Run`, `Command`, `Commands`, `Cancel`, `Resize` and `DiscardOutput` methods, `newCommandRefresher`, `newSupervisorCaller` |
-| `stub_io.go` | the `WriteInput`, `Output`, `WriteFile` and `ReadFile` methods |
+| `io_target.go` | the lookup of a command or sandbox row for the I/O methods |
+| `io_stream.go` | the pull-model frame stream and the response-code mapping |
+| `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile` and `ReadFile` |
 | `stub_lease.go` | the `Destroy` method, `newLeaser`, `newSlotKeeper`, `newDestroyer` |
 | `stub_reconcile.go` | `reconcileState`, `reconcileOnce`, `registerGauges` |
 
@@ -112,6 +114,74 @@ which has the same value.
      runs one round at once, and backs off after a failed round.
 - **Stop.** `stop` withdraws the metric callbacks and stops the loop. It does
   nothing before `start` or after a stop.
+
+## Command input, output and files
+
+`WriteInput`, `Output`, `WriteFile` and `ReadFile` live in the `io_*.go`
+files. Every package-level unexported name there starts with `io`; the prefix
+marks the names as belonging to this area, so a new name for another area
+does not collide with it.
+
+- **They reach the supervisor only through `supervisorCaller`.** Each method
+  makes one streaming call with its own `Send` and `Recv`; none of them calls
+  `Runtime.Exec` itself. The frame encoding is `internal/wire`, and the
+  methods never format a frame by hand.
+- **Lookup first, without encrypted columns.** Arguments that need no row
+  (`Stream`, `Offset`, a path, a `size`) are checked before the lookup, so a
+  bad argument on a missing command answers `ErrInvalidRequest`. The lookup
+  then answers `ErrCommandNotFound` or `ErrSandboxNotFound` (a tombstone
+  counts as missing) and `ErrStateConflict` when the sandbox is not
+  `running`. It never reads `env`, `argv` or `dir` and takes no lease.
+- **Input is acknowledged frame by frame.** `WriteInput` sends the header
+  frame before it reads the caller's reader, then at most one data frame in
+  flight, each of at most `wire.MaxDataPayload` bytes, and waits for its
+  acknowledgement. Acknowledged counts are per call, must not decrease and
+  must not exceed the bytes sent. A retried `Send` first resends the one
+  chunk that was read but not acknowledged. An error from the reader or the
+  context ends the call without the end frame, and `closeAfter` does not
+  take effect.
+- **A peer may answer early.** The supervisor can refuse a request it can
+  decide on up front and exit without reading the rest of the frames. A write
+  failure after the header frame is therefore recorded locally and `Send`
+  returns nil; the response read by `Recv` decides the result. `ok` while
+  `Send` has not finished is a contradiction and counts as malformed.
+- **Malformed frames wrap `ErrRuntimeUnavailable`.** The manager logs a
+  `Warn` with `sandbox_id`, `subcommand` and `cause=malformed` only; logs
+  never carry output bytes, input bytes, paths or file contents. A response
+  code the subcommand cannot answer, `stale-generation` included, is malformed
+  too.
+- **The frame stream is a pull-model reader over a push-model call.** The
+  call runs in its own goroutine under a context derived from the caller's,
+  and hands one frame at a time to the reader, so a reader that stops reading
+  blocks `Recv` and nothing is buffered in the process. Frames received before
+  the call returned are delivered first. After an end frame the reader
+  returns `io.EOF`; otherwise the classified call error. `Close` cancels the
+  call, waits for the goroutine and is idempotent. The context given to
+  `Output` and `ReadFile` must stay valid until the reader is closed.
+- **`Output`'s `Offset()` never blocks.** It is the offset of the first
+  buffered byte, else of the next received data frame (so a jump is visible
+  before the `Read`), else the end of what was delivered, starting from the
+  requested offset. An offset past the delivered end is a jump to the first
+  retained byte and is not an error; a backward offset is malformed. A
+  `Read` never merges bytes across a jump. A stream that ends without an end
+  frame returns an error wrapping `ErrRuntimeUnavailable`, never `io.EOF`,
+  and `Offset()` stays at the next undelivered position.
+- **`Output` asks for the state once after the grace period.** For a
+  following read of a `running` command, a timer on the manager's clock of
+  `max(startGrace, execTimeout)` runs from the call, and when it fires with
+  the reader still open the manager calls `commandRefresher.refresh` once. The
+  result is ignored: the refresher records it, and the supervisor then ends
+  the stream. `Close` or the end of the read stops the timer and waits for the
+  goroutine.
+- **`file-limit` counts actual bytes.** `WriteFile` rejects a negative `size`
+  or one over the limit before the call, sends exactly `size` bytes, and
+  probes the reader for one more byte before the end frame. A wrong length or
+  a reader error sends no end frame, so the supervisor discards its temporary
+  file. A `Send` that is invoked again after it consumed the content cannot
+  replay it and fails with `ErrRuntimeUnavailable`. `ReadFile` returns only
+  after the first frame: a non-`ok` code is returned directly with no reader,
+  and the reader counts the bytes it receives and fails with
+  `ErrInvalidRequest` past the limit, whatever size the supervisor reported.
 
 ## Tests
 
