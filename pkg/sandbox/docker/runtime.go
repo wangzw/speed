@@ -1,8 +1,6 @@
 package docker
 
 import (
-	"context"
-	"fmt"
 	"log/slog"
 
 	"github.com/vislake/speed/pkg/sandbox"
@@ -41,13 +39,4 @@ func (r *dockerRuntime) Name() string { return ModuleName }
 // the isolation of sandboxes.
 func (r *dockerRuntime) Capabilities() sandbox.Capabilities {
 	return sandbox.Capabilities{DiskLimit: r.cfg.DiskLimit, Isolation: r.cfg.Isolation}
-}
-
-// Ensure holds the place of the ensure part of the backend; until that exists it refuses every call.
-func errPending(method string) error {
-	return fmt.Errorf("%w: %s is not implemented", sandbox.ErrRuntimeUnavailable, method)
-}
-
-func (r *dockerRuntime) Ensure(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-	return nil, errPending("Ensure")
 }
