@@ -1,0 +1,278 @@
+package docker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/client"
+
+	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/sandbox"
+)
+
+// gatedStream is a connection stream that yields nothing until gate is closed and then reads from
+// data.
+type gatedStream struct {
+	gate <-chan struct{}
+	data io.Reader
+}
+
+func (g gatedStream) Read(p []byte) (int, error) {
+	<-g.gate
+	return g.data.Read(p)
+}
+
+// answerWith makes the daemon's attached exec use conn.
+func answerWith(d *fakeDaemon, conn *fakeConn) {
+	d.on("ExecAttach", func(fakeCall) (any, error) { return conn, nil })
+}
+
+// neverEnding is a standard input that does not reach its end until the test is over.
+func neverEnding(t testing.TB) io.Reader {
+	t.Helper()
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	return pr
+}
+
+type execOutcome struct {
+	code int
+	err  error
+}
+
+// execAsync runs Exec in a goroutine and delivers its outcome.
+func execAsync(ctx context.Context, r *dockerRuntime, req sandbox.ExecRequest) <-chan execOutcome {
+	done := make(chan execOutcome, 1)
+	go func() {
+		code, err := r.Exec(ctx, testSandbox, req)
+		done <- execOutcome{code, err}
+	}()
+	return done
+}
+
+func awaitExec(t testing.TB, done <-chan execOutcome) execOutcome {
+	t.Helper()
+	select {
+	case out := <-done:
+		return out
+	case <-time.After(coretest.Scale(10 * time.Second)):
+		t.Fatal("Exec did not return")
+		return execOutcome{}
+	}
+}
+
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestAnExecThatNeverStartedIsAnError(t *testing.T) {
+	t.Parallel()
+	r, d, logs := newLifecycleRuntime(t)
+	answerWith(d, newFakeConn(muxFrame(1, "OCI runtime exec failed: secret-detail")))
+	d.on("ExecInspect", func(fakeCall) (any, error) { return client.ExecInspectResult{ExitCode: 1, PID: 0}, nil })
+	var stdout bytes.Buffer
+	code, err := r.Exec(t.Context(), testSandbox, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}, Stdout: &stdout})
+	if err == nil {
+		t.Fatalf("Exec returned the exit code %d and no error for a process that did not start", code)
+	}
+	if code != 0 {
+		t.Errorf("the code with the error is %d", code)
+	}
+	if errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+		t.Errorf("an exit code other than 127 wraps ErrSupervisorUnavailable: %v", err)
+	}
+	if strings.Contains(err.Error(), "secret-detail") {
+		t.Errorf("the stream's text was taken for the answer: %v", err)
+	}
+	if strings.Contains(logs.text(), "secret-detail") {
+		t.Errorf("the records contain the stream's text: %s", logs.text())
+	}
+}
+
+func TestAnExecThroughTheRuntimeRecordsOnlyTheSubcommand(t *testing.T) {
+	t.Parallel()
+	r, d, logs := newLifecycleRuntime(t)
+	answerWith(d, newFakeConn(nil))
+	argv := []string{"/.speed-sandbox/ab12/supervisor", "run", "--token=argv-secret"}
+	code, err := r.Exec(t.Context(), testSandbox, sandbox.ExecRequest{Argv: argv})
+	if err != nil || code != 0 {
+		t.Fatalf("Exec returned %d, %v", code, err)
+	}
+	creates := d.received("ExecCreate")
+	if len(creates) != 1 {
+		t.Fatalf("%d exec creations", len(creates))
+	}
+	opts := creates[0].Args[1].(client.ExecCreateOptions)
+	if opts.WorkingDir != "/" || !opts.AttachStdin || !opts.AttachStdout || !opts.AttachStderr {
+		t.Errorf("the exec was created with %+v", opts)
+	}
+	recs := logs.records(t)
+	if len(recs) != 1 || recs[0]["operation"] != "exec" || recs[0]["subcommand"] != "run" || recs[0]["exit_code"] != float64(0) {
+		t.Fatalf("the records are %s", logs.text())
+	}
+	for _, secret := range []string{"argv-secret", "/.speed-sandbox"} {
+		if strings.Contains(logs.text(), secret) {
+			t.Errorf("the records contain %q: %s", secret, logs.text())
+		}
+	}
+}
+
+func TestAMissingExecutableWrapsSupervisorUnavailable(t *testing.T) {
+	t.Parallel()
+	t.Run("no process and 127", func(t *testing.T) {
+		t.Parallel()
+		r, d, _ := newLifecycleRuntime(t)
+		d.on("ExecInspect", func(fakeCall) (any, error) { return client.ExecInspectResult{ExitCode: 127, PID: 0}, nil })
+		_, err := r.Exec(t.Context(), testSandbox, sandbox.ExecRequest{Argv: []string{"/no/such", "run"}})
+		if !errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+			t.Fatalf("Exec returned %v, want ErrSupervisorUnavailable", err)
+		}
+		if errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Errorf("the error also wraps ErrRuntimeUnavailable: %v", err)
+		}
+	})
+
+	t.Run("a process that exits with 127 is an exit code", func(t *testing.T) {
+		t.Parallel()
+		r, d, _ := newLifecycleRuntime(t)
+		d.on("ExecInspect", func(fakeCall) (any, error) { return client.ExecInspectResult{ExitCode: 127, PID: 31}, nil })
+		code, err := r.Exec(t.Context(), testSandbox, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "exit 127"}})
+		if err != nil || code != 127 {
+			t.Fatalf("Exec returned %d, %v, want 127 and no error", code, err)
+		}
+	})
+
+	t.Run("a refusal that is not a missing file does not use the sentinel", func(t *testing.T) {
+		t.Parallel()
+		r, d, _ := newLifecycleRuntime(t)
+		d.fail("ExecAttach", fmt.Errorf("denied: %w", errdefs.ErrPermissionDenied))
+		_, err := r.Exec(t.Context(), testSandbox, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}})
+		if err == nil || errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+			t.Fatalf("Exec returned %v", err)
+		}
+	})
+}
+
+func TestExecOnAStoppedContainerIsRuntimeUnavailable(t *testing.T) {
+	t.Parallel()
+	r, d, _ := newLifecycleRuntime(t)
+	d.fail("ExecCreate", fmt.Errorf("container is not running: %w", errdefs.ErrConflict))
+	_, err := r.Exec(t.Context(), testSandbox, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}})
+	if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+		t.Fatalf("Exec returned %v, want ErrRuntimeUnavailable", err)
+	}
+	if errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+		t.Errorf("the error wraps ErrSupervisorUnavailable: %v", err)
+	}
+	if got := d.received("ExecCreate")[0].Args[0]; got != containerName(lifecycleDeployment, testSandbox) {
+		t.Errorf("the exec was created in %v", got)
+	}
+	if n := len(d.received("ExecAttach")); n != 0 {
+		t.Errorf("a refused exec was attached %d times", n)
+	}
+}
+
+func TestExecClosesStdinWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+	r, d, _ := newLifecycleRuntime(t)
+	conn := newFakeConn(nil)
+	conn.out = gatedStream{gate: conn.writeClosed, data: bytes.NewReader(muxFrame(1, "after"))}
+	answerWith(d, conn)
+	d.on("ExecInspect", func(fakeCall) (any, error) { return client.ExecInspectResult{ExitCode: 0, PID: 8}, nil })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var stdout bytes.Buffer
+	done := execAsync(ctx, r, sandbox.ExecRequest{Argv: []string{"/bin/cat", "run"}, Stdin: neverEnding(t), Stdout: &stdout})
+
+	eventually(t, coretest.Scale(10*time.Second), "the exec to be attached", func() bool { return len(d.received("ExecAttach")) == 1 })
+	if isClosed(conn.writeClosed) {
+		t.Fatal("the write end was closed before the context ended")
+	}
+	cancel()
+	out := awaitExec(t, done)
+	if out.err != nil || out.code != 0 {
+		t.Fatalf("Exec returned %d, %v", out.code, out.err)
+	}
+	if !isClosed(conn.writeClosed) {
+		t.Error("the write end was not closed when the context ended")
+	}
+	if stdout.String() != "after" {
+		t.Errorf("the output read after the context ended is %q, want it read to the end of the stream", stdout.String())
+	}
+}
+
+func TestExecInspectsWithALiveContextAfterCancel(t *testing.T) {
+	t.Parallel()
+	r, d, logs := newLifecycleRuntime(t)
+	gate := make(chan struct{})
+	conn := newFakeConn(nil)
+	conn.out = gatedStream{gate: gate, data: bytes.NewReader(nil)}
+	answerWith(d, conn)
+	var seen struct {
+		err         error
+		hasDeadline bool
+	}
+	d.on("ExecInspect", func(c fakeCall) (any, error) {
+		seen.err = c.Ctx.Err()
+		_, seen.hasDeadline = c.Ctx.Deadline()
+		return client.ExecInspectResult{ExitCode: 7, PID: 8}, nil
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := execAsync(ctx, r, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}})
+	eventually(t, coretest.Scale(10*time.Second), "the exec to be attached", func() bool { return len(d.received("ExecAttach")) == 1 })
+	cancel()
+	close(gate)
+
+	out := awaitExec(t, done)
+	if out.err != nil || out.code != 7 {
+		t.Fatalf("Exec returned %d, %v, want 7 after the context ended", out.code, out.err)
+	}
+	inspects := d.received("ExecInspect")
+	if len(inspects) != 1 {
+		t.Fatalf("%d inspections", len(inspects))
+	}
+	if seen.err != nil {
+		t.Errorf("the inspection's context had ended with %v", seen.err)
+	}
+	if !seen.hasDeadline {
+		t.Error("the inspection's context has no time limit")
+	}
+	if inspects[0].Ctx.Value(callStatusKey{}) == nil {
+		t.Error("the inspection's context lost the call's status holder")
+	}
+	recs := logs.records(t)
+	if len(recs) != 1 || recs[0]["operation"] != "exec" || recs[0]["outcome"] != "ok" || recs[0]["exit_code"] != float64(7) {
+		t.Errorf("the records are %s", logs.text())
+	}
+}
+
+func TestExecReturnsWhenTheProcessExitsBeforeStdinEnds(t *testing.T) {
+	t.Parallel()
+	r, d, _ := newLifecycleRuntime(t)
+	answerWith(d, newFakeConn(muxFrame(1, "bye")))
+	d.on("ExecInspect", func(fakeCall) (any, error) { return client.ExecInspectResult{ExitCode: 5, PID: 9}, nil })
+	var stdout bytes.Buffer
+	done := execAsync(t.Context(), r, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}, Stdin: neverEnding(t), Stdout: &stdout})
+	out := awaitExec(t, done)
+	if out.err != nil || out.code != 5 {
+		t.Fatalf("Exec returned %d, %v, want 5 and no error", out.code, out.err)
+	}
+	if stdout.String() != "bye" {
+		t.Errorf("the output is %q", stdout.String())
+	}
+}
