@@ -1,0 +1,57 @@
+# pkg/sandbox
+
+The agent sandbox capability: a caller declares an isolated compute instance,
+runs commands in it, streams their input and output, moves files in and out, and
+suspends, resumes or destroys it. The root package is the interface package. It
+carries the contract types, the two interfaces, the sentinels, the in-instance
+path constants and the audit event type names, and it registers no module.
+
+## What the root package holds
+
+- **`Sandboxes`** is the lifecycle interface a caller takes up: sandboxes,
+  commands, command input and output, and files. The `sandbox.manager` module
+  delivers it; the tenant always comes from the context.
+- **`Runtime`** is the backend interface: `Ensure`, `Release`, `Remove`, `Exec`
+  and `Observe` on a compute instance, with `Capabilities`, `Instance`,
+  `ExecRequest` and `Observed`.
+- **The contract types** (`Declaration`, `Sandbox`, `Command`, `CommandSpec`,
+  `Limits`, `Mount`, `Port`, `OutputReader` and the rest) and their value
+  constants live in `sandbox.go`.
+- **The sentinels** live in `errors.go`. Callers match them with `errors.Is`.
+- **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath` and
+  `SupervisorPath` live in `paths.go`. `SupervisorPath` only concatenates the
+  digest of one supervisor program into its path.
+- **The audit event type names** `EventSandboxCreated` and
+  `EventSandboxDestroyed` live in `events.go`. The capability does not publish
+  them; the host does.
+
+The capability mounts no HTTP route, exports no MCP tool and declares no
+permission point.
+
+`sandbox.manager` lives in `pkg/sandbox/manager` and has an `AGENTS.md` of its
+own. For the supervisor program, read `pkg/sandbox/supervisor/AGENTS.md`.
+
+## Boundaries
+
+- **The root package imports from this repository only `pkg/core`,
+  `pkg/config`, `pkg/internal/literal` and `pkg/log`**, and its dependency
+  closure stays within those packages' own closures. It imports no container
+  client (`github.com/moby/`) and nothing from `pkg/db`, `pkg/tenant`,
+  `pkg/http` or `pkg/authz`; a backend binds its client in the subpackage that
+  deploys on it. `deps_test.go` holds this.
+- **The types, the two interfaces, the sentinels and the constants are the
+  contract with a caller and a backend.** Adding a method, changing a signature
+  or renaming a field is incompatible for every implementation and caller.
+
+## Running it
+
+On this capability alone:
+
+```
+go -C pkg build ./sandbox/...
+go -C pkg test ./sandbox/... -run '<TestName>'
+env -C pkg golangci-lint run ./sandbox/...
+```
+
+Run `golangci-lint` from inside `pkg`: handed an absolute path from outside the
+module it prints zero issues without loading the packages.
