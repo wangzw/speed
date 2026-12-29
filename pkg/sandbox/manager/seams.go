@@ -179,8 +179,10 @@ type supervisorCall struct {
 	// after placing the supervisor, calls Send again, so it reads the caller's
 	// data only after the head frame is written. When called again it first
 	// resends the bytes already read but not acknowledged; data that cannot be
-	// replayed makes it answer an error wrapping ErrRuntimeUnavailable.
-	Send func(w io.Writer) error
+	// replayed makes it answer an error wrapping ErrRuntimeUnavailable. ctx is
+	// one per attempt, and call ends it before it waits for Send to return, so
+	// any wait in Send other than a write must watch ctx too.
+	Send func(ctx context.Context, w io.Writer) error
 	// Recv is called once per response frame, the end frame included; an error
 	// aborts the call.
 	Recv func(f frame) error

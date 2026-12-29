@@ -582,11 +582,13 @@ func (f *fakeCaller) call(ctx context.Context, sb sandboxRow, c supervisorCall) 
 	var abort sync.Once
 	stop := func() { abort.Do(func() { close(aborted) }) }
 
+	attemptCtx, endAttempt := context.WithCancel(ctx)
+	defer endAttempt()
 	sendErr := make(chan error, 1)
 	go func() {
 		var err error
 		if c.Send != nil {
-			err = c.Send(pw)
+			err = c.Send(attemptCtx, pw)
 		}
 		if err != nil {
 			stop()
@@ -598,6 +600,7 @@ func (f *fakeCaller) call(ctx context.Context, sb sandboxRow, c supervisorCall) 
 	if recvErr != nil {
 		stop()
 	}
+	endAttempt()
 	sendResult := <-sendErr
 	_ = pw.Close()
 	<-drained
@@ -1378,7 +1381,7 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 		err := f.call(ctx, sandboxRow{ID: "s"}, supervisorCall{
 			Sub:       "status",
 			Streaming: true,
-			Send: func(w io.Writer) error {
+			Send: func(_ context.Context, w io.Writer) error {
 				defer close(sendDone)
 				_, err := io.WriteString(w, "request")
 				return err
@@ -1411,7 +1414,7 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 		got := make(chan struct{})
 		var once sync.Once
 		err = f.call(ctx, sandboxRow{}, supervisorCall{
-			Send: func(io.Writer) error {
+			Send: func(context.Context, io.Writer) error {
 				close(started)
 				select {
 				case <-got:
@@ -1436,7 +1439,7 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 
 		// An error on either side comes back unchanged, Send's first.
 		err = f.call(ctx, sandboxRow{}, supervisorCall{
-			Send: func(io.Writer) error { return boom },
+			Send: func(context.Context, io.Writer) error { return boom },
 			Recv: func(frame) error { return errors.New("recv") },
 		})
 		if err != boom { //nolint:errorlint // identity comparison: the fake must return the scripted error itself
@@ -1444,7 +1447,7 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 		}
 		recvBoom := errors.New("recv boom")
 		err = f.call(ctx, sandboxRow{}, supervisorCall{
-			Send: func(io.Writer) error { return nil },
+			Send: func(context.Context, io.Writer) error { return nil },
 			Recv: func(frame) error { return recvBoom },
 		})
 		if err != recvBoom { //nolint:errorlint // identity comparison: the fake must return the scripted error itself
