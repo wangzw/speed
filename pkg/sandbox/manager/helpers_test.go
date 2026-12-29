@@ -14,7 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/vislake/speed/pkg/config"
+	hostconfig "github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
@@ -127,24 +127,24 @@ func openSandboxDatabase(t *testing.T, e engine) sandboxDatabase {
 	loading.Register(filesource.Module())
 	loading.Register(core.Module{
 		Name: "host",
-		Resources: []any{config.HostIdentity{
+		Resources: []any{hostconfig.HostIdentity{
 			Prefix:         tablesTestPrefix,
 			DefaultLocator: (&url.URL{Scheme: "file", Path: locator}).String(),
 		}},
 	})
 	reg := core.New()
-	reg.Register(config.Module())
+	reg.Register(hostconfig.Module())
 	names := make([]string, 0, len(modules))
 	for _, m := range modules {
 		loading.Register(m)
 		reg.Register(m)
 		names = append(names, m.Name)
 	}
-	reader, err := config.Load(t.Context(), loading, nil)
+	reader, err := hostconfig.Load(t.Context(), loading, nil)
 	if err != nil {
 		t.Fatalf("loading the configuration: %v", err)
 	}
-	reg.Supply(reader, config.ModuleName)
+	reg.Supply(reader, hostconfig.ModuleName)
 
 	delivered := make(chan sandboxDatabase, 1)
 	release := make(chan struct{})
