@@ -181,7 +181,10 @@ type supervisorCall struct {
 	// resends the bytes already read but not acknowledged; data that cannot be
 	// replayed makes it answer an error wrapping ErrRuntimeUnavailable. ctx is
 	// one per attempt, and call ends it before it waits for Send to return, so
-	// any wait in Send other than a write must watch ctx too.
+	// any wait in Send other than a write must watch ctx too. An error from
+	// Send is the call's error except in two cases: it is the error a write
+	// got because the attempt had stopped reading, or the attempt's ctx has
+	// ended and it wraps that ctx's error.
 	Send func(ctx context.Context, w io.Writer) error
 	// Recv is called once per response frame, the end frame included; an error
 	// aborts the call.
@@ -197,7 +200,8 @@ type supervisorCaller interface {
 	// Runtime.Ensure and tries once more; when that still fails it answers
 	// ErrSupervisorUnavailable. Send and
 	// Recv run concurrently and call returns after both have; an error from
-	// either aborts the call and is returned unchanged. Exceeding exec-timeout,
+	// Recv, or from Send other than the two cases supervisorCall.Send lists,
+	// aborts the call and is returned unchanged. Exceeding exec-timeout,
 	// an oversized or malformed response, a response without an end frame and
 	// any other Exec error wrap ErrRuntimeUnavailable; an ended ctx wraps ctx's
 	// error.
