@@ -38,6 +38,9 @@ file records what a contributor to the package needs and does not restate it.
 | `shared.go` | `tenantOf`, `cleanupContext`, `pageOf`, `runtimeErr` |
 | `models.go` | the row types, their views and the column encoding, `migrations` |
 | `statements.go` | `statements`, `statementsFor`, `finishCommands` |
+| `lease.go` | `newLeaser`, the `leaser` and `heldLease` implementation |
+| `slots.go` | `newSlotKeeper`, the `slotKeeper` implementation |
+| `destroy.go` | `newDestroyer`, the `destroyer` implementation, the `Destroy` method |
 | `images.go` | `normalizeImage`, `imagePolicy`, `parseImagePolicy` |
 | `declaration.go` | the validation and completion of a declaration, the same-key comparison and the re-validation of a stored row before it resumes |
 | `query.go` | the `Get` and `List` methods, the read of one live sandbox and the grouped read of label rows |
@@ -54,7 +57,6 @@ file records what a contributor to the package needs and does not restate it.
 | `io_target.go` | the lookup of a command or sandbox row for the I/O methods |
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |
 | `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile` and `ReadFile` |
-| `stub_lease.go` | the `Destroy` method, `newLeaser`, `newSlotKeeper`, `newDestroyer` |
 | `reconcile*.go` | the reconciliation round, one file per area (see Reconciliation) |
 
 The `stub*.go` files hold placeholder bodies that answer `errNotImplemented`,
