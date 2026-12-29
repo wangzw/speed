@@ -36,6 +36,11 @@ of its own is a unit of its own under the `pkg` module's `internal/`.
   another registry and `Migrate` accepts it; an implementation of
   `db.Database` a test writes itself is refused there, and is supplied to a
   placeholder module that declares only the capability instead.
+- **The loader's diagnostics go to a writer of the fixture's own, not to the
+  process's stderr.** Only the notices for the sensitive items under the engine's
+  namespace are expected and let through; any other line fails the calling test
+  and is listed in the failure. The same check sits in `pkg/internal/configtest`,
+  with a looser rule, since it loads whatever modules its caller registers.
 - **It is reachable only from inside the `pkg` module**, and only from tests:
   nothing but a `_test.go` file imports it.
 - **It is not the fixture a host imports.** `pkg/db/sqlite/sqlitetest` is the one

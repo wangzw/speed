@@ -2,12 +2,15 @@
 package dbtest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,13 +91,11 @@ func deliver(t testing.TB, module core.Module, namespace, dsn string, items Item
 func load(t testing.TB, module core.Module, namespace, dsn string, items Items) config.Reader {
 	t.Helper()
 	section := map[string]any{"dsn": dsn}
-	for key, value := range items {
-		section[key] = value
-	}
+	maps.Copy(section, items)
 	var body any = section
 	parts := strings.Split(namespace, ".")
-	for i := len(parts) - 1; i >= 0; i-- {
-		body = map[string]any{parts[i]: body}
+	for _, part := range slices.Backward(parts) {
+		body = map[string]any{part: body}
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -112,11 +113,31 @@ func load(t testing.TB, module core.Module, namespace, dsn string, items Items) 
 		Resources: []any{config.HostIdentity{Prefix: hostPrefix, DefaultLocator: defaultLocator(locator)}},
 	})
 	loading.Register(module)
-	reader, err := config.Load(context.Background(), loading, nil)
+	var diagnostics bytes.Buffer
+	reader, err := config.LoadWith(context.Background(), loading, nil, config.LoadOptions{Stderr: &diagnostics})
+	for _, line := range unexpectedDiagnostics(namespace, diagnostics.String()) {
+		t.Errorf("loading the %s section wrote the diagnostic %q", namespace, line)
+	}
 	if err != nil {
 		t.Fatalf("loading the %s section: %v", namespace, err)
 	}
 	return reader
+}
+
+// unexpectedDiagnostics returns the lines of diagnostics other than the notice for a sensitive item
+// under namespace, the one section the fixture loads.
+func unexpectedDiagnostics(namespace, diagnostics string) []string {
+	own := `config: sensitive item "` + namespace + `.`
+	var unexpected []string
+	for line := range strings.SplitSeq(diagnostics, "\n") {
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, own) || !strings.Contains(line, `" takes its value from `) {
+			unexpected = append(unexpected, line)
+		}
+	}
+	return unexpected
 }
 
 func defaultLocator(path string) string {
