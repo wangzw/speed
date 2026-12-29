@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"go.opentelemetry.io/otel/metric"
 
@@ -68,6 +69,22 @@ func Module() core.Module {
 		New: func(_ context.Context, reg *core.Registry) (any, error) {
 			return newProduct(reg)
 		},
+
+		Start: func(ctx context.Context, _ *core.Registry, instance any) error {
+			p, ok := instance.(*product)
+			if !ok {
+				return fmt.Errorf("%s: the instance is %T, not the module's product", ModuleName, instance)
+			}
+			return p.start(ctx)
+		},
+
+		Stop: func(ctx context.Context, _ *core.Registry, instance any) error {
+			p, ok := instance.(*product)
+			if !ok || p == nil {
+				return nil
+			}
+			return p.stop(ctx)
+		},
 	}
 }
 
@@ -76,18 +93,32 @@ func Module() core.Module {
 type product struct {
 	*manager
 
+	// meter is nil when the command has no meter provider.
+	meter metric.Meter
+	// gaugeRegistrar and reconcileRound replace the manager's own methods when
+	// set.
+	gaugeRegistrar func(metric.Meter) (metric.Registration, error)
+	reconcileRound func(context.Context) error
+
+	mu sync.Mutex
 	// reconcile is nil while the loop is not running, including when
 	// reconciliation is turned off.
 	reconcile *loop.Loop
+	// gauges is nil until the metric callbacks are registered and after they
+	// are withdrawn.
+	gauges metric.Registration
 }
 
 // Quiescent reports whether the module has no work in flight; with no
 // reconciliation loop running it always does.
 func (p *product) Quiescent() bool {
-	if p.reconcile == nil {
+	p.mu.Lock()
+	running := p.reconcile
+	p.mu.Unlock()
+	if running == nil {
 		return true
 	}
-	return p.reconcile.Quiescent()
+	return running.Quiescent()
 }
 
 func configReaderOf(reg *core.Registry) (hostconfig.Reader, error) {
@@ -175,5 +206,5 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &product{manager: m}, nil
+	return &product{manager: m, meter: meter}, nil
 }
