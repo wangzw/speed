@@ -146,6 +146,9 @@ func (w *ensureWorld) instance() sandbox.Instance {
 	return inst
 }
 
+// TestEnsureCreatesWithTheFixedConfig checks that Ensure creates a missing container with the fixed
+// configuration (identity, supervisor entrypoint, labels, dropped capabilities, no log driver,
+// record volume) and that nothing secret reaches the log.
 func TestEnsureCreatesWithTheFixedConfig(t *testing.T) {
 	w := newEnsureWorld(t, nil)
 	inst := w.instance()
@@ -240,6 +243,9 @@ func TestEnsureCreatesWithTheFixedConfig(t *testing.T) {
 	})
 }
 
+// TestEnsureMapsMountsPortsAndLimits checks that the instance's mounts, ports and resource limits
+// become the container's volume mounts, port bindings on the publish address and cgroup limits, and
+// that zero limits and a disabled disk limit set nothing.
 func TestEnsureMapsMountsPortsAndLimits(t *testing.T) {
 	w := newEnsureWorld(t, func(c *moduleConfig) { c.PublishAddress = "127.0.0.2" })
 	mountFS{}.dir("/work", "/ro").install(w.d)
@@ -317,6 +323,8 @@ func TestEnsureMapsMountsPortsAndLimits(t *testing.T) {
 	})
 }
 
+// TestEnsureOnARunningContainerOnlyPlacesTheSupervisor checks that Ensure on a running container
+// neither creates nor starts it and only places the supervisor, returning its current ports.
 func TestEnsureOnARunningContainerOnlyPlacesTheSupervisor(t *testing.T) {
 	w := newEnsureWorld(t, nil)
 	inst := w.instance()
@@ -355,6 +363,9 @@ func TestEnsureOnARunningContainerOnlyPlacesTheSupervisor(t *testing.T) {
 	}
 }
 
+// TestEnsureStartsAStoppedContainer checks that Ensure starts an existing stopped container after
+// placing the supervisor, resolving and recording the mount targets of one never started, and
+// checking one started before against its record.
 func TestEnsureStartsAStoppedContainer(t *testing.T) {
 	t.Run("one that was never started has its targets resolved and recorded", func(t *testing.T) {
 		w := newEnsureWorld(t, nil)
@@ -567,6 +578,8 @@ func TestEnsureMakesAgainANeverStartedContainerWithAnOldSupervisor(t *testing.T)
 	})
 }
 
+// TestEnsurePullPolicy checks that the pull policy decides whether the image is pulled, and that
+// the always policy pulls before a creation but not when restarting an existing container.
 func TestEnsurePullPolicy(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -607,6 +620,9 @@ func TestEnsurePullPolicy(t *testing.T) {
 	})
 }
 
+// TestEnsureUsesTheMatchingRegistryCredentials checks that a pull sends the credentials of the
+// registry the image name belongs to, none for an unlisted registry, and that no credential or
+// image name reaches the log.
 func TestEnsureUsesTheMatchingRegistryCredentials(t *testing.T) {
 	edit := func(c *moduleConfig) {
 		c.Pull = pullAlways
@@ -664,6 +680,8 @@ func TestEnsureUsesTheMatchingRegistryCredentials(t *testing.T) {
 	}
 }
 
+// TestEnsureRefusesAnUndeclaredMountSource checks that a mount naming a source the configuration
+// does not declare is refused with ErrMountNotAllowed before any daemon object is made.
 func TestEnsureRefusesAnUndeclaredMountSource(t *testing.T) {
 	w := newEnsureWorld(t, nil)
 	inst := w.instance()
@@ -679,6 +697,9 @@ func TestEnsureRefusesAnUndeclaredMountSource(t *testing.T) {
 	}
 }
 
+// TestEnsureChecksEachMountSourceVolumeBeforeCreate checks that each mount source volume is
+// inspected once and that a missing, differently bound or optionless volume is refused with
+// ErrMountNotAllowed before anything is created, while a failed look-up is a runtime failure.
 func TestEnsureChecksEachMountSourceVolumeBeforeCreate(t *testing.T) {
 	two := func(c *moduleConfig) { c.MountSources = map[string]string{"src": "/srv/src", "cache": "/srv/cache"} }
 	for _, tc := range []struct {
@@ -744,6 +765,9 @@ func TestEnsureChecksEachMountSourceVolumeBeforeCreate(t *testing.T) {
 	})
 }
 
+// TestEnsureRefusesANonLinuxImage checks that an image that is not a Linux image is refused with
+// ErrImageUnusable, and one of an architecture with no supervisor with ErrSupervisorUnavailable,
+// before any container or volume is created.
 func TestEnsureRefusesANonLinuxImage(t *testing.T) {
 	w := newEnsureWorld(t, nil)
 	w.imageOS = "windows"
@@ -772,6 +796,9 @@ func TestEnsureRefusesANonLinuxImage(t *testing.T) {
 	})
 }
 
+// TestEnsureMapsAPullFailureToImageUnusable checks that a pull the daemon answered with an error,
+// in its answer or in its answer stream, is ErrImageUnusable, while a failure without an answer is
+// ErrRuntimeUnavailable.
 func TestEnsureMapsAPullFailureToImageUnusable(t *testing.T) {
 	t.Run("an answer of the daemon", func(t *testing.T) {
 		w := newEnsureWorld(t, nil)
@@ -832,6 +859,9 @@ func TestEnsureMapsAPullFailureToImageUnusable(t *testing.T) {
 	})
 }
 
+// TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed checks that a daemon refusal of a
+// sub-path mount while resolving or starting is ErrMountNotAllowed and leaves the container
+// unstarted, while a stat failure, which carries no text, stays a runtime failure.
 func TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed(t *testing.T) {
 	inst := func(w *ensureWorld) sandbox.Instance {
 		i := w.instance()
@@ -1050,6 +1080,8 @@ func TestEnsureNamesTheTargetOfALevelNoLongerADirectory(t *testing.T) {
 	}
 }
 
+// TestEnsureReturnsThePublishedPorts checks that Ensure returns the host ports the daemon bound,
+// read again after every start, and fails when the daemon bound none for a requested port.
 func TestEnsureReturnsThePublishedPorts(t *testing.T) {
 	w := newEnsureWorld(t, func(c *moduleConfig) { c.PublishAddress = "127.0.0.2" })
 	inst := w.instance()
@@ -1098,6 +1130,8 @@ func TestEnsureReturnsThePublishedPorts(t *testing.T) {
 	})
 }
 
+// TestTheBackendImplementsRuntime checks at compile time that dockerRuntime implements
+// sandbox.Runtime and that it reports the module name.
 func TestTheBackendImplementsRuntime(t *testing.T) {
 	var rt sandbox.Runtime = &dockerRuntime{}
 	if rt.Name() != ModuleName {

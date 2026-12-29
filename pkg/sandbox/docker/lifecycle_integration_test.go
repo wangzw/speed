@@ -126,6 +126,8 @@ func (h *lifecycleHost) volumeExists(t *testing.T, id string) bool {
 	return err == nil
 }
 
+// TestReleaseKeepsTheRecordVolume checks against the host daemon that Release stops the container
+// and keeps it and its record volume, and that releasing a stopped or missing container succeeds.
 func TestReleaseKeepsTheRecordVolume(t *testing.T) {
 	t.Parallel()
 	h := newLifecycleHost(t)
@@ -150,6 +152,8 @@ func TestReleaseKeepsTheRecordVolume(t *testing.T) {
 	}
 }
 
+// TestRemoveIsIdempotent checks against the host daemon that Remove deletes the container and the
+// record volume, and that removing again or removing a sandbox with only a record volume succeeds.
 func TestRemoveIsIdempotent(t *testing.T) {
 	t.Parallel()
 	h := newLifecycleHost(t)
@@ -180,6 +184,9 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	}
 }
 
+// TestObserveSeesOnlyThisDeployment checks against the host daemon that Observe lists the running,
+// stopped and volume-only sandboxes of its own deployment and nothing of another deployment or of a
+// mount source volume.
 func TestObserveSeesOnlyThisDeployment(t *testing.T) {
 	t.Parallel()
 	h := newLifecycleHost(t)

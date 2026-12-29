@@ -11,6 +11,9 @@ import (
 // daemonName is what the daemon accepts as the name of a container or a volume.
 var daemonName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
+// TestNamesAndLabels checks that container, volume and label names keep their persistent formats,
+// stay distinct and within the daemon's limits, and that the sandbox identity and deployment filter
+// can be read back from labels.
 func TestNamesAndLabels(t *testing.T) {
 	const id = "0198a3c2-7d1e-7a40-9c55-3f2b8a6e1d04"
 	const other = "0198a3c2-7d1e-7a40-9c55-3f2b8a6e1d05"

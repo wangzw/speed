@@ -46,6 +46,9 @@ func networkNamed(options map[string]string) client.NetworkInspectResult {
 	return client.NetworkInspectResult{Network: network.Inspect{Network: network.Network{Options: options}}}
 }
 
+// TestStartCreatesMissingNetworks checks that starting the backend looks the networks up first and
+// creates a missing plain and isolated bridge network with the deployment label, the isolated one
+// with inter-container communication off, while right existing networks are kept.
 func TestStartCreatesMissingNetworks(t *testing.T) {
 	t.Run("both missing", func(t *testing.T) {
 		f := newStartFixture(t, nil)
@@ -130,6 +133,9 @@ func TestStartCreatesMissingNetworks(t *testing.T) {
 	})
 }
 
+// TestStartRefusesAnIsolatedNetworkWithInterContainerTraffic checks that an existing isolated
+// network that does not have inter-container communication off ends the start with ErrInvalidConfig
+// naming isolated-network, before anything is created.
 func TestStartRefusesAnIsolatedNetworkWithInterContainerTraffic(t *testing.T) {
 	for name, options := range map[string]map[string]string{
 		"no options":       nil,
@@ -157,6 +163,9 @@ func TestStartRefusesAnIsolatedNetworkWithInterContainerTraffic(t *testing.T) {
 	}
 }
 
+// TestStartBindsEachMountSourceVolume checks that starting the backend makes one local bind volume
+// per mount source, labelled with the deployment only, keeps volumes already bound to the right
+// directory and makes none without sources.
 func TestStartBindsEachMountSourceVolume(t *testing.T) {
 	edit := func(c *moduleConfig) {
 		c.MountSources = map[string]string{"repo": "/srv/repo", "cache": "/srv/cache/"}
@@ -214,6 +223,9 @@ func TestStartBindsEachMountSourceVolume(t *testing.T) {
 	})
 }
 
+// TestStartHandlesAVolumeBoundElsewhere checks that a mount source volume bound to another
+// directory is removed without force and made again, while a volume still in use ends the start
+// with ErrInvalidConfig naming it.
 func TestStartHandlesAVolumeBoundElsewhere(t *testing.T) {
 	edit := func(c *moduleConfig) { c.MountSources = map[string]string{"repo": "/srv/repo"} }
 	elsewhere := func(f *startFixture) {
@@ -266,6 +278,8 @@ func TestStartHandlesAVolumeBoundElsewhere(t *testing.T) {
 	})
 }
 
+// TestStartupDiagnosticsNameTheIgnoredDiskLimit checks that starting with the disk limit off logs
+// one diagnostic saying that Limits.DiskBytes is ignored, and none with it on.
 func TestStartupDiagnosticsNameTheIgnoredDiskLimit(t *testing.T) {
 	setting := func(f *startFixture) []map[string]any {
 		var out []map[string]any
@@ -304,6 +318,8 @@ func TestStartupDiagnosticsNameTheIgnoredDiskLimit(t *testing.T) {
 	})
 }
 
+// TestStartWritesNoRootDirectoryToTheLog checks that starting the backend never writes a mount
+// source root directory to the log.
 func TestStartWritesNoRootDirectoryToTheLog(t *testing.T) {
 	f := newStartFixture(t, func(c *moduleConfig) { c.MountSources = map[string]string{"repo": "/srv/secret-root"} })
 	if err := f.rt.startBackend(t.Context()); err != nil {

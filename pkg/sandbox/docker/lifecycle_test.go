@@ -35,6 +35,9 @@ func receivedMethods(d *fakeDaemon) []string {
 	return out
 }
 
+// TestReleaseAndRemoveTreatMissingAsSuccess checks that releasing a container or removing a
+// container and volume that do not exist succeeds with the daemon's default stop options, while any
+// other failure is returned as ErrRuntimeUnavailable.
 func TestReleaseAndRemoveTreatMissingAsSuccess(t *testing.T) {
 	t.Parallel()
 	missing := fmt.Errorf("no such object: %w", errdefs.ErrNotFound)
@@ -78,6 +81,9 @@ func TestReleaseAndRemoveTreatMissingAsSuccess(t *testing.T) {
 	})
 }
 
+// TestRemoveDeletesTheRecordVolumeAfterTheContainer checks that Remove force-removes the container
+// before the record volume, keeps the volume when the container cannot be removed and reports a
+// volume that cannot be removed.
 func TestRemoveDeletesTheRecordVolumeAfterTheContainer(t *testing.T) {
 	t.Parallel()
 	t.Run("the container first, then the record volume", func(t *testing.T) {
@@ -124,6 +130,9 @@ func TestRemoveDeletesTheRecordVolumeAfterTheContainer(t *testing.T) {
 
 func labelled(id string) map[string]string { return sandboxLabels(lifecycleDeployment, id) }
 
+// TestObserveListsStoppedAndVolumeOnlyInstances checks that Observe lists every sandbox of the
+// deployment once, whether it has a running container, a stopped one or only a record volume, in
+// sandbox ID order.
 func TestObserveListsStoppedAndVolumeOnlyInstances(t *testing.T) {
 	t.Parallel()
 	r, d, _ := newLifecycleRuntime(t)
@@ -165,6 +174,8 @@ func TestObserveListsStoppedAndVolumeOnlyInstances(t *testing.T) {
 	}
 }
 
+// TestObserveIgnoresMountSourceVolumes checks that Observe lists nothing for volumes that carry no
+// sandbox identity, such as mount source volumes.
 func TestObserveIgnoresMountSourceVolumes(t *testing.T) {
 	t.Parallel()
 	r, d, _ := newLifecycleRuntime(t)

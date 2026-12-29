@@ -74,6 +74,9 @@ func registryFor(t *testing.T, body string) *core.Registry {
 	return reg
 }
 
+// TestTheModuleDeliversTheRuntimeExclusively checks the module's declaration: its name, the Runtime
+// it provides exclusively, the optional logging capability it requires and its one input-item
+// schema.
 func TestTheModuleDeliversTheRuntimeExclusively(t *testing.T) {
 	m := newModule()
 	if m.Name != ModuleName || ModuleName != "sandbox.docker" {
@@ -109,6 +112,9 @@ func (patternRedaction) AddKeys(...string) {}
 
 func (r patternRedaction) AddPattern(name string, match log.Matcher) { r.patterns[name] = match }
 
+// TestTheRegistryPasswordsAreMaskedBeforeOpen checks that opening the runtime registers a redaction
+// rule with the logger that masks every configured registry password, even when the daemon turns
+// out to be unreachable.
 func TestTheRegistryPasswordsAreMaskedBeforeOpen(t *testing.T) {
 	const first, second = "pw-first-8f3a1c", "pw-second-52be9d"
 	logger := patternLogger{patterns: map[string]log.Matcher{}}
@@ -142,6 +148,8 @@ func TestTheRegistryPasswordsAreMaskedBeforeOpen(t *testing.T) {
 	}
 }
 
+// TestThePreparedModuleStatesEnabled checks that preparing the module yields the enabled stance and
+// nothing else.
 func TestThePreparedModuleStatesEnabled(t *testing.T) {
 	reg := registryFor(t, `{"sandbox":{"docker":{"deployment":"prod"}}}`)
 	got, err := newModule().Prepare(t.Context(), reg)
@@ -153,6 +161,8 @@ func TestThePreparedModuleStatesEnabled(t *testing.T) {
 	}
 }
 
+// TestOpenFailsWhenTheDaemonIsUnreachable checks that opening a backend whose daemon cannot be
+// reached fails with ErrRuntimeUnavailable.
 func TestOpenFailsWhenTheDaemonIsUnreachable(t *testing.T) {
 	cfg := &moduleConfig{}
 	*cfg = configDefaults
@@ -168,6 +178,8 @@ func TestOpenFailsWhenTheDaemonIsUnreachable(t *testing.T) {
 	}
 }
 
+// TestOpenRefusesAnInvalidConfigurationBeforeTheDaemon checks that opening with an invalid
+// configuration fails with ErrInvalidConfig before the daemon is contacted.
 func TestOpenRefusesAnInvalidConfigurationBeforeTheDaemon(t *testing.T) {
 	cfg := &moduleConfig{}
 	*cfg = configDefaults
@@ -178,6 +190,8 @@ func TestOpenRefusesAnInvalidConfigurationBeforeTheDaemon(t *testing.T) {
 	}
 }
 
+// TestCapabilitiesFollowTheConfig checks that the runtime reports disk limit and isolation as
+// capabilities exactly when the configuration enables them, and reports the module name.
 func TestCapabilitiesFollowTheConfig(t *testing.T) {
 	for _, tc := range []struct{ disk, isolation bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		cfg := configDefaults

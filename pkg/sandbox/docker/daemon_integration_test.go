@@ -22,6 +22,9 @@ import (
 	"github.com/vislake/speed/pkg/sandbox/internal/dockertest"
 )
 
+// TestDaemonCallsAgainstTheHostDaemon runs every operation the design lists against the host's
+// Docker daemon and checks that each writes a success record, that a missing container writes a
+// not-found failure record, and that no record leaks image, file or command content.
 func TestDaemonCallsAgainstTheHostDaemon(t *testing.T) {
 	t.Parallel()
 	dockertest.Client(t) // fails the test, naming DOCKER_HOST, when the daemon cannot be reached

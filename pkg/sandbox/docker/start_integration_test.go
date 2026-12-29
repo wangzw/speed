@@ -31,6 +31,9 @@ func integrationConfig(t *testing.T, deployment, root string) *moduleConfig {
 	return &cfg
 }
 
+// TestModuleStartsAgainstTheHostDaemon checks against the host daemon that assembling the module
+// yields a runtime reporting its name and capabilities, and that it creates the labelled networks
+// and the mount source volume bound to its root.
 func TestModuleStartsAgainstTheHostDaemon(t *testing.T) {
 	t.Parallel()
 	cli := dockertest.Client(t)
@@ -89,6 +92,9 @@ func TestModuleStartsAgainstTheHostDaemon(t *testing.T) {
 	}
 }
 
+// TestIsolatedNetworkReadsBackWithInterContainerTrafficOff checks against the host daemon that
+// starting twice reuses the networks, the isolated one having inter-container communication off and
+// the plain one not.
 func TestIsolatedNetworkReadsBackWithInterContainerTrafficOff(t *testing.T) {
 	t.Parallel()
 	cli := dockertest.Client(t)

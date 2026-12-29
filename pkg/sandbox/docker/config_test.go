@@ -18,6 +18,8 @@ func validConfig() moduleConfig {
 	return cfg
 }
 
+// TestConfigDefaults checks the value every configuration item takes when only the deployment is
+// set, and that those defaults validate.
 func TestConfigDefaults(t *testing.T) {
 	cfg := decodeConfig(t, `{"sandbox":{"docker":{"deployment":"prod"}}}`)
 	if cfg.Host != "" || cfg.TLSCA != "" || cfg.TLSCert != "" || cfg.TLSKey != "" {
@@ -43,6 +45,8 @@ func TestConfigDefaults(t *testing.T) {
 	}
 }
 
+// TestConfigDecodesTheMapsAndFlags checks that the isolation and disk-limit flags, the pull policy,
+// the mount source map and the registry credentials decode from the configuration document.
 func TestConfigDecodesTheMapsAndFlags(t *testing.T) {
 	cfg := decodeConfig(t, `{"sandbox":{"docker":{"deployment":"prod","isolation":true,"disk-limit":true,"pull":"always",`+
 		`"mount-sources":{"repo":"/srv/repo"},`+
@@ -58,6 +62,9 @@ func TestConfigDecodesTheMapsAndFlags(t *testing.T) {
 	}
 }
 
+// TestConfigRejectsOutOfDomainValues checks that each out-of-domain item value fails validation
+// with ErrInvalidConfig naming the item, and that the valid TLS, unix host and IPv6 publish address
+// forms are accepted.
 func TestConfigRejectsOutOfDomainValues(t *testing.T) {
 	dir := t.TempDir()
 	cert := filepath.Join(dir, "cert.pem")
@@ -152,6 +159,8 @@ func TestConfigRejectsOutOfDomainValues(t *testing.T) {
 	})
 }
 
+// TestMountSourceRootsMustNotNest checks that mount source roots which are equal after cleaning or
+// nested in one another are refused, while siblings sharing only a name prefix are accepted.
 func TestMountSourceRootsMustNotNest(t *testing.T) {
 	check := func(t *testing.T, sources map[string]string) (validated, error) {
 		t.Helper()
@@ -190,6 +199,8 @@ func TestMountSourceRootsMustNotNest(t *testing.T) {
 	})
 }
 
+// TestSecretsAreTheRegistryPasswords checks that the secrets to mask are exactly the non-empty
+// registry passwords, never the usernames.
 func TestSecretsAreTheRegistryPasswords(t *testing.T) {
 	cfg := validConfig()
 	cfg.Registries = map[string]registryConfig{

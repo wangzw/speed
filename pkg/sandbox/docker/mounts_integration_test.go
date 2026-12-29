@@ -114,6 +114,9 @@ func (b *mountsBed) wantOwner(t *testing.T, p string, want sandbox.User) {
 	}
 }
 
+// TestTargetsThroughImageSymlinks checks against the host daemon that preparing mount targets
+// resolves them through the image's links and new parents, writes a root-owned read-only record, is
+// repeatable and refuses the root and the record directory.
 func TestTargetsThroughImageSymlinks(t *testing.T) {
 	t.Parallel()
 	// busybox has lib64 -> lib; the second target has parents the image does not
@@ -153,6 +156,9 @@ func TestTargetsThroughImageSymlinks(t *testing.T) {
 	}
 }
 
+// TestNewParentsOwnedByTheIdentity checks against the host daemon that the parent directories made
+// for a mount target belong to the run identity, while the target itself and levels inside another
+// mount are left alone.
 func TestNewParentsOwnedByTheIdentity(t *testing.T) {
 	t.Parallel()
 	b := newMountsBed(t, "/mnt-owner/a/b/target", "/mnt-owner/a/b/target/inner/deep")
@@ -174,6 +180,9 @@ func TestNewParentsOwnedByTheIdentity(t *testing.T) {
 	}
 }
 
+// TestASwappedParentIsRefusedBeforeRestart checks against the host daemon that a parent of a mount
+// target swapped for a link by the run identity is refused with ErrMountNotAllowed naming that
+// level before the container restarts.
 func TestASwappedParentIsRefusedBeforeRestart(t *testing.T) {
 	t.Parallel()
 	b := newMountsBed(t, "/mnt-swap/mid/data")
@@ -218,6 +227,9 @@ func (b *ensureBed) stopped(t *testing.T, id string) {
 	}
 }
 
+// TestAParentSwappedForAFileIsRefusedBeforeRestart checks against the host daemon that Ensure
+// refuses to restart a container whose mount target has a parent swapped for a file, with
+// ErrMountNotAllowed naming the target.
 func TestAParentSwappedForAFileIsRefusedBeforeRestart(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)
@@ -237,6 +249,9 @@ func TestAParentSwappedForAFileIsRefusedBeforeRestart(t *testing.T) {
 	}
 }
 
+// TestAMissingLevelIsRecreatedByTheDaemonOnRestart checks against the host daemon that a level of
+// the mount path that was moved away is accepted on restart, because the daemon recreates it as a
+// root-owned directory and lays the mount.
 func TestAMissingLevelIsRecreatedByTheDaemonOnRestart(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)

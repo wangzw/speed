@@ -88,6 +88,9 @@ func mountInstance(targets ...string) sandbox.Instance {
 	return inst
 }
 
+// TestTargetsResolveLevelByLevelThroughSymlinks checks that a mount target is resolved one path
+// level at a time through the image's symbolic links, including a link in the middle of the path,
+// and that each level seen is recorded.
 func TestTargetsResolveLevelByLevelThroughSymlinks(t *testing.T) {
 	t.Parallel()
 	fsys := mountFS{}.dir("/lib", "/lib/x", "/a", "/c", "/c/d").
@@ -129,6 +132,9 @@ func TestTargetsResolveLevelByLevelThroughSymlinks(t *testing.T) {
 	}
 }
 
+// TestTargetResolutionRefusals checks that a target with a missing level, a file above its last
+// level or a relative path, and a daemon refusal of the first archive-get, is ErrMountNotAllowed,
+// while any other failure is the runtime's.
 func TestTargetResolutionRefusals(t *testing.T) {
 	t.Parallel()
 	fsys := mountFS{}.dir("/a").file("/a/f")
@@ -181,6 +187,9 @@ func TestTargetResolutionRefusals(t *testing.T) {
 	})
 }
 
+// TestResolvedTargetsAvoidReservedPathsAndEachOther checks that resolved targets which are the
+// root, inside the record or supervisor directory or the same path twice are refused with
+// ErrMountNotAllowed before the daemon is asked for the difference.
 func TestResolvedTargetsAvoidReservedPathsAndEachOther(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -248,6 +257,9 @@ func readPut(t *testing.T, c fakeCall) (dest string, headers []*tar.Header, bodi
 	return opts.DestinationPath, headers, bodies
 }
 
+// TestNewParentsFromTheDiffGoToTheIdentity checks that the parent directories the daemon would
+// create for the targets, read from the container's filesystem difference, are put into the
+// container owned by the run identity, and that without a new parent only the record is put.
 func TestNewParentsFromTheDiffGoToTheIdentity(t *testing.T) {
 	t.Parallel()
 	add, mod := container.ChangeAdd, container.ChangeModify
@@ -338,6 +350,9 @@ func putAnswer(t *testing.T, f *fakeDaemon, bodies map[string]string) {
 	})
 }
 
+// TestTheResolutionIsRecordedAndReadBack checks that the resolution is put into the container as a
+// read-only record, with the supervisor directory made when absent, that it reads back unchanged
+// and that an unchanged filesystem passes the comparison.
 func TestTheResolutionIsRecordedAndReadBack(t *testing.T) {
 	t.Parallel()
 	fsys := mountFS{}.dir("/lib", "/lib/x", "/work").link("/lib64", "/lib")
@@ -418,6 +433,9 @@ func TestTheResolutionIsRecordedAndReadBack(t *testing.T) {
 	})
 }
 
+// TestAStartedContainerComparesEveryLevel checks that a container started before is compared with
+// its record level by level, refusing with ErrMountNotAllowed naming the level that changed kind,
+// link target or directory status, and accepting a level the daemon made again.
 func TestAStartedContainerComparesEveryLevel(t *testing.T) {
 	t.Parallel()
 	before := mountFS{}.dir("/lib", "/lib/x", "/a").link("/lib64", "/lib")
@@ -505,6 +523,9 @@ func TestAStartedContainerComparesEveryLevel(t *testing.T) {
 	})
 }
 
+// TestAMissingRecordIsMountNotAllowed checks that a record that is missing or cannot be decoded is
+// ErrMountNotAllowed without looking at any level, while another failure to read it is the
+// runtime's.
 func TestAMissingRecordIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	t.Run("the file does not exist", func(t *testing.T) {

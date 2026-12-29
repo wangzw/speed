@@ -77,6 +77,9 @@ func isClosed(c <-chan struct{}) bool {
 	}
 }
 
+// TestAnExecThatNeverStartedIsAnError checks that an exec whose process never started is an error
+// rather than an exit code, does not wrap ErrSupervisorUnavailable for an exit code other than
+// 127, and carries no text from the stream.
 func TestAnExecThatNeverStartedIsAnError(t *testing.T) {
 	t.Parallel()
 	r, d, logs := newLifecycleRuntime(t)
@@ -101,6 +104,9 @@ func TestAnExecThatNeverStartedIsAnError(t *testing.T) {
 	}
 }
 
+// TestAnExecThroughTheRuntimeRecordsOnlyTheSubcommand checks that the runtime creates the exec in
+// the root directory with all streams attached and records only the supervisor subcommand and exit
+// code, never the arguments.
 func TestAnExecThroughTheRuntimeRecordsOnlyTheSubcommand(t *testing.T) {
 	t.Parallel()
 	r, d, logs := newLifecycleRuntime(t)
@@ -129,6 +135,9 @@ func TestAnExecThroughTheRuntimeRecordsOnlyTheSubcommand(t *testing.T) {
 	}
 }
 
+// TestAMissingExecutableWrapsSupervisorUnavailable checks that a process that never started with
+// exit code 127 is ErrSupervisorUnavailable, while a started process exiting 127 and other refusals
+// are not.
 func TestAMissingExecutableWrapsSupervisorUnavailable(t *testing.T) {
 	t.Parallel()
 	t.Run("no process and 127", func(t *testing.T) {
@@ -165,6 +174,9 @@ func TestAMissingExecutableWrapsSupervisorUnavailable(t *testing.T) {
 	})
 }
 
+// TestExecOnAStoppedContainerIsRuntimeUnavailable checks that an exec the daemon refuses because
+// the container is not running is ErrRuntimeUnavailable, is made in the sandbox's container and is
+// never attached.
 func TestExecOnAStoppedContainerIsRuntimeUnavailable(t *testing.T) {
 	t.Parallel()
 	r, d, _ := newLifecycleRuntime(t)
@@ -184,6 +196,8 @@ func TestExecOnAStoppedContainerIsRuntimeUnavailable(t *testing.T) {
 	}
 }
 
+// TestExecClosesStdinWhenTheContextEnds checks that ending the context closes the exec's standard
+// input but not the connection, and that the output is still read to the end of the stream.
 func TestExecClosesStdinWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
 	r, d, _ := newLifecycleRuntime(t)
@@ -214,6 +228,9 @@ func TestExecClosesStdinWhenTheContextEnds(t *testing.T) {
 	}
 }
 
+// TestExecInspectsWithALiveContextAfterCancel checks that the exit code is still read after the
+// context ended, through an inspection whose context is live, time-limited and keeps the call's
+// status holder.
 func TestExecInspectsWithALiveContextAfterCancel(t *testing.T) {
 	t.Parallel()
 	r, d, logs := newLifecycleRuntime(t)
@@ -261,6 +278,8 @@ func TestExecInspectsWithALiveContextAfterCancel(t *testing.T) {
 	}
 }
 
+// TestExecReturnsWhenTheProcessExitsBeforeStdinEnds checks that Exec returns the exit code once the
+// process has exited even though its standard input never ends.
 func TestExecReturnsWhenTheProcessExitsBeforeStdinEnds(t *testing.T) {
 	t.Parallel()
 	r, d, _ := newLifecycleRuntime(t)

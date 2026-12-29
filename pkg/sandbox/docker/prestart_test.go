@@ -135,6 +135,9 @@ func (w *prestartWorld) supervisorDirWith(dir tarEntry, below ...tarEntry) {
 	w.files[sandbox.SupervisorDir] = entries
 }
 
+// TestPreStartRefusesARootTheIdentityCanWrite checks that a container whose root directory the run
+// identity can write, as owner, by group or through others, is refused with ErrImageUnusable before
+// anything is put into it.
 func TestPreStartRefusesARootTheIdentityCanWrite(t *testing.T) {
 	cases := map[string]tarEntry{
 		"the owner":       {UID: 1000, GID: 0, Mode: 0o755},
@@ -166,6 +169,8 @@ func TestPreStartRefusesARootTheIdentityCanWrite(t *testing.T) {
 	})
 }
 
+// TestPreStartSkipsTheRootCheckForUIDZero checks that the writability checks of the root and the
+// supervisor directories do not apply when the run identity is uid 0.
 func TestPreStartSkipsTheRootCheckForUIDZero(t *testing.T) {
 	w := newPrestartWorld(t)
 	w.files["/"] = []tarEntry{{Name: "/", Dir: true, UID: 0, GID: 0, Mode: 0o777}}
@@ -182,6 +187,9 @@ func TestPreStartSkipsTheRootCheckForUIDZero(t *testing.T) {
 	}
 }
 
+// TestPreStartChecksSupervisorDirAndDigestDirs checks that a supervisor or digest directory that is
+// is not owned by root or can be written by the run identity is refused with ErrImageUnusable
+// before anything is put in, while regular files and deeper entries are ignored.
 func TestPreStartChecksSupervisorDirAndDigestDirs(t *testing.T) {
 	digest := prestartDigest(prestartProgram)
 	good := tarEntry{Mode: 0o755}
@@ -332,6 +340,8 @@ func TestAnExistingSupervisorCopyTheIdentityCanWriteIsRefused(t *testing.T) {
 	})
 }
 
+// TestPreStartCreatesAMissingSupervisorDir checks that a missing supervisor directory is created
+// together with the digest directory and the supervisor program in the first archive put.
 func TestPreStartCreatesAMissingSupervisorDir(t *testing.T) {
 	w := newPrestartWorld(t)
 	if err := w.prepare(w.instance()); err != nil {
@@ -352,6 +362,8 @@ func equalPut(a, b prestartPut) bool {
 	return a.Dest == b.Dest && slices.Equal(a.Entries, b.Entries)
 }
 
+// TestPreStartRefusesASymlinkedRecordDir checks that a record directory that is a symbolic link is
+// refused with ErrImageUnusable before anything is put into the container.
 func TestPreStartRefusesASymlinkedRecordDir(t *testing.T) {
 	w := newPrestartWorld(t)
 	w.files[sandbox.RecordDir] = []tarEntry{{Name: ".speed-sandbox-record", Mode: 0o777, Linkname: "/etc"}}
@@ -364,6 +376,9 @@ func TestPreStartRefusesASymlinkedRecordDir(t *testing.T) {
 	}
 }
 
+// TestSupervisorPlacementLeavesExistingCopies checks that placing the supervisor puts only what is
+// missing, so an identical existing copy is left alone and a missing digest directory or file is
+// added below the existing directory.
 func TestSupervisorPlacementLeavesExistingCopies(t *testing.T) {
 	digest := prestartDigest(prestartProgram)
 	existingCopy := tarEntry{Name: digest + "/supervisor", Mode: 0o555, Body: string(prestartProgram)}
@@ -419,6 +434,9 @@ func TestSupervisorPlacementLeavesExistingCopies(t *testing.T) {
 	})
 }
 
+// TestAMismatchedSupervisorCopyIsImageUnusable checks that an existing supervisor copy with other
+// content, another length or owner, or that is a symbolic link is refused with ErrImageUnusable
+// instead of being replaced.
 func TestAMismatchedSupervisorCopyIsImageUnusable(t *testing.T) {
 	digest := prestartDigest(prestartProgram)
 	cases := map[string]tarEntry{
@@ -443,6 +461,9 @@ func TestAMismatchedSupervisorCopyIsImageUnusable(t *testing.T) {
 	}
 }
 
+// TestNoSupervisorForTheArchitecture checks that an instance with no supervisor program for the
+// image's architecture, or an empty one, is ErrSupervisorUnavailable both before a start and for a
+// running container.
 func TestNoSupervisorForTheArchitecture(t *testing.T) {
 	for name, supervisor := range map[string]map[string][]byte{
 		"none at all":          nil,
@@ -466,6 +487,9 @@ func TestNoSupervisorForTheArchitecture(t *testing.T) {
 	}
 }
 
+// TestGenerationIsWrittenBeforeEachStart checks that every start writes the instance's generation
+// after the supervisor is placed and the container inspected, and that a running container gets
+// neither a generation nor an inspection.
 func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
 	w := newPrestartWorld(t)
 	for _, generation := range []int64{7, 12, 0} {
@@ -527,6 +551,8 @@ func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
 	})
 }
 
+// TestRecordVolumeRootGoesToTheIdentity checks that the root of the record volume is handed to the
+// run identity as the last archive put before a start.
 func TestRecordVolumeRootGoesToTheIdentity(t *testing.T) {
 	w := newPrestartWorld(t)
 	if err := w.prepare(w.instance()); err != nil {

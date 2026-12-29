@@ -175,6 +175,9 @@ func readPong(t *testing.T, p sandbox.PublishedPort) string {
 	}
 }
 
+// TestEnsureLifecycleAgainstTheHostDaemon checks against the host daemon that a sandbox created by
+// Ensure runs as the declared identity with its mount, published port and generation, and that
+// Release and a second Ensure keep its record volume and mount while Remove deletes it.
 func TestEnsureLifecycleAgainstTheHostDaemon(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)
@@ -261,6 +264,8 @@ func (b *ensureBed) observed(t *testing.T) []sandbox.Observed {
 	return seen
 }
 
+// TestPublishedPortIsReassignedAfterRestart checks that a restart publishes the port on a new host
+// port and that the port Ensure returns is the one the daemon reports.
 func TestPublishedPortIsReassignedAfterRestart(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)
@@ -313,6 +318,8 @@ func subPathBed(t *testing.T) *ensureBed {
 	return b
 }
 
+// TestSubPathEscapeIsMountNotAllowed checks that a sub-path leaving the mount source root through a
+// link is refused with ErrMountNotAllowed, and that the refused sandbox does not run.
 func TestSubPathEscapeIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, subPath string }{
@@ -337,6 +344,8 @@ func TestSubPathEscapeIsMountNotAllowed(t *testing.T) {
 	}
 }
 
+// TestMissingSubPathIsMountNotAllowed checks that a sub-path that does not exist is refused with
+// ErrMountNotAllowed and is not created on the host.
 func TestMissingSubPathIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	b := subPathBed(t)
@@ -350,6 +359,8 @@ func TestMissingSubPathIsMountNotAllowed(t *testing.T) {
 	}
 }
 
+// TestSubPathThroughARelativeLinkInsideTheRootMounts checks that a sub-path reached through a
+// relative link that stays inside the root mounts, and that a read-only mount refuses writes.
 func TestSubPathThroughARelativeLinkInsideTheRootMounts(t *testing.T) {
 	t.Parallel()
 	b := subPathBed(t)
@@ -363,6 +374,8 @@ func TestSubPathThroughARelativeLinkInsideTheRootMounts(t *testing.T) {
 	}
 }
 
+// TestMissingMountSourceVolumeIsMountNotAllowed checks that a mount source whose volume has been
+// removed is refused with ErrMountNotAllowed without recreating the volume or creating a container.
 func TestMissingMountSourceVolumeIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)
@@ -383,6 +396,8 @@ func TestMissingMountSourceVolumeIsMountNotAllowed(t *testing.T) {
 	}
 }
 
+// TestIsolatedSandboxesCannotReachEachOther checks that sandboxes on the shared network reach each
+// other, isolated ones do not, and an isolated sandbox still reaches the host.
 func TestIsolatedSandboxesCannotReachEachOther(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, func(c *moduleConfig) { c.Isolation = true })

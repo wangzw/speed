@@ -134,6 +134,9 @@ func newTestCalls(t *testing.T) (*calls, *fakeDaemon, *logCapture) {
 	return newCalls(d, logger), d, logs
 }
 
+// TestEachOperationWritesOneRecord covers every operation the design lists and checks that each
+// call logs one record, at info level on success and at error level with its cause and HTTP status
+// on failure.
 func TestEachOperationWritesOneRecord(t *testing.T) {
 	cases := operationCases()
 	var covered []string
@@ -208,6 +211,9 @@ func checkSandboxID(t *testing.T, tc opCase, rec map[string]any) {
 	}
 }
 
+// TestAFailedCallRecordsCategoryAndStatus checks that a failed call records the error category as
+// its cause and the HTTP status only when the daemon answered, and that concurrent calls keep their
+// own status.
 func TestAFailedCallRecordsCategoryAndStatus(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -294,6 +300,8 @@ func TestAFailedCallRecordsCategoryAndStatus(t *testing.T) {
 	})
 }
 
+// TestACallTheContextEndedBeforeWritesNoRecord checks that a call whose context has already ended
+// returns the context's error without reaching the daemon or writing a record.
 func TestACallTheContextEndedBeforeWritesNoRecord(t *testing.T) {
 	for _, tc := range operationCases() {
 		t.Run(string(tc.op), func(t *testing.T) {
@@ -314,6 +322,9 @@ func TestACallTheContextEndedBeforeWritesNoRecord(t *testing.T) {
 	}
 }
 
+// TestRecordsCarryNoImageRootOrCredential checks that failure records never contain the image
+// reference, the mount source root or a registry credential, even when the daemon's error text
+// does.
 func TestRecordsCarryNoImageRootOrCredential(t *testing.T) {
 	const (
 		image      = "registry.invalid/secret-team/secret-image:42"
@@ -358,6 +369,9 @@ func TestRecordsCarryNoImageRootOrCredential(t *testing.T) {
 	}
 }
 
+// TestAnExecWritesOneRecordWithSubcommandAndExitCode checks that an exec writes one record carrying
+// only the supervisor subcommand and the exit code, and that its streams reach the caller, standard
+// input is closed once sent, and an ended context closes only the input while the read finishes.
 func TestAnExecWritesOneRecordWithSubcommandAndExitCode(t *testing.T) {
 	argv := []string{"/.speed-sandbox/ab12/supervisor", "run", "--token=argv-secret", "/work/dir"}
 	request := func(stdin string, stdout, stderr io.Writer) sandbox.ExecRequest {
@@ -531,6 +545,9 @@ func TestAnExecWritesOneRecordWithSubcommandAndExitCode(t *testing.T) {
 	})
 }
 
+// TestDaemonFailuresWrapRuntimeUnavailable checks that every operation's daemon failure, answered
+// or not, and a failed pull stream wrap ErrRuntimeUnavailable together with the daemon's own error
+// and no other sandbox error.
 func TestDaemonFailuresWrapRuntimeUnavailable(t *testing.T) {
 	plain := errors.New("the connection broke")
 	for _, tc := range operationCases() {
@@ -596,6 +613,9 @@ func TestDaemonFailuresWrapRuntimeUnavailable(t *testing.T) {
 	})
 }
 
+// TestSubPathRefusalsMapToMountNotAllowed checks that the daemon's refusals of a volume sub-path
+// map to ErrMountNotAllowed whatever the status and operation, while other failures and unanswered
+// calls stay ErrRuntimeUnavailable.
 func TestSubPathRefusalsMapToMountNotAllowed(t *testing.T) {
 	texts := []string{
 		"Error response from daemon: cannot access path /v/_data/missing: lstat /v/_data/missing: no such file or directory",
@@ -661,6 +681,8 @@ func TestSubPathRefusalsMapToMountNotAllowed(t *testing.T) {
 	}
 }
 
+// TestTheRuntimeRecordsThroughItsLogger checks that the runtime sends its daemon calls through the
+// logger it was built with and names containers after its deployment.
 func TestTheRuntimeRecordsThroughItsLogger(t *testing.T) {
 	logger, logs := newLogCapture()
 	d := newFakeDaemon()
@@ -679,6 +701,8 @@ func TestTheRuntimeRecordsThroughItsLogger(t *testing.T) {
 	}
 }
 
+// TestAnUnreachableDaemonRecordsConnection checks that a refused daemon connection is recorded with
+// the cause connection and no HTTP status, and wraps ErrRuntimeUnavailable.
 func TestAnUnreachableDaemonRecordsConnection(t *testing.T) {
 	refuse := func(context.Context, string, string) (net.Conn, error) {
 		return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ECONNREFUSED}

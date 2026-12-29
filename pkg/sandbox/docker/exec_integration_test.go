@@ -40,6 +40,9 @@ func (e *echoSignal) String() string {
 	return e.buf.String()
 }
 
+// TestExecAgainstTheHostDaemon checks against the host daemon that exec returns exit codes from the
+// root directory, feeds standard input to its end, maps a missing file to ErrSupervisorUnavailable
+// and a stopped container to ErrRuntimeUnavailable, and keeps a detached process.
 func TestExecAgainstTheHostDaemon(t *testing.T) {
 	t.Parallel()
 	h := newLifecycleHost(t)
@@ -86,6 +89,9 @@ func TestExecAgainstTheHostDaemon(t *testing.T) {
 	}
 }
 
+// TestExecReturnsAfterCancelWithTheExitCode checks against the host daemon that cancelling the
+// context of a running exec makes it return the exit code of the process without an error, with the
+// output produced so far kept.
 func TestExecReturnsAfterCancelWithTheExitCode(t *testing.T) {
 	t.Parallel()
 	h := newLifecycleHost(t)

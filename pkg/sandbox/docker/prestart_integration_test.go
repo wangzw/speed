@@ -121,6 +121,9 @@ func (s *prestartLiveSandbox) expectFile(t *testing.T, path string, mode int64, 
 	}
 }
 
+// TestPreStartOnANeverStartedContainer checks against the host daemon that preparing a
+// never-started container puts in a root-owned supervisor, its generation and a record volume root
+// owned by the run identity, that a repeat rewrites the generation, and that it then starts.
 func TestPreStartOnANeverStartedContainer(t *testing.T) {
 	t.Parallel()
 	s := newPrestartLiveSandbox(t)
@@ -156,6 +159,8 @@ func TestPreStartOnANeverStartedContainer(t *testing.T) {
 	}
 }
 
+// TestSupervisorPlacedIntoARunningContainer checks against the host daemon that a newer supervisor
+// can be placed into a running container next to the earlier one without changing its generation.
 func TestSupervisorPlacedIntoARunningContainer(t *testing.T) {
 	t.Parallel()
 	s := newPrestartLiveSandbox(t)
