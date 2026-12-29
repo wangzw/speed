@@ -47,7 +47,6 @@ file records what a contributor to the package needs and does not restate it.
 | `suspend.go` | the `Suspend` method |
 | `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, and the steps `Create` shares under a held lease: the `Ensure` call, the write of the published addresses and the row update |
 | `create.go` | the `Create` method, its limit defaults, idempotency-key handling and the undo of a failed start |
-| `stub.go` | `errNotImplemented` |
 | `commands.go` | the helpers the command files share: `visibleCommand`, `headerOnlySend`, `simpleReplyRecv`, `replyCodeErr` |
 | `caller.go` | `newSupervisorCaller` |
 | `refresh.go` | `newCommandRefresher` |
@@ -58,9 +57,6 @@ file records what a contributor to the package needs and does not restate it.
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |
 | `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile` and `ReadFile` |
 | `reconcile*.go` | the reconciliation round, one file per area (see Reconciliation) |
-
-The `stub*.go` files hold placeholder bodies that answer `errNotImplemented`,
-one file per area.
 
 The `supervisorCaller` implementation tries each architecture's supervisor in
 turn and, when none answers, places the supervisor again under the lease and
