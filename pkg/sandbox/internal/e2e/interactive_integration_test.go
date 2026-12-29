@@ -413,7 +413,7 @@ func TestJourneyInteractiveProgram(t *testing.T) {
 		defer cancelTimed()
 		timed, err := s.Run(timedCtx, sbx.ID, sandbox.CommandSpec{
 			Argv:    []string{"sh", "-c", `trap 'echo journey-cleanup; exit 3' TERM; while :; do sleep 1; done`},
-			Timeout: timeout,
+			Timeout: coretest.Scale(timeout),
 		})
 		if err != nil {
 			t.Fatalf("running the command with a timeout: %v", err)

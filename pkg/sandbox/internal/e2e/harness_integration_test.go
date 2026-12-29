@@ -594,15 +594,7 @@ func TestHarnessRunsACommand(t *testing.T) {
 
 		d := bed.declaration("harness")
 		d.Mounts = []sandbox.Mount{{Source: journeyMountSource, Target: "/work"}}
-		createCtx, cancel := context.WithTimeout(ctx, coretest.Scale(5*time.Minute))
-		defer cancel()
-		sbx, err := reg.Sandboxes.Create(createCtx, d)
-		if err != nil {
-			t.Fatalf("creating the sandbox: %v", err)
-		}
-		if sbx.State != sandbox.StateRunning {
-			t.Fatalf("the created sandbox is %s, want %s", sbx.State, sandbox.StateRunning)
-		}
+		sbx := journeyCreate(t, ctx, reg.Sandboxes, d)
 
 		got := journeyRun(t, ctx, reg.Sandboxes, sbx.ID, "true")
 		if got.Command.Reason != sandbox.ReasonExited || got.Command.ExitCode != 0 {
@@ -618,7 +610,7 @@ func TestHarnessRunsACommand(t *testing.T) {
 		}
 		destroyCtx, cancelDestroy := context.WithTimeout(ctx, coretest.Scale(2*time.Minute))
 		defer cancelDestroy()
-		if err = reg.Sandboxes.Destroy(destroyCtx, sbx.ID); err != nil {
+		if err := reg.Sandboxes.Destroy(destroyCtx, sbx.ID); err != nil {
 			t.Fatalf("destroying the sandbox: %v", err)
 		}
 		if o, ok := journeyObserved(t, reg.Runtime)[sbx.ID]; ok {

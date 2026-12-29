@@ -96,13 +96,11 @@ func TestTenantDeletionDestroysSandboxes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("running a command in the sandbox %s: %v", busy.ID, err)
 		}
-		running, err := reg.Sandboxes.Command(doomed, cmd.ID)
-		if err != nil || running.State != sandbox.CommandRunning {
-			t.Fatalf("the command %s is %v (%v), want %s", cmd.ID, running.State, err, sandbox.CommandRunning)
+		if running := journeyCommand(t, doomed, reg.Sandboxes, cmd.ID); running.State != sandbox.CommandRunning {
+			t.Fatalf("the command %s is %s, want %s", cmd.ID, running.State, sandbox.CommandRunning)
 		}
-		suspended, err := reg.Sandboxes.Get(doomed, parked.ID)
-		if err != nil || suspended.State != sandbox.StateSuspended {
-			t.Fatalf("the sandbox %s is %v (%v), want %s", parked.ID, suspended.State, err, sandbox.StateSuspended)
+		if suspended := journeyGet(t, doomed, reg.Sandboxes, parked.ID); suspended.State != sandbox.StateSuspended {
+			t.Fatalf("the sandbox %s is %s, want %s", parked.ID, suspended.State, sandbox.StateSuspended)
 		}
 
 		otherCtx, cancelOther := context.WithTimeout(other, coretest.Scale(5*time.Minute))

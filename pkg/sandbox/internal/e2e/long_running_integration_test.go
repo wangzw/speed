@@ -334,7 +334,7 @@ func TestJourneyLongRunningWork(t *testing.T) {
 		reg1.Close(t)
 		counter := filepath.Join(project, journeyLongProgress)
 		closedAt := journeyLongAwaitHostCounter(t, counter, 0, 30*time.Second)
-		journeyLongAwaitHostCounter(t, counter, closedAt, 30*time.Second)
+		journeyLongAwaitHostCounter(t, counter, closedAt+1, 30*time.Second)
 		reg2 := bed.open(t)
 		ctx = journeyTenant(t, reg2, journeyLongTenant)
 
@@ -368,7 +368,7 @@ func TestJourneyLongRunningWork(t *testing.T) {
 		}
 
 		after := journeyLongFollow(t, ctx, reg2.Sandboxes, build.ID, recorded, 5*time.Minute)
-		fresh := journeyLongHostCounter(counter) + 1
+		fresh := journeyLongAwaitHostCounter(t, counter, closedAt, 30*time.Second) + 1
 		after.until(t, fmt.Sprintf("progress line %d", fresh), journeyLongProgressLines(fresh))
 		journeyLongTouch(t, filepath.Join(project, journeyLongGate))
 		end := after.rest(t)
@@ -380,7 +380,7 @@ func TestJourneyLongRunningWork(t *testing.T) {
 		case start < recorded:
 			t.Errorf("reading from %d delivered bytes from %d on", recorded, start)
 		case unread < 0 || start > int64(unread):
-			t.Errorf("reading from %d delivered bytes from %d on, past progress line %d printed after the registry closed at %d",
+			t.Errorf("reading from %d delivered bytes from %d on, past progress line %d printed after the registry closed (offset %d)",
 				recorded, start, closedAt+1, unread)
 		case end != int64(len(want)):
 			t.Errorf("the stdout ended at %d, want %d", end, len(want))

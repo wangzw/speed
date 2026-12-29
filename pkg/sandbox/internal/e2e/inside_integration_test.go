@@ -403,10 +403,7 @@ func TestDefaultLimitsApplyInTheContainer(t *testing.T) {
 			t.Errorf("the set defaults give cpu.max %q, want a quota of %d thousandths of the period", cpu, cpuMillis)
 		}
 
-		got, err := reg.Sandboxes.Get(ctx, unset.ID)
-		if err != nil {
-			t.Fatalf("reading the sandbox created under the declared defaults: %v", err)
-		}
+		got := journeyGet(t, ctx, reg.Sandboxes, unset.ID)
 		if want := (sandbox.Limits{PIDs: 1024}); got.Limits != want {
 			t.Errorf("after the defaults changed, the earlier sandbox has the limits %+v, want %+v", got.Limits, want)
 		}
