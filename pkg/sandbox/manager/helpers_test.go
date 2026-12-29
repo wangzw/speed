@@ -1,0 +1,201 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/vislake/speed/pkg/config"
+	jsonformat "github.com/vislake/speed/pkg/config/format/json"
+	filesource "github.com/vislake/speed/pkg/config/source/file"
+	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/sqlite"
+	"github.com/vislake/speed/pkg/tenant"
+	"github.com/vislake/speed/pkg/tenant/catalog"
+)
+
+// engine is one database a case runs against. Every case that touches a
+// database runs once per entry of engines; the integration build appends
+// PostgreSQL.
+type engine struct {
+	name    string
+	module  core.Module
+	section string
+	locate  func(t *testing.T) string
+}
+
+var engines = []engine{
+	{
+		name:    "sqlite",
+		module:  sqlite.Module(),
+		section: "sqlite",
+		locate:  locateSQLite,
+	},
+}
+
+// locateSQLite returns a DSN for a fresh SQLite file under the test's temporary directory.
+func locateSQLite(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "sandbox.db")
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
+const (
+	tablesTestKey    = "sandbox-manager-tests-root-key-0123456789abcdef"
+	tablesTestModule = "sandbox.manager.tables-test"
+	tablesTestPrefix = "SPEEDSANDBOXTABLES"
+)
+
+// forEachEngine runs fn as a subtest on every engine.
+func forEachEngine(t *testing.T, fn func(t *testing.T, e engine)) {
+	t.Helper()
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) { fn(t, e) })
+	}
+}
+
+// sandboxDatabase is the database the cases run on: the engine's capability
+// with the tenant filter registered, as in production.
+type sandboxDatabase struct {
+	db.Database
+	roster tenant.Catalog
+}
+
+// seeded returns a context that bypasses the tenant filter, for the cases that
+// write or read rows directly.
+func (d sandboxDatabase) seeded(t *testing.T) context.Context {
+	t.Helper()
+	return tenant.CrossTenant(t.Context())
+}
+
+// session returns the connection handle bound to the seeded context.
+func (d sandboxDatabase) session(t *testing.T) *gorm.DB {
+	t.Helper()
+	return d.DB().WithContext(d.seeded(t))
+}
+
+// enter registers the tenant id and returns a context that belongs to it.
+func (d sandboxDatabase) enter(t *testing.T, id string) context.Context {
+	t.Helper()
+	ctx := t.Context()
+	if err := d.roster.Put(ctx, tenant.Tenant{ID: tenant.ID(id), Name: id, Status: tenant.StatusActive}); err != nil {
+		t.Fatalf("registering tenant %q: %v", id, err)
+	}
+	entered, err := d.roster.Enter(ctx, tenant.ID(id))
+	if err != nil {
+		t.Fatalf("entering tenant %q: %v", id, err)
+	}
+	return entered
+}
+
+// openSandboxDatabase delivers the engine's database capability with the
+// encryption key configured, the tenant filter registered and this package's
+// migrations applied by a module that declares nothing else. The assembly is
+// shut down when the test ends.
+func openSandboxDatabase(t *testing.T, e engine) sandboxDatabase {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"db": map[string]any{e.section: map[string]any{
+			"dsn":            e.locate(t),
+			"encryption-key": tablesTestKey,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("encoding the configuration: %v", err)
+	}
+	locator := filepath.Join(t.TempDir(), "config.json")
+	if err = os.WriteFile(locator, body, 0o600); err != nil {
+		t.Fatalf("writing the primary config source: %v", err)
+	}
+	declarer := core.Module{
+		Name:      tablesTestModule,
+		Resources: []any{db.Migrations{FS: migrations}},
+	}
+	modules := []core.Module{e.module, catalog.Module(), declarer}
+	loading := core.New()
+	loading.Register(jsonformat.Module())
+	loading.Register(filesource.Module())
+	loading.Register(core.Module{
+		Name: "host",
+		Resources: []any{config.HostIdentity{
+			Prefix:         tablesTestPrefix,
+			DefaultLocator: (&url.URL{Scheme: "file", Path: locator}).String(),
+		}},
+	})
+	reg := core.New()
+	reg.Register(config.Module())
+	names := make([]string, 0, len(modules))
+	for _, m := range modules {
+		loading.Register(m)
+		reg.Register(m)
+		names = append(names, m.Name)
+	}
+	reader, err := config.Load(t.Context(), loading, nil)
+	if err != nil {
+		t.Fatalf("loading the configuration: %v", err)
+	}
+	reg.Supply(reader, config.ModuleName)
+
+	delivered := make(chan sandboxDatabase, 1)
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- reg.Drive(context.Background(), core.Drive{
+			Depth:        core.StageStart,
+			Participants: names,
+			Action: func(_ context.Context, reg *core.Registry) error {
+				database, resolveErr := core.Resolve[db.Database](reg)
+				if resolveErr != nil {
+					return resolveErr
+				}
+				roster, resolveErr := core.Resolve[tenant.Catalog](reg)
+				if resolveErr != nil {
+					return resolveErr
+				}
+				delivered <- sandboxDatabase{Database: database, roster: roster}
+				<-release
+				return nil
+			},
+		})
+	}()
+	select {
+	case database := <-delivered:
+		t.Cleanup(func() {
+			close(release)
+			if driveErr := <-done; driveErr != nil {
+				t.Errorf("shutting the %s assembly down: %v", e.name, driveErr)
+			}
+		})
+		return database
+	case driveErr := <-done:
+		if driveErr == nil {
+			driveErr = errors.New("the drive ended without delivering the capability")
+		}
+		t.Fatalf("delivering the %s capability with the sandbox tables: %v", e.name, driveErr)
+		return sandboxDatabase{}
+	}
+}
+
+// columnNamesOf lists a table's columns as the engine reports them.
+func columnNamesOf(t *testing.T, database db.Database, table string) []string {
+	t.Helper()
+	types, err := database.DB().Migrator().ColumnTypes(table)
+	if err != nil {
+		t.Fatalf("reading the columns of %s: %v", table, err)
+	}
+	names := make([]string, 0, len(types))
+	for _, column := range types {
+		names = append(names, strings.ToLower(column.Name()))
+	}
+	return names
+}
