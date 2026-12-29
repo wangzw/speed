@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,44 @@ const (
 	tablesTestModule = "sandbox.manager.tables-test"
 	tablesTestPrefix = "SPEEDSANDBOXTABLES"
 )
+
+// The sources the configuration loader names for a sensitive item in its
+// diagnostics.
+const (
+	loadedFromPrimary = "the primary config source"
+	loadedFromDefault = "its declared default"
+)
+
+// sensitiveItemLine returns the diagnostic line the loader writes for the
+// sensitive item at path that takes its value from source.
+func sensitiveItemLine(path, source string) string {
+	return fmt.Sprintf("config: sensitive item %q takes its value from %s", path, source)
+}
+
+// checkLoaderDiagnostics fails the case unless the diagnostics the loader wrote
+// are exactly the lines in want, each once, so a new warning is never hidden
+// among the lines a fixture expects.
+func checkLoaderDiagnostics(t *testing.T, diagnostics string, want []string) {
+	t.Helper()
+	remaining := make(map[string]int, len(want))
+	for _, line := range want {
+		remaining[line]++
+	}
+	for line := range strings.SplitSeq(diagnostics, "\n") {
+		switch {
+		case line == "":
+		case remaining[line] > 0:
+			remaining[line]--
+		default:
+			t.Errorf("loading the configuration wrote the unexpected diagnostic %q", line)
+		}
+	}
+	for line, missing := range remaining {
+		if missing > 0 {
+			t.Errorf("loading the configuration did not write the diagnostic %q", line)
+		}
+	}
+}
 
 // forEachEngine runs fn as a subtest on every engine.
 func forEachEngine(t *testing.T, fn func(t *testing.T, e engine)) {
@@ -140,10 +179,17 @@ func openSandboxDatabase(t *testing.T, e engine) sandboxDatabase {
 		reg.Register(m)
 		names = append(names, m.Name)
 	}
-	reader, err := hostconfig.Load(t.Context(), loading, nil)
+	var diagnostics bytes.Buffer
+	reader, err := hostconfig.LoadWith(t.Context(), loading, nil, hostconfig.LoadOptions{Stderr: &diagnostics})
 	if err != nil {
 		t.Fatalf("loading the configuration: %v", err)
 	}
+	prefix := "db." + e.section + "."
+	checkLoaderDiagnostics(t, diagnostics.String(), []string{
+		sensitiveItemLine(prefix+"dsn", loadedFromPrimary),
+		sensitiveItemLine(prefix+"encryption-key", loadedFromPrimary),
+		sensitiveItemLine(prefix+"encryption-retired-keys", loadedFromDefault),
+	})
 	reg.Supply(reader, hostconfig.ModuleName)
 
 	delivered := make(chan sandboxDatabase, 1)

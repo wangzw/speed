@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,10 +63,17 @@ func enteredContext(t *testing.T, id string) context.Context {
 		reg.Register(m)
 		names = append(names, m.Name)
 	}
-	reader, err := hostconfig.Load(t.Context(), loading, nil)
+	var diagnostics bytes.Buffer
+	reader, err := hostconfig.LoadWith(t.Context(), loading, nil, hostconfig.LoadOptions{Stderr: &diagnostics})
 	if err != nil {
 		t.Fatalf("loading the configuration: %v", err)
 	}
+	prefix := "db." + e.section + "."
+	checkLoaderDiagnostics(t, diagnostics.String(), []string{
+		sensitiveItemLine(prefix+"dsn", loadedFromPrimary),
+		sensitiveItemLine(prefix+"encryption-key", loadedFromDefault),
+		sensitiveItemLine(prefix+"encryption-retired-keys", loadedFromDefault),
+	})
 	reg.Supply(reader, hostconfig.ModuleName)
 
 	var entered context.Context
@@ -92,6 +100,8 @@ func enteredContext(t *testing.T, id string) context.Context {
 	return entered
 }
 
+// TestTenantOf checks that the tenant comes from the context and that a context
+// without one is an internal error that wraps no sentinel.
 func TestTenantOf(t *testing.T) {
 	got, err := tenantOf(enteredContext(t, "acme"))
 	if err != nil || got != "acme" {
@@ -118,6 +128,8 @@ func (e execTimeoutTunables) execTimeout(context.Context) time.Duration { return
 
 type cleanupKey struct{}
 
+// TestCleanupContext checks that the cleanup context survives a canceled
+// parent, keeps the parent's values and ends at exec-timeout.
 func TestCleanupContext(t *testing.T) {
 	clk := clocktest.New(time.Unix(1_700_000_000, 0))
 	timeout := coretest.Scale(30 * time.Second)
@@ -152,6 +164,9 @@ func TestCleanupContext(t *testing.T) {
 	}
 }
 
+// TestPageOf checks the default and the cap of the page size and that a
+// negative limit or an after cursor that is not a lowercase UUID is an invalid
+// request.
 func TestPageOf(t *testing.T) {
 	valid := uuid.Must(uuid.NewV7()).String()
 	cases := []struct {
@@ -212,6 +227,9 @@ func removeDashes(s string) string {
 	return string(out)
 }
 
+// TestRuntimeErr checks that an unclassified runtime error becomes
+// ErrRuntimeUnavailable, a classified one passes through, and an ended context
+// replaces an unclassified one and counts as canceled.
 func TestRuntimeErr(t *testing.T) {
 	raw := errors.New("connection reset")
 
