@@ -1,0 +1,635 @@
+package manager
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"log/slog"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/sandbox/internal/wire"
+)
+
+// ioOutputFixture is a manager with one running sandbox "sbx-1" and one
+// command "cmd-1" in it, answering Output calls through peer.
+type ioOutputFixture struct {
+	tm   *testManager
+	peer *ioPeer
+	ctx  context.Context
+}
+
+func ioNewOutputFixture(t *testing.T, e engine, script ioPeerScript, opts ...testOption) *ioOutputFixture {
+	t.Helper()
+	tm := newTestManager(t, e, opts...)
+	seedSandbox(t, tm, "sbx-1")
+	row := tablesCommandRow(t, "cmd-1", "sbx-1", sandbox.CommandSpec{Argv: []string{"true"}})
+	if err := tm.seeded(t).Create(&row).Error; err != nil {
+		t.Fatalf("seeding the command: %v", err)
+	}
+	peer := &ioPeer{script: script}
+	tm.m.caller = peer
+	return &ioOutputFixture{tm: tm, peer: peer, ctx: enteredContext(t, string(tablesTestTenant))}
+}
+
+func (f *ioOutputFixture) finishCommand(t *testing.T) {
+	t.Helper()
+	err := f.tm.seeded(t).Model(&commandRow{}).Where("id = ?", "cmd-1").Update("state", rowCommandFinished).Error
+	if err != nil {
+		t.Fatalf("finishing the command: %v", err)
+	}
+}
+
+func ioEventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(coretest.Scale(5 * time.Second))
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		runtime.Gosched()
+	}
+}
+
+func ioReadAll(t *testing.T, r io.Reader) (string, error) {
+	t.Helper()
+	b, err := io.ReadAll(r)
+	return string(b), err
+}
+
+// ioOutputChunks replies each chunk at its offset, then the end frame.
+func ioOutputChunks(chunks ...ioOutputChunk) ioPeerScript {
+	return func(c *ioPeerConn) error {
+		var req wire.OutputRequest
+		if err := c.readHeader(&req); err != nil {
+			return err
+		}
+		for _, ch := range chunks {
+			if err := c.replyOutput(ch.offset, []byte(ch.data)); err != nil {
+				return err
+			}
+		}
+		return c.replyEnd()
+	}
+}
+
+type ioOutputChunk struct {
+	offset int64
+	data   string
+}
+
+func TestOutputHeaderAndEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		finished   bool
+		wantFollow bool
+	}{
+		{"running command follows", false, true},
+		{"finished command does not follow", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				var (
+					mu  sync.Mutex
+					req wire.OutputRequest
+				)
+				gate := make(chan struct{})
+				f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+					mu.Lock()
+					err := c.readHeader(&req)
+					mu.Unlock()
+					if err != nil {
+						return err
+					}
+					if err := c.hold(gate); err != nil {
+						return err
+					}
+					if err := c.replyOutput(5, []byte("he")); err != nil {
+						return err
+					}
+					if err := c.replyOutput(7, []byte("llo")); err != nil {
+						return err
+					}
+					return c.replyEnd()
+				})
+				if tc.finished {
+					f.finishCommand(t)
+				}
+				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stderr, Offset: 5, Follow: true})
+				if err != nil {
+					t.Fatalf("Output: %v", err)
+				}
+				defer r.Close()
+				if got := r.Offset(); got != 5 {
+					t.Errorf("initial Offset = %d, want the requested 5", got)
+				}
+				close(gate)
+
+				var got []byte
+				one := make([]byte, 1)
+				for want := int64(6); ; want++ {
+					n, err := r.Read(one)
+					got = append(got, one[:n]...)
+					if err != nil {
+						if !errors.Is(err, io.EOF) {
+							t.Fatalf("Read: %v", err)
+						}
+						break
+					}
+					if off := r.Offset(); off != want {
+						t.Errorf("Offset after %d bytes = %d, want %d", len(got), off, want)
+					}
+				}
+				if string(got) != "hello" || r.Offset() != 10 {
+					t.Errorf("read %q ending at %d, want hello ending at 10", got, r.Offset())
+				}
+				if _, err := r.Read(one); !errors.Is(err, io.EOF) {
+					t.Errorf("Read after EOF = %v, want io.EOF", err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				want := wire.OutputRequest{Stream: wire.StderrDir, Offset: 5, Follow: tc.wantFollow}
+				if req != want {
+					t.Errorf("request header = %+v, want %+v", req, want)
+				}
+			})
+		})
+	}
+}
+
+func TestOutputOffsetJump(t *testing.T) {
+	tests := []struct {
+		name    string
+		offset  int64
+		chunks  []ioOutputChunk
+		reads   []string
+		offsets []int64 // Offset() before each read, once the frame has arrived
+	}{
+		{
+			name:    "after the first frame",
+			chunks:  []ioOutputChunk{{0, "ab"}, {10, "cd"}},
+			reads:   []string{"ab", "cd"},
+			offsets: []int64{0, 10},
+		},
+		{
+			name:    "before the first frame",
+			offset:  3,
+			chunks:  []ioOutputChunk{{7, "xy"}},
+			reads:   []string{"xy"},
+			offsets: []int64{7},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f := ioNewOutputFixture(t, e, ioOutputChunks(tc.chunks...))
+				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Offset: tc.offset})
+				if err != nil {
+					t.Fatalf("Output: %v", err)
+				}
+				defer r.Close()
+				buf := make([]byte, 64)
+				for i, want := range tc.reads {
+					ioEventually(t, "the offset of the next frame", func() bool { return r.Offset() == tc.offsets[i] })
+					n, err := r.Read(buf)
+					if err != nil || string(buf[:n]) != want {
+						t.Fatalf("read %d = %q, %v; want %q", i, buf[:n], err, want)
+					}
+				}
+				last := tc.chunks[len(tc.chunks)-1]
+				if got, want := r.Offset(), last.offset+int64(len(last.data)); got != want {
+					t.Errorf("Offset after the last byte = %d, want %d", got, want)
+				}
+				if _, err := r.Read(buf); !errors.Is(err, io.EOF) {
+					t.Errorf("final Read = %v, want io.EOF", err)
+				}
+			})
+		})
+	}
+}
+
+func TestOutputMalformedFrames(t *testing.T) {
+	negative := make([]byte, 8)
+	binary.BigEndian.PutUint64(negative, ^uint64(0))
+	tests := []struct {
+		name   string
+		offset int64
+		send   func(c *ioPeerConn) error
+	}{
+		{"offset before the requested one", 10, func(c *ioPeerConn) error { return c.replyOutput(5, []byte("x")) }},
+		{"offset moves backwards", 0, func(c *ioPeerConn) error {
+			if err := c.replyOutput(0, []byte("abcd")); err != nil {
+				return err
+			}
+			return c.replyOutput(2, []byte("x"))
+		}},
+		{"payload under 8 bytes", 0, func(c *ioPeerConn) error { return c.reply(wire.KindData, []byte("short")) }},
+		{"negative offset", 0, func(c *ioPeerConn) error { return c.reply(wire.KindData, append(negative, 'x')) }},
+		{"acknowledgement frame", 0, func(c *ioPeerConn) error { return c.reply(wire.KindAck, wire.EncodeAck(1)) }},
+		{"header frame", 0, func(c *ioPeerConn) error { return c.reply(wire.KindHeader, []byte("{}")) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+					var req wire.OutputRequest
+					if err := c.readHeader(&req); err != nil {
+						return err
+					}
+					if err := tc.send(c); err != nil {
+						return err
+					}
+					return c.replyEnd()
+				})
+				var logged bytes.Buffer
+				f.tm.m.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Offset: tc.offset})
+				if err != nil {
+					t.Fatalf("Output: %v", err)
+				}
+				defer r.Close()
+				_, err = ioReadAll(t, r)
+				if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+					t.Fatalf("read error = %v, want ErrRuntimeUnavailable", err)
+				}
+				if log := logged.String(); !strings.Contains(log, `"cause":"malformed"`) || !strings.Contains(log, `"subcommand":"output"`) {
+					t.Errorf("log = %q, want a malformed warning for output", log)
+				}
+			})
+		})
+	}
+}
+
+func TestOutputMidStreamDisconnect(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			if err := c.replyOutput(0, []byte("ab")); err != nil {
+				return err
+			}
+			return c.replyOutput(2, []byte("cd"))
+		})
+		r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+		if err != nil {
+			t.Fatalf("Output: %v", err)
+		}
+		defer r.Close()
+		got, err := ioReadAll(t, r)
+		if got != "abcd" {
+			t.Errorf("bytes before the failure = %q, want abcd", got)
+		}
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Errorf("error = %v, want ErrRuntimeUnavailable", err)
+		}
+		if r.Offset() != 4 {
+			t.Errorf("Offset = %d, want 4, the next undelivered byte", r.Offset())
+		}
+	})
+}
+
+func TestOutputContextEnded(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			if err := c.replyOutput(0, []byte("ab")); err != nil {
+				return err
+			}
+			return c.hold(nil)
+		})
+		ctx, cancel := context.WithCancel(f.ctx)
+		defer cancel()
+		r, err := f.tm.m.Output(ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Follow: true})
+		if err != nil {
+			t.Fatalf("Output: %v", err)
+		}
+		defer r.Close()
+		buf := make([]byte, 8)
+		if n, readErr := r.Read(buf); readErr != nil || string(buf[:n]) != "ab" {
+			t.Fatalf("Read = %q, %v; want ab", buf[:n], readErr)
+		}
+		cancel()
+		_, err = r.Read(buf)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Errorf("Read after cancel = %v, want an error wrapping context.Canceled only", err)
+		}
+		if r.Offset() != 2 {
+			t.Errorf("Offset = %d, want 2", r.Offset())
+		}
+	})
+}
+
+func TestOutputClose(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		var (
+			scriptCtx atomic.Pointer[context.Context]
+			exited    = make(chan struct{})
+		)
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			defer close(exited)
+			scriptCtx.Store(&c.ctx)
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			if err := c.replyOutput(0, []byte("ab")); err != nil {
+				return err
+			}
+			return c.hold(nil)
+		})
+		r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Follow: true})
+		if err != nil {
+			t.Fatalf("Output: %v", err)
+		}
+		buf := make([]byte, 1)
+		if n, err := r.Read(buf); err != nil || n != 1 {
+			t.Fatalf("Read = %d, %v", n, err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		select {
+		case <-exited:
+		default:
+			t.Error("Close returned before the call ended")
+		}
+		if ctx := scriptCtx.Load(); ctx == nil || (*ctx).Err() == nil {
+			t.Error("the context of the call was not cancelled")
+		}
+		if err := r.Close(); err != nil {
+			t.Errorf("second Close: %v", err)
+		}
+		if _, err := r.Read(buf); err == nil || errors.Is(err, io.EOF) {
+			t.Errorf("Read after Close = %v, want an error", err)
+		}
+		if f.tm.manual.Waiters() != 0 {
+			t.Errorf("the state timer is still armed after Close")
+		}
+	})
+}
+
+func TestOutputBackpressure(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		var attempted, returned atomic.Int32
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			for i := range 4 {
+				attempted.Add(1)
+				if err := c.replyOutput(int64(i), []byte{'a' + byte(i)}); err != nil {
+					return err
+				}
+				returned.Add(1)
+			}
+			return c.replyEnd()
+		})
+		r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+		if err != nil {
+			t.Fatalf("Output: %v", err)
+		}
+		defer r.Close()
+		buf := make([]byte, 1)
+		for k := int32(1); k <= 3; k++ {
+			if n, err := r.Read(buf); err != nil || n != 1 {
+				t.Fatalf("Read %d = %d, %v", k, n, err)
+			}
+			ioEventually(t, "the next frame to be offered", func() bool { return attempted.Load() >= k+1 })
+			for range 1000 {
+				runtime.Gosched()
+			}
+			if got := returned.Load(); got > k {
+				t.Fatalf("after %d reads %d frames were taken from the supervisor, want at most %d", k, got, k)
+			}
+		}
+	})
+}
+
+func TestOutputAsksStateOnceAfterGrace(t *testing.T) {
+	setup := func(t *testing.T, e engine, startGrace, execTimeout time.Duration, refreshErr error) (*ioOutputFixture, chan struct{}, chan struct{}) {
+		tun := newFakeTunables()
+		tun.StartGrace, tun.ExecTimeout = startGrace, execTimeout
+		gate := make(chan struct{})
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			if err := c.hold(gate); err != nil {
+				return err
+			}
+			if err := c.replyOutput(0, []byte("late")); err != nil {
+				return err
+			}
+			return c.replyEnd()
+		}, withTunables(tun))
+		asked := make(chan struct{}, 8)
+		f.tm.refresher.refreshFn = func(context.Context, sandboxRow, []commandRow) ([]commandRow, error) {
+			asked <- struct{}{}
+			return nil, refreshErr
+		}
+		return f, asked, gate
+	}
+	for _, tc := range []struct {
+		name        string
+		start, exec time.Duration
+		want        time.Duration
+	}{
+		{"exec-timeout is larger", 10 * time.Second, 30 * time.Second, 30 * time.Second},
+		{"start-grace is larger", 40 * time.Second, 5 * time.Second, 40 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				f, asked, gate := setup(t, e, tc.start, tc.exec, errors.New("status unavailable"))
+				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Follow: true})
+				if err != nil {
+					t.Fatalf("Output: %v", err)
+				}
+				defer r.Close()
+				manual := f.tm.manual
+				if manual.Waiters() != 1 {
+					t.Fatalf("armed timers = %d, want 1", manual.Waiters())
+				}
+				manual.Advance(tc.want - time.Nanosecond)
+				if manual.Waiters() != 1 || len(f.tm.refresher.refreshCalls.all()) != 0 {
+					t.Fatalf("the state was asked before the grace ended")
+				}
+				manual.Advance(time.Nanosecond)
+				<-asked
+				manual.Advance(time.Hour)
+				close(gate)
+				got, err := ioReadAll(t, r)
+				if got != "late" || err != nil {
+					t.Fatalf("read after a failed refresh = %q, %v; want late, nil", got, err)
+				}
+				calls := f.tm.refresher.refreshCalls.all()
+				if len(calls) != 1 || calls[0].Sandbox.ID != "sbx-1" || len(calls[0].Running) != 1 || calls[0].Running[0].ID != "cmd-1" {
+					t.Errorf("refresh calls = %+v, want one for sbx-1 and cmd-1", calls)
+				}
+			})
+		})
+	}
+
+	t.Run("closed before the grace", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, e engine) {
+			f, _, _ := setup(t, e, 10*time.Second, 30*time.Second, nil)
+			r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Follow: true})
+			if err != nil {
+				t.Fatalf("Output: %v", err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if f.tm.manual.Waiters() != 0 {
+				t.Error("the timer is still armed after Close")
+			}
+			f.tm.manual.Advance(time.Hour)
+			if n := len(f.tm.refresher.refreshCalls.all()); n != 0 {
+				t.Errorf("refresh called %d times after Close, want 0", n)
+			}
+		})
+	})
+
+	t.Run("no timer without follow or for a finished command", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, e engine) {
+			f, _, _ := setup(t, e, 10*time.Second, 30*time.Second, nil)
+			r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+			if err != nil {
+				t.Fatalf("Output: %v", err)
+			}
+			if n := f.tm.manual.Waiters(); n != 0 {
+				t.Errorf("timers armed without Follow = %d, want 0", n)
+			}
+			_ = r.Close()
+			f.finishCommand(t)
+			r, err = f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Follow: true})
+			if err != nil {
+				t.Fatalf("Output: %v", err)
+			}
+			defer r.Close()
+			if n := f.tm.manual.Waiters(); n != 0 {
+				t.Errorf("timers armed for a finished command = %d, want 0", n)
+			}
+		})
+	})
+}
+
+func TestOutputPeerAnswersEarly(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		exited := make(chan struct{})
+		f := ioNewOutputFixture(t, e, func(c *ioPeerConn) error {
+			defer close(exited)
+			var req wire.OutputRequest
+			if err := c.readHeader(&req); err != nil {
+				return err
+			}
+			c.hangUp()
+			if err := c.replyOutput(0, []byte("early")); err != nil {
+				return err
+			}
+			return c.replyEnd()
+		})
+		r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+		if err != nil {
+			t.Fatalf("Output: %v", err)
+		}
+		got, err := ioReadAll(t, r)
+		if got != "early" || err != nil {
+			t.Fatalf("read = %q, %v; want early, nil", got, err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		<-exited
+		f.peer.expectSendReturnedNil(t)
+	})
+
+	t.Run("the header cannot be written", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, e engine) {
+			f := ioNewOutputFixture(t, e, nil)
+			var sendErr error
+			sent := make(chan struct{})
+			f.tm.m.caller = &fakeCaller{callFn: func(ctx context.Context, _ sandboxRow, c supervisorCall) error {
+				sendErr = c.Send(ctx, ioFailingWriter{})
+				close(sent)
+				return sendErr
+			}}
+			r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+			if err != nil {
+				t.Fatalf("Output: %v", err)
+			}
+			defer r.Close()
+			<-sent
+			if !errors.Is(sendErr, io.ErrClosedPipe) {
+				t.Errorf("Send = %v, want the write error", sendErr)
+			}
+			if _, err := r.Read(make([]byte, 1)); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+				t.Errorf("Read = %v, want ErrRuntimeUnavailable", err)
+			}
+		})
+	})
+}
+
+type ioFailingWriter struct{}
+
+func (ioFailingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestOutputRejects(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := ioNewOutputFixture(t, e, ioOutputChunks())
+		other := enteredContext(t, "other")
+
+		tests := []struct {
+			name string
+			ctx  context.Context
+			id   string
+			q    sandbox.OutputQuery
+			want error
+		}{
+			{"unknown stream", f.ctx, "cmd-1", sandbox.OutputQuery{Stream: "stdin"}, sandbox.ErrInvalidRequest},
+			{"no stream", f.ctx, "cmd-1", sandbox.OutputQuery{}, sandbox.ErrInvalidRequest},
+			{"negative offset", f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Offset: -1}, sandbox.ErrInvalidRequest},
+			{"bad query on a missing command", f.ctx, "cmd-none", sandbox.OutputQuery{Stream: "x"}, sandbox.ErrInvalidRequest},
+			{"unknown command", f.ctx, "cmd-none", sandbox.OutputQuery{Stream: sandbox.Stdout}, sandbox.ErrCommandNotFound},
+			{"other tenant", other, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout}, sandbox.ErrCommandNotFound},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				r, err := f.tm.m.Output(tc.ctx, tc.id, tc.q)
+				if r != nil {
+					_ = r.Close()
+				}
+				if !errors.Is(err, tc.want) {
+					t.Errorf("Output = %v, want %v", err, tc.want)
+				}
+			})
+		}
+		if len(f.peer.subs) != 0 {
+			t.Errorf("the supervisor was called %d times for rejected requests", len(f.peer.subs))
+		}
+
+		if err := f.tm.seeded(t).Model(&sandboxRow{}).Where("id = ?", "sbx-1").Update("state", rowStateSuspended).Error; err != nil {
+			t.Fatalf("suspending the sandbox: %v", err)
+		}
+		if _, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout}); !errors.Is(err, sandbox.ErrStateConflict) {
+			t.Errorf("Output on a suspended sandbox = %v, want ErrStateConflict", err)
+		}
+		if len(f.peer.subs) != 0 {
+			t.Errorf("the supervisor was called for a suspended sandbox")
+		}
+	})
+}
