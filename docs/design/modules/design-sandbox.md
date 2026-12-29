@@ -336,6 +336,7 @@ const SupervisorDir = "/.speed-sandbox"
 const GenerationPath = SupervisorDir + "/generation"
 
 // SupervisorPath 交回一份监督程序在计算实例里的路径，digest 是它内容的摘要。
+// digest 取这一份文件内容 SHA-256 的小写十六进制，每种架构的一份各按自己的内容取；结果是 SupervisorDir + "/" + digest + "/supervisor"。
 func SupervisorPath(digest string) string
 
 var (
@@ -763,7 +764,7 @@ RowsAffected == 0 → 该范围到上限
 | `read-file`、`write-file` | 读写沙箱内的一个文件 | 读写完成之后 |
 | `idle` | 供后端用作计算实例的主进程：启动时为上一次运行留下的命令收尾，然后等待 | 不返回 |
 
-**每个版本的监督程序各在各的路径上。** 监督程序放在 `SupervisorDir` 之下以它内容的摘要命名的目录里，`sandbox.manager` 只调用自己带的那一份。计算实例里没有这一份时那次 `Exec` 交回包裹 `ErrSupervisorUnavailable` 的错误，后端只在要执行的文件不存在时这样答：`sandbox.manager` 取得占有、调一次 `Runtime.Ensure` 把它放进去，再试一次，仍调不通答 `ErrSupervisorUnavailable`。已有的各份不删除、不改写，升级途中新旧副本各用各的一份。
+**每个版本的监督程序各在各的路径上。** 监督程序放在 `SupervisorDir` 之下以它内容的摘要命名的目录里，`sandbox.manager` 只调用自己带的那一份。配置 `supervisor` 列了多种架构时，`sandbox.manager` 不知道计算实例是哪种架构，依次试各架构的那一份：先试本进程对这个沙箱上次调通的那一份，各份都答 `ErrSupervisorUnavailable` 才按没有这一份处理。计算实例里没有这一份时那次 `Exec` 交回包裹 `ErrSupervisorUnavailable` 的错误，后端只在要执行的文件不存在时这样答：`sandbox.manager` 取得占有、调一次 `Runtime.Ensure` 把它放进去，再试一次，仍调不通答 `ErrSupervisorUnavailable`。已有的各份不删除、不改写，升级途中新旧副本各用各的一份。
 
 **记录目录里有一部分格式固定不变，其余兼容仍在用的各个版本。** 计算实例的主进程是建立它时那一份监督程序，挂起与恢复不重建计算实例，这一份可以比当前的旧任意多个版本，而它在每次启动时要读写当前版本建立的命令目录；沙箱里也可能有旧的一份起的监督进程在看着运行中的命令。因此命令目录的位置与名字，`boot`、`claim` 与 `status` 的名字及其存在与否的含义，`boot` 的内容（启动序号的十进制文本），以及原因为 `lost` 的 `status` 的内容，是不随版本改变的格式。`boot` 先写临时文件再改名，内容不是十进制数的按没有 `boot` 处理。其余的格式与 `ctl` 的约定，新的监督程序须兼容仍有计算实例在用的各个版本，使那些命令仍可查询、读取、写入与取消。
 
@@ -1057,7 +1058,7 @@ k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、后端工厂、哨兵 | 未实现 | — |
+| 接口与根包类型、后端工厂、哨兵 | 部分实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed` |
 | 生命周期与命令 `sandbox.manager` | 未实现 | — |
 | Docker 后端 `sandbox.docker` | 未实现 | — |
 | 监督程序 `pkg/sandbox/supervisor` | 未实现 | — |
