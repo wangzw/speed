@@ -9,7 +9,7 @@ COPY web/ /src/web/
 COPY starters/demo/web/ /src/starters/demo/web/
 
 RUN PNPM_VERSION="$(node -e 'process.stdout.write(require("/src/web/package.json").packageManager.replace(/^pnpm@/, ""))')" \
-    && npm install --global "pnpm@${PNPM_VERSION}"
+    && npm install --global --allow-scripts="pnpm@${PNPM_VERSION}" "pnpm@${PNPM_VERSION}"
 
 RUN pnpm -C /src/web install --frozen-lockfile
 
