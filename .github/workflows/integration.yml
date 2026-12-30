@@ -17,6 +17,12 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Silences the default-branch hint that git init prints inside actions/checkout.
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: advice.defaultBranchName
+  GIT_CONFIG_VALUE_0: "false"
+
 jobs:
   integration-pkg:
     runs-on: ubuntu-26.04

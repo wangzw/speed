@@ -123,6 +123,13 @@ holds the setup action's two Playwright install steps to the exact coreutils
 `timeout --kill-after=30s 15m` wrapper and holds the integration, browser and
 end-to-end job timeouts to their unchanged values.
 
+`test_workflow_git_advice.py` is likewise no script's suite: it reads every
+workflow under `.github/workflows/` that contains an `actions/checkout` step
+and holds its top-level `env` to `GIT_CONFIG_COUNT: "1"`,
+`GIT_CONFIG_KEY_0: advice.defaultBranchName` and `GIT_CONFIG_VALUE_0: "false"`,
+which keeps the default-branch hint of `git init` out of the checkout logs, and
+holds the jobs and steps of those workflows to setting none of the three.
+
 `test_web_cache_workflows.py` is likewise no script's suite: it reads
 `.github/workflows/ci.yml`, `.github/workflows/e2e.yml`, the Makefile and the
 demo host's manifest to hold the frontend CI cache policy. The keys hash the
