@@ -526,6 +526,7 @@ type testManagerSetup struct {
 	outbox    outbox.Outbox
 	audit     audit.Audit
 	kept      map[string]bool
+	database  *credentialDatabase
 }
 
 // testOption changes how newTestManager builds the manager.
@@ -552,6 +553,12 @@ func withListener(l credential.Listener) testOption {
 func withOutbox(o outbox.Outbox) testOption { return func(s *testManagerSetup) { s.outbox = o } }
 
 func withAudit(a audit.Audit) testOption { return func(s *testManagerSetup) { s.audit = a } }
+
+// withDatabase builds the manager on the database of another test manager
+// instead of a new one.
+func withDatabase(d credentialDatabase) testOption {
+	return func(s *testManagerSetup) { s.database = &d }
+}
 
 // withRealConstructors keeps what the real constructors built for the seams of
 // those names, instead of replacing them with doubles. The names are
@@ -645,11 +652,11 @@ var seamSwaps = []seamSwap{
 }
 
 // newTestManager builds a manager through newManager on a migrated database of
-// the engine, then replaces its five seams and its three built-in kind
-// implementations with doubles. It also supplies fake tunables and a manual
-// clock that starts at testEpoch. The manager has no runner, listener, outbox
-// or audit unless an option gives one. The options replace what is supplied
-// or keep a real constructor.
+// the engine, or on the one withDatabase gives, then replaces its five seams
+// and its three built-in kind implementations with doubles. It also supplies
+// fake tunables and a manual clock that starts at testEpoch. The manager has
+// no runner, listener, outbox or audit unless an option gives one. The options
+// replace what is supplied or keep a real constructor.
 func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 	t.Helper()
 	setup := testManagerSetup{kept: map[string]bool{}}
@@ -662,7 +669,12 @@ func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 		}
 	}
 
-	database := openCredentialDatabase(t, e)
+	var database credentialDatabase
+	if setup.database != nil {
+		database = *setup.database
+	} else {
+		database = openCredentialDatabase(t, e)
+	}
 	txCatalog, ok := database.roster.(catalog.TxCatalog)
 	if !ok {
 		t.Fatalf("the roster %T does not implement catalog.TxCatalog", database.roster)
