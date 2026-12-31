@@ -284,3 +284,137 @@ look for `127.0.0.1:5432`. An integration run that cannot reach the server
 fails; it never skips.
 
 Waits in a test go through `coretest.Scale`, which reads `GATE_TIME_SCALE`.
+
+## Assembly
+
+The module is `credential.manager` (`ModuleName`). Its configuration items and
+its settings both live under that name, and `init` in `module.go` registers
+`Module()` with `core.ProcessRegistry`. The design's configuration and settings
+sections say what each item means; this section records the shape the code
+gives them.
+
+### Configuration
+
+`config.go` declares three items, all from the primary source or the
+environment: `directory-root`, `providers` and `kinds`. `providers` is marked
+sensitive because it holds client secrets. `readConfig` decodes and validates
+them; the module reads it in `Prepare`, so a bad value fails the assembly
+before anything is built, and again in `New`. Every error it builds wraps
+`manager.ErrInvalidConfig`, names the full key, such as
+`credential.manager.providers[acme].token-url`, and never repeats an address,
+since an address may hold a credential. A decoding error from the host comes
+back as it is.
+
+- `directory-root` is empty or an absolute path. Empty accepts no directory
+  kind.
+- `providers` is a list. The keys of an element are `name`, `auth-url`,
+  `token-url`, `device-url`, `revoke-url`, `userinfo-url`, `client-id`,
+  `client-secret`, `redirect-url`, `scopes` and `allow-private`. `name`,
+  `token-url` and `client-id` are required, a name is declared once, and
+  `redirect-url` is required when `auth-url` is set. Every address is `https`,
+  has a host and carries no user information. A key that names none of these is
+  rejected: the configuration does not check keys inside a container, so the
+  element keeps the unclaimed keys in a `config:",remain"` map and the module
+  reports the first.
+- `kinds` is a map from kind name to an element with the typed keys `image` and
+  `idle-after` (never negative; zero takes the value the kind gives) and every
+  other key kept verbatim in the same way. `kindConfig.tree` is those other keys
+  plus a non-empty `image`, so `Support.Config` and `Support.ConfigList` read
+  what the kind declared. This module validates one subtree only:
+  `kinds.ssh-agent.agents` maps an agent name to an entry with a required
+  absolute `socket` and an optional `tenants` list of tenant identifiers, and no
+  other key. It never touches the socket. The keys of any other kind belong to
+  the module that declares the kind.
+- An agent name is 1 to 64 characters of `a-z`, `0-9`, `-` and `_`, starting
+  with a letter or a digit (`validAgentName`). A dot is excluded because
+  `Support.Config` walks the subtree by dot-separated segments.
+- `registerSecrets` registers each non-empty client secret as a literal
+  redaction rule. It runs before the module's logger is bound, because a rule
+  governs only loggers bound after it.
+
+### Settings
+
+`settings.go` declares the thirteen settings of the design, their defaults and
+their domains. Each is a `settingSpec` whose `admits` function judges both a
+write and a read, and each has a title and a description under
+`credential.manager.<setting>.title` and `.description` in `locales/`.
+`settingsTunables` implements `tunables` over `settings.Store`, which may be
+nil. A read that fails, or returns a value outside the domain, answers the
+declared default and logs one Warn for that fault; the line is not repeated
+while the cause is unchanged and the fault is forgotten once the setting reads
+well again. `leaseDuration` is never shorter than the renewal's time limit plus
+one minute. `tenantMaxCredentials` reads the tenant layer, and an identifier
+outside the tenant domain answers the default without reading, because the
+settings package panics on one.
+
+### Built-in kinds
+
+`builtin_kinds.go` declares `static`, `oauth`, `directory`, `ssh-key` and
+`ssh-agent` as resources of the module. `static` is a free-form value kind,
+`oauth` is a value kind only an `Authorizer` creates, `directory` is the
+directory form with no refresh, and `ssh-key` and `ssh-agent` are signing kinds
+that take `private_key` and `agent`. None carries an implementation: the
+registry puts the manager's own renewer and signers into `oauth`, `ssh-key` and
+`ssh-agent` when they are looked up, and `static` and `directory` have none.
+`ssh-agent` is declared whether or not an agent is configured. A kind a second
+module declares under a taken name fails the assembly, and the kinds of a module
+reported as disabled are dropped.
+
+### Audit
+
+`audit.go` builds the module's `audit.Vocabulary` from the six actions in
+`shared.go`: `credential.manager.value.issued`, `value.renewed`,
+`directory.refreshed`, `credential.invalidated`, `credential.removed` and
+`signature.made`. Each has the title key `<action>.title`. The vocabulary
+declares no outcome, since `audit.admin` declares `success` and `failed` for
+every module. A row is written with `writeAudit`; its detail holds identifiers
+only, and the credential's ID is under `credential_id`.
+
+### Descriptor, `Init`, `Start` and `Stop`
+
+`Module()` requires the database, `tenant.Catalog` and `catalog.TxCatalog`.
+Settings, clock, meter provider, logger, `authn.Accounts`, `authn.Memberships`,
+the event bus, the outbox and audit are optional, and the module runs without
+them. It provides `Credentials`, `Uses` and `Authorizer` exclusively and the two
+authn lifecycle hooks beside any other provider. The `credential.Runner` and
+the `credential.Listener` values are not requirements: `Init` takes whichever
+the assembly delivers, and subscribes through `subscribeMembers` only when an
+event bus is present.
+
+`Start` runs in this order and stops at the first error:
+
+1. The encryption check. `checkEncryption` seals and opens one value through the
+   database's field encryption without touching a table. A database with no
+   field-encryption key answers an error wrapping `ErrInvalidConfig`, so the
+   process fails at start rather than at the first `Create`.
+2. The diagnostics. `logDiagnostics` writes one Info line, with the field
+   `missing`, for each absent part of a complete assembly: `runner`, `outbox`,
+   `accounts`, `memberships`, `directory-root`, or `directory-root-marker` when
+   the root is configured but not mounted. A complete assembly writes none, and
+   an absent event bus is not reported.
+3. The metric callbacks, through `registerGauges`, when there is a meter.
+4. The renewal loop `credential.manager.renew` and the scan loop
+   `credential.manager.scan`.
+
+Both loops tick every ten seconds, the lower bound of `renew-interval` and
+`scan-interval`, run a round when they start, and do not back off after a
+failed round. `pacedRound` reads the interval anew at each tick and runs the
+body only when that interval has passed since the last round began, so a
+changed setting takes effect on the next round. The scan loop runs `scanRound`
+only when `directory-root` is set and `reconcileMembers` only when both authn
+capabilities are assembled; a failure of one does not stop the other, and their
+errors are joined.
+
+`Stop` does nothing before `Start` or after a `Stop`. Otherwise it unregisters
+the metric callbacks, stops the two loops, and closes the directory store when
+it implements `io.Closer`, then returns the joined errors.
+
+### Running the assembly cases
+
+The cases are named by area: `TestConfig*` and `TestAgentNameValidation` for
+the configuration; `TestSettings*` and `TestTunables*` for the settings;
+`TestBuiltinKinds*` for the kinds; `TestAudit*` for the vocabulary;
+`TestModule*` for the descriptor and `Init`; `TestStart*`, `TestStop*` and the
+two loop cases `TestRenewLoopGatesOnSetting` and `TestScanLoop*` for the start
+and stop sequence; `TestLocaleKeysAreAllDeclared` for the locale resources. Run
+them by name as under Tests above. They use SQLite and need no compose backend.
