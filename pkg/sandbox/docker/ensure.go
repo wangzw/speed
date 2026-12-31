@@ -156,7 +156,8 @@ func supervisorDigest(inst sandbox.Instance, arch string) (string, error) {
 }
 
 // replaceStaleContainer removes a never-started container whose main process is not the instance's
-// current supervisor for arch and makes it again by createContainer, keeping the record volume.
+// current supervisor for arch, with its anonymous volumes, and makes it again by createContainer,
+// keeping the record volume.
 // A container whose main process is current is left as it is. It returns the
 // architecture of the image the container now has.
 func (r *dockerRuntime) replaceStaleContainer(ctx context.Context, inst sandbox.Instance, name string, cfg *container.Config, arch string) (string, error) {
@@ -167,7 +168,7 @@ func (r *dockerRuntime) replaceStaleContainer(ctx context.Context, inst sandbox.
 	if cfg != nil && slices.Equal(cfg.Entrypoint, []string{sandbox.SupervisorPath(digest), "idle"}) {
 		return arch, nil
 	}
-	if err = r.calls.ContainerRemove(ctx, inst.SandboxID, name, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+	if err = r.calls.ContainerRemove(ctx, inst.SandboxID, name, client.ContainerRemoveOptions{RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 		return "", err
 	}
 	return r.createContainer(ctx, inst, name)

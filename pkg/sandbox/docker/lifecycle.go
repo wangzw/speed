@@ -24,11 +24,11 @@ func (r *dockerRuntime) Release(ctx context.Context, sandboxID string) error {
 	return nil
 }
 
-// Remove force-removes the sandbox's container and then its record volume. Each of the two
-// that does not exist counts as removed, so a repeated call succeeds. A failure to remove the
-// container leaves the record volume alone.
+// Remove force-removes the sandbox's container together with its anonymous volumes and then its
+// record volume. Each of the two that does not exist counts as removed, so a repeated call
+// succeeds. A failure to remove the container leaves the record volume alone.
 func (r *dockerRuntime) Remove(ctx context.Context, sandboxID string) error {
-	err := r.calls.ContainerRemove(ctx, sandboxID, containerName(r.deployment, sandboxID), client.ContainerRemoveOptions{Force: true})
+	err := r.calls.ContainerRemove(ctx, sandboxID, containerName(r.deployment, sandboxID), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 	if err != nil && !errdefs.IsNotFound(err) {
 		return err
 	}

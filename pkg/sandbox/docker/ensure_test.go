@@ -514,8 +514,8 @@ func TestEnsureChecksTheMountSourcesOfAnExistingContainer(t *testing.T) {
 }
 
 // TestEnsureMakesAgainANeverStartedContainerWithAnOldSupervisor checks that a never-started
-// container whose main process is an earlier supervisor is removed and made again with the record
-// volume kept, and that one started before is not.
+// container whose main process is an earlier supervisor is removed together with its anonymous
+// volumes and made again with the record volume kept, and that one started before is not.
 func TestEnsureMakesAgainANeverStartedContainerWithAnOldSupervisor(t *testing.T) {
 	old := []string{sandbox.SupervisorPath(prestartDigest([]byte("an earlier supervisor program"))), "idle"}
 	existing := func(w *ensureWorld, startedAt string) {
@@ -546,8 +546,8 @@ func TestEnsureMakesAgainANeverStartedContainerWithAnOldSupervisor(t *testing.T)
 		t.Fatalf("calls = %v, want %v", order, want)
 	}
 	remove := w.d.received("ContainerRemove")[0]
-	if remove.Args[0] != prestartContainer || remove.Args[1].(client.ContainerRemoveOptions).RemoveVolumes {
-		t.Errorf("removed %v with %+v", remove.Args[0], remove.Args[1])
+	if remove.Args[0] != prestartContainer || !remove.Args[1].(client.ContainerRemoveOptions).RemoveVolumes {
+		t.Errorf("removed %v with %+v, want its anonymous volumes removed with it", remove.Args[0], remove.Args[1])
 	}
 	if got := w.created().Config.Entrypoint; !slices.Equal(got, ensureCurrentEntrypoint()) {
 		t.Errorf("entrypoint of the new container = %v, want %v", got, ensureCurrentEntrypoint())

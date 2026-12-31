@@ -95,8 +95,12 @@ func TestRemoveDeletesTheRecordVolumeAfterTheContainer(t *testing.T) {
 		if got, want := receivedMethods(d), []string{"ContainerRemove", "VolumeRemove"}; !slices.Equal(got, want) {
 			t.Fatalf("the calls are %v, want %v", got, want)
 		}
-		if opts := d.received("ContainerRemove")[0].Args[1].(client.ContainerRemoveOptions); !opts.Force {
+		opts := d.received("ContainerRemove")[0].Args[1].(client.ContainerRemoveOptions)
+		if !opts.Force {
 			t.Errorf("the container was removed with %+v, want force", opts)
+		}
+		if !opts.RemoveVolumes {
+			t.Errorf("the container was removed with %+v, want its anonymous volumes removed with it", opts)
 		}
 		if got := d.received("ContainerRemove")[0].Args[0]; got != containerName(lifecycleDeployment, testSandbox) {
 			t.Errorf("the container removed is %v", got)
