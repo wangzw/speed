@@ -57,6 +57,9 @@ func (m *manager) resumeStored(ctx context.Context, id string) error {
 	case releaseErr != nil:
 		return fmt.Errorf("sandbox %s: handing back the lease after resuming: %w", id, releaseErr)
 	}
+	if ensureErr == nil {
+		m.calls.start(tenantID, id)
+	}
 	return ensureErr
 }
 

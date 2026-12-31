@@ -79,8 +79,18 @@ type sandboxRow struct {
 	Generation  int64   `gorm:"column:generation;not null"`
 	LeaseHolder string  `gorm:"column:lease_holder;not null"`
 	LeaseUntil  int64   `gorm:"column:lease_until;not null"`
-	CreatedAt   int64   `gorm:"column:created_at;not null;autoCreateTime:false"`
-	UpdatedAt   int64   `gorm:"column:updated_at;not null;autoUpdateTime:false"`
+	// Calls is whether the sandbox takes outbound calls. CallsHolder and
+	// CallsLeaseUntil are the mark and the expiry, on the database clock, of
+	// the replica that serves them; they are independent of the lease.
+	// ResumePending is set from a resume's acquisition until its hand-back.
+	// Arch is empty until an Ensure has reported one.
+	Calls           bool   `gorm:"column:calls;not null"`
+	CallsHolder     string `gorm:"column:calls_holder;not null"`
+	CallsLeaseUntil int64  `gorm:"column:calls_lease_until;not null"`
+	ResumePending   bool   `gorm:"column:resume_pending;not null"`
+	Arch            string `gorm:"column:arch;not null"`
+	CreatedAt       int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	UpdatedAt       int64  `gorm:"column:updated_at;not null;autoUpdateTime:false"`
 }
 
 func (sandboxRow) TableName() string { return sandboxesTable }

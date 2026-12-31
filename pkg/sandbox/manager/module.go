@@ -13,11 +13,13 @@ import (
 	hostconfig "github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/event/outbox"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/loop"
 	"github.com/vislake/speed/pkg/observability"
 	"github.com/vislake/speed/pkg/quiesce"
 	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 	"github.com/vislake/speed/pkg/settings"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -30,8 +32,8 @@ var (
 )
 
 // Module is the descriptor a host registers. The runtime, the database and
-// the tenant roster are required; settings, clock, metrics and logging are
-// optional.
+// the tenant roster are required; settings, clock, metrics, logging and the
+// transactional outbox are optional.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -43,6 +45,7 @@ func Module() core.Module {
 			{Token: (*clock.Clock)(nil), Optional: true},
 			{Token: (*observability.MeterProvider)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*outbox.Outbox)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*sandbox.Sandboxes)(nil), Exclusive: true},
@@ -68,6 +71,19 @@ func Module() core.Module {
 
 		New: func(_ context.Context, reg *core.Registry) (any, error) {
 			return newProduct(reg)
+		},
+
+		Init: func(_ context.Context, reg *core.Registry, instance any) error {
+			p, ok := instance.(*product)
+			if !ok || p == nil {
+				return nil
+			}
+			handlers, err := callHandlerTable(core.ResolveAll[sandbox.CallHandler](reg))
+			if err != nil {
+				return err
+			}
+			p.callHandlers = handlers
+			return nil
 		},
 
 		Start: func(ctx context.Context, _ *core.Registry, instance any) error {
@@ -180,6 +196,10 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, err
 	}
+	staging, _, err := optionalProvider[outbox.Outbox](reg, "the outbox")
+	if err != nil {
+		return nil, err
+	}
 
 	var logger *slog.Logger
 	tunableLogger := log.Default()
@@ -202,9 +222,29 @@ func newProduct(reg *core.Registry) (*product, error) {
 		Logger:   logger,
 		Meter:    meter,
 		Catalog:  roster,
+		Outbox:   staging,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &product{manager: m, meter: meter}, nil
+}
+
+// callHandlerTable indexes the handlers by service name. A name that is not a
+// valid service name, or that two handlers report, fails the assembly.
+func callHandlerTable(handlers []sandbox.CallHandler) (map[string]sandbox.CallHandler, error) {
+	table := make(map[string]sandbox.CallHandler, len(handlers))
+	for _, h := range handlers {
+		name := h.Service()
+		if err := wire.ValidService(name); err != nil {
+			return nil, fmt.Errorf("%w: %s: the call handler %T reports the service name %q, which is not usable: %w",
+				sandbox.ErrInvalidConfig, ModuleName, h, name, err)
+		}
+		if _, taken := table[name]; taken {
+			return nil, fmt.Errorf("%w: %s: more than one call handler reports the service name %q",
+				sandbox.ErrInvalidConfig, ModuleName, name)
+		}
+		table[name] = h
+	}
+	return table, nil
 }

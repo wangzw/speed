@@ -29,7 +29,7 @@ func descriptorResource[T any](t *testing.T, m core.Module) T {
 
 // TestSettingsDeclareTheirTexts checks that the catalog's two locale files hold
 // the same keys and a non-empty entry for every title and description the
-// twelve settings name, and that no setting declares a control.
+// fourteen settings name, and that no setting declares a control.
 func TestSettingsDeclareTheirTexts(t *testing.T) {
 	catalog := descriptorResource[i18n.Catalog](t, Module())
 	if catalog.FS == nil || catalog.Pattern != "locales/*.json" {
@@ -52,8 +52,8 @@ func TestSettingsDeclareTheirTexts(t *testing.T) {
 	}
 
 	items := descriptorResource[settings.Schema](t, Module()).Items
-	if len(items) != 12 {
-		t.Fatalf("the module declares %d settings, want 12", len(items))
+	if len(items) != 14 {
+		t.Fatalf("the module declares %d settings, want 14", len(items))
 	}
 	if len(en) != 2*len(items) {
 		t.Errorf("the catalog holds %d entries, want %d", len(en), 2*len(items))

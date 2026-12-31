@@ -142,6 +142,8 @@ type fakeTunables struct {
 	CancelGrace   time.Duration
 	RecordLimit   int64
 	FileLimit     int64
+	CallLimit     int64
+	CallTimeout   time.Duration
 	ExecTimeout   time.Duration
 	StartGrace    time.Duration
 	LeaseDuration time.Duration
@@ -163,6 +165,8 @@ func newFakeTunables() *fakeTunables {
 		CancelGrace:        5 * time.Second,
 		RecordLimit:        1 << 20,
 		FileLimit:          1 << 20,
+		CallLimit:          1 << 16,
+		CallTimeout:        20 * time.Second,
 		ExecTimeout:        30 * time.Second,
 		StartGrace:         10 * time.Second,
 		LeaseDuration:      30 * time.Second,
@@ -202,6 +206,16 @@ func (f *fakeTunables) recordLimit(context.Context) int64 {
 func (f *fakeTunables) fileLimit(context.Context) int64 {
 	f.calls.record("fileLimit")
 	return f.FileLimit
+}
+
+func (f *fakeTunables) callLimit(context.Context) int64 {
+	f.calls.record("callLimit")
+	return f.CallLimit
+}
+
+func (f *fakeTunables) callTimeout(context.Context) time.Duration {
+	f.calls.record("callTimeout")
+	return f.CallTimeout
 }
 
 func (f *fakeTunables) execTimeout(context.Context) time.Duration {
@@ -642,6 +656,84 @@ func (f *fakeCaller) deliver(ctx context.Context, c supervisorCall, aborted <-ch
 	return nil
 }
 
+// fakeCallsStart is one start call of a fakeCallsServer.
+type fakeCallsStart struct{ TenantID, SandboxID string }
+
+// fakeCallsServer is a callsServer that records its calls. startFn and stopFn,
+// when set, run inside the call; set them before the fake is shared between
+// goroutines. It is safe for concurrent use.
+type fakeCallsServer struct {
+	startFn func(tenantID, sandboxID string)
+	stopFn  func(ctx context.Context)
+
+	startCalls fakeCalls[fakeCallsStart]
+	stopCalls  fakeCalls[struct{}]
+}
+
+var _ callsServer = (*fakeCallsServer)(nil)
+
+func (f *fakeCallsServer) start(tenantID, sandboxID string) {
+	f.startCalls.record(fakeCallsStart{TenantID: tenantID, SandboxID: sandboxID})
+	if f.startFn != nil {
+		f.startFn(tenantID, sandboxID)
+	}
+}
+
+func (f *fakeCallsServer) stopAll(ctx context.Context) {
+	f.stopCalls.record(struct{}{})
+	if f.stopFn != nil {
+		f.stopFn(ctx)
+	}
+}
+
+// TestFakeCallsServerRecords checks that the fake records every start with its
+// arguments and every stopAll, concurrent calls included, and runs the hooks
+// inside the call.
+func TestFakeCallsServerRecords(t *testing.T) {
+	var f fakeCallsServer
+	f.stopAll(t.Context())
+	if n := len(f.startCalls.all()); n != 0 {
+		t.Errorf("start calls before any start = %d, want none", n)
+	}
+	if n := len(f.stopCalls.all()); n != 1 {
+		t.Errorf("stopAll before any start was recorded %d times, want 1", n)
+	}
+
+	var hooked []string
+	f.startFn = func(tenantID, sandboxID string) { hooked = append(hooked, tenantID+"/"+sandboxID) }
+	f.start("acme", "sbx-1")
+	f.start("globex", "sbx-2")
+	want := []fakeCallsStart{{"acme", "sbx-1"}, {"globex", "sbx-2"}}
+	if got := f.startCalls.all(); !reflect.DeepEqual(got, want) {
+		t.Errorf("start calls = %+v, want %+v", got, want)
+	}
+	if !reflect.DeepEqual(hooked, []string{"acme/sbx-1", "globex/sbx-2"}) {
+		t.Errorf("the start hook saw %v", hooked)
+	}
+
+	var stopped sync.WaitGroup
+	for range 8 {
+		stopped.Go(func() {
+			f.start("acme", "sbx-3")
+			f.stopAll(t.Context())
+		})
+	}
+	stopped.Wait()
+	if n := len(f.startCalls.all()); n != 10 {
+		t.Errorf("start calls after the concurrent ones = %d, want 10", n)
+	}
+	if n := len(f.stopCalls.all()); n != 9 {
+		t.Errorf("stopAll calls after the concurrent ones = %d, want 9", n)
+	}
+
+	var seen context.Context
+	f.stopFn = func(ctx context.Context) { seen = ctx }
+	f.stopAll(t.Context())
+	if seen == nil {
+		t.Error("the stop hook did not run")
+	}
+}
+
 // fakeCatalog stands in for the tenant catalog; every method panics, so a test
 // that needs one answers it by embedding its own.
 type fakeCatalog struct{ tenant.Catalog }
@@ -673,7 +765,7 @@ func withCatalog(c tenant.Catalog) testOption { return func(s *testManagerSetup)
 func withMeter(m metric.Meter) testOption { return func(s *testManagerSetup) { s.meter = m } }
 
 // withRealSeam keeps the real implementation of one seam. The names are
-// leaser, slots, destroyer, refresher and caller.
+// leaser, slots, destroyer, refresher, caller and calls.
 func withRealSeam(names ...string) testOption {
 	return func(s *testManagerSetup) {
 		for _, n := range names {
@@ -697,6 +789,7 @@ type testManager struct {
 	destroyer *fakeDestroyer
 	refresher *fakeRefresher
 	caller    *fakeCaller
+	calls     *fakeCallsServer
 }
 
 // seeded returns the manager's connection handle bound to a context that
@@ -710,7 +803,7 @@ func (tm *testManager) seeded(t *testing.T) *gorm.DB {
 var testEpoch = time.Unix(1_700_000_000, 0)
 
 // newTestManager builds a manager on a real database of the engine, with the
-// five seams replaced by doubles, a manual clock, a fake runtime and fake
+// six seams replaced by doubles, a manual clock, a fake runtime and fake
 // tunables. Options replace those or keep a real seam.
 func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 	t.Helper()
@@ -771,6 +864,10 @@ func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 	if !setup.realSeams["caller"] {
 		tm.caller = &fakeCaller{}
 		m.caller = tm.caller
+	}
+	if !setup.realSeams["calls"] {
+		tm.calls = &fakeCallsServer{}
+		m.calls = tm.calls
 	}
 	return tm
 }
@@ -905,6 +1002,8 @@ func TestFakeTunablesAnswerAsSet(t *testing.T) {
 		{"cancelGrace", f.cancelGrace(ctx), f.CancelGrace},
 		{"recordLimit", f.recordLimit(ctx), f.RecordLimit},
 		{"fileLimit", f.fileLimit(ctx), f.FileLimit},
+		{"callLimit", f.callLimit(ctx), f.CallLimit},
+		{"callTimeout", f.callTimeout(ctx), f.CallTimeout},
 		{"execTimeout", f.execTimeout(ctx), f.ExecTimeout},
 		{"startGrace", f.startGrace(ctx), f.StartGrace},
 		{"leaseDuration", f.leaseDuration(ctx), f.LeaseDuration},
@@ -921,7 +1020,8 @@ func TestFakeTunablesAnswerAsSet(t *testing.T) {
 	}
 	want := []string{
 		"maxSandboxes", "tenantMaxSandboxes", "defaultLimits", "commandTimeout", "cancelGrace",
-		"recordLimit", "fileLimit", "execTimeout", "startGrace", "leaseDuration", "execTimeout",
+		"recordLimit", "fileLimit", "callLimit", "callTimeout", "execTimeout", "startGrace", "leaseDuration",
+		"execTimeout",
 	}
 	got := f.calls.all()
 	if len(got) != len(want) {
@@ -1564,7 +1664,7 @@ func TestNewTestManagerSwapsSeams(t *testing.T) {
 		tm := newTestManager(t, e)
 		if tm.m.leases != leaser(tm.leaser) || tm.m.slots != slotKeeper(tm.slots) ||
 			tm.m.destroyer != destroyer(tm.destroyer) || tm.m.refresher != commandRefresher(tm.refresher) ||
-			tm.m.caller != supervisorCaller(tm.caller) {
+			tm.m.caller != supervisorCaller(tm.caller) || tm.m.calls != callsServer(tm.calls) {
 			t.Error("a seam was not replaced by its double")
 		}
 		if tm.m.runtime != sandbox.Runtime(tm.runtime) || tm.m.tunables != tunables(tm.tunables) {
@@ -1589,7 +1689,7 @@ func TestNewTestManagerSwapsSeams(t *testing.T) {
 		kept := newTestManager(t, e,
 			withConfig(cfg), withTunables(custom), withRuntime(runtime), withClock(clk),
 			withCatalog(catalog), withMeter(meter),
-			withRealSeam("leaser", "caller"),
+			withRealSeam("leaser", "caller", "calls"),
 		)
 		if kept.m.cfg.AllowRoot != cfg.AllowRoot || kept.m.cfg.ReconcileInterval != cfg.ReconcileInterval {
 			t.Errorf("cfg = %+v, want %+v", kept.m.cfg, cfg)
@@ -1610,7 +1710,7 @@ func TestNewTestManagerSwapsSeams(t *testing.T) {
 		if got := collected(t, reader, "sandbox.operations"); got.Name == "" {
 			t.Error("withMeter was not applied")
 		}
-		if kept.leaser != nil || kept.caller != nil {
+		if kept.leaser != nil || kept.caller != nil || kept.calls != nil {
 			t.Error("a kept seam still has a double")
 		}
 		if _, isFake := kept.m.leases.(*fakeLeaser); isFake {
@@ -1624,6 +1724,9 @@ func TestNewTestManagerSwapsSeams(t *testing.T) {
 		}
 		if want := newSupervisorCaller(kept.m); !sameKind(kept.m.caller, want) {
 			t.Errorf("the kept caller is %T, want what newSupervisorCaller builds (%T)", kept.m.caller, want)
+		}
+		if want := newCallsServer(kept.m); !sameKind(kept.m.calls, want) {
+			t.Errorf("the kept calls server is %T, want what newCallsServer builds (%T)", kept.m.calls, want)
 		}
 		if kept.slots == nil || kept.m.slots != slotKeeper(kept.slots) {
 			t.Error("a seam that was not kept lost its double")

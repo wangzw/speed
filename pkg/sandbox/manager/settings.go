@@ -24,6 +24,8 @@ const (
 	cancelGracePath        = settingsNamespace + ".cancel-grace"
 	recordLimitPath        = settingsNamespace + ".record-limit"
 	fileLimitPath          = settingsNamespace + ".file-limit"
+	callLimitPath          = settingsNamespace + ".call-limit"
+	callTimeoutPath        = settingsNamespace + ".call-timeout"
 	execTimeoutPath        = settingsNamespace + ".exec-timeout"
 	startGracePath         = settingsNamespace + ".start-grace"
 	leaseDurationPath      = settingsNamespace + ".lease-duration"
@@ -34,7 +36,7 @@ const (
 	minRecordLimit = 16 << 20
 )
 
-// sandboxSettings mounts the twelve settings; its field values are the
+// sandboxSettings mounts the fourteen settings; its field values are the
 // declared defaults.
 type sandboxSettings struct {
 	MaxSandboxes       int64         `config:"max-sandboxes"`
@@ -46,6 +48,8 @@ type sandboxSettings struct {
 	CancelGrace        time.Duration `config:"cancel-grace"`
 	RecordLimit        int64         `config:"record-limit"`
 	FileLimit          int64         `config:"file-limit"`
+	CallLimit          int64         `config:"call-limit"`
+	CallTimeout        time.Duration `config:"call-timeout"`
 	ExecTimeout        time.Duration `config:"exec-timeout"`
 	StartGrace         time.Duration `config:"start-grace"`
 	LeaseDuration      time.Duration `config:"lease-duration"`
@@ -61,6 +65,8 @@ var settingDefaults = sandboxSettings{
 	CancelGrace:        10 * time.Second,
 	RecordLimit:        1 << 30,
 	FileLimit:          16 << 20,
+	CallLimit:          1 << 20,
+	CallTimeout:        30 * time.Second,
 	ExecTimeout:        30 * time.Second,
 	StartGrace:         time.Minute,
 	LeaseDuration:      2 * time.Minute,
@@ -77,6 +83,10 @@ func cancelGraceInDomain(d time.Duration) bool { return d >= time.Second && d <=
 func recordLimitInDomain(v int64) bool { return v >= minRecordLimit }
 
 func fileLimitInDomain(v int64) bool { return v > 0 }
+
+func callLimitInDomain(v int64) bool { return v > 0 }
+
+func callTimeoutInDomain(d time.Duration) bool { return d >= time.Second && d <= 10*time.Minute }
 
 func execTimeoutInDomain(d time.Duration) bool { return d >= time.Second && d <= 10*time.Minute }
 
@@ -134,6 +144,13 @@ func settingsSchema() settings.Schema {
 				"the size limit in bytes of a file written or read through the sandbox; read at "+
 					"every file write and read",
 				settings.DomainOf("a positive size", fileLimitInDomain)),
+			"call-limit": settingItem(callLimitPath,
+				"the size limit in bytes of one request a sandbox sends out and of its answer; "+
+					"read at every request",
+				settings.DomainOf("a positive size", callLimitInDomain)),
+			"call-timeout": settingItem(callTimeoutPath,
+				"the time limit of a call handler on one request from a sandbox; read at every request",
+				settings.DomainOf("the durations from one second to ten minutes", callTimeoutInDomain)),
 			"exec-timeout": settingItem(execTimeoutPath,
 				"the time limit of one short call to the supervisor; read at every call",
 				settings.DomainOf("the durations from one second to ten minutes", execTimeoutInDomain)),
@@ -273,6 +290,14 @@ func (t *settingsTunables) recordLimit(context.Context) int64 {
 
 func (t *settingsTunables) fileLimit(context.Context) int64 {
 	return lenientRead(t, fileLimitPath, settingDefaults.FileLimit, fileLimitInDomain)
+}
+
+func (t *settingsTunables) callLimit(context.Context) int64 {
+	return lenientRead(t, callLimitPath, settingDefaults.CallLimit, callLimitInDomain)
+}
+
+func (t *settingsTunables) callTimeout(context.Context) time.Duration {
+	return lenientRead(t, callTimeoutPath, settingDefaults.CallTimeout, callTimeoutInDomain)
 }
 
 func (t *settingsTunables) execTimeout(context.Context) time.Duration {

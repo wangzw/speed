@@ -78,8 +78,10 @@ func (p *product) start(ctx context.Context) error {
 	return nil
 }
 
-// stop withdraws the metric callbacks and stops the reconciliation loop. It
-// does nothing before start or after a stop.
+// stop withdraws the metric callbacks, stops the reconciliation loop and then
+// ends the serving of outbound calls, so a round that is stopping cannot start
+// a serve-calls after they have ended. It withdraws and stops nothing before
+// start or after a stop, but it asks the calls server to stop every time.
 func (p *product) stop(ctx context.Context) error {
 	p.mu.Lock()
 	registration, running := p.gauges, p.reconcile
@@ -93,6 +95,7 @@ func (p *product) stop(ctx context.Context) error {
 	if running != nil {
 		errs = append(errs, running.Stop(ctx))
 	}
+	p.calls.stopAll(ctx)
 	return errors.Join(errs...)
 }
 
