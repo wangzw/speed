@@ -128,6 +128,11 @@ func (w *ensureWorld) stop() {
 }
 
 func (w *ensureWorld) ensure(inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
+	res, err := w.ensureResult(inst)
+	return res.Ports, err
+}
+
+func (w *ensureWorld) ensureResult(inst sandbox.Instance) (sandbox.EnsureResult, error) {
 	return w.rt.Ensure(w.t.Context(), inst)
 }
 
@@ -1126,6 +1131,56 @@ func TestEnsureReturnsThePublishedPorts(t *testing.T) {
 		inst.Ports = []sandbox.Port{{Port: 8080}}
 		if _, err := w.ensure(inst); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 			t.Errorf("Ensure = %v, want ErrRuntimeUnavailable", err)
+		}
+	})
+}
+
+// TestEnsureReturnsImageArch checks that Ensure returns the architecture of the container's image
+// on every path (a container made, one that runs, one stopped that was started before), with the
+// ports as before, and returns the zero result when it fails.
+func TestEnsureReturnsImageArch(t *testing.T) {
+	w := newEnsureWorld(t, nil)
+	w.imageArch = "riscv64"
+	inst := w.instance()
+	inst.Supervisor = map[string][]byte{"riscv64": prestartProgram}
+	inst.Ports = []sandbox.Port{{Port: 8080}}
+
+	steps := []struct {
+		name string
+		prep func()
+		port uint16
+	}{
+		{"a container that does not exist", func() {}, 40000},
+		{"a container that runs", func() {}, 40000},
+		{"a stopped container started before", func() {
+			w.stop()
+			w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		}, 40001},
+	}
+	for _, s := range steps {
+		s.prep()
+		got, err := w.ensureResult(inst)
+		if err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		want := sandbox.EnsureResult{
+			Ports: []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: w.cfg.PublishAddress, HostPort: s.port}},
+			Arch:  "riscv64",
+		}
+		if !slices.Equal(got.Ports, want.Ports) || got.Arch != want.Arch {
+			t.Errorf("%s: Ensure = %+v, want %+v", s.name, got, want)
+		}
+	}
+
+	t.Run("a failure returns the zero result", func(t *testing.T) {
+		w := newEnsureWorld(t, nil)
+		w.imageOS = "windows"
+		got, err := w.ensureResult(w.instance())
+		if !errors.Is(err, sandbox.ErrImageUnusable) {
+			t.Fatalf("Ensure = %v, want ErrImageUnusable", err)
+		}
+		if got.Arch != "" || got.Ports != nil {
+			t.Errorf("result = %+v on failure", got)
 		}
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,6 +77,12 @@ func (b *ensureBed) instance(mounts ...sandbox.Mount) sandbox.Instance {
 
 func (b *ensureBed) ensure(t *testing.T, inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
 	t.Helper()
+	res, err := b.ensureResult(t, inst)
+	return res.Ports, err
+}
+
+func (b *ensureBed) ensureResult(t *testing.T, inst sandbox.Instance) (sandbox.EnsureResult, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(5*time.Minute))
 	defer cancel()
 	return b.rt.Ensure(ctx, inst)
@@ -83,11 +90,16 @@ func (b *ensureBed) ensure(t *testing.T, inst sandbox.Instance) ([]sandbox.Publi
 
 func (b *ensureBed) mustEnsure(t *testing.T, inst sandbox.Instance) []sandbox.PublishedPort {
 	t.Helper()
-	ports, err := b.ensure(t, inst)
+	return b.mustEnsureResult(t, inst).Ports
+}
+
+func (b *ensureBed) mustEnsureResult(t *testing.T, inst sandbox.Instance) sandbox.EnsureResult {
+	t.Helper()
+	res, err := b.ensureResult(t, inst)
 	if err != nil {
 		t.Fatalf("Ensure (DOCKER_HOST=%q): %v", os.Getenv("DOCKER_HOST"), err)
 	}
-	return ports
+	return res
 }
 
 // run executes argv in the sandbox and returns what it wrote to standard output and its exit code.
@@ -185,7 +197,11 @@ func TestEnsureLifecycleAgainstTheHostDaemon(t *testing.T) {
 	inst := b.instance(sandbox.Mount{Source: "repo", Target: "/repo"})
 	inst.Ports = []sandbox.Port{{Port: 8080}}
 
-	first := b.mustEnsure(t, inst)
+	firstResult := b.mustEnsureResult(t, inst)
+	if firstResult.Arch != dockertest.Arch(t) {
+		t.Errorf("Ensure on a new sandbox returned Arch %q, want %q", firstResult.Arch, dockertest.Arch(t))
+	}
+	first := firstResult.Ports
 	if len(first) != 1 || first[0].Port != 8080 || first[0].Protocol != sandbox.TCP || first[0].HostPort == 0 || first[0].Host != "127.0.0.1" {
 		t.Fatalf("published ports = %+v", first)
 	}
@@ -230,7 +246,8 @@ func TestEnsureLifecycleAgainstTheHostDaemon(t *testing.T) {
 	}
 
 	inst.Generation = 2
-	second := b.mustEnsure(t, inst)
+	secondResult := b.mustEnsureResult(t, inst)
+	second := secondResult.Ports
 	if len(second) != 1 || second[0].HostPort == 0 {
 		t.Fatalf("published ports after the restart = %+v", second)
 	}
@@ -245,6 +262,12 @@ func TestEnsureLifecycleAgainstTheHostDaemon(t *testing.T) {
 	}
 	if seen := b.observed(t); len(seen) != 1 || !seen[0].Running {
 		t.Errorf("after the second Ensure Observe = %+v", seen)
+	}
+	if secondResult.Arch != dockertest.Arch(t) {
+		t.Errorf("Ensure after the restart returned Arch %q, want %q", secondResult.Arch, dockertest.Arch(t))
+	}
+	if running := b.mustEnsureResult(t, inst); running.Arch != dockertest.Arch(t) || !slices.Equal(running.Ports, second) {
+		t.Errorf("Ensure on the running sandbox = %+v, want Arch %q and ports %+v", running, dockertest.Arch(t), second)
 	}
 
 	if err := b.rt.Remove(ctx, id); err != nil {

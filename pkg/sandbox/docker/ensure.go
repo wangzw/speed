@@ -28,7 +28,7 @@ import (
 const defaultRegistryHost = "docker.io"
 
 // Ensure makes the sandbox's container run and returns its published ports as the daemon has
-// bound them for this start.
+// bound them for this start, together with the architecture of its image.
 //
 // A container that runs only gets the supervisor program put in, and its mounts are not judged
 // again. One that exists but does not run has its mount sources checked as for a creation; one of
@@ -49,7 +49,7 @@ const defaultRegistryHost = "docker.io"
 // A pull the daemon answered with an error wraps sandbox.ErrImageUnusable, one that failed without
 // an answer wraps sandbox.ErrRuntimeUnavailable. Every other failure of the daemon wraps
 // sandbox.ErrRuntimeUnavailable.
-func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
+func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) (sandbox.EnsureResult, error) {
 	name := containerName(r.deployment, inst.SandboxID)
 	res, err := r.calls.ContainerInspect(ctx, inst.SandboxID, name)
 	var arch string
@@ -57,32 +57,32 @@ func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) ([]sa
 	switch {
 	case err == nil && res.Container.State != nil && res.Container.State.Running:
 		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
-			return nil, err
+			return sandbox.EnsureResult{}, err
 		}
 		if err = r.placeSupervisorIntoRunningContainer(ctx, name, inst, arch); err != nil {
-			return nil, err
+			return sandbox.EnsureResult{}, err
 		}
-		return r.publishedPorts(inst, res.Container)
+		return r.ensureResult(inst, res.Container, arch)
 	case err == nil:
 		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
-			return nil, err
+			return sandbox.EnsureResult{}, err
 		}
 		if err = r.checkMountSources(ctx, inst); err != nil {
-			return nil, err
+			return sandbox.EnsureResult{}, err
 		}
 		neverStarted = neverStartedState(res.Container.State)
 		if neverStarted {
 			if arch, err = r.replaceStaleContainer(ctx, inst, name, res.Container.Config, arch); err != nil {
-				return nil, err
+				return sandbox.EnsureResult{}, err
 			}
 		}
 	case errdefs.IsNotFound(err):
 		if arch, err = r.createContainer(ctx, inst, name); err != nil {
-			return nil, err
+			return sandbox.EnsureResult{}, err
 		}
 		neverStarted = true
 	default:
-		return nil, err
+		return sandbox.EnsureResult{}, err
 	}
 
 	mounts := r.compareMountTargets
@@ -90,16 +90,16 @@ func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) ([]sa
 		mounts = r.prepareMountTargets
 	}
 	if err = r.prepareContainerForStart(ctx, name, inst, arch, mounts); err != nil {
-		return nil, err
+		return sandbox.EnsureResult{}, err
 	}
 	if err = r.calls.ContainerStart(ctx, inst.SandboxID, name); err != nil {
-		return nil, err
+		return sandbox.EnsureResult{}, err
 	}
 	res, err = r.calls.ContainerInspect(ctx, inst.SandboxID, name)
 	if err != nil {
-		return nil, err
+		return sandbox.EnsureResult{}, err
 	}
-	return r.publishedPorts(inst, res.Container)
+	return r.ensureResult(inst, res.Container, arch)
 }
 
 // neverStartedState reports whether the container's state holds no start time.
@@ -374,6 +374,16 @@ func portProtocol(p sandbox.Protocol) sandbox.Protocol {
 		return sandbox.TCP
 	}
 	return p
+}
+
+// ensureResult is what Ensure returns for an inspected, running container whose image has
+// architecture arch.
+func (r *dockerRuntime) ensureResult(inst sandbox.Instance, info container.InspectResponse, arch string) (sandbox.EnsureResult, error) {
+	ports, err := r.publishedPorts(inst, info)
+	if err != nil {
+		return sandbox.EnsureResult{}, err
+	}
+	return sandbox.EnsureResult{Ports: ports, Arch: arch}, nil
 }
 
 // publishedPorts reads the instance's ports off an inspected container, where the daemon has put
