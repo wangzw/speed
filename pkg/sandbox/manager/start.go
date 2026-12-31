@@ -162,4 +162,8 @@ func (p *product) logDiagnostics() {
 		p.logger.Info(ModuleName+": the backend does not isolate sandboxes; the Isolated option has no effect",
 			"setting", "runtime.isolation", "value", false)
 	}
+	if p.outbox == nil {
+		p.logger.Info(ModuleName+": the assembly has no transactional outbox; sandbox state changes publish no events",
+			"setting", "outbox", "value", false)
+	}
 }

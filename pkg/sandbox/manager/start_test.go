@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -110,10 +111,11 @@ type startFixture struct {
 }
 
 // newStartProduct builds a product on the engine's keyed database with a
-// manual clock, a counting reconciliation round and a captured log.
+// manual clock, a fake outbox, a counting reconciliation round and a captured
+// log.
 func newStartProduct(t *testing.T, e engine, cfg config) *startFixture {
 	t.Helper()
-	tm := newTestManager(t, e, withConfig(cfg))
+	tm := newTestManager(t, e, withConfig(cfg), withOutbox())
 	tm.runtime.setCapabilities(startFullCapabilities)
 	logger, logs := newTunablesLogger()
 	tm.m.logger = logger
@@ -222,6 +224,55 @@ func TestStartDiagnostics(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestDiagnosticNoOutbox checks that start logs one informational line naming
+// the outbox setting when the manager has none, writes none for it when there
+// is one, and leaves the other diagnostics as they are.
+func TestDiagnosticNoOutbox(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		with := newStartProduct(t, e, config{ReconcileInterval: time.Minute})
+		if err := with.p.start(t.Context()); err != nil {
+			t.Fatalf("start with an outbox: %v", err)
+		}
+		if lines := infoLines(with.logs); len(lines) != 0 {
+			t.Errorf("diagnostic lines with an outbox = %q, want none", lines)
+		}
+
+		without := newStartProduct(t, e, config{ReconcileInterval: time.Minute})
+		without.p.outbox = nil
+		if err := without.p.start(t.Context()); err != nil {
+			t.Fatalf("start without an outbox: %v", err)
+		}
+		lines := infoLines(without.logs)
+		if len(lines) != 1 {
+			t.Fatalf("diagnostic lines without an outbox = %q, want exactly one", lines)
+		}
+		for _, want := range []string{`msg="` + ModuleName + ": ", "setting=outbox", "value=false", "publish no events"} {
+			if !strings.Contains(lines[0], want) {
+				t.Errorf("line %q does not carry %q", lines[0], want)
+			}
+		}
+
+		others := newStartProduct(t, e, config{AllowRoot: true})
+		others.p.outbox = nil
+		others.tm.runtime.setCapabilities(sandbox.Capabilities{})
+		if err := others.p.start(t.Context()); err != nil {
+			t.Fatalf("start with every diagnostic: %v", err)
+		}
+		settings := make([]string, 0, 5)
+		for _, line := range infoLines(others.logs) {
+			for _, s := range []string{"reconcile-interval", "allow-root", "runtime.disk-limit", "runtime.isolation", "outbox"} {
+				if strings.Contains(line, "setting="+s+" ") || strings.HasSuffix(line, "setting="+s) {
+					settings = append(settings, s)
+				}
+			}
+		}
+		want := []string{"reconcile-interval", "allow-root", "runtime.disk-limit", "runtime.isolation", "outbox"}
+		if !slices.Equal(settings, want) {
+			t.Errorf("diagnostic settings = %q, want %q", settings, want)
+		}
+	})
 }
 
 // TestStartQuietWhenFullyConfigured checks that start logs no diagnostic when

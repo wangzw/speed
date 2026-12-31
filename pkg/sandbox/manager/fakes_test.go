@@ -3,12 +3,14 @@ package manager
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +21,8 @@ import (
 	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/event"
+	"github.com/vislake/speed/pkg/event/outbox"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -745,6 +749,93 @@ func TestFakeCallsServerRecords(t *testing.T) {
 	}
 }
 
+// fakeTxOutboxTable holds the events a fakeTxOutbox stages. It lives in the test
+// database, so a staged event is as visible to the transaction it was staged in
+// and as durable as the row change beside it: a rollback removes both.
+const fakeTxOutboxTable = "fake_outbox_events"
+
+// fakeTxOutbox is an outbox.Outbox that writes each staged event to
+// fakeTxOutboxTable through the session it is handed. Like the real outbox it
+// refuses a session that is not in a transaction.
+type fakeTxOutbox struct {
+	db       *gorm.DB
+	seq      atomic.Int64
+	attempts fakeCalls[event.Event]
+
+	mu      sync.Mutex
+	failure error
+}
+
+// newFakeTxOutbox creates the table of staged events on the database db.
+func newFakeTxOutbox(t *testing.T, db *gorm.DB) *fakeTxOutbox {
+	t.Helper()
+	f := &fakeTxOutbox{db: db.WithContext(tenant.CrossTenant(t.Context()))}
+	create := "CREATE TABLE IF NOT EXISTS " + fakeTxOutboxTable +
+		" (seq BIGINT PRIMARY KEY, type TEXT NOT NULL, tenant_id TEXT NOT NULL, payload TEXT NOT NULL)"
+	if err := f.db.Exec(create).Error; err != nil {
+		t.Fatalf("creating the table of the fake outbox: %v", err)
+	}
+	return f
+}
+
+// failWith makes every later Stage in a transaction answer err; nil restores
+// the normal behavior.
+func (f *fakeTxOutbox) failWith(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failure = err
+}
+
+// Stage implements outbox.Outbox.
+func (f *fakeTxOutbox) Stage(tx *gorm.DB, evt event.Event) error {
+	if tx == nil || tx.Statement == nil {
+		return fmt.Errorf("%w: Stage was handed no session", outbox.ErrNoTransaction)
+	}
+	if committer, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok || committer == nil {
+		return fmt.Errorf("%w: the session is not in a transaction", outbox.ErrNoTransaction)
+	}
+	f.attempts.record(evt)
+	f.mu.Lock()
+	failure := f.failure
+	f.mu.Unlock()
+	if failure != nil {
+		return failure
+	}
+	payload, err := json.Marshal(evt.Payload)
+	if err != nil {
+		return fmt.Errorf("fake outbox: encoding the payload of %q: %w", evt.Type, err)
+	}
+	session := tx.Session(&gorm.Session{NewDB: true, Context: tx.Statement.Context})
+	insert := "INSERT INTO " + fakeTxOutboxTable + " (seq, type, tenant_id, payload) VALUES (?, ?, ?, ?)"
+	return session.Exec(insert, f.seq.Add(1), evt.Type, evt.TenantID, string(payload)).Error
+}
+
+// stagedIn returns the events visible to the session, oldest first. Their
+// payload is the stored JSON as a json.RawMessage.
+func (f *fakeTxOutbox) stagedIn(t *testing.T, session *gorm.DB) []event.Event {
+	t.Helper()
+	var rows []struct {
+		Type     string
+		TenantID string
+		Payload  string
+	}
+	query := "SELECT type, tenant_id, payload FROM " + fakeTxOutboxTable + " ORDER BY seq"
+	if err := session.Raw(query).Scan(&rows).Error; err != nil {
+		t.Fatalf("reading the events of the fake outbox: %v", err)
+	}
+	events := make([]event.Event, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, event.Event{Type: row.Type, TenantID: row.TenantID, Payload: json.RawMessage(row.Payload)})
+	}
+	return events
+}
+
+// staged returns the committed events, oldest first.
+func (f *fakeTxOutbox) staged(t *testing.T) []event.Event {
+	t.Helper()
+	return f.stagedIn(t, f.db)
+}
+
 // fakeCatalog stands in for the tenant catalog; every method panics, so a test
 // that needs one answers it by embedding its own.
 type fakeCatalog struct{ tenant.Catalog }
@@ -757,6 +848,7 @@ type testManagerSetup struct {
 	clock     clock.Clock
 	catalog   tenant.Catalog
 	meter     metric.Meter
+	outbox    bool
 	realSeams map[string]bool
 }
 
@@ -774,6 +866,9 @@ func withClock(c clock.Clock) testOption { return func(s *testManagerSetup) { s.
 func withCatalog(c tenant.Catalog) testOption { return func(s *testManagerSetup) { s.catalog = c } }
 
 func withMeter(m metric.Meter) testOption { return func(s *testManagerSetup) { s.meter = m } }
+
+// withOutbox assembles a fakeTxOutbox; without it the manager has no outbox.
+func withOutbox() testOption { return func(s *testManagerSetup) { s.outbox = true } }
 
 // withRealSeam keeps the real implementation of one seam. The names are
 // leaser, slots, destroyer, refresher, caller and calls.
@@ -801,6 +896,7 @@ type testManager struct {
 	refresher *fakeRefresher
 	caller    *fakeCaller
 	calls     *fakeCallsServer
+	outbox    *fakeTxOutbox
 }
 
 // seeded returns the manager's connection handle bound to a context that
@@ -856,6 +952,10 @@ func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 		t.Fatalf("building the test manager: %v", err)
 	}
 	tm.m = m
+	if setup.outbox {
+		tm.outbox = newFakeTxOutbox(t, m.db)
+		m.outbox = tm.outbox
+	}
 	if !setup.realSeams["leaser"] {
 		tm.leaser = &fakeLeaser{db: m.db, lock: m.stmts.Lock != ""}
 		m.leases = tm.leaser
