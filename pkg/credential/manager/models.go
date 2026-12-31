@@ -1,6 +1,3 @@
-// Package manager implements the credential.manager module: the tables that
-// hold credentials, their holders, uses, revocations and authorization
-// sessions, and the code that keeps them.
 package manager
 
 import (
