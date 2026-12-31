@@ -48,7 +48,9 @@ the provider wiring.
    beneath a menu, the modal backdrop beneath a dialog or temporary
    drawer) and the worst composite is the one that counts. The shared
    floor leaves MUI's dark elevation tint out; glass's own assertions
-   count it wherever the theme keeps it.
+   count it wherever the theme keeps it. A preset of the default family
+   (default, compact, classic, modern) also keeps its light page at least
+   1.08:1 from the paper and its divider at least 1.35:1 on the paper.
 4. Add the display name to every host locale resource that offers the
    preset list (the package itself stays text-free).
 5. Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — all
@@ -64,7 +66,9 @@ deep-frozen presets, the exclusion of `breakpoints`/`zIndex` (a pair of
 `@ts-expect-error` assignments, so the typecheck leg fails if the
 exclusion ever loosens, plus the merged tree's identity sharing those
 two branches with `defaultTokens`), every preset merging into a complete
-token tree, the visible distinction among classic/modern/compact, glass's
+token tree, the visible distinction among classic/modern/compact, the
+default family's light page at least 1.08:1 from the paper with its
+divider at least 1.35:1 on the paper, glass's
 translucent and blurred roles with a two-mode canvas, its dark fills
 above the canvas, its light overlay more opaque than the container, its
 lower dark saturation boost, its tinted and blurred light backdrop beside

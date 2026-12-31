@@ -80,7 +80,8 @@ function withOpacity(fill: string, opacity: number | undefined): string {
  * `…Dark` field before its shared field, light mode the shared field only;
  * what neither gives inherits the theme's own slot: page from
  * `background.default`, container and overlay from `background.paper`,
- * borders from `divider`, header from neutral 50 or 900 by mode. The
+ * borders from `divider`, header from neutral 50 in light mode and the
+ * dark ramp's 900 (`neutralDark`, else `neutral`) in dark mode. The
  * picked alpha applies to the resolved fill. `backdrop` is present only
  * when the tokens give `surface.backdrop`.
  */
@@ -117,7 +118,7 @@ export function resolveSurfaceTheme(
     overlay: resolve(tokens.surface.overlay, palette.background.paper),
     header: resolve(
       tokens.surface.header,
-      tokens.color.neutral[dark ? 900 : 50],
+      dark ? (tokens.color.neutralDark ?? tokens.color.neutral)[900] : tokens.color.neutral[50],
     ),
     ...(backdrop === undefined
       ? {}

@@ -2,6 +2,12 @@
 export interface SemanticColor {
   readonly main: string
   readonly light: string
+  /**
+   * The light tone in dark mode, where it is also the role's main. The default
+   * tree gives one for every role, so an override of `light` alone leaves dark
+   * mode on the default tone; only a tree without it reads `light` in both modes.
+   */
+  readonly lightDark?: string
   readonly dark: string
   readonly contrastText: string
 }
@@ -45,6 +51,12 @@ export interface CanvasTokens {
 export interface ColorTokens {
   readonly semantic: SemanticPalette
   readonly neutral: NeutralScale
+  /**
+   * The ramp dark mode reads its surfaces, text and grey from. The default tree
+   * gives one, so an override of `neutral` alone leaves dark mode on the default
+   * ramp; only a tree without it reads `neutral` in both modes.
+   */
+  readonly neutralDark?: NeutralScale
   readonly text: {
     readonly primary: string
     readonly secondary: string
@@ -67,15 +79,64 @@ export interface ColorTokens {
 export const colorTokens: ColorTokens = {
   semantic: {
     // Every main clears 4.5:1 as a white-label background and as text on the
-    // light surfaces; warning, info and success use the 700 tones for that.
-    primary: { main: '#2563EB', light: '#60A5FA', dark: '#1D4ED8', contrastText: '#FFFFFF' },
-    secondary: { main: '#7C3AED', light: '#A78BFA', dark: '#6D28D9', contrastText: '#FFFFFF' },
-    error: { main: '#DC2626', light: '#F87171', dark: '#B91C1C', contrastText: '#FFFFFF' },
-    warning: { main: '#B45309', light: '#FBBF24', dark: '#92400E', contrastText: '#FFFFFF' },
-    info: { main: '#0369A1', light: '#38BDF8', dark: '#075985', contrastText: '#FFFFFF' },
-    success: { main: '#15803D', light: '#4ADE80', dark: '#166534', contrastText: '#FFFFFF' },
+    // light surfaces.
+    primary: {
+      main: '#1D5BB8',
+      light: '#4F88D0',
+      lightDark: '#60A5FA',
+      dark: '#163A73',
+      contrastText: '#FFFFFF',
+    },
+    secondary: {
+      main: '#3B6E5F',
+      light: '#7FA89A',
+      lightDark: '#A78BFA',
+      dark: '#2A5246',
+      contrastText: '#FFFFFF',
+    },
+    error: {
+      main: '#B42318',
+      light: '#E4A59E',
+      lightDark: '#F87171',
+      dark: '#8F1C13',
+      contrastText: '#FFFFFF',
+    },
+    warning: {
+      main: '#8A4F00',
+      light: '#DCB46A',
+      lightDark: '#FBBF24',
+      dark: '#6B3D00',
+      contrastText: '#FFFFFF',
+    },
+    info: {
+      main: '#2E6584',
+      light: '#8FB3C8',
+      lightDark: '#38BDF8',
+      dark: '#1F4A62',
+      contrastText: '#FFFFFF',
+    },
+    success: {
+      main: '#1B7337',
+      light: '#9CC7A7',
+      lightDark: '#4ADE80',
+      dark: '#145A2B',
+      contrastText: '#FFFFFF',
+    },
   },
   neutral: {
+    50: '#F6F7F4',
+    100: '#F2F4F0',
+    200: '#E3E7E0',
+    300: '#D5DBD2',
+    400: '#A7AFA5',
+    500: '#858E84',
+    600: '#58616C',
+    700: '#3E4752',
+    800: '#2B3340',
+    900: '#1C2736',
+    950: '#111824',
+  },
+  neutralDark: {
     50: '#F8FAFC',
     100: '#F1F5F9',
     200: '#E2E8F0',
@@ -89,13 +150,13 @@ export const colorTokens: ColorTokens = {
     950: '#020617',
   },
   text: {
-    primary: '#0F172A',
-    secondary: '#475569',
-    disabled: '#94A3B8',
+    primary: '#1C2736',
+    secondary: '#58616C',
+    disabled: '#9AA19A',
   },
   background: {
-    default: '#F8FAFC',
+    default: '#F2F4F0',
     paper: '#FFFFFF',
   },
-  divider: '#E2E8F0',
+  divider: '#D5DBD2',
 }
