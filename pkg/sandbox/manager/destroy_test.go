@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/clock/clocktest"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -28,17 +30,21 @@ type destroyEnv struct {
 	logs       *leaseLogs
 }
 
-func destroyManager(t *testing.T, e engine) *destroyEnv {
+func destroyManager(t *testing.T, e engine, adjust ...func(*deps)) *destroyEnv {
 	t.Helper()
 	database := openSandboxDatabase(t, e)
 	reader, meter := readerFor(t)
 	manual := clocktest.New(testEpoch)
 	runtime := &fakeRuntime{}
 	tunables := newFakeTunables()
-	m, err := newManager(deps{
+	assembly := deps{
 		DB: database.DB(), Dialect: database.Dialect(), Runtime: runtime, Tunables: tunables,
 		Clock: manual, Catalog: database.roster, Meter: meter,
-	})
+	}
+	for _, change := range adjust {
+		change(&assembly)
+	}
+	m, err := newManager(assembly)
 	if err != nil {
 		t.Fatalf("building the manager: %v", err)
 	}
@@ -51,6 +57,51 @@ func destroyManager(t *testing.T, e engine) *destroyEnv {
 		reader:      reader,
 		logs:        logs,
 	}
+}
+
+// destroyOutboxManager is destroyManager with the fake outbox assembled.
+func destroyOutboxManager(t *testing.T, e engine, adjust ...func(*deps)) *destroyEnv {
+	t.Helper()
+	env := destroyManager(t, e, adjust...)
+	env.outbox = newFakeTxOutbox(t, env.m.db)
+	env.m.outbox = env.outbox
+	return env
+}
+
+// destroyStagedEvent is a committed state event reduced to what the destroy
+// cases compare.
+type destroyStagedEvent struct {
+	Type      string
+	TenantID  string
+	SandboxID string
+	Reason    sandbox.SuspendReason
+}
+
+// destroyStaged returns the committed events of the fake outbox, oldest first.
+func destroyStaged(t *testing.T, outbox *fakeTxOutbox) []destroyStagedEvent {
+	t.Helper()
+	var out []destroyStagedEvent
+	for _, evt := range outbox.staged(t) {
+		var payload sandbox.StateChanged
+		if err := event.DecodePayload(evt.Payload, &payload); err != nil {
+			t.Fatalf("decoding the payload of %s: %v", evt.Type, err)
+		}
+		out = append(out, destroyStagedEvent{evt.Type, evt.TenantID, payload.SandboxID, payload.Reason})
+	}
+	return out
+}
+
+// destroyWantStaged fails the case unless the committed events are exactly want.
+func destroyWantStaged(t *testing.T, env *destroyEnv, want ...destroyStagedEvent) {
+	t.Helper()
+	if got := destroyStaged(t, env.outbox); !slices.Equal(got, want) {
+		t.Errorf("staged events = %+v, want %+v", got, want)
+	}
+}
+
+// destroyedEvent is the event a destroyed sandbox of the primary tenant stages.
+func destroyedEvent(id string) destroyStagedEvent {
+	return destroyStagedEvent{Type: sandbox.EventStateDestroyed, TenantID: string(tablesTestTenant), SandboxID: id}
 }
 
 // destroySeed adds a sandbox with labels, one running and one finished command,
@@ -270,7 +321,7 @@ func TestDestroyTakesOverHeldLease(t *testing.T) {
 // lost lease.
 func TestDestroyTakenOverByAnotherDestroy(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
-		env := destroyManager(t, e)
+		env := destroyOutboxManager(t, e)
 		destroySeed(t, env, "sbx-1")
 		var calls atomic.Int32
 		entered := make(chan struct{})
@@ -296,6 +347,7 @@ func TestDestroyTakenOverByAnotherDestroy(t *testing.T) {
 			t.Errorf("taken-over Destroy = %v, want nil", err)
 		}
 		destroyWantNoRows(t, env)
+		destroyWantStaged(t, env, destroyedEvent("sbx-1"))
 		if n := leaseWarnCount(env.logs); n != 1 {
 			t.Errorf("warnings = %d, want one for the taken-over lease:\n%s", n, env.logs.String())
 		}
@@ -479,5 +531,178 @@ func TestDestroyCrossTenantContext(t *testing.T) {
 		}
 		destroyWantSlots(t, env, 0)
 		destroyWantNoRows(t, env)
+	})
+}
+
+// TestDestroyStagesEvent checks that Destroy of a running and of a suspended
+// sandbox each stage one destroyed event with the tenant and the sandbox, in
+// the transaction that writes the tombstone: while the runtime removes the
+// instance the event is committed and the sandbox already answers as unknown.
+func TestDestroyStagesEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := destroyOutboxManager(t, e)
+		destroySeed(t, env, "sbx-run")
+		destroySeed(t, env, "sbx-sus")
+		leaseUpdate(t, env.testManager, "sbx-sus", map[string]any{"state": rowStateSuspended})
+		var during []destroyStagedEvent
+		env.runtime.removeFn = func(_ context.Context, id string) error {
+			during = destroyStaged(t, env.outbox)
+			if row := leaseStored(t, env.testManager, id); row.State != rowStateDestroyed {
+				t.Errorf("during Remove of %s the row state = %q, want a tombstone", id, row.State)
+			}
+			if _, err := env.m.Get(env.own, id); !errors.Is(err, sandbox.ErrSandboxNotFound) {
+				t.Errorf("during Remove of %s Get = %v, want ErrSandboxNotFound", id, err)
+			}
+			return nil
+		}
+
+		if err := env.m.Destroy(env.own, "sbx-run"); err != nil {
+			t.Fatalf("Destroy of the running sandbox = %v", err)
+		}
+		if want := []destroyStagedEvent{destroyedEvent("sbx-run")}; !slices.Equal(during, want) {
+			t.Errorf("events committed during Remove of the running sandbox = %+v, want %+v", during, want)
+		}
+		if err := env.m.Destroy(env.own, "sbx-sus"); err != nil {
+			t.Fatalf("Destroy of the suspended sandbox = %v", err)
+		}
+		if want := []destroyStagedEvent{destroyedEvent("sbx-run"), destroyedEvent("sbx-sus")}; !slices.Equal(during, want) {
+			t.Errorf("events committed during Remove of the suspended sandbox = %+v, want %+v", during, want)
+		}
+		destroyWantStaged(t, env, destroyedEvent("sbx-run"), destroyedEvent("sbx-sus"))
+		destroyWantNoRows(t, env)
+	})
+}
+
+// TestDestroyStageFailureRollsBack checks that an outbox that refuses the
+// event fails Destroy with its error and rolls the whole transaction back: the
+// row stays running with its slots and commands and nothing is removed.
+func TestDestroyStageFailureRollsBack(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := destroyOutboxManager(t, e)
+		destroySeed(t, env, "sbx-1")
+		refused := errors.New("outbox refused the event")
+		env.outbox.failWith(refused)
+
+		err := env.m.Destroy(env.own, "sbx-1")
+		if !errors.Is(err, refused) {
+			t.Fatalf("Destroy = %v, want the outbox's error", err)
+		}
+		if got := outcomeOf(err); got != outcomeInternal {
+			t.Errorf("outcome of the error = %q, want %q", got, outcomeInternal)
+		}
+		row := leaseStored(t, env.testManager, "sbx-1")
+		if row.State != rowStateRunning || row.LeaseHolder != "" || row.Generation != 1 {
+			t.Errorf("row after the failed Destroy: %+v", row)
+		}
+		var running int64
+		env.seeded(t).Table(commandsTable).Where("state = ?", rowCommandRunning).Count(&running)
+		if running != 1 {
+			t.Errorf("running commands = %d, want 1", running)
+		}
+		destroyWantSlots(t, env, 1)
+		destroyWantStaged(t, env)
+		if n := len(env.runtime.removeCalls.all()); n != 0 {
+			t.Errorf("Remove calls = %d, want 0", n)
+		}
+	})
+}
+
+// TestDestroyTwiceStagesOnce checks that a second Destroy of the same sandbox
+// and a Destroy of an identifier that does not exist stage no further event.
+func TestDestroyTwiceStagesOnce(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := destroyOutboxManager(t, e)
+		destroySeed(t, env, "sbx-1")
+		if err := env.m.Destroy(env.own, "sbx-1"); err != nil {
+			t.Fatalf("first Destroy = %v", err)
+		}
+		destroyWantStaged(t, env, destroyedEvent("sbx-1"))
+		for _, id := range []string{"sbx-1", "missing"} {
+			if err := env.m.Destroy(env.own, id); err != nil {
+				t.Fatalf("Destroy(%s) = %v", id, err)
+			}
+		}
+		destroyWantStaged(t, env, destroyedEvent("sbx-1"))
+	})
+}
+
+// TestDestroyOfTombstoneStagesNothing checks that Destroy of a row that is
+// already a tombstone, both one written by something else and one a failed
+// removal left behind, stages no event.
+func TestDestroyOfTombstoneStagesNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := destroyOutboxManager(t, e)
+		destroySeed(t, env, "sbx-written")
+		leaseUpdate(t, env.testManager, "sbx-written", map[string]any{"state": rowStateDestroyed})
+		if err := env.m.Destroy(env.own, "sbx-written"); err != nil {
+			t.Fatalf("Destroy of a written tombstone = %v", err)
+		}
+		destroyWantStaged(t, env)
+
+		destroySeed(t, env, "sbx-left")
+		env.runtime.removeFn = func(context.Context, string) error { return errors.New("daemon down") }
+		if err := env.m.Destroy(env.own, "sbx-left"); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Destroy with a failing Remove = %v, want ErrRuntimeUnavailable", err)
+		}
+		destroyWantStaged(t, env, destroyedEvent("sbx-left"))
+		env.runtime.removeFn = nil
+		if err := env.m.Destroy(env.own, "sbx-left"); err != nil {
+			t.Fatalf("Destroy of the tombstone a failed removal left = %v", err)
+		}
+		destroyWantStaged(t, env, destroyedEvent("sbx-left"))
+		destroyWantNoRows(t, env)
+	})
+}
+
+// TestDestroyClearsResumePending checks that the tombstone of a running
+// sandbox whose resume had not finished carries no pending mark, while the
+// runtime removes the instance and after a failed removal, and that no resumed
+// event is staged for it.
+func TestDestroyClearsResumePending(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := destroyOutboxManager(t, e)
+		destroySeed(t, env, "sbx-1")
+		leaseUpdate(t, env.testManager, "sbx-1", map[string]any{"resume_pending": true})
+		var during []bool
+		env.runtime.removeFn = func(_ context.Context, id string) error {
+			during = append(during, leaseStored(t, env.testManager, id).ResumePending)
+			return errors.New("daemon down")
+		}
+
+		if err := env.m.Destroy(env.own, "sbx-1"); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Destroy with a failing Remove = %v, want ErrRuntimeUnavailable", err)
+		}
+		if !slices.Equal(during, []bool{false}) {
+			t.Errorf("resume_pending during Remove = %v, want one reading of false", during)
+		}
+		row := leaseStored(t, env.testManager, "sbx-1")
+		if row.State != rowStateDestroyed || row.ResumePending {
+			t.Errorf("row = state %q resume_pending %v, want a tombstone and false", row.State, row.ResumePending)
+		}
+		destroyWantStaged(t, env, destroyedEvent("sbx-1"))
+	})
+}
+
+// TestCreateUndoNoDestroyedEvent checks that a Create whose Ensure fails
+// stages no destroyed event, neither for the tombstone the undo writes nor
+// for the destroy that then finds it, though the instance is removed.
+func TestCreateUndoNoDestroyedEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := destroyOutboxManager(t, e, func(d *deps) { d.Config = declarationTestConfig(t, false, "*") })
+		env.runtime.setCapabilities(sandbox.Capabilities{Isolation: true, DiskLimit: true})
+		env.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{}, errors.New("daemon down")
+		}
+
+		decl := sandbox.Declaration{Image: "alpine:3.20", User: sandbox.User{UID: 1000, GID: 1000}}
+		if _, err := env.m.Create(env.own, decl); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Create = %v, want ErrRuntimeUnavailable", err)
+		}
+		if n := len(env.runtime.removeCalls.all()); n != 1 {
+			t.Errorf("Remove calls = %d, want 1: the undo must still destroy what Ensure may have made", n)
+		}
+		destroyWantStaged(t, env)
+		destroyWantNoRows(t, env)
+		destroyWantSlots(t, env, 0)
 	})
 }

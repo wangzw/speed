@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -115,6 +116,73 @@ func TestReconcileOnceDestroysSandboxesOfDeletedTenant(t *testing.T) {
 		slices.Sort(ids)
 		if !slices.Equal(ids, []string{"run-b", "sus-b"}) {
 			t.Errorf("info lines name %v, want run-b and sus-b", ids)
+		}
+	})
+}
+
+// TestReconcileDestroysDeletedTenantStagesEvent checks that the destroy a round
+// performs for a deleted tenant stages one destroyed event per sandbox, carrying
+// that tenant, and none for the sandbox of a live tenant.
+func TestReconcileDestroysDeletedTenantStagesEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		catalog := newReconcileCatalog(map[tenant.ID]tenant.Status{
+			tablesTestTenant:     tenant.StatusActive,
+			reconcileOtherTenant: tenant.StatusDeleted,
+		})
+		h := newReconcileHarness(t, e, withCatalog(catalog), withOutbox(), withRealSeam("leaser", "destroyer"))
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "live-a", rowStateRunning)
+		if err := h.seeded(t).Exec(`UPDATE ` + sandboxesTable + ` SET published = '[]' WHERE id = 'live-a'`).Error; err != nil {
+			t.Fatalf("writing the published addresses of live-a: %v", err)
+		}
+		seedReconcileSandbox(t, h.testManager, reconcileOtherTenant, "run-b", rowStateRunning)
+		seedReconcileSandbox(t, h.testManager, reconcileOtherTenant, "sus-b", rowStateSuspended)
+		reconcileObserving(h.testManager, []string{"live-a", "sus-b"})
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		got := destroyStaged(t, h.outbox)
+		slices.SortFunc(got, func(a, b destroyStagedEvent) int { return strings.Compare(a.SandboxID, b.SandboxID) })
+		want := []destroyStagedEvent{
+			{Type: sandbox.EventStateDestroyed, TenantID: string(reconcileOtherTenant), SandboxID: "run-b"},
+			{Type: sandbox.EventStateDestroyed, TenantID: string(reconcileOtherTenant), SandboxID: "sus-b"},
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("staged events = %+v, want %+v", got, want)
+		}
+		if got := h.actionCount(t, reconcileStepDestroyTenantDelete); got != 2 {
+			t.Errorf("destroy-tenant-deleted actions = %d, want 2", got)
+		}
+	})
+}
+
+// TestTombstoneRemovalStagesNothing checks that a round which removes the
+// leftovers of tombstones and deletes their rows stages no event.
+func TestTombstoneRemovalStagesNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileHarness(t, e, withCatalog(newReconcileCatalog(nil)), withOutbox(), withRealSeam("leaser", "destroyer"))
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "tomb-a", rowStateDestroyed)
+		seedReconcileSandbox(t, h.testManager, reconcileOtherTenant, "tomb-b", rowStateDestroyed)
+		reconcileObserving(h.testManager, nil, "tomb-a")
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if got := h.actionCount(t, reconcileStepRemoveTombstone); got != 2 {
+			t.Errorf("remove-tombstone actions = %d, want 2", got)
+		}
+		if got := len(h.runtime.removeCalls.all()); got != 2 {
+			t.Errorf("Remove calls = %d, want 2", got)
+		}
+		var rows int64
+		if err := h.seeded(t).Table(sandboxesTable).Count(&rows).Error; err != nil {
+			t.Fatalf("counting the sandbox rows: %v", err)
+		}
+		if rows != 0 {
+			t.Errorf("sandbox rows left = %d, want none", rows)
+		}
+		if got := h.outbox.staged(t); len(got) != 0 {
+			t.Errorf("staged events = %+v, want none", got)
 		}
 	})
 }

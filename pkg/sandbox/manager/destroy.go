@@ -20,8 +20,9 @@ func newDestroyer(m *manager) destroyer { return dbDestroyer{m: m} }
 var _ destroyer = dbDestroyer{}
 
 // destroy takes the lease over, turns the row into a tombstone, returns the
-// slot of a running sandbox, ends the running commands and removes the
-// sandbox from the runtime. Once Remove succeeds the row and its labels and
+// slot of a running sandbox, stages the destroyed event, ends the running
+// commands and removes the sandbox from the runtime. A row that already is a
+// tombstone stages no event. Once Remove succeeds the row and its labels and
 // commands are deleted; when it fails the tombstone stays for reconciliation to
 // retry. A missing sandbox, and one whose lease another destroy took over,
 // answer nil.
@@ -30,14 +31,17 @@ func (d dbDestroyer) destroy(ctx context.Context, ref sandboxRef) error {
 	held, err := d.m.leases.acquire(ctx, ref, leaseTakeover, "Destroy",
 		func(tx *gorm.DB, row *sandboxRow) error {
 			if row.State != rowStateDestroyed {
-				if err := tx.Exec(`UPDATE `+sandboxesTable+` SET state = ?, published = NULL `+
-					`WHERE tenant_id = ? AND id = ?`, rowStateDestroyed, ref.TenantID, ref.ID).Error; err != nil {
+				if err := tx.Exec(`UPDATE `+sandboxesTable+` SET state = ?, published = NULL, resume_pending = ? `+
+					`WHERE tenant_id = ? AND id = ?`, rowStateDestroyed, false, ref.TenantID, ref.ID).Error; err != nil {
 					return fmt.Errorf("sandbox %s: marking the tombstone: %w", ref.ID, err)
 				}
 				if row.State == rowStateRunning {
 					if err := d.m.slots.vacate(tx, ref.TenantID); err != nil {
 						return err
 					}
+				}
+				if err := d.m.stageStateEvent(tx, ref.TenantID, sandbox.EventStateDestroyed, ref.ID, ""); err != nil {
+					return err
 				}
 			}
 			n, err := d.m.stmts.finishCommands(tx, ref.TenantID, ref.ID, sandbox.ReasonDestroyed, nil)
