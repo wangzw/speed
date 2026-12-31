@@ -10,9 +10,12 @@ import (
 	"net"
 	"reflect"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 type recordingWriter struct {
@@ -297,6 +300,24 @@ func newAgentFixture(t *testing.T) agentFixture {
 	return agentFixture{signer: signer, pub: signer.PublicKey(), priv: priv}
 }
 
+// agentPipe returns the two ends of a net.Pipe that are closed when the test ends and whose reads
+// and writes fail at a deadline, so a peer that stops answering fails the test instead of hanging it.
+func agentPipe(t *testing.T) (client, server net.Conn) {
+	t.Helper()
+	client, server = net.Pipe()
+	t.Cleanup(func() {
+		client.Close()
+		server.Close()
+	})
+	deadline := time.Now().Add(coretest.Scale(10 * time.Second))
+	for _, conn := range []net.Conn{client, server} {
+		if err := conn.SetDeadline(deadline); err != nil {
+			t.Fatalf("SetDeadline: %v", err)
+		}
+	}
+	return client, server
+}
+
 // serveAgent answers each message read from conn with handle until the connection closes and
 // reports the first failure other than the close on the returned channel.
 func serveAgent(conn net.Conn, handle func(msg []byte) []byte) <-chan error {
@@ -336,7 +357,7 @@ func TestAgentInteropWithClient(t *testing.T) {
 	var signErr error
 	var boundHostKey []byte
 	var bound bool
-	clientConn, serverConn := net.Pipe()
+	clientConn, serverConn := agentPipe(t)
 	served := serveAgent(serverConn, func(msg []byte) []byte {
 		switch msg[0] {
 		case AgentRequestIdentities:
@@ -428,7 +449,7 @@ func TestAgentInteropWithKeyring(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 
-	clientConn, serverConn := net.Pipe()
+	clientConn, serverConn := agentPipe(t)
 	served := make(chan error, 1)
 	go func() { served <- agent.ServeAgent(keyring, serverConn) }()
 
