@@ -463,6 +463,36 @@ func TestModuleAssembles(t *testing.T) {
 	})
 }
 
+// TestModuleHoldsWithParams checks that the manager the module assembles holds
+// the database's blind index, so encoding the params of a Hold yields that
+// database's digest instead of panicking.
+func TestModuleHoldsWithParams(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		params := map[string]string{"scope": "repo"}
+		err := driveModule(t, e, moduleAssembly{}, func(_ context.Context, reg *core.Registry) error {
+			p := productOf(t, reg)
+			if p.blindIndex == nil {
+				return errors.New("the module delivered a manager without the blind index")
+			}
+			database, err := core.Resolve[db.Database](reg)
+			if err != nil {
+				return err
+			}
+			text, digest, err := p.holdParams(params)
+			if err != nil {
+				return err
+			}
+			if want := database.BlindIndex(text); digest == "" || digest != want {
+				t.Errorf("params digest = %q, want the database's blind index %q", digest, want)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("assembling the module: %v", err)
+		}
+	})
+}
+
 // TestModuleRequiresCatalogs checks that the assembly fails naming the missing
 // catalog when the tenant catalog or the transactional one is absent.
 func TestModuleRequiresCatalogs(t *testing.T) {

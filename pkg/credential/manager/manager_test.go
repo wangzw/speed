@@ -23,10 +23,14 @@ import (
 	"github.com/vislake/speed/pkg/tenant/catalog"
 )
 
+// testBlindIndex is the deterministic blind index of the cases that build a
+// manager without a database.
+func testBlindIndex(text string) string { return "blind:" + text }
+
 func TestNewManagerFillsDefaults(t *testing.T) {
 	for _, dialect := range []db.Dialect{db.SQLite, db.Postgres} {
 		t.Run(string(dialect), func(t *testing.T) {
-			m, err := newManager(deps{Dialect: dialect})
+			m, err := newManager(deps{Dialect: dialect, BlindIndex: testBlindIndex})
 			if err != nil {
 				t.Fatalf("newManager: %v", err)
 			}
@@ -80,6 +84,7 @@ func TestNewManagerKeepsSuppliedDependencies(t *testing.T) {
 	sink := &auditSink{}
 	d := deps{
 		Dialect:     db.SQLite,
+		BlindIndex:  testBlindIndex,
 		Tunables:    stubTunables{},
 		Config:      cfg,
 		Clock:       clk,
@@ -126,8 +131,24 @@ func TestNewManagerKeepsSuppliedDependencies(t *testing.T) {
 	}
 }
 
+// TestNewManagerRequiresBlindIndex checks that a manager without the
+// database's blind index is refused at construction, not at the first Hold
+// that carries params.
+func TestNewManagerRequiresBlindIndex(t *testing.T) {
+	m, err := newManager(deps{Dialect: db.SQLite})
+	if err == nil {
+		t.Fatalf("newManager accepted deps without BlindIndex and returned %v", m)
+	}
+	if m != nil {
+		t.Errorf("newManager returned a manager together with the error %v", err)
+	}
+	if !strings.Contains(err.Error(), "BlindIndex") {
+		t.Errorf("newManager = %q, want an error naming BlindIndex", err)
+	}
+}
+
 func TestNewManagerRejectsUnknownDialect(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.Dialect("oracle")})
+	m, err := newManager(deps{Dialect: db.Dialect("oracle"), BlindIndex: testBlindIndex})
 	if err == nil {
 		t.Fatalf("newManager accepted an unknown dialect and returned %v", m)
 	}
@@ -141,7 +162,7 @@ func TestNewManagerRejectsDuplicateKinds(t *testing.T) {
 		{Module: "alpha", Value: credential.Kind{Name: "token"}},
 		{Module: "beta", Value: credential.Kind{Name: "token"}},
 	}
-	m, err := newManager(deps{Dialect: db.SQLite, Kinds: declared})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex, Kinds: declared})
 	if err == nil {
 		t.Fatalf("newManager accepted a kind declared twice and returned %v", m)
 	}

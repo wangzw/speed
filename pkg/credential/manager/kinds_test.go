@@ -57,6 +57,7 @@ func declare(module string, kinds ...credential.Kind) []core.Resource[credential
 func kindsTestManager(t *testing.T, d deps) *manager {
 	t.Helper()
 	d.Dialect = db.SQLite
+	d.BlindIndex = testBlindIndex
 	m, err := newManager(d)
 	if err != nil {
 		t.Fatalf("newManager: %v", err)

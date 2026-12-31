@@ -201,7 +201,7 @@ func (v memberEvents) publish(t *testing.T, evt event.Event) {
 // TestSubscribeMembersWithoutBusDoesNothing checks that a manager with no bus
 // subscribes to nothing and does not panic.
 func TestSubscribeMembersWithoutBusDoesNothing(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.SQLite})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestSubscribeMembersWithoutBusDoesNothing(t *testing.T) {
 // TestSubscribeMembersSubscribesToTheThreeAuthnEvents checks which events the
 // module subscribes to and under which name.
 func TestSubscribeMembersSubscribesToTheThreeAuthnEvents(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.SQLite})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}

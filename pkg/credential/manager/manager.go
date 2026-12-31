@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -88,7 +89,8 @@ type manager struct {
 type deps struct {
 	DB      *gorm.DB
 	Dialect db.Dialect
-	// BlindIndex is db.Database.BlindIndex of the database DB belongs to.
+	// BlindIndex is db.Database.BlindIndex of the database DB belongs to. It is
+	// required.
 	BlindIndex func(string) string
 	// Tunables is built by the module's Init.
 	Tunables tunables
@@ -117,9 +119,12 @@ type deps struct {
 
 // newManager builds the manager and wires the seams through their
 // constructors: the three built-in implementations first, then the kind
-// registry, then the other seams. An unknown dialect or a kind declared twice
-// is an error.
+// registry, then the other seams. A missing BlindIndex, an unknown dialect or a
+// kind declared twice is an error.
 func newManager(d deps) (*manager, error) {
+	if d.BlindIndex == nil {
+		return nil, errors.New("credential.manager: deps.BlindIndex is required")
+	}
 	stmts, err := statementsFor(d.Dialect)
 	if err != nil {
 		return nil, err
