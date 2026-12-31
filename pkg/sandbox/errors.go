@@ -31,8 +31,8 @@ var (
 	// ErrImageNotAllowed means the image is not on the allow list.
 	ErrImageNotAllowed = errors.New("sandbox: image not allowed")
 	// ErrImageUnusable means the image cannot be fetched, is not a Linux
-	// image, or the root directory, SupervisorDir, RecordDir or an existing
-	// supervisor program in the compute instance does not meet the
+	// image, or the root directory, SupervisorDir, RecordDir, ScratchDir or an
+	// existing supervisor program in the compute instance does not meet the
 	// requirements.
 	ErrImageUnusable = errors.New("sandbox: image unusable")
 	// ErrMountNotAllowed means a mount source is undeclared, the path leaves

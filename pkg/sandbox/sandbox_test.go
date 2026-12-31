@@ -3,10 +3,13 @@ package sandbox_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"path"
 	"strings"
 	"testing"
 
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/sandbox"
 )
 
@@ -59,6 +62,107 @@ func TestSentinelsAreDistinct(t *testing.T) {
 			if got := errors.Is(a, b); got != (i == j) {
 				t.Errorf("errors.Is(%q, %q) = %v", a, b, got)
 			}
+		}
+	}
+}
+
+// TestCallPathUnderSupervisorDir checks that CallPath is the file named call
+// directly under SupervisorDir.
+func TestCallPathUnderSupervisorDir(t *testing.T) {
+	if got, want := sandbox.CallPath, "/.speed-sandbox/call"; got != want {
+		t.Errorf("CallPath = %q, want %q", got, want)
+	}
+	if got := path.Dir(sandbox.CallPath); got != sandbox.SupervisorDir {
+		t.Errorf("CallPath is in %q, want %q", got, sandbox.SupervisorDir)
+	}
+	if got := path.Base(sandbox.CallPath); got != "call" {
+		t.Errorf("CallPath ends in %q, want call", got)
+	}
+}
+
+// TestScratchDirStandsApart checks the literal value of ScratchDir and that it
+// is a direct child of the root that neither equals, lies inside nor contains
+// RecordDir or SupervisorDir.
+func TestScratchDirStandsApart(t *testing.T) {
+	if got, want := sandbox.ScratchDir, "/.speed-scratch"; got != want {
+		t.Errorf("ScratchDir = %q, want %q", got, want)
+	}
+	if got := path.Dir(sandbox.ScratchDir); got != "/" {
+		t.Errorf("ScratchDir is in %q, want the root directory", got)
+	}
+	for name, other := range map[string]string{"RecordDir": sandbox.RecordDir, "SupervisorDir": sandbox.SupervisorDir} {
+		if sandbox.ScratchDir == other {
+			t.Errorf("ScratchDir equals %s", name)
+		}
+		if strings.HasPrefix(sandbox.ScratchDir, other+"/") {
+			t.Errorf("ScratchDir is inside %s", name)
+		}
+		if strings.HasPrefix(other, sandbox.ScratchDir+"/") {
+			t.Errorf("ScratchDir is a parent of %s", name)
+		}
+	}
+}
+
+// TestStateEventNames checks the literal state event type names and that they
+// differ from each other and from the two audit action type names.
+func TestStateEventNames(t *testing.T) {
+	cases := []struct{ got, want string }{
+		{sandbox.EventStateSuspended, "sandbox.state.suspended"},
+		{sandbox.EventStateResumed, "sandbox.state.resumed"},
+		{sandbox.EventStateDestroyed, "sandbox.state.destroyed"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("event type = %q, want %q", c.got, c.want)
+		}
+	}
+
+	names := []string{
+		sandbox.EventStateSuspended, sandbox.EventStateResumed, sandbox.EventStateDestroyed,
+		sandbox.EventSandboxCreated, sandbox.EventSandboxDestroyed,
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		if seen[n] {
+			t.Errorf("event type %q is declared twice", n)
+		}
+		seen[n] = true
+	}
+}
+
+// TestStateChangedPayload checks the JSON keys of StateChanged, that an empty
+// reason leaves its key out, and that a payload decoded into a generic map
+// reads back through event.DecodePayload without loss.
+func TestStateChangedPayload(t *testing.T) {
+	cases := []struct {
+		value sandbox.StateChanged
+		json  string
+	}{
+		{sandbox.StateChanged{SandboxID: "sbx-1"}, `{"sandbox_id":"sbx-1"}`},
+		{
+			sandbox.StateChanged{SandboxID: "sbx-2", Reason: sandbox.SuspendInstanceLost},
+			`{"sandbox_id":"sbx-2","reason":"instance-lost"}`,
+		},
+	}
+	for _, c := range cases {
+		encoded, err := json.Marshal(c.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(encoded) != c.json {
+			t.Errorf("payload of %+v = %s, want %s", c.value, encoded, c.json)
+		}
+
+		var generic map[string]any
+		if err := json.Unmarshal(encoded, &generic); err != nil {
+			t.Fatal(err)
+		}
+		var got sandbox.StateChanged
+		if err := event.DecodePayload(generic, &got); err != nil {
+			t.Fatalf("DecodePayload(%s): %v", encoded, err)
+		}
+		if got != c.value {
+			t.Errorf("DecodePayload(%s) = %+v, want %+v", encoded, got, c.value)
 		}
 	}
 }

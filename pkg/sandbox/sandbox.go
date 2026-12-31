@@ -7,6 +7,7 @@ package sandbox
 import (
 	"context"
 	"io"
+	"io/fs"
 	"time"
 )
 
@@ -33,8 +34,21 @@ type Sandboxes interface {
 	WriteInput(ctx context.Context, commandID string, r io.Reader, closeAfter bool) (int64, error)
 	Resize(ctx context.Context, commandID string, size TerminalSize) error
 
-	WriteFile(ctx context.Context, id, path string, r io.Reader, size int64) error
+	// WriteFile writes the size bytes of r to path inside the sandbox.
+	WriteFile(ctx context.Context, id, path string, r io.Reader, size int64, opts WriteOptions) error
 	ReadFile(ctx context.Context, id, path string) (io.ReadCloser, error)
+	// RemoveFile removes path inside the sandbox. It succeeds when the path
+	// or its parent does not exist.
+	RemoveFile(ctx context.Context, id, path string) error
+}
+
+// WriteOptions are the options of WriteFile; the zero value is the default.
+type WriteOptions struct {
+	// Mode is the permission bits of the new file; zero takes 0644 and then
+	// the run identity's mask. Bits beyond the permission bits are refused.
+	Mode fs.FileMode
+	// Parents true creates the directories missing on the path.
+	Parents bool
 }
 
 // State is the lifecycle state of a sandbox.
@@ -87,6 +101,9 @@ type Declaration struct {
 	// outbound traffic is unaffected. False lets it reach the other sandboxes
 	// that are not isolated.
 	Isolated bool
+	// Calls true lets processes in the sandbox send requests to business
+	// modules through CallPath.
+	Calls bool
 	// Labels are opaque to this capability.
 	Labels map[string]string
 }
@@ -167,6 +184,10 @@ type Sandbox struct {
 	Published []PublishedPort
 	Limits    Limits
 	Isolated  bool
+	Calls     bool
+	// Arch is the processor architecture of the compute instance, spelled as
+	// GOARCH; it is empty until a compute instance has been created.
+	Arch      string
 	Labels    map[string]string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -311,11 +332,12 @@ type Runtime interface {
 	Capabilities() Capabilities
 	// Ensure makes the sandbox's compute instance exist and run, with the
 	// image, identity, mounts, environment, ports and limits of inst, and
-	// returns the current address of each published port. Before every start
-	// of the instance, Instance.Generation is written to GenerationPath; on
-	// return the matching entry of Instance.Supervisor is at the path
-	// SupervisorPath gives, and the entries already there are left alone.
-	Ensure(ctx context.Context, inst Instance) ([]PublishedPort, error)
+	// returns the current address of each published port and the instance's
+	// architecture. Before every start of the instance, Instance.Generation is
+	// written to GenerationPath; on return the matching entry of
+	// Instance.Supervisor is at the path SupervisorPath gives, and the entries
+	// already there are left alone.
+	Ensure(ctx context.Context, inst Instance) (EnsureResult, error)
 	// Release stops the compute instance from using CPU and memory. The record
 	// directory and mount contents are unaffected. It succeeds when the
 	// instance does not exist.
@@ -337,6 +359,24 @@ type Runtime interface {
 	// it is running, including stopped ones and ones of which only the record
 	// directory remains.
 	Observe(ctx context.Context) ([]Observed, error)
+}
+
+// EnsureResult is the result of Runtime.Ensure.
+type EnsureResult struct {
+	// Ports is the current address of each published port.
+	Ports []PublishedPort
+	// Arch is the processor architecture of the compute instance, spelled as
+	// GOARCH.
+	Arch string
+}
+
+// CallHandler serves the requests sent under one service name. Business
+// modules each deliver their own, side by side.
+type CallHandler interface {
+	// Service is the service name the handler serves.
+	Service() string
+	// HandleCall answers one request from the sandbox sandboxID.
+	HandleCall(ctx context.Context, sandboxID string, request []byte) ([]byte, error)
 }
 
 // Capabilities says which optional limits a backend honours.

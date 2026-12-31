@@ -24,3 +24,14 @@ const GenerationPath = SupervisorDir + "/generation"
 func SupervisorPath(digest string) string {
 	return SupervisorDir + "/" + digest + "/supervisor"
 }
+
+// CallPath is the program a process in the sandbox runs to send a request:
+// CallPath <service>, the request read from standard input and the answer
+// written to standard output.
+const CallPath = SupervisorDir + "/call"
+
+// ScratchDir is a directory in every compute instance owned by the sandbox's
+// run identity: writable, with executable files, shared with no other sandbox.
+// It lies in the instance's writable layer and is empty after the instance is
+// recreated.
+const ScratchDir = "/.speed-scratch"
