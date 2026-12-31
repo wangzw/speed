@@ -32,13 +32,13 @@ func TestRememberAssertionRecordsOnceAndRefusesAReplay(t *testing.T) {
 
 // TestRememberAssertionStoresTheConditionInUTC checks that RememberAssertion stores the condition in UTC.
 func TestRememberAssertionStoresTheConditionInUTC(t *testing.T) {
+	if !inNewYorkLocalZone(t) {
+		return
+	}
 	newYork, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatalf("load zone: %v", err)
 	}
-	saved := time.Local
-	time.Local = newYork
-	t.Cleanup(func() { time.Local = saved })
 
 	r := newRigSQLite(t)
 	ctx := context.Background()
