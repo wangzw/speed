@@ -54,7 +54,10 @@ status of each part is in the design's implementation status table.
 | `shared.go` | `tenantOf`; `transact`, through which every transaction of the package opens, with the collector behind `registerCommitAction` that runs the functions `changes.afterCommit` registered once the transaction commits and drops them on a rollback; `writeAudit`, which writes one audit row, after the commit when given a transaction and at once when not, with `recordAudit`, `auditEntry` and the constants of the audit actions; `validAgentName`, which says whether a name is a legal ssh-agent entry name |
 | `models.go` | the row types, their views, the column encoding, `migrations` |
 | `statements.go` | `statements`, `statementsFor` |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `subscribeMembers` answers nil and subscribes to nothing; `registerGauges` registers nothing and answers a nil registration and nil; the placeholder `changes.afterCommit` registers on the collector of `transact`, as the real seam does; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder signer's `Available` reports the credential unavailable; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+| `signing.go` | `Keys`, `Sign` and what the built-in signing kinds share |
+| `signing_audit.go` | the outcomes and detail keys of a signature, and its counting and audit |
+| `kind_sshkey.go`, `kind_sshagent.go` | the `Signer` of the built-in `ssh-key` and `ssh-agent` kinds |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `subscribeMembers` answers nil and subscribes to nothing; `registerGauges` registers nothing and answers a nil registration and nil; the placeholder `changes.afterCommit` registers on the collector of `transact`, as the real seam does; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
@@ -110,6 +113,71 @@ everything else, including a missing key, answers false.
 `unavailable` follows the order in the design: disabled, account disabled,
 membership suspended, kind missing, then provider missing. A signing kind also
 asks `Signer.Available` through `support`.
+
+## Signing
+
+`Keys` and `Sign` judge on every call, in this order: the tenant of the
+context (`ErrNotFound` without one); the holder's use of the alias
+(`ErrNotFound` when there is none); the credential the use names
+(`ErrUnavailable` with the reason `deleted` when the use is marked deleted or
+the row is gone, `ErrInvalidUse` when it is not a signing credential); whether
+it can sign now (the tenant deleted or disabled, through `tenant.Catalog`, the
+row being deleted, then `kinds.unavailable`, which asks `Signer.Available`);
+and finally the kind's `Signer`, with the decoded fields and the `Support` of
+`kinds.support`. A sentinel the `Signer` answers passes through; any other
+error becomes an internal error that wraps nothing. `Sign` is split where a
+signing credential is known: `signingResolve` runs before that point and
+`signingSign` after it, and only what follows it is counted and audited.
+
+`signing.go` also holds what the built-in kinds share. `signingCheckFlags`
+accepts no flags, `SSH_AGENT_RSA_SHA2_256` and `SSH_AGENT_RSA_SHA2_512`, and
+nothing else, a combination included. `signingFingerprint` is the `SHA256:`
+fingerprint of the raw wire bytes; it parses nothing, so bytes that are not a
+key have one too.
+
+`signing_audit.go` adds one to `credential.signatures` (labels `kind` and
+`outcome`) and writes one `credential.manager.signature.made` row through
+`writeAudit` for every `Sign` that reached a signing credential, whatever it
+answered. The outcome is `ok`, `unavailable`, `unknown-key`, `upstream` or
+`failed`, classified from the error. The credential's ID goes into
+`auditEntry.CredentialID`; the detail holds `holder_kind`, `holder_id`,
+`key_fingerprint`, `result` and, when the request carries a host key,
+`host_key_fingerprint`. No detail key may be one the audit module masks
+(`password`, `secret`, `token`, `credential`, `authorization`) or reserves
+(`session`, `impersonation_scope`); `TestSignAuditKeyNames` pins this. A row
+never carries the data to sign, the signature or key material.
+
+`ssh-key`: `Available` only checks that `private_key` is present and never
+decodes it. `Get` and `List` call it for every row, and decoding a
+passphrase-protected key costs a key derivation each time. `Keys` and `Sign`
+decode the key on every call and keep nothing. An error names the category of
+the failure and neither wraps nor quotes the x/crypto error.
+
+`ssh-agent`: the credential names an agent declared under
+`kinds.ssh-agent.agents.<name>`, whose `socket` is read through
+`Support.Config` and whose `tenants` through `Support.ConfigList`.
+`validAgentName` refuses a name with a dot, which those dotted keys cannot
+reach. `Check` and `Available` read the fields and the configuration only and
+never connect. `Keys` and `Sign` repeat the name and tenant check, then open a
+connection for that one call and close it afterwards; nothing is kept between
+calls and nothing is retried. The caller's context and `sshAgentTimeout` bound
+the connection. `Sign` lists the agent's keys before it asks for a signature:
+an agent answers a missing key and any other failure with the same generic
+failure, so the list is the only way to tell `ErrUnknownKey` from
+`ErrUpstream`. A key the `fingerprints` field leaves out counts as missing. An
+error names the agent, never the socket path.
+
+The `ssh-agent` cases run a host agent from
+`pkg/credential/internal/agenttest`, and the manager-level ones build the
+manager with `withRealConstructors("newSSHAgentSigner")`, the `ssh-agent` kind
+declared and a `config` whose `kinds` entry carries the agents subtree. A unix
+socket path is limited to about 108 bytes, which `t.TempDir()` under a long
+`TMPDIR` exceeds. `sshAgentTestDir` therefore creates a short-named directory
+with `os.MkdirTemp("", "ag")` directly under `TMPDIR`, and fails the case,
+naming the length of `TMPDIR`, when a socket path in it would pass 100 bytes;
+run these cases with `TMPDIR` set to a short directory. Outside the tests an
+over-long path does not announce itself: `ssh-add` reports
+`No such file or directory`.
 
 ## Tests
 
