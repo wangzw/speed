@@ -29,9 +29,13 @@ under `pkg/internal/`, so it has no `AGENTS.md` of its own; this section covers
 it. It holds the calling convention both sides compile against: the invocation
 arguments and subcommands, the frames exchanged over standard input and
 output, the request and response headers, the record directory's paths and file
-formats, the `ctl` socket messages and two Linux helpers. It imports no other
-package of this module, so the manager and the supervisor never depend on each
-other. A change to it is a change to both sides.
+formats, the `ctl` socket messages and two Linux helpers. `calls.go` holds what
+outbound calls need: the service name rule (`ValidService`), the result codes
+(`CallCode`), the `serve-calls` request and reply frame payloads
+(`CallRequest`, `CallReply`, `CallFrameLimit`) and the messages on the `calls`
+socket (`WriteSocketRequest`, `WriteSocketReply` and their readers). It imports
+no other package of this module, so the manager and the supervisor never depend
+on each other. A change to it is a change to both sides.
 
 ## Compatibility of the record directory
 
@@ -46,15 +50,39 @@ watching a running command. Two groups of formats follow from that.
   either. Neither do the names of the `stdout` and `stderr` stream directories
   or the segment name format inside them, an offset as a zero-padded decimal
   of 19 digits.
+- The socket `calls` directly under the record directory, and the messages that
+  cross it (`WriteSocketRequest` and `WriteSocketReply` in `wire`), never
+  change. `call` and `serve-calls` can come from different versions of the
+  supervisor, so the two ends of that socket must understand each other whatever
+  the versions. The frames `serve-calls` exchanges with the manager follow the
+  calling convention's `wire.Version` instead.
 - Every other format, and the `ctl` protocol, must stay compatible with each
   version still in use, so that commands an older supervisor started can still
   be queried, read, written and cancelled.
+
+## The call program
+
+`call` is not a subcommand and is not in the table `register` fills. `main`
+looks at the last element of `os.Args[0]` first: when it is the last element of
+`wire.CallPath`, the program runs `callMain` with the arguments after its name;
+for any other name it runs `dispatch`. A process in the sandbox runs it as
+`call <service>`, with the request on standard input and the answer on
+standard output. It takes no version number, so `[wire.Version, "call"]` given
+to `dispatch` is an unknown subcommand. Its exit code is the contract with the
+process that runs it:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | the answer was written to standard output |
+| 1 | the handler answered with an error, timed out, or the request or the answer was over the call limit; the cause is on standard error |
+| 68 | no handler takes the service name |
+| 69 | nothing takes the request |
 
 ## Adding a subcommand
 
 One subcommand is one file. The file defines the handler and registers it from
 `init` with `register`, naming a `wire.Sub...` constant. `register` panics on
-a name outside the ten subcommands or on a second registration. Tests never
+a name outside the twelve subcommands or on a second registration. Tests never
 register in the real global table: a check of `registered` swaps in a
 stand-in table and restores the real one on cleanup. To check a real
 registration, use `registered(sub)`.
