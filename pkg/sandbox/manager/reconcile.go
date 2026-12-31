@@ -31,6 +31,7 @@ const (
 	reconcileStepRemoveTombstone     = "remove-tombstone"
 	reconcileStepRemoveOrphan        = "remove-orphan"
 	reconcileStepEnsurePublished     = "ensure-published"
+	reconcileStepServeCalls          = "serve-calls"
 
 	reconcileActionAttribute = "action"
 )
@@ -119,6 +120,11 @@ type reconcileRow struct {
 	ResumePending bool `gorm:"column:resume_pending"`
 	// Held is true when the database clock has not yet reached lease_until.
 	Held bool `gorm:"column:held"`
+	// Calls is whether the sandbox takes outbound calls. CallsExpired is true
+	// when it does, it runs, and no replica's calls mark is still valid on the
+	// database clock.
+	Calls        bool `gorm:"column:calls"`
+	CallsExpired bool `gorm:"column:calls_expired"`
 }
 
 func (r reconcileRow) ref() sandboxRef { return sandboxRef{TenantID: r.TenantID, ID: r.ID} }
@@ -328,6 +334,7 @@ func (r *reconcileRound) run(ctx context.Context) error {
 	}
 	_ = group.Wait() // every task returns nil
 
+	r.serveCalls(ctx, rows, observed)
 	return r.correctSlots(ctx)
 }
 
@@ -360,7 +367,8 @@ func (r *reconcileRound) readRows(ctx context.Context) ([]reconcileRow, map[sand
 	session := m.db.WithContext(ctx)
 	var rows []reconcileRow
 	query := `SELECT tenant_id, id, state, generation, published, resume_pending, ` +
-		`CASE WHEN lease_until > ` + m.stmts.Now + ` THEN 1 ELSE 0 END AS held FROM ` + sandboxesTable +
+		`CASE WHEN lease_until > ` + m.stmts.Now + ` THEN 1 ELSE 0 END AS held, calls, ` +
+		`CASE WHEN ` + m.stmts.callsMarkExpired() + ` THEN 1 ELSE 0 END AS calls_expired FROM ` + sandboxesTable +
 		` ORDER BY tenant_id, id`
 	if err := session.Raw(query).Scan(&rows).Error; err != nil {
 		return nil, nil, fmt.Errorf("sandbox.manager: reading the sandbox rows: %w", err)
