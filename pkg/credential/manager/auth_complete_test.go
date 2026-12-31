@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/credential"
 	"github.com/vislake/speed/pkg/credential/internal/oauthtest"
@@ -232,14 +234,17 @@ func TestCompleteWithoutRefreshToken(t *testing.T) {
 	})
 }
 
+// authCappedLifetime is the longest lifetime an expires_in gives a token.
+const authCappedLifetime = math.MaxInt32 * time.Second
+
 // newAuthFormServer starts an httptest TLS server that answers every request
-// with a form-encoded token answer carrying both tokens and expires_in=3600.
-func newAuthFormServer(t *testing.T) *httptest.Server {
+// with a form-encoded token answer carrying both tokens and expires_in.
+func newAuthFormServer(t *testing.T, expiresIn string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-www-form-urlencoded")
 		_, _ = io.WriteString(w, url.Values{
-			"access_token": {"at-form"}, "token_type": {"bearer"}, "refresh_token": {"rt-form"}, "expires_in": {"3600"},
+			"access_token": {"at-form"}, "token_type": {"bearer"}, "refresh_token": {"rt-form"}, "expires_in": {expiresIn},
 		}.Encode())
 	}))
 	t.Cleanup(srv.Close)
@@ -266,7 +271,7 @@ func authFormProvider(t *testing.T, name string, srv *httptest.Server) provider 
 // encoding gives the shared value its expiry on the manager's clock.
 func TestCompleteReadsAFormEncodedAnswer(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
-		srv := newAuthFormServer(t)
+		srv := newAuthFormServer(t, "3600")
 		f := newAuthFixture(t, e, oauthtest.Options{}, func(*oauthtest.Provider) []provider {
 			return []provider{authFormProvider(t, "form", srv)}
 		}, withTrusted(srv.Certificate()))
@@ -285,6 +290,68 @@ func TestCompleteReadsAFormEncodedAnswer(t *testing.T) {
 			t.Errorf("value_expires_at = %v, want %d", row.ValueExpiresAt, want)
 		}
 	})
+}
+
+// TestExpiresInIsCappedOnACodeFlow checks that a form-encoded answer whose
+// expires_in lies far beyond math.MaxInt32, as an integer and as a float,
+// gives the shared value an expiry math.MaxInt32 seconds out.
+func TestExpiresInIsCappedOnACodeFlow(t *testing.T) {
+	for _, expiresIn := range []string{"9999999999999", "1.5e30"} {
+		t.Run(expiresIn, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				srv := newAuthFormServer(t, expiresIn)
+				f := newAuthFixture(t, e, oauthtest.Options{}, func(*oauthtest.Provider) []provider {
+					return []provider{authFormProvider(t, "form", srv)}
+				}, withTrusted(srv.Certificate()))
+				r := authRequest(credential.FlowCode, "alice")
+				r.Provider = "form"
+				s, err := f.tm.m.Begin(f.ctx, r)
+				if err != nil {
+					t.Fatalf("Begin: %v", err)
+				}
+				got, err := f.tm.m.Complete(f.ctx, r.Owner, s.State, "form-code")
+				if err != nil {
+					t.Fatalf("Complete: %v", err)
+				}
+				row := f.credential(t, got.ID)
+				if want := testEpoch.Add(authCappedLifetime).UnixMilli(); row.ValueExpiresAt == nil || *row.ValueExpiresAt != want {
+					t.Errorf("value_expires_at = %v, want %d", row.ValueExpiresAt, want)
+				}
+			})
+		})
+	}
+}
+
+// TestExpiresInIsCappedOnADevicePoll checks that a device access token answer
+// whose expires_in lies beyond math.MaxInt32, within and beyond int64 and in
+// exponent form, gives both the value and the original, which has no refresh
+// token, an expiry math.MaxInt32 seconds out.
+func TestExpiresInIsCappedOnADevicePoll(t *testing.T) {
+	for _, expiresIn := range []string{"9999999999999", "99999999999999999999", "1e30"} {
+		t.Run(expiresIn, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"access_token":"at-device","token_type":"bearer","expires_in":`+expiresIn+`}`)
+			}))
+			t.Cleanup(srv.Close)
+			p := authFormProvider(t, "device", srv)
+			tokens, err := authPollDevice(t.Context(), srv.Client(), p, "device-code")
+			if err != nil {
+				t.Fatalf("authPollDevice: %v", err)
+			}
+			m := &manager{clock: clocktest.New(testEpoch)}
+			original, err := m.authOriginal("session", p, tokens)
+			if err != nil {
+				t.Fatalf("authOriginal: %v", err)
+			}
+			want := testEpoch.Add(authCappedLifetime).UnixMilli()
+			if original.valueExpiresAt == nil || *original.valueExpiresAt != want ||
+				original.expiresAt == nil || *original.expiresAt != want {
+				t.Errorf("the value expires at %v and the original at %v, want both %d",
+					original.valueExpiresAt, original.expiresAt, want)
+			}
+		})
+	}
 }
 
 // TestCompleteHidesACredentialBeingDeleted checks that a completed session no

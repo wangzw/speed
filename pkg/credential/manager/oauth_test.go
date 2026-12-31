@@ -221,7 +221,7 @@ func TestOAuthRenewReturnsOnlyTheAccessToken(t *testing.T) {
 // TestOAuthRenewReadsAFormEncodedAnswer checks that a refresh answered in form
 // encoding expires expires_in after the Support's clock.
 func TestOAuthRenewReadsAFormEncodedAnswer(t *testing.T) {
-	srv := newAuthFormServer(t)
+	srv := newAuthFormServer(t, "3600")
 	f := newOAuthFixture(t, oauthtest.Options{}, func(*oauthtest.Provider) []provider {
 		return []provider{authFormProvider(t, "form", srv)}
 	}, srv.Certificate())
@@ -232,6 +232,27 @@ func TestOAuthRenewReadsAFormEncodedAnswer(t *testing.T) {
 	}
 	if want := f.clock.Now().Add(time.Hour); !got.ExpiresAt.Equal(want) {
 		t.Errorf("ExpiresAt = %v, want %v", got.ExpiresAt, want)
+	}
+}
+
+// TestExpiresInIsCappedOnARenewal checks that a form-encoded refresh answer
+// whose expires_in lies far beyond math.MaxInt32, as an integer and as a
+// float, expires math.MaxInt32 seconds after the Support's clock.
+func TestExpiresInIsCappedOnARenewal(t *testing.T) {
+	for _, expiresIn := range []string{"9999999999999", "1.5e30"} {
+		t.Run(expiresIn, func(t *testing.T) {
+			srv := newAuthFormServer(t, expiresIn)
+			f := newOAuthFixture(t, oauthtest.Options{}, func(*oauthtest.Provider) []provider {
+				return []provider{authFormProvider(t, "form", srv)}
+			}, srv.Certificate())
+			got, err := f.renew(t, map[string][]byte{"provider": []byte("form"), "refresh_token": []byte("rt-old")})
+			if err != nil {
+				t.Fatalf("Renew: %v", err)
+			}
+			if want := f.clock.Now().Add(authCappedLifetime); !got.ExpiresAt.Equal(want) {
+				t.Errorf("ExpiresAt = %v, want %v", got.ExpiresAt, want)
+			}
+		})
 	}
 }
 

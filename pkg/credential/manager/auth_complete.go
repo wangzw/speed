@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"time"
@@ -232,16 +233,31 @@ func (m *manager) authObtainTokens(ctx context.Context, p provider, row authSess
 }
 
 // authExpiresIn returns the expires_in of tok in seconds, zero when the answer
-// carried none. x/oauth2 fills Token.ExpiresIn only from a JSON answer; a
-// form-encoded one leaves the value in Extra.
+// carried none, and at most math.MaxInt32 as x/oauth2 caps a JSON answer.
+// x/oauth2 fills Token.ExpiresIn only from a JSON answer; a form-encoded one
+// leaves the value in Extra.
 func authExpiresIn(tok *oauth2.Token) int64 {
 	if tok.ExpiresIn > 0 {
-		return tok.ExpiresIn
+		return min(tok.ExpiresIn, math.MaxInt32)
 	}
 	switch v := tok.Extra("expires_in").(type) {
 	case int64:
-		return v
+		return min(v, math.MaxInt32)
 	case float64:
+		return authFloatSeconds(v)
+	}
+	return 0
+}
+
+// authFloatSeconds converts seconds read as a float to whole seconds, capped
+// at math.MaxInt32. A value that is not above zero is zero; the comparison
+// comes first because a float outside the int64 range converts to an
+// unspecified value.
+func authFloatSeconds(v float64) int64 {
+	switch {
+	case v >= math.MaxInt32:
+		return math.MaxInt32
+	case v > 0:
 		return int64(v)
 	}
 	return 0
@@ -272,7 +288,12 @@ func authPollDevice(ctx context.Context, client *http.Client, p provider, device
 	if answer.AccessToken == "" {
 		return authTokens{}, errors.New("the answer carries no access token")
 	}
-	expiresIn, _ := answer.ExpiresIn.Int64()
+	expiresIn, err := answer.ExpiresIn.Int64()
+	if err != nil {
+		seconds, _ := answer.ExpiresIn.Float64()
+		expiresIn = authFloatSeconds(seconds)
+	}
+	expiresIn = min(expiresIn, math.MaxInt32)
 	return authTokens{
 		access: answer.AccessToken, tokenType: answer.TokenType, refresh: answer.RefreshToken, expiresIn: expiresIn,
 	}, nil
