@@ -57,7 +57,11 @@ status of each part is in the design's implementation status table.
 | `signing.go` | `Keys`, `Sign` and what the built-in signing kinds share |
 | `signing_audit.go` | the outcomes and detail keys of a signature, and its counting and audit |
 | `kind_sshkey.go`, `kind_sshagent.go` | the `Signer` of the built-in `ssh-key` and `ssh-agent` kinds |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `subscribeMembers` answers nil and subscribes to nothing; `registerGauges` registers nothing and answers a nil registration and nil; the placeholder `changes.afterCommit` registers on the collector of `transact`, as the real seam does; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+| `members.go` | the `authn.MembershipLifecycle` and `authn.AccountLifecycle` hooks `MembershipRemoved`, `AccountCreated` and `AccountDeleted`, with the purge routines they share: `memberPurge`, `memberPurgePersonal`, `memberEnterTenant`, `memberTenantsOf` |
+| `markers.go` | `AccountDisabled` and `AccountEnabled`, with the marker function `memberMark` and its `memberMarks` that sets or clears `account_disabled` and `membership_suspended` |
+| `members_events.go` | `subscribeMembers`, which subscribes to `authn.membership.changed`, `authn.account.status-changed` and `authn.account.deleted`, with the handlers `onMembershipChanged`, `onAccountStatusChanged` and `onAccountDeleted` |
+| `reconcile.go` | `reconcileMembers`, the periodic reconciliation of the credentials against the memberships and accounts |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; the placeholder `changes.afterCommit` registers on the collector of `transact`, as the real seam does; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
@@ -90,6 +94,52 @@ The internal interfaces, each declared in `seams.go`:
 The loop bodies `renewRound`, `scanRound` and `reconcileMembers` and the gauge
 callbacks `registerGauges` are methods and functions of the manager, not
 seams.
+
+## Members and accounts
+
+The hooks, the event subscription and `reconcileMembers` share one set of
+routines: `memberPurge` and `memberPurgePersonal` remove, `memberMark` marks.
+An event only hurries a decision along; the reconciliation is what makes it
+hold, so a purge or a marker a hook or an event missed is made up by the next
+round.
+
+- **Purge and mark re-read before they write.** Both read the tenant through
+  `TxCatalog.GetTx`, not through `Catalog.Enter`, whose roster may predate a
+  deletion: a tenant the table does not hold or holds as deleted is skipped, a
+  disabled one is entered through `EnterRegistered` and handled. Before a purge
+  the subscription and `reconcileMembers` read the membership again with
+  `Memberships.Membership`; the hooks do not, since they are called once the
+  membership is gone.
+- **Credential rows are locked first.** The transactions of `memberMark` and
+  `memberPurgePersonal` lock the credential rows in id order with
+  `statements.Lock` before they read or delete use rows, so that a concurrent
+  `Hold` neither slips past them nor deadlocks with them.
+- **Read the membership with `Membership`, never `IsMember`.** `IsMember`
+  answers false for a suspended member as it does for none, and a purge on that
+  answer would delete the credentials of a suspended member.
+- **A personal tenant is purged without reading its status.** `memberPurgePersonal`
+  enters through `EnterRegistered`, answers nil when the roster has no such
+  tenant, hands every credential, the tenant's own included, to the deleter in
+  `deletePersonal` mode, and then deletes the use rows of the credentials no
+  longer there.
+- **Subjects of the static credential table are skipped.** A subject for which
+  `AccountID.IsStatic` holds has no membership row, so a missing membership is
+  no reason to purge it.
+- **The subscription takes `authn.account.deleted` as well, which the design
+  does not name.** The design says an event subscription makes up for a hook
+  that did not run and does not list this event. The account module publishes
+  `authn.account.deleted`, and only that, when it deletes an account
+  (`pkg/authn/account/lifecycle.go`); `authn.account.status-changed` is
+  published for a disable and an enable only, although its payload can say
+  `deleted` in `To`. Without the third subscription a deletion whose
+  `AccountDeleted` hook did not run would wait for the next `reconcileMembers`
+  round. `onAccountStatusChanged` still treats `ErrAccountNotFound` and a
+  `deleted` status as a deletion. Of `authn.membership.changed` only `removed`,
+  `suspended` and `resumed` are acted on.
+- **`reconcileMembers` does nothing without both `authn.Accounts` and
+  `authn.Memberships`.** Its pairs and personal tenants are read a page at a
+  time, keyed on the last row of the page. A state it cannot read is logged with
+  the identifiers only and the pair is left as it is.
 
 ## Kinds
 
