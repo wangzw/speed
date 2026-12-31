@@ -478,3 +478,13 @@ func TestContactRequiredCodeMatchesTheRootConstant(t *testing.T) {
 			got, authn.ContactRequiredProblemType)
 	}
 }
+
+// TestImpersonationRestrictedTypeMatchesTheExportedConstant holds the
+// impersonation-restricted type equal to
+// authn.ImpersonationRestrictedProblemType.
+func TestImpersonationRestrictedTypeMatchesTheExportedConstant(t *testing.T) {
+	if got := typePrefix + CodeImpersonationRestricted; got != authn.ImpersonationRestrictedProblemType {
+		t.Errorf("typePrefix+CodeImpersonationRestricted = %q, but authn.ImpersonationRestrictedProblemType = %q",
+			got, authn.ImpersonationRestrictedProblemType)
+	}
+}

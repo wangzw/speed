@@ -16,6 +16,13 @@ import (
 // identifies the same fact on every surface.
 const ContactRequiredProblemType = "urn:speed:authn:contact-required"
 
+// ImpersonationRestrictedProblemType is the Problem.Type a surface writes when
+// it refuses a write made while an operator acts on behalf of a member.
+// It is the authentication capability's code, exported so the management faces
+// of other capabilities and a host's own surfaces answer with one value rather
+// than a copy each.
+const ImpersonationRestrictedProblemType = "urn:speed:authn:impersonation-restricted"
+
 // The failures this capability directory judges for itself. A caller tells
 // them apart with errors.Is, and every wrap on the way out uses %w so the
 // chain stays whole.

@@ -190,6 +190,16 @@ func TestContactRequiredProblemTypeIsTheWireValue(t *testing.T) {
 	}
 }
 
+// TestImpersonationRestrictedProblemType pins the exported code to its wire
+// value.
+func TestImpersonationRestrictedProblemType(t *testing.T) {
+	const want = "urn:speed:authn:impersonation-restricted"
+	if ImpersonationRestrictedProblemType != want {
+		t.Errorf("ImpersonationRestrictedProblemType = %q, want %q",
+			ImpersonationRestrictedProblemType, want)
+	}
+}
+
 // TestErrInvalidTargetStatesTheAddressRule pins the sentinel's exact text.
 func TestErrInvalidTargetStatesTheAddressRule(t *testing.T) {
 	const want = "authn: the resource is not an address within the audience"

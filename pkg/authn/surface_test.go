@@ -84,6 +84,7 @@ var exportedSurface = []string{
 	"const FieldPassword",
 	"const FieldPhone",
 	"const FieldText",
+	"const ImpersonationRestrictedProblemType",
 	"const IdentifierEmail",
 	"const IdentifierPhone",
 	"const IdentifierUsername",
