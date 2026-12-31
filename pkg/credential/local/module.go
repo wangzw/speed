@@ -65,7 +65,11 @@ func Module() core.Module {
 			if !ok {
 				return fmt.Errorf("%s: the instance is %T, not the module's carrier", ModuleName, instance)
 			}
-			return c.start(ctx)
+			if err := c.start(ctx); err != nil {
+				return err
+			}
+			c.startStale(ctx)
+			return nil
 		},
 
 		Stop: func(ctx context.Context, _ *core.Registry, instance any) error {
@@ -73,7 +77,7 @@ func Module() core.Module {
 			if !ok || c == nil {
 				return nil
 			}
-			return c.stop(ctx)
+			return errors.Join(c.stopStale(ctx), c.stop(ctx))
 		},
 	}
 }

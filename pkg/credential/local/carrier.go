@@ -19,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/credential/delivery"
 	"github.com/vislake/speed/pkg/credential/internal/nofollow"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/loop"
 	"github.com/vislake/speed/pkg/quiesce"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -96,6 +97,11 @@ type carrier struct {
 	lifecycleMu    sync.Mutex
 	envLocks       map[envKey]chan struct{}
 	helperRemovals map[envKey]func(context.Context) error
+
+	// staleMu guards staleLoop, the loop that closes stale environments,
+	// present from startStale to stopStale.
+	staleMu   sync.Mutex
+	staleLoop *loop.Loop
 }
 
 func newCarrier(d deps) *carrier {
@@ -127,8 +133,9 @@ func newCarrier(d deps) *carrier {
 // Kind returns the carrier kind, "local".
 func (c *carrier) Kind() string { return Kind }
 
-// Quiescent reports whether the carrier has no work in flight; it always does.
-func (c *carrier) Quiescent() bool { return true }
+// Quiescent reports whether the carrier has no work in flight: the loop that
+// closes stale environments, when there is one, has no round to run.
+func (c *carrier) Quiescent() bool { return c.staleQuiescent() }
 
 // keyOf names the environment id of the tenant ctx carries.
 func keyOf(ctx context.Context, id string) (envKey, error) {
