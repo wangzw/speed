@@ -17,6 +17,13 @@ const execNotFoundExitCode = 127
 // A process that did not start is an error, not an exit code: a process id of zero with exit code
 // 127 wraps sandbox.ErrSupervisorUnavailable, any other process that did not start does not. A
 // container that is not running refuses the exec, which wraps sandbox.ErrRuntimeUnavailable.
+//
+// A call may last as long as the container runs: the backend sets no time limit on it and sends
+// nothing to keep the connection alive. When the container is stopped or removed the daemon ends
+// the stream and Exec returns at once, with the exit code if the daemon can still report one and
+// otherwise with an error wrapping sandbox.ErrRuntimeUnavailable. A caller that holds a call open
+// for the life of the instance takes either return as the connection ending and does not tell
+// them apart.
 func (r *dockerRuntime) Exec(ctx context.Context, sandboxID string, req sandbox.ExecRequest) (int, error) {
 	res, err := r.calls.Exec(ctx, sandboxID, containerName(r.deployment, sandboxID), req)
 	if err != nil {

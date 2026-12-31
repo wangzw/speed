@@ -423,6 +423,11 @@ const execPollInterval = 20 * time.Millisecond
 // inspects the exec under a context derived from ctx without its cancellation and bounded by
 // execInspectTimeout, and returns the exit code even when ctx has ended. What the stream held for
 // a process that did not start (PID zero) is the daemon's error text, not command output.
+//
+// No other time limit applies, so a call whose stream stays open stays open. The daemon ends the
+// stream when the container is stopped or removed, and the inspection that follows finds either the
+// exit code or no exec at all; the latter is an error, returned at once without waiting out
+// execInspectTimeout.
 func (c *calls) Exec(ctx context.Context, sandboxID, name string, req sandbox.ExecRequest) (execResult, error) {
 	if err := ctx.Err(); err != nil {
 		return execResult{}, fmt.Errorf("%s: %w", opExec, err)

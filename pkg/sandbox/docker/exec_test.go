@@ -295,3 +295,128 @@ func TestExecReturnsWhenTheProcessExitsBeforeStdinEnds(t *testing.T) {
 		t.Errorf("the output is %q", stdout.String())
 	}
 }
+
+// TestExecLongCallNotTimed checks that the backend sets no time limit of its own on an exec whose
+// stream stays open: the exec is created and attached under the caller's context alone, standard
+// input stays open and nothing is inspected until the stream ends, and only the inspection that
+// follows is bounded by execInspectTimeout.
+func TestExecLongCallNotTimed(t *testing.T) {
+	t.Parallel()
+	r, d, _ := newLifecycleRuntime(t)
+	gate := make(chan struct{})
+	conn := newFakeConn(nil)
+	conn.out = gatedStream{gate: gate, data: bytes.NewReader(muxFrame(1, "late"))}
+	answerWith(d, conn)
+	var inspectDeadline time.Time
+	var inspectHasDeadline bool
+	d.on("ExecInspect", func(c fakeCall) (any, error) {
+		inspectDeadline, inspectHasDeadline = c.Ctx.Deadline()
+		return client.ExecInspectResult{ExitCode: 0, PID: 8}, nil
+	})
+
+	var stdout bytes.Buffer
+	done := execAsync(t.Context(), r, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}, Stdin: neverEnding(t), Stdout: &stdout})
+	eventually(t, coretest.Scale(10*time.Second), "the exec to be attached", func() bool { return len(d.received("ExecAttach")) == 1 })
+
+	for _, method := range []string{"ExecCreate", "ExecAttach"} {
+		if deadline, ok := d.received(method)[0].Ctx.Deadline(); ok {
+			t.Errorf("the %s call was made under a context with the deadline %v", method, deadline)
+		}
+	}
+	select {
+	case out := <-done:
+		t.Fatalf("Exec returned %d, %v while its stream was open", out.code, out.err)
+	case <-time.After(coretest.Declared(200 * time.Millisecond)):
+	}
+	if n := len(d.received("ExecInspect")); n != 0 {
+		t.Errorf("%d inspections were made while the stream was open", n)
+	}
+	if isClosed(conn.writeClosed) {
+		t.Error("the write end was closed while the stream was open")
+	}
+
+	streamEndsAt := time.Now()
+	close(gate)
+	out := awaitExec(t, done)
+	if out.err != nil || out.code != 0 {
+		t.Fatalf("Exec returned %d, %v", out.code, out.err)
+	}
+	if stdout.String() != "late" {
+		t.Errorf("the output is %q", stdout.String())
+	}
+	if !inspectHasDeadline || inspectDeadline.Before(streamEndsAt.Add(execInspectTimeout)) {
+		t.Errorf("the inspection's deadline is %v (set: %v), want it to run execInspectTimeout from after the stream ended", inspectDeadline, inspectHasDeadline)
+	}
+}
+
+// TestExecReturnsWhenTheStreamBreaksWithTheContainerGone checks that an exec whose container is
+// stopped or removed returns as soon as the daemon ends its stream, with the exit code when the
+// daemon can still report it and otherwise with ErrRuntimeUnavailable, without waiting out
+// execInspectTimeout.
+func TestExecReturnsWhenTheStreamBreaksWithTheContainerGone(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		inspect  fakeHandler
+		wantCode int
+		wantGone bool
+	}{
+		{
+			name: "the daemon still reports the exit code",
+			inspect: func(fakeCall) (any, error) {
+				return client.ExecInspectResult{ExitCode: 137, PID: 12}, nil
+			},
+			wantCode: 137,
+		},
+		{
+			name: "the exec is no longer known",
+			inspect: func(fakeCall) (any, error) {
+				return nil, fmt.Errorf("No such exec instance: %w", errdefs.ErrNotFound)
+			},
+			wantGone: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, d, logs := newLifecycleRuntime(t)
+			gate := make(chan struct{})
+			conn := newFakeConn(nil)
+			conn.out = gatedStream{gate: gate, data: bytes.NewReader(nil)}
+			answerWith(d, conn)
+			d.on("ExecInspect", tc.inspect)
+
+			done := execAsync(t.Context(), r, sandbox.ExecRequest{Argv: []string{"/bin/x", "run"}, Stdin: neverEnding(t)})
+			eventually(t, coretest.Scale(10*time.Second), "the exec to be attached", func() bool { return len(d.received("ExecAttach")) == 1 })
+
+			limit := coretest.DeclaredAgainst(t, 0, 2*time.Second, execInspectTimeout)
+			streamEndsAt := time.Now()
+			close(gate)
+			out := awaitExec(t, done)
+			if took := time.Since(streamEndsAt); took > limit {
+				t.Errorf("Exec returned %v after the stream ended, want within %v", took, limit)
+			}
+			if n := len(d.received("ExecInspect")); n != 1 {
+				t.Errorf("%d inspections, want the one that follows the end of the stream", n)
+			}
+			if len(logs.records(t)) != 1 {
+				t.Errorf("the records are %s", logs.text())
+			}
+			if !tc.wantGone {
+				if out.err != nil || out.code != tc.wantCode {
+					t.Fatalf("Exec returned %d, %v, want %d and no error", out.code, out.err, tc.wantCode)
+				}
+				return
+			}
+			if !errors.Is(out.err, sandbox.ErrRuntimeUnavailable) || !errdefs.IsNotFound(out.err) {
+				t.Fatalf("Exec returned %d, %v, want an ErrRuntimeUnavailable that keeps the daemon's not-found", out.code, out.err)
+			}
+			if errors.Is(out.err, sandbox.ErrSupervisorUnavailable) {
+				t.Errorf("the error wraps ErrSupervisorUnavailable: %v", out.err)
+			}
+			if out.code != 0 {
+				t.Errorf("the code with the error is %d", out.code)
+			}
+		})
+	}
+}
