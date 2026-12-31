@@ -1,8 +1,9 @@
 package manager
 
 import (
+	"bytes"
 	"context"
-	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,13 +33,39 @@ var renewHolder = credential.Holder{Kind: "sandbox", ID: "sbx-1"}
 
 // renewRig is a test manager that keeps the real renewer, declares one kind of
 // each sort and has renewTenant registered. Its tunables answer the declared
-// default of renew-before.
+// default of renew-before, and its manager logs into logs.
 type renewRig struct {
 	*testManager
 	shared    *testRenewer
 	perHolder *testRenewer
 	dir       *testDirKind
 	signer    *testSigner
+	logs      *renewLogs
+}
+
+// renewLogs collects what a logger writes. It is safe for concurrent use.
+type renewLogs struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *renewLogs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// lines returns the lines logged at level whose message contains msg.
+func (l *renewLogs) lines(level slog.Level, msg string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for line := range strings.SplitSeq(l.buf.String(), "\n") {
+		if strings.Contains(line, "level="+level.String()) && strings.Contains(line, msg) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func newRenewRig(t *testing.T, e engine, opts ...testOption) *renewRig {
@@ -60,6 +87,8 @@ func newRenewRig(t *testing.T, e engine, opts ...testOption) *renewRig {
 		),
 	}
 	r.testManager = newTestManager(t, e, append(base, opts...)...)
+	r.logs = &renewLogs{}
+	r.m.logger = slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r.tunables.RenewBefore = 1.0 / 3
 	r.enter(t, renewTenant)
 	return r
@@ -273,11 +302,10 @@ func renewAwaitWaiters(t *testing.T, clk *clocktest.Manual, n int) {
 }
 
 // renewReachedCommit fails the case unless err is what renew answers when the
-// call under the lease was made and its result went to the commit, which
-// answers errNotImplemented.
+// call under the lease was made and its result was committed: nil.
 func renewReachedCommit(t *testing.T, err error) {
 	t.Helper()
-	if !errors.Is(err, errNotImplemented) {
-		t.Fatalf("renew = %v, want the answer of the commit", err)
+	if err != nil {
+		t.Fatalf("renew = %v, want the nil of a committed renewal", err)
 	}
 }

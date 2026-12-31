@@ -250,9 +250,3 @@ func (r renewEntry) call(ctx context.Context, a *renewAttempt) error {
 	cancel()
 	return r.commitRenewal(ctx, a, renewResult{renewed: renewed, err: err, started: started, returned: r.m.clock.Now()})
 }
-
-// commitRenewal is the commit of a leased attempt's result. It answers
-// errNotImplemented and leaves the lease to expire.
-func (r renewEntry) commitRenewal(context.Context, *renewAttempt, renewResult) error {
-	return errNotImplemented
-}

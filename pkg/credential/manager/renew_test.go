@@ -123,8 +123,8 @@ func TestRenewSkipsCredentialsThatCannotBeRenewed(t *testing.T) {
 }
 
 // TestRenewIssuesFirstValue checks that a credential without a value is issued
-// one, with the lease on the credential row for a shared value and on the use
-// row for a value issued per holder.
+// one, written on the credential row for a shared value and on the use row for
+// a value issued per holder.
 func TestRenewIssuesFirstValue(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		r := newRenewRig(t, e)
@@ -137,19 +137,19 @@ func TestRenewIssuesFirstValue(t *testing.T) {
 		if n := len(renewCalls(r.shared, "shared")); n != 1 {
 			t.Errorf("the shared credential got %d calls, want 1", n)
 		}
-		if row := r.credential(t, "shared"); row.LeaseHolder == "" || row.LeaseUntil == nil {
-			t.Errorf("the shared credential's lease is %q until %v, want one taken", row.LeaseHolder, row.LeaseUntil)
+		if row := r.credential(t, "shared"); row.Value == "" || row.LeaseHolder != "" {
+			t.Errorf("the shared credential has value %t and lease %q, want a value and no lease", row.Value != "", row.LeaseHolder)
 		}
 
 		renewReachedCommit(t, r.m.renewer.renew(t.Context(), renewHolderTarget("per-holder", "gh"), renewBackground))
 		if n := len(renewCalls(r.perHolder, "per-holder")); n != 1 {
 			t.Errorf("the per-holder credential got %d calls, want 1", n)
 		}
-		if use := r.use(t, "gh"); use.LeaseHolder == "" || use.LeaseUntil == nil {
-			t.Errorf("the use's lease is %q until %v, want one taken", use.LeaseHolder, use.LeaseUntil)
+		if use := r.use(t, "gh"); use.Value == "" || use.LeaseHolder != "" {
+			t.Errorf("the use has value %t and lease %q, want a value and no lease", use.Value != "", use.LeaseHolder)
 		}
-		if row := r.credential(t, "per-holder"); row.LeaseHolder != "" || row.LeaseUntil != nil {
-			t.Errorf("the per-holder credential's lease is %q until %v, want none", row.LeaseHolder, row.LeaseUntil)
+		if row := r.credential(t, "per-holder"); row.Value != "" {
+			t.Error("a value issued per holder was written on the credential row")
 		}
 	})
 }
@@ -344,9 +344,6 @@ func TestRenewBackoffReturnsLastFailure(t *testing.T) {
 			if (a.want == nil && err != nil) || (a.want != nil && !errors.Is(err, a.want)) {
 				t.Errorf("renew %+v in mode %d = %v, want %v", a.target, a.mode, err, a.want)
 			}
-			if a.want != nil && errors.Is(err, errNotImplemented) {
-				t.Errorf("renew %+v reached the commit during the backoff", a.target)
-			}
 		}
 		if n := r.shared.renewCalls.count() + r.perHolder.renewCalls.count(); n != 0 {
 			t.Errorf("the renewers were called %d times during the backoff, want none", n)
@@ -428,13 +425,16 @@ func TestRenewBoundsTheCallByRenewTimeout(t *testing.T) {
 		if !errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 			t.Errorf("the call's context ended with %v, want the deadline", callCtx.Err())
 		}
-		renewReachedCommit(t, renewAwait(t, done, "renew's answer"))
+		if err := renewAwait(t, done, "renew's answer"); !errors.Is(err, credential.ErrUpstream) {
+			t.Errorf("renew after the call ran out of time = %v, want ErrUpstream", err)
+		}
 	})
 }
 
 // TestRenewDirectoryCallsRefreshWithItsOwnTimeout checks that a directory
 // credential is refreshed through the directory store, not a renewer, within
-// refresh-timeout, under a lease sized for that limit.
+// refresh-timeout, under a lease sized for that limit, and that a failed
+// refresh answers nil and is recorded on the credential row.
 func TestRenewDirectoryCallsRefreshWithItsOwnTimeout(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		r := newRenewRig(t, e)
@@ -471,6 +471,14 @@ func TestRenewDirectoryCallsRefreshWithItsOwnTimeout(t *testing.T) {
 		}
 		if n := r.dir.refreshCalls.count() + r.shared.renewCalls.count() + r.perHolder.renewCalls.count(); n != 0 {
 			t.Errorf("renewal called a kind %d times itself, want none", n)
+		}
+		failed := r.credential(t, "dir")
+		wantNext := r.manual.Now().Add(renewBackoffFirst).UnixMilli()
+		if failed.Attempts != 1 || failed.LastError != renewCauseUpstream || failed.NextAttemptAt == nil ||
+			*failed.NextAttemptAt != wantNext || failed.LeaseHolder != "" || failed.State != string(credential.StateValid) {
+			t.Errorf("after the failed refresh the row has attempts %d, last_error %q, next attempt %v, lease %q, state %q; "+
+				"want 1, %q, %d, none, valid", failed.Attempts, failed.LastError, failed.NextAttemptAt, failed.LeaseHolder,
+				failed.State, renewCauseUpstream, wantNext)
 		}
 	})
 }
