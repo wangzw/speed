@@ -20,6 +20,7 @@ func TestQuerySubcommandsAreRegistered(t *testing.T) {
 		wire.SubResize,
 		wire.SubReadFile,
 		wire.SubWriteFile,
+		wire.SubRemoveFile,
 	} {
 		t.Run(string(sub), func(t *testing.T) {
 			if !registered(sub) {
