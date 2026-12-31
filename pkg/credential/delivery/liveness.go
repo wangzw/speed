@@ -154,8 +154,14 @@ func (r *livenessRun) check(ctx context.Context, c Carrier, env Environment, orp
 		slog.String("environment_id", env.ID))
 }
 
+// warn logs the failure to check env at Warn, or at Debug once ctx is canceled:
+// the module is stopping.
 func (r *livenessRun) warn(ctx context.Context, env Environment, cause error) {
-	r.d.logger.WarnContext(ctx, "credential.delivery: checking an environment failed",
+	level := slog.LevelWarn
+	if errors.Is(ctx.Err(), context.Canceled) {
+		level = slog.LevelDebug
+	}
+	r.d.logger.Log(ctx, level, "credential.delivery: checking an environment failed",
 		slog.String("kind", env.Kind),
 		slog.String("environment_id", env.ID),
 		slog.String("cause", cause.Error()))

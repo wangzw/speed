@@ -198,9 +198,15 @@ func (r *convergeRun) converge(ctx context.Context, env Environment) {
 	}
 }
 
+// fail logs the failure of env at Warn and counts it. Once ctx is canceled the
+// module is stopping, and the failure is logged at Debug and not counted.
 func (r *convergeRun) fail(ctx context.Context, env Environment, cause error) {
-	r.failed.Add(1)
-	r.d.logger.WarnContext(ctx, "credential.delivery: converging an environment failed",
+	level := slog.LevelDebug
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		level = slog.LevelWarn
+		r.failed.Add(1)
+	}
+	r.d.logger.Log(ctx, level, "credential.delivery: converging an environment failed",
 		slog.String("kind", env.Kind),
 		slog.String("environment_id", env.ID),
 		slog.String("cause", cause.Error()))

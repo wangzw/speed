@@ -313,7 +313,8 @@ convergence loop does the rewrite.
   with no plan or a withdrawn one, and applies `needsConvergence` to the
   sequence the page gave, without a `Snapshot`. Those that need it are
   converged with `fg` false, at most `roundConcurrency` at a time. An
-  environment's failure is logged at `Warn` and counted; a failure to read the
+  environment's failure is logged at `Warn` and counted, or at `Debug` and not
+  counted once the round's context is canceled; a failure to read the
   sequences or a plan row ends the round with an error and `Start`'s backoff
   runs it again.
 - **Liveness.** `livenessRound` only asks `Stat`. It covers every environment
@@ -321,9 +322,10 @@ convergence loop does the rewrite.
   plan, and every holder the core keeps for a carrier kind that has no plan row.
   An environment that answers `ErrGone` goes to `forget` and, once forgotten,
   is logged at `Info` as no longer existing. A holder without a plan row is
-  released through it too and logged at `Info` as released. Environments that
-  hold only static credentials, whose sequence never changes, are covered by
-  this round.
+  released through it too and logged at `Info` as released. A failed check is
+  logged at `Warn`, or at `Debug` once the round's context is canceled.
+  Environments that hold only static credentials, whose sequence never
+  changes, are covered by this round.
 - **Queue.** `HolderChanged` ignores a holder whose kind has no carrier and
   otherwise calls `push`, which adds the environment to the queue if it is not
   there and wakes the queue loop through `wakeQueue`. It never waits.
@@ -342,8 +344,9 @@ are. `tenantScope` asks once per tenant in a round.
 
 - `credential.deliveries` counts one carrier call with the labels `carrier`,
   `form` and `outcome`. `form` is `file` for a file row and `helper` for a
-  helper program, conf or socket row; `outcome` is `written`, `removed` or
-  `failed`.
+  helper program, conf or socket row; `outcome` is `written`, `removed`,
+  `failed`, or `canceled` for a call cut short because the convergence's
+  context was canceled. A call cut short by a passed deadline is `failed`.
 - `credential.deliveries.pending`, registered by `registerGauges`, is the
   number of environments the latest convergence round judged to need a
   convergence, by `carrier`. It is kept in the `pendingTally` of the

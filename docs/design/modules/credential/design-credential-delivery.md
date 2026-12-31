@@ -570,13 +570,17 @@ sequenceDiagram
 | 一个投放项写不进环境 | `Warn` | `kind`、`environment_id`、`path`、`cause` |
 | 环境已不存在，清理它的记录 | `Info` | `kind`、`environment_id` |
 | 存活核对发现没有计划的使用者并释放它 | `Info` | `kind`、`environment_id` |
+| 收敛一个环境失败 | `Warn` | `kind`、`environment_id`、`cause` |
+| 核对一个环境失败 | `Warn` | `kind`、`environment_id`、`cause` |
 | 收敛循环的一轮结束 | `Debug` | `duration_ms`、`converged`、`failed` |
+
+模块正在停止时收敛与核对的失败只记 `Debug`。
 
 **指标。** 装配里有 `observability.MeterProvider` 时报：
 
 | 指标 | 类型 | 标签 |
 |---|---|---|
-| `credential.deliveries` | 计数 | `carrier`、`form`（`file`、`helper`）、`outcome` |
+| `credential.deliveries` | 计数 | `carrier`、`form`（`file`、`helper`）、`outcome`（`written`、`removed`、`failed`，调用因 `ctx` 取消而被打断时的 `canceled`） |
 | `credential.deliveries.pending` | 当前值 | `carrier` |
 | `credential.helper.requests` | 计数 | `protocol`、`outcome` |
 

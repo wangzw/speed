@@ -19,9 +19,10 @@ const reasonPlaceFailed = "place-failed"
 // formFile for a file row and formHelper for a helper program, conf file or
 // signing socket row.
 const (
-	outcomeWritten = "written"
-	outcomeRemoved = "removed"
-	outcomeFailed  = "failed"
+	outcomeWritten  = "written"
+	outcomeRemoved  = "removed"
+	outcomeFailed   = "failed"
+	outcomeCanceled = "canceled"
 )
 
 // writeState is what step 5 has found so far.
@@ -213,11 +214,16 @@ func socketMoves(have deliveryRow, want desiredRow) bool {
 }
 
 // callFailed handles the end of the carrier call that was to bring have in
-// line and did not succeed: it counts the failure and, as classify decides,
-// stops step 5, leaves the row being written, or records and reports the
-// failure. shape is the form of the call.
+// line and did not succeed: it counts the call, as canceled when the
+// cancellation of ctx cut it short and as failed otherwise, a passed deadline
+// included, and, as classify decides, stops step 5, leaves the row being
+// written, or records and reports the failure. shape is the form of the call.
 func (e *convergeEngine) callFailed(ctx context.Context, c *convergence, have deliveryRow, shape form, cut bool, callErr error, st *writeState) (bool, error) {
-	e.d.recordDelivery(ctx, c.env.Kind, string(shape), outcomeFailed)
+	outcome := outcomeFailed
+	if cut && errors.Is(ctx.Err(), context.Canceled) {
+		outcome = outcomeCanceled
+	}
+	e.d.recordDelivery(ctx, c.env.Kind, string(shape), outcome)
 	verdict, err := e.classify(ctx, c, cut, callErr)
 	if err != nil {
 		return false, err
