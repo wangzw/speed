@@ -60,6 +60,7 @@ func TestDesiredFileRendered(t *testing.T) {
 
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newConvergeFixture(t, e)
+		f.stopAtWrites()
 		for alias, state := range states {
 			f.setState(alias, state)
 		}
@@ -83,6 +84,7 @@ func TestDesiredFileMissingAliasRemoves(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("alias without value", func(t *testing.T) {
 			f := newConvergeFixture(t, e)
+			f.stopAtWrites()
 			f.setValue("aws", map[string]string{"key": "k"}, 1, nil)
 			f.setState("gh", credential.UseState{Outcome: credential.OutcomeNone, Reason: credential.ReasonUpstream})
 			f.seedPlan(t, plan, nil, nil)
@@ -97,6 +99,7 @@ func TestDesiredFileMissingAliasRemoves(t *testing.T) {
 		})
 		t.Run("alias absent from the snapshot", func(t *testing.T) {
 			f := newConvergeFixture(t, e)
+			f.stopAtWrites()
 			f.setValue("aws", map[string]string{"key": "k"}, 1, nil)
 			f.seedPlan(t, plan, nil, nil)
 			f.seedRow(t, classFile, "/f", "old", "old", false)
@@ -170,6 +173,7 @@ func TestDesiredFileKeepsCurrentRow(t *testing.T) {
 func TestDesiredFileKeepRerendersUncertainRow(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newConvergeFixture(t, e)
+		f.stopAtWrites()
 		f.setState("gh", keepState("kept"))
 		f.seedPlan(t, filePlan("/f", "${gh.token}", 0), nil, nil)
 		f.seedRow(t, classFile, "/f", "old", "old", true)
@@ -211,6 +215,7 @@ func TestDesiredFileMissingField(t *testing.T) {
 	}
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newConvergeFixture(t, e)
+		f.stopAtWrites()
 		f.setState("gh", states["gh"])
 		f.seedPlan(t, plan, nil, nil)
 		f.seedRow(t, classFile, "/f", "old", "old", false)
@@ -274,6 +279,7 @@ func TestDesiredFileModeDefault(t *testing.T) {
 func TestDesiredRowsFollowPlan(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newConvergeFixture(t, e)
+		f.stopAtWrites()
 		f.setValue("gh", map[string]string{"token": "new"}, 2, nil)
 		f.seedPlan(t, filePlan("/a", "${gh.token}", 0), nil, nil)
 		f.seedRow(t, classFile, "/a", "old-a", "old-a", false)

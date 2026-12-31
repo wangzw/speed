@@ -74,6 +74,7 @@ func TestDesiredHelperRowsPerProtocol(t *testing.T) {
 					}
 				}
 
+				f.stopAtWrites()
 				f.setStates(valued)
 				f.seedPlan(t, plan, nil, nil)
 				if err := f.converge(true); err != nil {
@@ -110,6 +111,7 @@ func checkHelperWithoutValue(t *testing.T, e engine, protocol string) {
 	}
 	t.Run("existing rows", func(t *testing.T) {
 		f := newHelperFixture(t, e)
+		f.stopAtWrites()
 		f.setStates(states)
 		f.seedPlan(t, plan, nil, nil)
 		f.seedRow(t, classHelper, helperPath, "old", "old", false)
@@ -168,6 +170,7 @@ func TestDesiredHelperKeepsCurrentRows(t *testing.T) {
 		})
 		t.Run("uncertain rows are completed", func(t *testing.T) {
 			f := newHelperFixture(t, e)
+			f.stopAtWrites()
 			f.setStates(keeping)
 			f.seedPlan(t, plan, nil, nil)
 			f.seedRow(t, classHelper, helperPath, "old", "old", true)
@@ -262,6 +265,7 @@ func TestDesiredSshAgentAlwaysPresent(t *testing.T) {
 func TestDesiredSshAgentRemovedWithItem(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newHelperFixture(t, e)
+		f.stopAtWrites()
 		f.seedPlan(t, filePlan("/f", "plain", 0), nil, nil)
 		f.seedRow(t, classHelper, helperPath, "old", "old", false)
 		f.seedRow(t, classConf, confPath, "old", "old", false)
@@ -524,9 +528,11 @@ func TestDesiredConfFollowsChannel(t *testing.T) {
 
 // TestDesiredHelperChannelErrors checks how the carrier's answer about the
 // channel reaches the conf row: ErrNotRunning and ErrBusy defer it silently,
-// ErrGone is returned, any other error and a channel that does not decode defer
-// it with reason write-failed that an existing row records. The helper program
-// row is not affected, and the channel is asked for once per convergence.
+// ErrGone is returned by desiredHelpers and makes the convergence forget the
+// environment once its lease is released, any other error and a channel that
+// does not decode defer it with reason write-failed that an existing row
+// records and the convergence answers as a failure. The helper program row is
+// not affected, and the channel is asked for once per convergence.
 func TestDesiredHelperChannelErrors(t *testing.T) {
 	plan := helperPlan(
 		helperTargetOf(protocolGit, helperPath, "gh"),
@@ -567,12 +573,13 @@ func TestDesiredHelperChannelErrors(t *testing.T) {
 				}
 
 				f = newHelperFixture(t, e)
+				f.stopAtWrites()
 				f.td.carrier.helperChannelFn = tc.fn
 				f.setStates(states)
 				f.seedPlan(t, plan, nil, nil)
 				f.seedRow(t, classConf, confPath, "old", "old", false)
-				if err := f.converge(true); err != nil {
-					t.Fatalf("converge = %v", err)
+				if err := f.converge(true); (err != nil) != (tc.reason == reasonWriteFailed) {
+					t.Fatalf("converge = %v, want an error only for reason write-failed", err)
 				}
 				if row := f.rows(t, tablesTestTenant, convergeEnv)[rowKey{classConf, confPath}]; row.Reason != tc.reason ||
 					row.DesiredDigest != "old" || row.WrittenDigest != "old" {
@@ -589,8 +596,14 @@ func TestDesiredHelperChannelErrors(t *testing.T) {
 			}
 			f.setStates(states)
 			f.seedPlan(t, plan, nil, nil)
-			if err := f.converge(true); !errors.Is(err, ErrGone) {
-				t.Errorf("converge = %v, want an error wrapping ErrGone", err)
+			if err := f.converge(true); err != nil {
+				t.Errorf("converge = %v, want nil once the environment is forgotten", err)
+			}
+			if got := f.forgot.all(); len(got) != 1 || got[0] != convergeEnv {
+				t.Errorf("forget received %v, want %v", got, convergeEnv)
+			}
+			if leases := f.td.leases.handed(); len(leases) != 1 || leases[0].releaseCalls.count() == 0 {
+				t.Errorf("the lease was not released before forgetting")
 			}
 		})
 	})
@@ -646,14 +659,15 @@ func TestDesiredSocketRowDigest(t *testing.T) {
 			t.Errorf("socket row = %+v, want the item's socket, the digest of path and socket and no content", socket)
 		}
 
+		f.stopAtWrites()
 		f.seedPlan(t, plan, nil, nil)
 		f.seedSocketRow(t, helperPath, "/run/old.sock", "stale", "stale")
 		if err := f.converge(true); err != nil {
 			t.Fatalf("converge = %v", err)
 		}
 		got := f.rows(t, tablesTestTenant, convergeEnv)
-		if row := got[rowKey{classSocket, helperPath}]; row.Socket != agent.Socket || row.DesiredDigest != socket.digest || row.WrittenDigest != "stale" {
-			t.Errorf("socket row = %+v, want the current socket and desired digest, the written digest left", row)
+		if row := got[rowKey{classSocket, helperPath}]; row.Socket != "/run/old.sock" || row.DesiredDigest != socket.digest || row.WrittenDigest != "stale" {
+			t.Errorf("socket row = %+v, want the socket it was placed at, the desired digest and the written digest left", row)
 		}
 		file := got[rowKey{classFile, helperPath}]
 		if file.DesiredDigest != contentDigest(defaultFileMode, []byte("v1")) || file.Socket != "" {

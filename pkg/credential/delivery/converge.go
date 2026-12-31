@@ -49,6 +49,10 @@ type convergence struct {
 	at       time.Time
 	snapshot credential.Snapshot
 	desired  []desiredRow
+
+	// configDigest is this replica's configuration digest, which step 6
+	// records.
+	configDigest string
 }
 
 // prefetched is what was gathered before the lease was taken.
@@ -63,7 +67,7 @@ type prefetched struct {
 	incomplete bool
 }
 
-func (e *convergeEngine) converge(ctx context.Context, env Environment, fg bool) (err error) {
+func (e *convergeEngine) converge(ctx context.Context, env Environment, fg bool) error {
 	d := e.d
 	tenantID, err := tenantOf(ctx)
 	if err != nil {
@@ -95,10 +99,7 @@ func (e *convergeEngine) converge(ctx context.Context, env Environment, fg bool)
 	info, err := carrier.Stat(ctx, env.ID)
 	switch {
 	case errors.Is(err, ErrGone):
-		if forgetErr := e.forget(ctx, env); forgetErr != nil {
-			return fmt.Errorf("credential.delivery: forgetting %s:%s, which no longer exists: %w", env.Kind, env.ID, forgetErr)
-		}
-		return nil
+		return e.gone(ctx, env)
 	case err != nil:
 		return fmt.Errorf("credential.delivery: asking the carrier about %s:%s: %w", env.Kind, env.ID, err)
 	case !info.Running:
@@ -119,16 +120,43 @@ func (e *convergeEngine) converge(ctx context.Context, env Environment, fg bool)
 	if lease == nil {
 		return nil
 	}
-	defer func() {
-		if releaseErr := lease.release(ctx); releaseErr != nil && err == nil {
-			err = releaseErr
-		}
+	c := &convergence{
+		env: env, tenantID: tenantID, carrier: carrier, info: info, fetched: fetched, lease: lease,
+		configDigest: digest,
+	}
+	err = func() (runErr error) {
+		defer func() {
+			if releaseErr := lease.release(ctx); releaseErr != nil && runErr == nil {
+				runErr = releaseErr
+			}
+		}()
+		return e.run(ctx, c)
 	}()
-	c := &convergence{env: env, tenantID: tenantID, carrier: carrier, info: info, fetched: fetched, lease: lease}
-	if err = e.run(ctx, c); err != nil {
+	switch {
+	case errors.Is(err, ErrGone):
+		return e.gone(ctx, env)
+	case err != nil:
 		return fmt.Errorf("credential.delivery: converging %s:%s: %w", env.Kind, env.ID, err)
 	}
 	return nil
+}
+
+// gone forgets env, which its carrier reports no longer exists. The caller
+// holds no lease of env.
+func (e *convergeEngine) gone(ctx context.Context, env Environment) error {
+	e.d.logGone(ctx, env)
+	if err := e.forget(ctx, env); err != nil {
+		return fmt.Errorf("credential.delivery: forgetting %s:%s, which no longer exists: %w", env.Kind, env.ID, err)
+	}
+	return nil
+}
+
+// logGone writes the line for env, which its carrier reports no longer exists
+// and whose records are cleaned up.
+func (d *deliverer) logGone(ctx context.Context, env Environment) {
+	d.logger.InfoContext(ctx, "credential.delivery: the environment no longer exists",
+		slog.String("kind", env.Kind),
+		slog.String("environment_id", env.ID))
 }
 
 // run takes the steps of a convergence whose lease c holds.
@@ -162,7 +190,7 @@ func (e *convergeEngine) run(ctx context.Context, c *convergence) error {
 	if err = e.record(ctx, c); err != nil {
 		return err
 	}
-	return e.writeRows(leaseCtx, c)
+	return e.writeRows(ctx, c)
 }
 
 // begin is step 1: under the lock of the plan row it reads the plan again and,
@@ -207,10 +235,6 @@ func (e *convergeEngine) begin(ctx context.Context, c *convergence) (found bool,
 	})
 	return found, err
 }
-
-// writeRows is where the writes to the carrier and the closing record of a
-// convergence go; it does nothing and answers nil.
-func (*convergeEngine) writeRows(context.Context, *convergence) error { return nil }
 
 // inLease runs fn in a transaction that first checks the lease. A transaction
 // that fails because the lease context ended while ctx did not answers
