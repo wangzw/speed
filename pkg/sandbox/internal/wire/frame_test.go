@@ -18,6 +18,10 @@ func TestFrameRoundTrip(t *testing.T) {
 		{KindData, []byte{}},
 		{KindAck, []byte{0, 0, 0, 0, 0, 0, 0, 9}},
 		{KindEnd, []byte{}},
+		{KindCall, []byte("request")},
+		{KindReply, []byte("reply")},
+		{KindReply, []byte{}},
+		{KindKeepalive, []byte{}},
 	}
 	var buf bytes.Buffer
 	for _, f := range frames {
@@ -41,6 +45,33 @@ func TestFrameRoundTrip(t *testing.T) {
 	}
 	if want := []byte{'D', 0, 0, 0, 2, 'x', 'y'}; !bytes.Equal(wire.Bytes(), want) {
 		t.Errorf("wire form = %v, want %v", wire.Bytes(), want)
+	}
+}
+
+// TestKeepaliveFrameIsEmpty checks that a keepalive frame is accepted empty and that one with a
+// payload is ErrMalformed on writing, which writes nothing, and on reading.
+func TestKeepaliveFrameIsEmpty(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteFrame(&buf, Frame{Kind: KindKeepalive}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []byte{'K', 0, 0, 0, 0}; !bytes.Equal(buf.Bytes(), want) {
+		t.Errorf("wire form = %v, want %v", buf.Bytes(), want)
+	}
+	if f, err := ReadFrame(&buf, 16); err != nil || f.Kind != KindKeepalive || len(f.Payload) != 0 {
+		t.Errorf("ReadFrame = %+v, %v", f, err)
+	}
+	buf.Reset()
+	if err := WriteFrame(&buf, Frame{KindKeepalive, []byte("x")}); !errors.Is(err, ErrMalformed) || buf.Len() != 0 {
+		t.Errorf("WriteFrame of a non-empty keepalive: %v, %d bytes written", err, buf.Len())
+	}
+	if _, err := ReadFrame(bytes.NewReader([]byte{'K', 0, 0, 0, 1, 'x'}), 16); !errors.Is(err, ErrMalformed) {
+		t.Errorf("non-empty keepalive frame: %v, want ErrMalformed", err)
+	}
+	for k, want := range map[Kind]byte{KindCall: 'C', KindReply: 'R', KindKeepalive: 'K'} {
+		if byte(k) != want {
+			t.Errorf("kind %q has the byte %q", byte(k), want)
+		}
 	}
 }
 
