@@ -79,12 +79,17 @@ type manager struct {
 	changes  changes
 	dirs     dirStore
 	deleter  deleter
+
+	// blindIndex is the database's keyed digest.
+	blindIndex func(string) string
 }
 
 // deps is what newManager needs.
 type deps struct {
 	DB      *gorm.DB
 	Dialect db.Dialect
+	// BlindIndex is db.Database.BlindIndex of the database DB belongs to.
+	BlindIndex func(string) string
 	// Tunables is built by the module's Init.
 	Tunables tunables
 	Config   config
@@ -137,6 +142,7 @@ func newManager(d deps) (*manager, error) {
 	}
 	m := &manager{
 		db:          d.DB,
+		blindIndex:  d.BlindIndex,
 		stmts:       stmts,
 		tunables:    d.Tunables,
 		cfg:         d.Config,

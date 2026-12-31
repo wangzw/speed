@@ -10,10 +10,6 @@ func (m *manager) Preview(context.Context, credential.HoldOptions, map[string]cr
 	return nil, errNotImplemented
 }
 
-func (m *manager) Hold(context.Context, credential.Holder, credential.HoldOptions, map[string]credential.Use) error {
-	return errNotImplemented
-}
-
 func (m *manager) Value(context.Context, credential.Holder, string) (credential.Value, error) {
 	return credential.Value{}, errNotImplemented
 }

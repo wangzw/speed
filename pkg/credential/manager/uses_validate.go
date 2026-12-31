@@ -71,18 +71,31 @@ func (m *manager) holdValidate(ctx context.Context, tenantID string, cur holdCur
 		return nil, fmt.Errorf("%w: holder %s/%s acts on behalf of %q, not %q",
 			credential.ErrNotPermitted, cur.holder.Kind, cur.holder.ID, cur.holder.OnBehalfOf, o.OnBehalfOf)
 	}
-	for _, alias := range aliases {
+	if err := holdCheckPermission(cur, o, uses, credentials); err != nil {
+		return nil, err
+	}
+	return credentials, nil
+}
+
+// holdCheckPermission checks that each alias new to cur or repointed against
+// it may use the user-level credential it points at, answering an error
+// wrapping credential.ErrNotPermitted for the first, in alias order, that may
+// not.
+func holdCheckPermission(cur holdCurrent, o credential.HoldOptions, uses map[string]credential.Use,
+	credentials map[string]credentialRow,
+) error {
+	for _, alias := range slices.Sorted(maps.Keys(uses)) {
 		u := uses[alias]
 		row, ok := credentials[u.Credential]
 		if !ok || row.OwnerUser == "" || !cur.repointed(alias, u) {
 			continue
 		}
 		if o.OnBehalfOf != row.OwnerUser && !row.Unattended {
-			return nil, fmt.Errorf("%w: alias %q: credential %q belongs to another user and is not permitted while its owner is absent",
+			return fmt.Errorf("%w: alias %q: credential %q belongs to another user and is not permitted while its owner is absent",
 				credential.ErrNotPermitted, alias, row.ID)
 		}
 	}
-	return credentials, nil
+	return nil
 }
 
 // holdCredentials reads the credential rows of tenantID that uses point at.

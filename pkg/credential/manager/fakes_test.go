@@ -679,18 +679,19 @@ func newTestManager(t *testing.T, e engine, opts ...testOption) *testManager {
 	tm.tunables, _ = setup.tunables.(*fakeTunables)
 
 	m, err := newManager(deps{
-		DB:        database.DB(),
-		Dialect:   database.Dialect(),
-		Tunables:  setup.tunables,
-		Config:    setup.cfg,
-		Clock:     setup.clock,
-		Catalog:   database.roster,
-		TxCatalog: txCatalog,
-		Outbox:    setup.outbox,
-		Audit:     setup.audit,
-		Runner:    setup.runner,
-		Listeners: setup.listeners,
-		Kinds:     setup.kinds,
+		DB:         database.DB(),
+		Dialect:    database.Dialect(),
+		BlindIndex: database.BlindIndex,
+		Tunables:   setup.tunables,
+		Config:     setup.cfg,
+		Clock:      setup.clock,
+		Catalog:    database.roster,
+		TxCatalog:  txCatalog,
+		Outbox:     setup.outbox,
+		Audit:      setup.audit,
+		Runner:     setup.runner,
+		Listeners:  setup.listeners,
+		Kinds:      setup.kinds,
 	})
 	if err != nil {
 		t.Fatalf("building the test manager: %v", err)
