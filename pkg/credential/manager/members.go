@@ -49,20 +49,9 @@ func (m *manager) AccountDeleted(ctx context.Context, id authn.AccountID) error 
 // deletion fails does not stop the others, and the joined errors are returned
 // so that a repeated call carries on with what is left.
 func (m *manager) memberPurge(ctx context.Context, tenantID string, user authn.AccountID) error {
-	held, found, err := m.txCatalog.GetTx(ctx, m.db.WithContext(ctx), tenant.ID(tenantID))
-	if err != nil {
-		return fmt.Errorf("credential.manager: reading tenant %q: %w", tenantID, err)
-	}
-	if !found {
-		return nil
-	}
-	if held.Status == tenant.StatusDeleted {
-		m.logger.Debug("credential.manager: a deleted tenant is skipped", slog.String("tenant_id", tenantID))
-		return nil
-	}
-	entered, err := m.catalog.EnterRegistered(ctx, tenant.ID(tenantID))
-	if err != nil {
-		return fmt.Errorf("credential.manager: entering tenant %q: %w", tenantID, err)
+	entered, live, err := m.memberEnterTenant(ctx, tenantID)
+	if err != nil || !live {
+		return err
 	}
 	// Sessions go first, so that an authorization in flight cannot land a new
 	// credential after the purge.
@@ -80,6 +69,30 @@ func (m *manager) memberPurge(ctx context.Context, tenantID string, user authn.A
 		return fmt.Errorf("credential.manager: listing the credentials of %q in tenant %q: %w", user, tenantID, err)
 	}
 	return m.memberDeleteEach(ctx, tenantID, ids, deleteHook)
+}
+
+// memberEnterTenant reads the tenant's status from the roster table and enters
+// it. It answers false, and no context, for a tenant the table does not hold or
+// holds as deleted, which the caller leaves alone; a disabled tenant is
+// entered. The status is read from the table, not through tenant.Catalog.Enter,
+// whose view of the roster may predate a deletion.
+func (m *manager) memberEnterTenant(ctx context.Context, tenantID string) (context.Context, bool, error) {
+	held, found, err := m.txCatalog.GetTx(ctx, m.db.WithContext(ctx), tenant.ID(tenantID))
+	if err != nil {
+		return nil, false, fmt.Errorf("credential.manager: reading tenant %q: %w", tenantID, err)
+	}
+	if !found {
+		return nil, false, nil
+	}
+	if held.Status == tenant.StatusDeleted {
+		m.logger.Debug("credential.manager: a deleted tenant is skipped", slog.String("tenant_id", tenantID))
+		return nil, false, nil
+	}
+	entered, err := m.catalog.EnterRegistered(ctx, tenant.ID(tenantID))
+	if err != nil {
+		return nil, false, fmt.Errorf("credential.manager: entering tenant %q: %w", tenantID, err)
+	}
+	return entered, true, nil
 }
 
 // memberPurgePersonal clears the personal tenant tenantID whatever its status:

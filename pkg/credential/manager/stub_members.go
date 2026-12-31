@@ -3,13 +3,8 @@ package manager
 import (
 	"context"
 
-	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/event"
 )
-
-func (m *manager) AccountDisabled(context.Context, authn.AccountID) error { return errNotImplemented }
-
-func (m *manager) AccountEnabled(context.Context, authn.AccountID) error { return errNotImplemented }
 
 func (m *manager) reconcileMembers(context.Context) error { return errNotImplemented }
 
