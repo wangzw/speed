@@ -180,7 +180,7 @@ type frame struct {
 type supervisorCall struct {
 	// Sub is the supervisor subcommand, such as "status".
 	Sub string
-	// CommandID is empty for status, read-file and write-file.
+	// CommandID is empty for status, read-file, write-file and remove-file.
 	CommandID string
 	// Streaming is true for output, input, read-file and write-file: no
 	// exec-timeout applies, only ctx.
