@@ -61,7 +61,10 @@ status of each part is in the design's implementation status table.
 | `markers.go` | `AccountDisabled` and `AccountEnabled`, with the marker function `memberMark` and its `memberMarks` that sets or clears `account_disabled` and `membership_suspended` |
 | `members_events.go` | `subscribeMembers`, which subscribes to `authn.membership.changed`, `authn.account.status-changed` and `authn.account.deleted`, with the handlers `onMembershipChanged`, `onAccountStatusChanged` and `onAccountDeleted` |
 | `reconcile.go` | `reconcileMembers`, the periodic reconciliation of the credentials against the memberships and accounts |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; the placeholder `changes.afterCommit` registers on the collector of `transact`, as the real seam does; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+| `changes.go` | `newChanges` and the `changes` implementation |
+| `statements_uses.go` | the raw statements and conditions of `changes` and of `Uses` |
+| `uses_*.go` | the first eight methods of `credential.Uses`, one file or pair of methods each, with their helpers prefixed by the file's name; see Uses below |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
@@ -228,6 +231,64 @@ naming the length of `TMPDIR`, when a socket path in it would pass 100 bytes;
 run these cases with `TMPDIR` set to a short directory. Outside the tests an
 over-long path does not announce itself: `ssh-add` reports
 `No such file or directory`.
+
+## Uses
+
+The first eight methods of `credential.Uses` live in `uses_validate.go`
+(the checks and the permission `Hold` and `Preview` share), `uses_hold.go`
+(`Hold`), `uses_situation.go` (the situation of a use, which `Value`,
+`Snapshot`, `Directory` and `Preview` share; it reads rows and writes
+nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
+(`Snapshot`), `uses_directory.go` (`Directory`, `Preview`),
+`uses_release.go` (`Release`) and `uses_sequences.go` (`Sequences`).
+`Keys` and `Sign` are not among them.
+
+- **What follows a commit runs through `transact`.** `changes.bump` and,
+  without an outbox, `changes.stage` register on the collector of the
+  transaction `transact` opened; `bump` calls every `Listener` once per
+  bumped holder after the commit, on a context without the caller's
+  cancellation that carries the tenant. A rolled-back transaction calls
+  nothing.
+- **The sequence.** `Hold` raises it on every call, the same set again
+  included. For the holders that use a credential it rises with a renewal's
+  commit; with `Replace` and a new authorization; with a change to the
+  credential's own state (disabled, account disabled, membership suspended,
+  and their removal); with the credential becoming invalid and valid again;
+  with a change to a directory credential's state; and with `Delete` marking
+  the credential deleting. These follow the design's rule that every write
+  changing what a holder can get raises the sequence, and
+  `docs/design/modules/credential/design-credential.md` settles any case not
+  listed here. A kind or provider going missing, a tenant being disabled,
+  marking a value handed out and `Release` raise nothing.
+- **Write transactions lock in one order**: credential rows by ascending ID,
+  then holder rows, then use rows, then the rest. The ID order comes from the
+  locking statement's `ORDER BY id`, never from sorting in Go. A holder row
+  whose sequence rises is locked before its use rows are written. `Release`
+  locks the holder row and its use rows and only reads the credential rows.
+- **`Value` and `Refresh` call `renewer.renew` every time** for a valid value
+  credential, after committing `requested_at` from `m.clock`; whether a
+  renewal is due is the renewer's judgment. A static credential's value is
+  its `fields`, which never expire, and carries the credential's version.
+  An `ErrUnavailable` error names the `credential.Reason` and nothing else.
+- **`params_digest` is the database's blind index** of the encoded params,
+  through `deps.BlindIndex`, never an unkeyed hash: the params are encrypted
+  and an unkeyed digest could be reversed by enumeration.
+- **`Hold` in a deleted tenant answers `ErrNotFound`** before it writes
+  anything; a disabled tenant holds as usual. `Release` in a deleted tenant
+  answers nil and leaves the rows where they are.
+- **`Snapshot` reads the reason of a valid value use without a value from
+  the row the renewal records its failure on**: the use row for a kind that
+  issues per holder, the credential row for a shared value.
+- **`Release` moves only the values issued to the holder** into the
+  revocations table; a shared value stays on the credential row. The
+  revoker is called after the commit and its failure is logged, as after
+  `Hold`.
+- **A `Sequences` cursor is opaque.** It encodes the tenant and the ID of the
+  page's last row; callers keep it and never build one. The scope comes from
+  the context through the tenant filter: a tenant reads that tenant, a
+  cross-tenant context reads every tenant, and a context that is neither
+  answers `ErrNotFound`. A limit that is not positive and a cursor that does
+  not decode answer `ErrInvalidUse`.
 
 ## Tests
 
