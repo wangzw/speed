@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { buttonClasses } from '@mui/material/Button'
+import { enableThemeExitDuration } from '../../test-utils/motion.js'
 import { renderWithProviders } from '../../test-utils/render.js'
 import { PendingConfirmDialog, usePendingConfirm } from './confirm.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
@@ -40,6 +41,7 @@ function Host({ variant, acknowledgement }: HostProps) {
 
 describe('PendingConfirmDialog', () => {
   it('keeps the default variant confirm button out of the danger tone', async () => {
+    enableThemeExitDuration()
     const user = userEvent.setup()
     renderWithProviders(<Host variant="default" />)
     await user.click(screen.getByRole('button', { name: 'open' }))
@@ -49,7 +51,9 @@ describe('PendingConfirmDialog', () => {
     expect(confirm).not.toHaveClass(buttonClasses.colorError)
     await user.click(confirm)
     expect(screen.getByTestId('ran')).toHaveTextContent('1')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
   })
 
   it('hands the acknowledgement to the dialog as a required checkbox', async () => {

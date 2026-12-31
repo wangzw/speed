@@ -968,11 +968,13 @@ describe('ServiceAccountRolesSection binding controls', () => {
     await user.click(
       within(dialog).getByRole('button', { name: zhCN.common.cancel }),
     )
-    expect(
-      screen.queryByRole('dialog', {
-        name: zhCN.serviceAccounts.roles.unbindTitle,
-      }),
-    ).toBeNull()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.roles.unbindTitle,
+        }),
+      ).toBeNull(),
+    )
     expect(unbindTenantRole).not.toHaveBeenCalled()
 
     await user.click(unbind)

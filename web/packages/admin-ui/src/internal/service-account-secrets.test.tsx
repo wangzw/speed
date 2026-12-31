@@ -409,11 +409,13 @@ describe('ServiceAccountSecretsSection', () => {
       { id: ACCOUNT_ID, secret: 'sec-1' },
     ])
     expect(startFlow).toHaveBeenCalled()
-    expect(
-      screen.queryByRole('dialog', {
-        name: zhCN.serviceAccounts.secrets.revokeTitle,
-      }),
-    ).toBeNull()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.secrets.revokeTitle,
+        }),
+      ).toBeNull(),
+    )
   })
 
   it('replays a step-up-refused issue once', async () => {
