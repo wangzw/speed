@@ -184,7 +184,9 @@ func contentDigest(mode fs.FileMode, content []byte) string {
 // state; a table row whose content is certain stays when its item keeps the
 // current state; a table row whose desired row is deferred takes at most its
 // reason; every other row takes the desired digest, and a row no desired row
-// names takes the empty digest.
+// names takes the empty digest. A signing socket row keeps the socket it
+// records, which is where the carrier last placed it, until a write records
+// another.
 func (e *convergeEngine) record(ctx context.Context, c *convergence) error {
 	return e.inLease(ctx, c, func(tx *gorm.DB) error {
 		if c.dirsChanged {
@@ -227,7 +229,11 @@ func (e *convergeEngine) record(ctx context.Context, c *convergence) error {
 				}
 			case want.keep && !have.Uncertain:
 			default:
-				if err := e.setDesired(tx, c, have, want.digest, want.reason, want.socket); err != nil {
+				socket := want.socket
+				if want.class == classSocket && have.Socket != "" {
+					socket = have.Socket
+				}
+				if err := e.setDesired(tx, c, have, want.digest, want.reason, socket); err != nil {
 					return err
 				}
 			}

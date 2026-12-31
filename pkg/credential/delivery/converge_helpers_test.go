@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"slices"
 	"testing"
 	"time"
 
@@ -143,9 +144,90 @@ func convergeValue(fields map[string]string, version int64, expiresAt *time.Time
 	return v
 }
 
-// carrierCalls counts every call the default carrier recorded.
-func (f *convergeFixture) carrierCalls() int {
+// stopAtWrites makes every carrier call that changes the environment answer
+// ErrBusy, so that a convergence stops at its first write and leaves the table
+// as step 4 made it.
+func (f *convergeFixture) stopAtWrites() {
+	busy := fmt.Errorf("%w: held by the test", ErrBusy)
 	c := f.td.carrier
+	c.writeFileFn = func(context.Context, string, string, fs.FileMode, []byte) error { return busy }
+	c.removeFileFn = func(context.Context, string, string) error { return busy }
+	c.placeDirFn = func(context.Context, string, credential.DirRef, string) error { return busy }
+	c.placeSocketFn = func(context.Context, string, HelperTarget) error { return busy }
+	c.removeSocketFn = func(context.Context, string, HelperTarget) error { return busy }
+}
+
+// fileDigest is the desired digest of a file of the default mode holding
+// content.
+func fileDigest(content string) string { return contentDigest(defaultFileMode, []byte(content)) }
+
+// setRow writes values into the delivery row of convergeEnv at class and path.
+func (f *convergeFixture) setRow(t *testing.T, class, path string, values map[string]any) {
+	t.Helper()
+	if err := f.td.database.session(t).Model(&deliveryRow{}).
+		Where("tenant_id = ? AND kind = ? AND id = ? AND class = ? AND path = ?",
+			tablesTestTenant, convergeEnv.Kind, convergeEnv.ID, class, path).
+		Updates(values).Error; err != nil {
+		t.Fatalf("updating the %s row at %s: %v", class, path, err)
+	}
+}
+
+// setPlan writes values into the plan row of convergeEnv.
+func (f *convergeFixture) setPlan(t *testing.T, values map[string]any) {
+	t.Helper()
+	if err := f.td.database.session(t).Model(&planRow{}).
+		Where("tenant_id = ? AND kind = ? AND id = ?", tablesTestTenant, convergeEnv.Kind, convergeEnv.ID).
+		Updates(values).Error; err != nil {
+		t.Fatalf("updating the plan row: %v", err)
+	}
+}
+
+// writtenPaths lists the paths of the default carrier's WriteFile calls in
+// order.
+func (f *convergeFixture) writtenPaths() []string {
+	var out []string
+	for _, call := range f.td.carrier.writeFileCalls.all() {
+		out = append(out, call.Path)
+	}
+	return out
+}
+
+// removedPaths lists the paths of the default carrier's RemoveFile calls in
+// order.
+func (f *convergeFixture) removedPaths() []string {
+	var out []string
+	for _, call := range f.td.carrier.removeFileCalls.all() {
+		out = append(out, call.Path)
+	}
+	return out
+}
+
+// failWrites makes WriteFile answer cause for the paths given and succeed for
+// every other.
+func (f *convergeFixture) failWrites(cause error, paths ...string) {
+	f.td.carrier.writeFileFn = func(_ context.Context, _ string, path string, _ fs.FileMode, _ []byte) error {
+		if slices.Contains(paths, path) {
+			return cause
+		}
+		return nil
+	}
+}
+
+// filesPlan is a plan of one file item per path, each rendering the token
+// field of alias gh.
+func filesPlan(paths ...string) Plan {
+	var p Plan
+	for _, path := range paths {
+		p.Items = append(p.Items, Item{File: &FileTarget{Path: path}, Value: "${gh.token}"})
+	}
+	return p
+}
+
+// carrierCalls counts every call the default carrier recorded.
+func (f *convergeFixture) carrierCalls() int { return carrierCallCount(f.td.carrier) }
+
+// carrierCallCount counts every call c recorded.
+func carrierCallCount(c *fakeCarrier) int {
 	return c.statCalls.count() + c.writeFileCalls.count() + c.removeFileCalls.count() +
 		c.declareDirCalls.count() + c.checkDirCalls.count() + c.placeDirCalls.count() +
 		c.unplaceDirCalls.count() + c.socketAddressCalls.count() + c.placeSocketCalls.count() +
