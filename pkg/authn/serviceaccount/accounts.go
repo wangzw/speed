@@ -319,7 +319,11 @@ func (p *product) onAccountDeleted(ctx context.Context, evt event.Event) error {
 		return err
 	}
 	if err := p.AccountDeleted(ctx, authn.AccountID(payload.AccountID)); err != nil {
-		p.logger.Error("authn: "+ModuleName+": cleaning up a deleted account's service secrets failed",
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		p.logger.Log(context.Background(), level, "authn: "+ModuleName+": cleaning up a deleted account's service secrets failed",
 			slog.String("account", payload.AccountID), slog.String("cause", err.Error()))
 		return err
 	}

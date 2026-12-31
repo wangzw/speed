@@ -317,7 +317,7 @@ CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id)
 ### 账户停用、删除与租户删除之后
 
 - **停用。** 密钥行与会话行都不动。两种用法因账户不是启用状态被拒，已签出的访问令牌在账户快照一步被拒。重新启用之后，仍然有效的密钥再次出示或换令牌时，`ForCredential` 使会话行恢复有效；停用之前签出的访问令牌因早于 `valid_after` 不再被接受（REQ-service-account-006）。
-- **删除。** 本模块实现 `AccountLifecycle.AccountDeleted`：删除该账户的全部密钥行，幂等。钩子在账户删除提交之后运行；提交与钩子之间，密钥因账户已是墓碑而不可用。钩子失败或进程崩在提交与钩子之间时，由 `authn.account.deleted` 事件补偿：本模块订阅它，重做同一次删除。其余钩子方法返回 nil。
+- **删除。** 本模块实现 `AccountLifecycle.AccountDeleted`：删除该账户的全部密钥行，幂等。钩子在账户删除提交之后运行；提交与钩子之间，密钥因账户已是墓碑而不可用。钩子失败或进程崩在提交与钩子之间时，由 `authn.account.deleted` 事件补偿：本模块订阅它，重做同一次删除。补偿的删除失败时记一行 Error，并把错误交还分发层；处理所用的上下文因取消而结束时这一行只记调试日志（见 [design-authn-failure](design-authn-failure.md#其他失败语义)）。其余钩子方法返回 nil。
 - **租户删除。** 租户删除的事务把它的服务账户写成墓碑；提交之后，租户删除的调用方运行账户存储交回的闭包，逐个调用账户生命周期钩子，走的是同一个 `AccountDeleted`，补偿也是同一个事件（REQ-service-account-009）。
 
 ### 清扫

@@ -1,6 +1,7 @@
 package serviceaccount
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -592,6 +593,36 @@ func TestAccountDeletedCleansEverySecretAndEventRetries(t *testing.T) {
 	if errs := bus.deliver(ctx, eventOf(authn.EventAccountDeleted, map[string]any{})); len(errs) != 1 || errs[0] == nil {
 		t.Errorf("a malformed account.deleted payload gave %v, want an error", errs)
 	}
+}
+
+// TestACancelledAccountDeletedCleanupIsNotLoggedAtError checks that a cleanup
+// failed by a cancelled handler context is returned with only a Debug record,
+// while a deadline, a failing store and a cancellation error under a live context
+// are still logged at Error.
+func TestACancelledAccountDeletedCleanupIsNotLoggedAtError(t *testing.T) {
+	check := func(ctx context.Context, fail error, level string) {
+		t.Helper()
+		h := newHarness(t)
+		failing := func(tx *gorm.DB) { _ = tx.AddError(cmp.Or(fail, tx.Statement.Context.Err())) }
+		if err := h.handle.Callback().Raw().Before("gorm:raw").Register("test:fail", failing); err != nil {
+			t.Fatalf("registering the failing statement: %v", err)
+		}
+		got := h.p.onAccountDeleted(ctx, eventOf(authn.EventAccountDeleted, authn.AccountDeleted{AccountID: "svc-a"}))
+		if !errors.Is(got, cmp.Or(fail, ctx.Err())) {
+			t.Errorf("onAccountDeleted returned %v, want the store's error", got)
+		}
+		if out := h.logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level="+level) {
+			t.Errorf("with %v and %v the log is not one %s record:\n%s", ctx.Err(), fail, level, out)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, nil, "DEBUG")
+	check(expired, nil, "ERROR")
+	check(context.Background(), errors.New("the database is down"), "ERROR")
+	check(context.Background(), fmt.Errorf("a statement: %w", context.Canceled), "ERROR")
 }
 
 func eventOf(eventType string, payload any) event.Event {
