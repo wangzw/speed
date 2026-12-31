@@ -48,6 +48,9 @@ type dirKeeper struct {
 	// beforeRename, when set, runs once a rebuilt directory is complete and
 	// just before it is renamed into place. Only tests set it.
 	beforeRename func(tenant, id string)
+	// unreadable holds the credentials whose directory the last inspection
+	// could not read.
+	unreadable inspectUnreadable
 }
 
 var _ dirStore = (*dirKeeper)(nil)
