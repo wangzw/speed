@@ -174,7 +174,7 @@ func entryStartChannel(t *testing.T, rig agentRig, sock string) {
 	if err != nil {
 		t.Fatalf("listen on the channel socket: %v", err)
 	}
-	helper := agentHelper(agentRoute("", entryAlias))
+	helper := agentTarget(agentRoute("", entryAlias))
 	var conns sync.WaitGroup
 	conns.Go(func() {
 		for {
