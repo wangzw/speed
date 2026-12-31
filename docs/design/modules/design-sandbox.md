@@ -688,7 +688,7 @@ sequenceDiagram
 | `generation` | 序号，每一次取得占有、每一次改变状态加一；续期、交还与对账的更新都带上读到的序号作条件，序号变了即放弃 |
 | `lease_holder`、`lease_until` | 占有的持有者标记与期限；期限早于数据库的当前时刻即无人占有 |
 | `calls`、`calls_holder`、`calls_lease_until` | 是否承接向外的请求；承接者的标记与期限，见“沙箱向外的请求” |
-| `resume_pending` | 一次恢复已取得占有而还没有交还；据它在恢复途中进程退出之后补发恢复的事件 |
+| `resume_pending` | 一次恢复已取得占有而还没有交还；据它在恢复途中进程退出之后补发恢复的事件。恢复在已是 `running` 的行上 `Ensure` 失败时它留着，由对账第 10 步补做；挂起、对账第 4 步与销毁成墓碑使行离开 `running` 时清除它，不发恢复的事件 |
 | `arch` | 计算实例的处理器架构，首次 `Ensure` 成功时写下 |
 | `created_at`、`updated_at` | 行的时间戳 |
 
@@ -833,9 +833,9 @@ RowsAffected == 0 → 该范围到上限
 
 **记录目录里有一部分格式固定不变，其余兼容仍在用的各个版本。** 计算实例的主进程是建立它时那一份监督程序，挂起与恢复不重建计算实例，这一份可以比当前的旧任意多个版本，而它在每次启动时要读写当前版本建立的命令目录；沙箱里也可能有旧的一份起的监督进程在看着运行中的命令。因此命令目录的位置与名字，`boot`、`claim` 与 `status` 的名字及其存在与否的含义，`boot` 的内容（启动序号的十进制文本），原因为 `lost` 的 `status` 的内容，两条输出流的目录名 `stdout` 与 `stderr`，以及流目录里段文件的名字（偏移的十九位零填充十进制文本），是不随版本改变的格式：旧的一份写原因为 `lost` 的 `status` 时，要读出当前版本写下的段文件名来取各流的长度。`boot` 先写临时文件再改名，内容不是十进制数的按没有 `boot` 处理。其余的格式与 `ctl` 的约定，新的监督程序须兼容仍有计算实例在用的各个版本，使那些命令仍可查询、读取、写入与取消。套接字 `calls` 的名字与经它往返的报文同样不随版本改变：`call` 与 `serve-calls` 可以出自不同版本的监督程序。
 
-**请求经标准输入分帧送入。** 参数里只有调用约定的版本号、子命令与命令标识；命令行、工作目录、环境变量与其余请求内容都经 `ExecRequest.Stdin` 送入，不出现在后端的调用记录与进程列表里。请求以一个结束帧收尾，应答同样分帧并以结束帧收尾。`idle` 与 `call` 例外：它们不带调用约定的版本号。`call` 凭程序被调用时的名字认出，它唯一的参数是服务名，标准输入里是不分帧的请求体。
+**请求经标准输入分帧送入。** 参数里只有调用约定的版本号、子命令与命令标识；命令行、工作目录、环境变量与其余请求内容都经 `ExecRequest.Stdin` 送入，不出现在后端的调用记录与进程列表里。请求以一个结束帧收尾，应答同样分帧并以结束帧收尾。`idle` 与 `call` 例外：它们不带调用约定的版本号。`call` 凭程序被调用时的名字认出，它唯一的参数是服务名，标准输入里是不分帧的请求体。`serve-calls` 是另一种例外：它是一次不结束的调用，标准输入先是一个带 `call-limit` 的初始化帧，此后只有应答帧，标准输出只有请求帧与保活帧，两个方向都不写结束帧，调用的结束就是连接的断开。
 
-**标准输入断开即调用方已不在。** `Runtime.Exec` 在 `ctx` 结束或调用方进程退出时关闭那个进程的标准输入，不负责结束它；`sandbox.manager` 在收完应答之前不让 `ExecRequest.Stdin` 读到末尾，进程退出之后 `Exec` 即返回，不等 `Stdin` 的读取。监督程序的各子命令在标准输入断开时立即退出：`output` 不再读取也不再删除，`input` 与 `write-file` 没有收到结束帧即丢弃尚未写下的字节，不关闭命令的标准输入，不把临时文件改名为正式文件。`run` 起的监督进程与 `idle` 不在此列；`call` 也不在此列，它的标准输入读到末尾即请求已收完。应答没有以结束帧收尾时，`sandbox.manager` 按那次调用失败处理，不把它当作正常结束。
+**标准输入断开即调用方已不在。** `Runtime.Exec` 在 `ctx` 结束或调用方进程退出时关闭那个进程的标准输入，不负责结束它；`sandbox.manager` 在收完应答之前不让 `ExecRequest.Stdin` 读到末尾，进程退出之后 `Exec` 即返回，不等 `Stdin` 的读取。监督程序的各子命令在标准输入断开时立即退出：`output` 不再读取也不再删除，`input` 与 `write-file` 没有收到结束帧即丢弃尚未写下的字节，不关闭命令的标准输入，不把临时文件改名为正式文件。`run` 起的监督进程与 `idle` 不在此列；`call` 也不在此列，它的标准输入读到末尾即请求已收完。应答没有以结束帧收尾时，`sandbox.manager` 按那次调用失败处理，不把它当作正常结束；`serve-calls` 除外，它的应答本来不带结束帧。
 
 **沙箱里交回的一切都是不可信的输入。** 记录目录归沙箱的运行身份所有，沙箱里的进程可以改写其中的任何文件、把文件换成管道或符号链接。`sandbox.manager` 与监督程序因此各守几条：
 
@@ -906,7 +906,7 @@ RowsAffected == 0 → 该范围到上限
 
 沙箱里的进程不能主动连到本进程：能发起连接的只有本进程一侧的 `Runtime.Exec`。声明了 `Calls` 的沙箱因此由一个副本保持一次不结束的 `serve-calls` 调用，沙箱里的请求沿这次调用的标准流往返。
 
-**入口。** `CallPath` 是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的那一份监督程序；后端在每一次 `Ensure` 时把它放在那里，放法与监督程序相同，已有而内容相同的不动，内容不同的换成这一份。替换不是原子的，替换的一瞬间这个路径不存在，此时发出的请求失败。升级途中新旧副本各放各的一份，谁后放谁生效：`call` 与 `serve-calls` 之间的报文不随版本改变，哪一份都可用。它是普通文件而不是符号链接：启动之前的查看只接受 `SupervisorDir` 之下的普通文件与目录。沙箱里的进程运行 `CallPath <服务名>`，监督程序凭被调用时的名字 `call` 认出这是一次请求。
+**入口。** `CallPath` 是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的那一份监督程序；后端在每一次 `Ensure` 时按“扩展点”一节准入条件里 `CallPath` 的那一条保证它：已有的一份保留还是换成这一份，路径上不是普通文件时怎样，都由那一条规定，这里不另给规则。放入的做法与监督程序相同，经 archive 端点放入。替换不是原子的，替换的一瞬间这个路径不存在，此时发出的请求失败。升级途中新旧副本各放各的一份，谁后放谁生效：`call` 与 `serve-calls` 之间的报文不随版本改变，哪一份都可用。它是普通文件而不是符号链接：启动之前的查看只接受 `SupervisorDir` 之下的普通文件与目录。沙箱里的进程运行 `CallPath <服务名>`，监督程序凭被调用时的名字 `call` 认出这是一次请求。
 
 **沙箱一侧。** `serve-calls` 在记录目录里建立套接字 `calls`：先以临时名字监听，再改名替换，上一次调用留下的套接字随之失效。`call` 连上它，送出服务名与请求体，等应答。`serve-calls` 给每个请求编号，连同服务名与请求体分帧写到标准输出，从标准输入读回带同一编号的应答交还 `call`；多个请求在一次调用上并行往返。`serve-calls` 每隔一段固定的时间在标准输出上写一个空帧，使后端的连接不因空闲而被切断。`call` 以退出码表明结果：
 
@@ -965,7 +965,7 @@ RowsAffected == 0 → 该范围到上限
 8. 墓碑行：取得占有，`Runtime.Remove`，成功即删除这一行及其标签行与命令行。
 9. 计算实例在第 1 步读到的行里没有对应：按沙箱标识重新读一次行，仍然没有才 `Runtime.Remove`。行总是先于计算实例落库，重读时没有行即确实没有主。
 10. 行是 `running` 且计算实例在运行：问其下 `running` 命令的状态，已结束与已丢失的落库（见“命令的监督”）；行上的发布地址还没有写下，或 `resume_pending` 为真时，取得占有，调一次 `Runtime.Ensure` 并写回；`resume_pending` 为真的在交还的事务里暂存恢复的事件并清除它，`Ensure` 失败时标记留着，下一轮再试。
-11. 核对名额计数（见“名额”）。
+11. 核对名额计数（见“名额”）。这一步在第 12 步之后进行，是一轮的最后一步：它出错时，第 12 步对无人承接的 `serve-calls` 的重新发起已经做完。
 12. 行是 `running`、声明了 `Calls` 而 `calls_lease_until` 已过：取承接者的标记，发起 `serve-calls`（见“沙箱向外的请求”）。
 
 **先读行、后看后端，落库带上读到的序号。** 第 1 步之后才开始的操作会取得占有而使 `generation` 加一，第 4、5 步的条件因此匹配不到行；第 1 步之前已经结束的操作，它的结果已在第 2 步看到的后端状态里；第 1 步时正在进行的操作持有占有，行被第 3 步跳过；第 1 步之后才创建的沙箱由第 9 步的重读认出。对账因此不会依据一份过时的观察去挂起、释放或删除一个刚被创建或恢复的沙箱，多个副本各跑各的循环时同样如此。行与后端不一致时，改哪一边看哪一边是意图：`running` 而计算实例不在的，行让位于事实；其余情形后端让位于行。
@@ -1168,7 +1168,7 @@ RowsAffected == 0 → 该范围到上限
 - `Capabilities` 的 `Isolation` 为真的后端，使 `Instance.Isolated` 为真的计算实例与其他沙箱的计算实例互不可达，并保持它的出站。
 - 要挂的路径不存在时答 `ErrMountNotAllowed`，不代为建立。
 - `Exec` 只带参数与标准流，不带环境变量；`sandbox.manager` 要交给命令的环境变量经标准输入送达监督程序。
-- `Ensure` 每一次返回时，`CallPath` 上是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此；沙箱的运行身份可以执行它而不能改写它。
+- `Ensure` 每一次返回时，`CallPath` 上是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此；沙箱的运行身份可以执行它，不是 uid 0 时不能改写它。已有的一份在归 root、其他人可读可执行、运行身份写不了、内容逐字节相同这四条都成立时保留，否则换成这一份；运行身份是 uid 0 时本来就能改写，“运行身份写不了”这一条不查。它不是普通文件时答 `ErrImageUnusable`，既不跟随也不替换。
 - `Ensure` 交回计算实例的处理器架构。
 - 计算实例每一次启动之前，`ScratchDir` 存在，归沙箱的运行身份，权限 `0700`，不是符号链接。
 - `Exec` 的一次调用可以保持到计算实例被释放为止，其间标准输入与标准输出双向传送；后端的连接有空闲时限时由后端自己保活。
@@ -1183,13 +1183,13 @@ k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
+| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`、`WriteOptions`、`EnsureResult`、`CallHandler`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`、`CallPath`、`ScratchDir`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`、`EventStateSuspended`、`EventStateResumed`、`EventStateDestroyed`、`StateChanged`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
 | 生命周期与命令 `sandbox.manager` | 已实现 | `pkg/sandbox/manager/module.go` `Module`；`pkg/sandbox/manager/config.go` `ModuleName` |
 | Docker 后端 `sandbox.docker` | 已实现 | `pkg/sandbox/docker/module.go` `ModuleName` |
 | 监督程序 `pkg/sandbox/supervisor` | 已实现 | `pkg/sandbox/supervisor/main.go` `main` |
-| 写入文件时的权限与上级目录，删除文件 | 未实现 | — |
-| 沙箱向外的请求 | 未实现 | — |
-| 状态变化的事件 | 未实现 | — |
-| 沙箱的处理器架构 | 未实现 | — |
-| 归运行身份的私有目录 `ScratchDir` | 未实现 | — |
+| 写入文件时的权限与上级目录，删除文件 | 已实现 | `pkg/sandbox/supervisor/writefile.go` `writeFileHandler`；`pkg/sandbox/supervisor/removefile.go` `removeFileHandler`；`pkg/sandbox/manager/io_file.go` `WriteFile`、`RemoveFile` |
+| 沙箱向外的请求 | 已实现 | `pkg/sandbox/supervisor/servecalls.go` `serveCallsHandler`；`pkg/sandbox/supervisor/servecalls_pump.go` `serveCallsPump`；`pkg/sandbox/supervisor/call.go` `callMain`；`pkg/sandbox/manager/calls_lease.go` `acquireCallsMark`；`pkg/sandbox/manager/calls_task.go` `callsTasks`；`pkg/sandbox/manager/calls_dispatch.go` `dispatchCall`；`pkg/sandbox/manager/reconcile_calls.go` `serveCalls`；`pkg/sandbox/docker/prestart.go` `placeCallCopy` |
+| 状态变化的事件 | 已实现 | `pkg/sandbox/manager/events.go` `stageStateEvent`；`pkg/sandbox/manager/suspend.go` `suspendLockedRow`；`pkg/sandbox/manager/resume.go` `writeEnsured`；`pkg/sandbox/manager/destroy.go` `dbDestroyer`；`pkg/sandbox/manager/reconcile_lost.go` `suspendLostInstance`；`pkg/sandbox/manager/reconcile_running.go` `ensurePublished` |
+| 沙箱的处理器架构 | 已实现 | `pkg/sandbox/docker/ensure.go` `imageArchitecture`、`ensureResult`；`pkg/sandbox/docker/prestart.go` `placeSupervisorCopy`；`pkg/sandbox/manager/resume.go` `writeEnsured` |
+| 归运行身份的私有目录 `ScratchDir` | 已实现 | `pkg/sandbox/docker/prestart.go` `giveScratchDirToIdentity` |
 | Kubernetes 后端 `sandbox.k8s` | 未实现 | — |
