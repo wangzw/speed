@@ -255,7 +255,7 @@ func newCallsRig(t *testing.T, e engine, handlers ...sandbox.CallHandler) *calls
 	}
 	tm.caller.callFn = r.serve.call
 	r.addSandbox(t, "sbx-1")
-	t.Cleanup(func() { r.server.stopAll(context.Background()) })
+	t.Cleanup(func() { stopInCleanup(t, r.server) })
 	return r
 }
 

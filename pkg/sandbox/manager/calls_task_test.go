@@ -2,7 +2,10 @@ package manager
 
 import (
 	"context"
+	"errors"
+	"io"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +51,19 @@ func stopWithin(t *testing.T, s callsServer) {
 	s.stopAll(ctx)
 	if ctx.Err() != nil {
 		t.Fatal("timed out waiting for stopAll")
+	}
+}
+
+// stopInCleanup is stopWithin for a cleanup function: it fails the test with
+// t.Error instead of stopping it.
+func stopInCleanup(t *testing.T, s callsServer) {
+	t.Helper()
+	// t.Context has ended by the time a cleanup runs.
+	ctx, cancel := context.WithTimeout(context.Background(), callsWait())
+	defer cancel()
+	s.stopAll(ctx)
+	if ctx.Err() != nil {
+		t.Error("timed out waiting for stopAll in cleanup")
 	}
 }
 
@@ -378,6 +394,221 @@ func TestServeCallsEndsWithRepliesBackedUp(t *testing.T) {
 	})
 }
 
+// pausedFeed plays a serve-calls call that hands its request frames to Recv one
+// after another, pausing before frame pauseAt until resume is closed. Once
+// every frame was taken it ends the attempt when hold is closed; a Recv error
+// ends it at once and is what the call returns.
+type pausedFeed struct {
+	frames   []frame
+	pauseAt  int
+	paused   chan struct{}
+	resume   chan struct{}
+	hold     chan struct{}
+	returned chan struct{}
+	// err is Recv's error; read it after returned is closed.
+	err error
+}
+
+// newPausedFeed builds a feed of requests to service numbered from 1.
+func newPausedFeed(t *testing.T, requests, pauseAt int, service string) *pausedFeed {
+	t.Helper()
+	p := &pausedFeed{
+		frames: make([]frame, requests), pauseAt: pauseAt,
+		paused: make(chan struct{}), resume: make(chan struct{}),
+		hold: make(chan struct{}), returned: make(chan struct{}),
+	}
+	for i := range p.frames {
+		p.frames[i] = frameOf(t, wire.CallRequest{ID: uint64(i + 1), Service: service, Body: []byte("x")})
+	}
+	return p
+}
+
+// callFn returns the callFn of the feed; Send writes to input(attempt).
+func (p *pausedFeed) callFn(input func(context.Context) io.Writer) func(context.Context, sandboxRow, supervisorCall) error {
+	return func(ctx context.Context, _ sandboxRow, c supervisorCall) error {
+		defer close(p.returned)
+		attempt, endAttempt := context.WithCancel(ctx)
+		defer endAttempt()
+		var sending, feeding sync.WaitGroup
+		sending.Go(func() { _ = c.Send(attempt, input(attempt)) })
+		feeding.Go(func() { p.err = p.feed(ctx, c.Recv) })
+		feeding.Wait()
+		if p.err == nil {
+			select {
+			case <-p.hold:
+			case <-ctx.Done():
+			}
+		}
+		endAttempt()
+		sending.Wait()
+		return p.err
+	}
+}
+
+func (p *pausedFeed) feed(ctx context.Context, recv func(frame) error) error {
+	for i, f := range p.frames {
+		if i == p.pauseAt {
+			close(p.paused)
+			select {
+			case <-p.resume:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err := recv(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *pausedFeed) waitPaused(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.paused:
+	case <-time.After(callsWait()):
+		t.Fatalf("timed out waiting for Recv to take %d frames", p.pauseAt)
+	}
+}
+
+func (p *pausedFeed) waitReturned(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.returned:
+	case <-time.After(callsWait()):
+		t.Fatal("timed out waiting for the call to return")
+	}
+}
+
+// gatedInput is a standard input that takes a write only once a permit
+// arrives, then passes it to w; without one a write waits until ctx ends.
+type gatedInput struct {
+	ctx     context.Context
+	permits <-chan struct{}
+	w       io.Writer
+}
+
+func (g gatedInput) Write(p []byte) (int, error) {
+	select {
+	case <-g.permits:
+		return g.w.Write(p)
+	case <-g.ctx.Done():
+		return 0, g.ctx.Err()
+	}
+}
+
+// fillAndRefuse starts serve-calls over feed, whose handler holds every request
+// and whose Send writes nothing yet, and returns once request
+// 2*maxInFlightCalls+1 finds the slots and the reply queue full and its wait
+// for room has a call-timeout timer armed on the manual clock. A timer that
+// never appears fails the test without stopping it.
+func fillAndRefuse(t *testing.T, rig *callsRig, feed *pausedFeed, hold *stubCallHandler) {
+	t.Helper()
+	rig.server.start(callsTenant, "sbx-1")
+	feed.waitPaused(t)
+	waitHandled(t, hold, maxInFlightCalls)
+	// The handlers' call-timeout timers are due at the clock's start plus
+	// call-timeout; moving the clock first keeps the refusal's timer apart.
+	const apart = time.Second
+	rig.tm.manual.Advance(apart)
+	close(feed.resume)
+	due := testEpoch.Add(apart + rig.tm.tunables.CallTimeout)
+	deadline := time.Now().Add(callsWait())
+	for !slices.ContainsFunc(rig.tm.manual.Deadlines(), due.Equal) {
+		if time.Now().After(deadline) {
+			t.Error("no call-timeout timer was armed for the refusal's wait for room")
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestServeCallsOverflowFailsAfterCallTimeout checks that a request past the
+// limit on requests in progress, whose code 1 reply finds no room while Send is
+// stuck writing, holds Recv for at most call-timeout: then the connection fails
+// with one warning naming the request, the task ends and the mark is cleared.
+func TestServeCallsOverflowFailsAfterCallTimeout(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		const requests = 100
+		hold := blockingHandler("hold", make(chan struct{}))
+		rig := newCallsRig(t, e, hold)
+		feed := newPausedFeed(t, requests, 2*maxInFlightCalls, "hold")
+		close(feed.hold)
+		rig.tm.caller.callFn = feed.callFn(func(ctx context.Context) io.Writer { return unreadInput{ctx} })
+
+		fillAndRefuse(t, rig, feed, hold)
+		rig.tm.manual.Advance(rig.tm.tunables.CallTimeout)
+		feed.waitReturned(t)
+		if feed.err == nil || errors.Is(feed.err, context.Canceled) {
+			t.Errorf("Recv error = %v, want the refusal's wait to fail the connection", feed.err)
+		}
+		rig.waitIdle(t)
+		rig.wantMarkCleared(t, "sbx-1")
+		lines := callsLogLines(rig.logs, "WARN")
+		if len(lines) != 1 || !strings.Contains(lines[0], "sandbox_id=sbx-1") ||
+			!strings.Contains(lines[0], "request 65") || !strings.Contains(lines[0], "call-timeout") {
+			t.Errorf("warnings = %v, want one naming the sandbox, request 65 and call-timeout", lines)
+		}
+	})
+}
+
+// TestServeCallsOverflowWaitsForSlowSend checks that a burst of requests past
+// the limit on requests in progress, while Send falls behind but keeps
+// writing, gets every request answered, by its handler or with code 1, without
+// failing the connection or warning.
+func TestServeCallsOverflowWaitsForSlowSend(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		const requests = 100
+		release := make(chan struct{})
+		hold := blockingHandler("hold", release)
+		rig := newCallsRig(t, e, hold)
+		feed := newPausedFeed(t, requests, 2*maxInFlightCalls, "hold")
+		permits := make(chan struct{})
+		sent := &serveConn{t: t, header: make(chan wire.ServeCallsRequest, 1), replies: make(chan wire.CallReply, requests)}
+		pr, pw := io.Pipe()
+		t.Cleanup(func() { _ = pw.Close() })
+		go sent.readSent(pr)
+		rig.tm.caller.callFn = feed.callFn(func(ctx context.Context) io.Writer {
+			return gatedInput{ctx: ctx, permits: permits, w: pw}
+		})
+
+		fillAndRefuse(t, rig, feed, hold)
+		close(permits)
+		close(release)
+		answered := make(map[uint64]wire.CallReply, requests)
+		for range requests {
+			r := sent.nextReply()
+			answered[r.ID] = r
+		}
+		// Once the handlers are released, a later request may take a freed slot.
+		for id := uint64(1); id <= requests; id++ {
+			r, ok := answered[id]
+			handled := r.Code == wire.CallCodeOK && string(r.Body) == "hold:x"
+			refused := r.Code == wire.CallCodeFailed && r.Cause == causeTooManyCalls
+			switch {
+			case !ok:
+				t.Errorf("request %d was not answered", id)
+			case id <= maxInFlightCalls && !handled:
+				t.Errorf("reply to request %d = %+v, want the handler's answer", id, r)
+			case id > maxInFlightCalls && id <= 2*maxInFlightCalls+1 && !refused:
+				t.Errorf("reply to request %d = %+v, want code 1 with cause %q", id, r, causeTooManyCalls)
+			case !handled && !refused:
+				t.Errorf("reply to request %d = %+v, want the handler's answer or code 1", id, r)
+			}
+		}
+		close(feed.hold)
+		feed.waitReturned(t)
+		if feed.err != nil {
+			t.Errorf("Recv error = %v, want none", feed.err)
+		}
+		rig.waitIdle(t)
+		rig.wantMarkCleared(t, "sbx-1")
+		if lines := callsLogLines(rig.logs, "WARN"); len(lines) != 0 {
+			t.Errorf("a burst Send kept up with logged warnings: %v", lines)
+		}
+	})
+}
+
 // TestServeCallsGivesUpOnLostRenewal checks that the renewal runs at a quarter
 // of lease-duration on the manager's clock and keeps the task going, and that a
 // renewal that finds the mark taken over, or the sandbox no longer running, ends
@@ -587,7 +818,7 @@ func TestCreateStartsRealServeCalls(t *testing.T) {
 		}}
 		server := newCallsServer(f.m)
 		f.m.calls = server
-		t.Cleanup(func() { server.stopAll(context.Background()) })
+		t.Cleanup(func() { stopInCleanup(t, server) })
 		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
 			err := f.database.session(t).Table(sandboxesTable).Where("tenant_id = ?", callsTenant).
 				Update("calls", true).Error

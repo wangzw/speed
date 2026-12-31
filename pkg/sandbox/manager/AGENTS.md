@@ -370,11 +370,19 @@ sends to the host.
 - **At most `maxInFlightCalls` (32) requests of one sandbox are in progress at
   once.** Any process in the sandbox can send requests, so a request past the
   limit is answered with code 1 without reaching a handler.
-- **Replies wait for `Send` only while it runs.** Up to `maxInFlightCalls`
-  replies queue for `Send`. Once the attempt's `Send` has returned, a reply that
-  finds the queue full is dropped, so a sandbox that stops reading standard
-  input while it keeps sending requests cannot hold `Recv`, and with it the
-  call, open after the connection has ended.
+- **A reply waits for `Send` only while it runs; a refusal waits at most
+  `call-timeout`.** Up to `maxInFlightCalls` replies queue for `Send`. A reply
+  that finds the queue full waits for room until the attempt's `Send` has
+  returned, and is dropped after that. The code 1 reply to a request past the
+  limit is queued by `Recv` itself, so its wait also ends after `call-timeout`
+  (read when the wait starts, on the manager's clock): then `Recv` fails the
+  connection with `errRefusalNotQueued`, naming the request, and the task gives
+  up as for any failed call, with one warning. The supervisor waits for every
+  answer without a time limit, so a refusal is never dropped while `Send` may
+  still write it. A sandbox that stops reading standard input while it keeps
+  sending requests therefore cannot hold `Recv`, and with it the call, open:
+  not past `call-timeout` while `Send` is stuck writing, and not at all after
+  the connection has ended.
 - **The task hangs on no caller's context.** `start(tenant, sandboxID)` returns
   at once. The task runs under a root context that `callsTasks` owns, never
   under the context of the `Create`, `Resume` or reconciliation round that

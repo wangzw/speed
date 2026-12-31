@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 	"github.com/vislake/speed/pkg/tenant"
@@ -23,6 +24,10 @@ const (
 
 // errCallsMarkLost is why a task gives up when its renewal finds the mark gone.
 var errCallsMarkLost = errors.New("sandbox.manager: the calls mark changed hands or the sandbox left running")
+
+// errRefusalNotQueued is why a connection fails when the code 1 reply to a
+// request past the limit finds no room among the replies within call-timeout.
+var errRefusalNotQueued = errors.New("sandbox.manager: the reply queue had no room within call-timeout for a refusal")
 
 // callsTasks implements callsServer: one background task per sandbox this
 // replica serves.
@@ -223,7 +228,8 @@ func (c *callsConn) send(ctx context.Context, w io.Writer) error {
 
 // recv takes one frame of the sandbox. Keep-alives are ignored and a request
 // starts its own goroutine, so recv does not wait for a handler. Any other kind
-// of frame, or a request that does not decode, fails the connection.
+// of frame, a request that does not decode, or a refusal that finds no room
+// within call-timeout, fails the connection.
 func (c *callsConn) recv(f frame) error {
 	switch wire.Kind(f.Kind) {
 	case wire.KindKeepalive:
@@ -233,19 +239,17 @@ func (c *callsConn) recv(f frame) error {
 		if err != nil {
 			return fmt.Errorf("sandbox.manager: serve-calls request: %w", err)
 		}
-		c.accept(req)
-		return nil
+		return c.accept(req)
 	default:
 		return fmt.Errorf("sandbox.manager: serve-calls wrote a frame of kind %q", f.Kind)
 	}
 }
 
-func (c *callsConn) accept(req wire.CallRequest) {
+func (c *callsConn) accept(req wire.CallRequest) error {
 	select {
 	case c.slots <- struct{}{}:
 	default:
-		c.queue(encodedReply(failedCall(req.ID, causeTooManyCalls)))
-		return
+		return c.refuse(req.ID)
 	}
 	c.handlers.Go(func() {
 		defer func() { <-c.slots }()
@@ -254,8 +258,27 @@ func (c *callsConn) accept(req wire.CallRequest) {
 			c.m.logger.ErrorContext(c.ctx, "sandbox call reply not encoded", "sandbox_id", c.ref.ID, "cause", err.Error())
 			payload = encodedReply(failedCall(req.ID, causeReplyLost))
 		}
-		c.queue(payload)
+		c.queue(payload, nil)
 	})
+	return nil
+}
+
+// refuse queues the code 1 reply to a request past the limit. Recv runs it, so
+// its wait for room ends after call-timeout: while Send is stuck writing, an
+// endless wait here would stop the reading that lets Send return.
+func (c *callsConn) refuse(id uint64) error {
+	payload := encodedReply(failedCall(id, causeTooManyCalls))
+	select {
+	case c.replies <- payload:
+		return nil
+	default:
+	}
+	timer := c.m.clock.NewTimer(c.m.tunables.callTimeout(c.ctx))
+	defer timer.Stop()
+	if !c.queue(payload, timer.C()) {
+		return fmt.Errorf("%w (request %d)", errRefusalNotQueued, id)
+	}
+	return nil
 }
 
 // openSender returns the channel this Send closes when it returns.
@@ -270,14 +293,14 @@ func (c *callsConn) openSender() chan struct{} {
 	return c.senderGone
 }
 
-// queue hands a reply to send. It drops the reply when the connection is
-// abandoned, or when the replies are backed up and Send has returned, since
-// nothing then takes them and a wait would keep Recv, and so the call, from
-// returning.
-func (c *callsConn) queue(payload []byte) {
+// queue hands a reply to send, waiting for room. It drops the reply when the
+// connection is abandoned, or when the replies are backed up and Send has
+// returned, since nothing then takes them. It reports false, the reply not
+// queued, when expire fires first; a nil expire never fires.
+func (c *callsConn) queue(payload []byte, expire <-chan time.Time) bool {
 	select {
 	case c.replies <- payload:
-		return
+		return true
 	default:
 	}
 	c.mu.Lock()
@@ -287,7 +310,10 @@ func (c *callsConn) queue(payload []byte) {
 	case c.replies <- payload:
 	case <-gone:
 	case <-c.ctx.Done():
+	case <-expire:
+		return false
 	}
+	return true
 }
 
 // encodedReply encodes a reply that failedCall built, which cannot be invalid.
