@@ -3,21 +3,8 @@ package manager
 import (
 	"context"
 
-	"gorm.io/gorm"
-
 	"github.com/vislake/speed/pkg/credential"
-	"github.com/vislake/speed/pkg/event"
 )
-
-type stubChanges struct{}
-
-func newChanges(*manager) changes { return stubChanges{} }
-
-func (stubChanges) bump(*gorm.DB, string, []credential.Holder) error { return errNotImplemented }
-
-func (stubChanges) stage(*gorm.DB, event.Event) error { return errNotImplemented }
-
-func (stubChanges) afterCommit(tx *gorm.DB, fn func()) error { return registerCommitAction(tx, fn) }
 
 func (m *manager) Preview(context.Context, credential.HoldOptions, map[string]credential.Use) (map[string]credential.DirRef, error) {
 	return nil, errNotImplemented
