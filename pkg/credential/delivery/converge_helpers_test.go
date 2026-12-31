@@ -132,7 +132,7 @@ func (f *convergeFixture) setValue(alias string, fields map[string]string, versi
 
 // setState makes the core report state for alias of convergeEnv.
 func (f *convergeFixture) setState(alias string, state credential.UseState) {
-	f.td.uses.setAlias(convergeEnv, alias, fakeAlias{State: state})
+	f.td.uses.setAlias(string(tablesTestTenant), convergeEnv, alias, fakeAlias{State: state})
 }
 
 // convergeValue builds a credential value.
