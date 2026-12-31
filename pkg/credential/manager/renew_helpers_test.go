@@ -12,7 +12,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/credential"
 	"github.com/vislake/speed/pkg/tenant"
@@ -295,13 +294,31 @@ func renewAwait[T any](t *testing.T, ch <-chan T, what string) T {
 	}
 }
 
-// renewAwaitWaiters waits until clk has at least n armed timers.
-func renewAwaitWaiters(t *testing.T, clk *clocktest.Manual, n int) {
+// countLeaseRefusals counts from now on the statements that tried to take a
+// renewal lease and found it held.
+func (r *renewRig) countLeaseRefusals(t *testing.T) func() int64 {
+	t.Helper()
+	var n atomic.Int64
+	err := r.m.db.Callback().Raw().After("gorm:raw").Register("renew-test:lease-refused", func(tx *gorm.DB) {
+		if tx.Error == nil && tx.Statement.RowsAffected == 0 &&
+			strings.Contains(tx.Statement.SQL.String(), "lease_until IS NULL OR") {
+			n.Add(1)
+		}
+	})
+	if err != nil {
+		t.Fatalf("registering the lease refusal counter: %v", err)
+	}
+	return n.Load
+}
+
+// renewAwaitCount waits until count reaches n, failing the case when it does
+// not within the scaled wait.
+func renewAwaitCount(t *testing.T, count func() int64, n int64, what string) {
 	t.Helper()
 	deadline := time.Now().Add(coretest.Scale(10 * time.Second))
-	for clk.Waiters() < n {
+	for count() < n {
 		if time.Now().After(deadline) {
-			t.Fatalf("the clock has %d armed timers, want %d", clk.Waiters(), n)
+			t.Fatalf("%s reached %d, want %d", what, count(), n)
 		}
 		time.Sleep(time.Millisecond)
 	}

@@ -1,11 +1,13 @@
 package manager
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/credential"
 )
 
@@ -149,10 +151,10 @@ func TestRenewBackgroundSkipsHeldLease(t *testing.T) {
 }
 
 // TestRenewForegroundWaitsForLease checks that a foreground renewal that finds
-// the lease held waits on the manager's clock: it takes the other holder's
-// value without a call of its own, takes the lease once it is freed, and when
-// renew-timeout passes answers nil with an unexpired value or for a directory
-// and ErrUpstream otherwise.
+// the lease held rereads in real time and gives up after renew-timeout on the
+// manager's clock: it takes the other holder's value without a call of its
+// own, takes the lease once it is freed, and when renew-timeout passes answers
+// nil with an unexpired value or for a directory and ErrUpstream otherwise.
 func TestRenewForegroundWaitsForLease(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		t.Run("another holder renews", func(t *testing.T) {
@@ -160,15 +162,15 @@ func TestRenewForegroundWaitsForLease(t *testing.T) {
 			r.seedCredential(t, renewTenant, "c1", renewSharedKind, nil)
 			r.seedUse(t, renewTenant, renewHolder, "git", "c1", nil)
 			r.leaseCredential(t, "c1", "other", time.Hour)
+			refused := r.countLeaseRefusals(t)
 			done := r.renewAsync(t.Context(), renewTargetOf("c1"), renewForeground)
-			renewAwaitWaiters(t, r.manual, 1)
+			renewAwaitCount(t, refused, 1, "the refused lease takes")
 
 			value, issued, expires := renewValueColumns(t, r.manual.Now(), time.Hour)
 			r.updateCredential(t, "c1", map[string]any{
 				"value": value, "value_issued_at": issued, "value_expires_at": expires,
 				"lease_holder": "", "lease_until": nil,
 			})
-			r.manual.Advance(renewLeasePoll)
 			if err := renewAwait(t, done, "renew's answer"); err != nil {
 				t.Errorf("renew after another holder renewed = %v, want nil", err)
 			}
@@ -182,11 +184,11 @@ func TestRenewForegroundWaitsForLease(t *testing.T) {
 			r.seedCredential(t, renewTenant, "c1", renewSharedKind, nil)
 			r.seedUse(t, renewTenant, renewHolder, "git", "c1", nil)
 			r.leaseCredential(t, "c1", "other", time.Hour)
+			refused := r.countLeaseRefusals(t)
 			done := r.renewAsync(t.Context(), renewTargetOf("c1"), renewForeground)
-			renewAwaitWaiters(t, r.manual, 1)
+			renewAwaitCount(t, refused, 1, "the refused lease takes")
 
 			r.updateCredential(t, "c1", map[string]any{"lease_holder": "", "lease_until": nil})
-			r.manual.Advance(renewLeasePoll)
 			renewReachedCommit(t, renewAwait(t, done, "renew's answer"))
 			if n := r.shared.renewCalls.count(); n != 1 {
 				t.Errorf("the renewer was called %d times once the lease was freed, want 1", n)
@@ -211,11 +213,12 @@ func TestRenewForegroundWaitsForLease(t *testing.T) {
 				r.seedCredential(t, renewTenant, "c1", c.kind, c.change)
 				r.seedUse(t, renewTenant, renewHolder, "git", "c1", nil)
 				r.leaseCredential(t, "c1", "other", time.Hour)
+				refused := r.countLeaseRefusals(t)
 				done := r.renewAsync(t.Context(), renewTargetOf("c1"), renewForeground)
-				renewAwaitWaiters(t, r.manual, 1)
+				renewAwaitCount(t, refused, 1, "the refused lease takes")
 
 				r.manual.Advance(r.tunables.RenewTimeout - time.Millisecond)
-				renewAwaitWaiters(t, r.manual, 1)
+				renewAwaitCount(t, refused, refused()+2, "the refused lease takes")
 				select {
 				case err := <-done:
 					t.Fatalf("renew answered %v before renew-timeout passed", err)
@@ -230,6 +233,43 @@ func TestRenewForegroundWaitsForLease(t *testing.T) {
 					t.Errorf("renewal made %d calls without the lease, want none", n)
 				}
 			})
+		}
+	})
+}
+
+// TestValueTakesFreedLeaseWhileTheClockStandsStill checks that Value, finding
+// the renewal lease held, takes it once it is freed and completes while the
+// manager's clock does not move.
+func TestValueTakesFreedLeaseWhileTheClockStandsStill(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		r := newRenewRig(t, e)
+		r.seedCredential(t, renewTenant, "c1", renewSharedKind, nil)
+		r.seedUse(t, renewTenant, renewHolder, "git", "c1", nil)
+		r.leaseCredential(t, "c1", "other", time.Hour)
+		refused := r.countLeaseRefusals(t)
+		bound := coretest.Scale(5 * time.Second)
+		ctx, cancel := context.WithTimeout(r.enter(t, renewTenant), 10*bound)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.m.Value(ctx, renewHolder, "git")
+			done <- err
+		}()
+		renewAwaitCount(t, refused, 1, "the refused lease takes")
+
+		r.updateCredential(t, "c1", map[string]any{"lease_holder": "", "lease_until": nil})
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Value once the lease was freed = %v, want the renewed value", err)
+			}
+		case <-time.After(bound):
+			cancel()
+			t.Errorf("Value did not complete within %v of the lease being freed; it answered %v once cancelled",
+				bound, renewAwait(t, done, "Value's answer once cancelled"))
+		}
+		if n := r.shared.renewCalls.count(); n != 1 {
+			t.Errorf("the renewer was called %d times once the lease was freed, want 1", n)
 		}
 	})
 }
