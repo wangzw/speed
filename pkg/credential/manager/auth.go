@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/credential"
 	"github.com/vislake/speed/pkg/internal/egress"
@@ -50,13 +51,13 @@ func (m *manager) Begin(ctx context.Context, r credential.AuthRequest) (credenti
 	if r.Credential != "" {
 		err = m.authCheckTarget(ctx, r)
 	} else {
-		err = m.authCheckQuota(ctx, tenantID, r.Owner.User)
+		err = m.authCheckQuota(ctx, m.db.WithContext(ctx), tenantID, r.Owner.User)
 	}
 	if err != nil {
 		return credential.AuthSession{}, err
 	}
 	if r.NewID != "" {
-		inUse, lookupErr := m.authIDInUse(ctx, tenantID, r.NewID)
+		inUse, lookupErr := authIDInUse(m.db.WithContext(ctx), tenantID, r.NewID)
 		if lookupErr != nil {
 			return credential.AuthSession{}, lookupErr
 		}
@@ -226,9 +227,9 @@ func (m *manager) authCheckTarget(ctx context.Context, r credential.AuthRequest)
 }
 
 // authCheckQuota answers an error wrapping credential.ErrQuotaExceeded when
-// the owner already holds as many credentials as its limit allows; a limit of
-// zero is no limit.
-func (m *manager) authCheckQuota(ctx context.Context, tenantID, ownerUser string) error {
+// the owner already holds as many credentials as its limit allows, counted
+// through db; a limit of zero is no limit.
+func (m *manager) authCheckQuota(ctx context.Context, db *gorm.DB, tenantID, ownerUser string) error {
 	limit := m.tunables.userMaxCredentials(ctx)
 	if ownerUser == "" {
 		limit = m.tunables.tenantMaxCredentials(ctx, tenantID)
@@ -236,7 +237,7 @@ func (m *manager) authCheckQuota(ctx context.Context, tenantID, ownerUser string
 	if limit <= 0 {
 		return nil
 	}
-	n, err := m.authCountCredentials(ctx, tenantID, ownerUser)
+	n, err := authCountCredentials(db, tenantID, ownerUser)
 	if err != nil {
 		return err
 	}

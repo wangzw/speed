@@ -66,11 +66,12 @@ func (m *manager) authDeleteUnclaimed(ctx context.Context, tenantID, id string) 
 	return res.RowsAffected > 0, nil
 }
 
-// authCountCredentials counts the credentials of one owner in the tenant, the
-// rows being deleted included; ownerUser is empty for the tenant itself.
-func (m *manager) authCountCredentials(ctx context.Context, tenantID, ownerUser string) (int64, error) {
+// authCountCredentials counts the credentials of one owner in the tenant
+// through db, the rows being deleted included; ownerUser is empty for the
+// tenant itself.
+func authCountCredentials(db *gorm.DB, tenantID, ownerUser string) (int64, error) {
 	var n int64
-	err := m.db.WithContext(ctx).Raw("SELECT COUNT(*) FROM "+credentialsTable+
+	err := db.Raw("SELECT COUNT(*) FROM "+credentialsTable+
 		" WHERE tenant_id = ? AND owner_user = ?", tenantID, ownerUser).Row().Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("credential.manager: counting credentials: %w", err)
@@ -78,11 +79,11 @@ func (m *manager) authCountCredentials(ctx context.Context, tenantID, ownerUser 
 	return n, nil
 }
 
-// authIDInUse reports whether id is the ID of a credential of the tenant, of
-// one still in the reclaims table, or of one a use still points at.
-func (m *manager) authIDInUse(ctx context.Context, tenantID, id string) (bool, error) {
+// authIDInUse reports through db whether id is the ID of a credential of the
+// tenant, of one still in the reclaims table, or of one a use still points at.
+func authIDInUse(db *gorm.DB, tenantID, id string) (bool, error) {
 	var n int64
-	err := m.db.WithContext(ctx).Raw("SELECT"+
+	err := db.Raw("SELECT"+
 		" (SELECT COUNT(*) FROM "+credentialsTable+" WHERE tenant_id = ? AND id = ?) +"+
 		" (SELECT COUNT(*) FROM "+reclaimsTable+" WHERE tenant_id = ? AND credential_id = ?) +"+
 		" (SELECT COUNT(*) FROM "+usesTable+" WHERE tenant_id = ? AND credential_id = ?)",
