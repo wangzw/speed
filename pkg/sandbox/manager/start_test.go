@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -383,5 +384,44 @@ func TestQuiescentTracksARound(t *testing.T) {
 		}
 		close(f.release)
 		startWaitFor(t, "quiescence after the round", f.p.Quiescent)
+	})
+}
+
+// TestStopEndsCalls checks that stop asks the calls server to stop once the
+// reconciliation loop has stopped, so no later round starts a serve-calls, and
+// that it does so when start never ran.
+func TestStopEndsCalls(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("after the loop", func(t *testing.T) {
+			f := newStartProduct(t, e, config{ReconcileInterval: time.Minute})
+			f.release = make(chan struct{})
+			var loopQuiet []bool
+			f.tm.calls.stopFn = func(context.Context) { loopQuiet = append(loopQuiet, f.p.Quiescent()) }
+			if err := f.p.start(t.Context()); err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			startWaitFor(t, "a round in progress", func() bool { return f.rounds.Load() == 1 })
+			if err := f.p.stop(t.Context()); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			if n := len(f.tm.calls.stopCalls.all()); n != 1 {
+				t.Fatalf("stopAll was called %d times, want 1", n)
+			}
+			if !reflect.DeepEqual(loopQuiet, []bool{true}) {
+				t.Errorf("the reconciliation loop was quiet at stopAll: %v, want [true]", loopQuiet)
+			}
+		})
+		t.Run("without start", func(t *testing.T) {
+			f := newStartProduct(t, e, config{ReconcileInterval: time.Minute})
+			if err := f.p.stop(t.Context()); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			if n := len(f.tm.calls.stopCalls.all()); n != 1 {
+				t.Errorf("stopAll was called %d times without start, want 1", n)
+			}
+			if started := f.tm.calls.startCalls.all(); len(started) != 0 {
+				t.Errorf("stop called start: %+v", started)
+			}
+		})
 	})
 }

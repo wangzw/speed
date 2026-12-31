@@ -41,9 +41,16 @@ func TestNewManagerFillsDefaults(t *testing.T) {
 				m.inst.reconcileDuration == nil || m.inst.reconcileActions == nil {
 				t.Errorf("instruments are not all built: %+v", m.inst)
 			}
-			if m.leases == nil || m.slots == nil || m.destroyer == nil || m.refresher == nil || m.caller == nil {
-				t.Errorf("seams are not all wired: leases=%v slots=%v destroyer=%v refresher=%v caller=%v",
-					m.leases, m.slots, m.destroyer, m.refresher, m.caller)
+			if m.leases == nil || m.slots == nil || m.destroyer == nil || m.refresher == nil || m.caller == nil ||
+				m.calls == nil {
+				t.Errorf("seams are not all wired: leases=%v slots=%v destroyer=%v refresher=%v caller=%v calls=%v",
+					m.leases, m.slots, m.destroyer, m.refresher, m.caller, m.calls)
+			}
+			if want := newCallsServer(m); !sameKind(m.calls, want) {
+				t.Errorf("calls is %T, want what newCallsServer builds (%T)", m.calls, want)
+			}
+			if m.outbox != nil || m.callHandlers != nil {
+				t.Errorf("outbox = %v and callHandlers = %v, want both unset", m.outbox, m.callHandlers)
 			}
 		})
 	}

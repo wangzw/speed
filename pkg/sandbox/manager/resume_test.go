@@ -30,6 +30,7 @@ type resumeFixture struct {
 	runtime  *fakeRuntime
 	leaser   *fakeLeaser
 	slots    *fakeSlots
+	calls    *fakeCallsServer
 	reader   *metric.ManualReader
 	ctx      context.Context
 	other    context.Context
@@ -62,12 +63,14 @@ func newResumeFixture(t *testing.T, e engine) *resumeFixture {
 		runtime:  runtime,
 		leaser:   &fakeLeaser{db: m.db, lock: m.stmts.Lock != ""},
 		slots:    &fakeSlots{},
+		calls:    &fakeCallsServer{},
 		reader:   reader,
 		ctx:      database.enter(t, string(tablesTestTenant)),
 		other:    database.enter(t, string(resumeOtherTenant)),
 	}
 	m.leases = f.leaser
 	m.slots = f.slots
+	m.calls = f.calls
 	return f
 }
 
@@ -600,5 +603,108 @@ func TestResumeReleasesWithCleanupContext(t *testing.T) {
 		if got := f.stored(t, id).State; got != rowStateRunning {
 			t.Errorf("state = %q, want running", got)
 		}
+	})
+}
+
+// TestResumeStartsCallsAfterEnsure checks that Resume calls start once, with
+// the tenant and the sandbox's identifier, after Ensure succeeded and the
+// lease was handed back, for a suspended and for a running sandbox, and that a
+// hand-back that fails calls it never.
+func TestResumeStartsCallsAfterEnsure(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		cases := []struct {
+			name string
+			edit func(*sandboxRow)
+		}{
+			{"suspended", nil},
+			{"running", func(r *sandboxRow) {
+				published := "[]"
+				r.State = rowStateRunning
+				r.SuspendReason = ""
+				r.SuspendedAt = nil
+				r.Published = &published
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, tc.edit)
+				var seen []callsStartSnapshot
+				f.calls.startFn = func(string, string) {
+					seen = append(seen, callsStartSnapshot{
+						ensures:  len(f.runtime.ensureCalls.all()),
+						releases: len(f.leaser.releaseCalls.all()),
+					})
+				}
+				if err := f.m.Resume(f.ctx, id); err != nil {
+					t.Fatalf("Resume failed: %v", err)
+				}
+				want := []fakeCallsStart{{TenantID: string(tablesTestTenant), SandboxID: id}}
+				if started := f.calls.startCalls.all(); !reflect.DeepEqual(started, want) {
+					t.Errorf("start calls = %+v, want %+v", started, want)
+				}
+				if !reflect.DeepEqual(seen, []callsStartSnapshot{{ensures: 1, releases: 1}}) {
+					t.Errorf("start ran after %+v, want one Ensure and one hand-back", seen)
+				}
+			})
+		}
+		t.Run("hand-back fails", func(t *testing.T) {
+			f := newResumeFixture(t, e)
+			id := f.seed(t, tablesTestTenant, nil)
+			f.leaser.releaseFn = func(context.Context, *fakeHeldLease, func(*gorm.DB, *sandboxRow) error) error {
+				return sandbox.ErrSandboxBusy
+			}
+			if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrSandboxBusy) {
+				t.Fatalf("Resume error = %v, want ErrSandboxBusy", err)
+			}
+			if started := f.calls.startCalls.all(); len(started) != 0 {
+				t.Errorf("start calls = %+v after a failed hand-back, want none", started)
+			}
+		})
+	})
+}
+
+// TestResumeEnsureFailureStartsNoCalls checks that a Resume whose Ensure fails
+// never calls start, whether it undid its own transition or left a running
+// sandbox as it was, and that a Resume that finds nothing to resume does not
+// either.
+func TestResumeEnsureFailureStartsNoCalls(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, running := range []bool{false, true} {
+			name := "suspended"
+			if running {
+				name = "running"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, func(r *sandboxRow) {
+					if running {
+						published := "[]"
+						r.State = rowStateRunning
+						r.SuspendReason = ""
+						r.SuspendedAt = nil
+						r.Published = &published
+					}
+				})
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+					return sandbox.EnsureResult{}, errors.New("the backend is down")
+				}
+				if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+					t.Fatalf("Resume error = %v, want ErrRuntimeUnavailable", err)
+				}
+				if started := f.calls.startCalls.all(); len(started) != 0 {
+					t.Errorf("start calls = %+v after a failed Ensure, want none", started)
+				}
+			})
+		}
+		t.Run("missing sandbox", func(t *testing.T) {
+			f := newResumeFixture(t, e)
+			if err := f.m.Resume(f.ctx, "no-such-sandbox"); !errors.Is(err, sandbox.ErrSandboxNotFound) {
+				t.Fatalf("Resume error = %v, want ErrSandboxNotFound", err)
+			}
+			if started := f.calls.startCalls.all(); len(started) != 0 {
+				t.Errorf("start calls = %+v for a missing sandbox, want none", started)
+			}
+		})
 	})
 }

@@ -26,6 +26,7 @@ type createFixture struct {
 	leaser    *fakeLeaser
 	slots     *fakeSlots
 	destroyer *fakeDestroyer
+	calls     *fakeCallsServer
 	reader    *metric.ManualReader
 	ctx       context.Context
 }
@@ -57,12 +58,14 @@ func newCreateFixture(t *testing.T, e engine) *createFixture {
 		leaser:    &fakeLeaser{db: m.db, lock: m.stmts.Lock != ""},
 		slots:     &fakeSlots{},
 		destroyer: &fakeDestroyer{},
+		calls:     &fakeCallsServer{},
 		reader:    reader,
 		ctx:       database.enter(t, string(tablesTestTenant)),
 	}
 	m.leases = f.leaser
 	m.slots = f.slots
 	m.destroyer = f.destroyer
+	m.calls = f.calls
 	return f
 }
 
@@ -903,6 +906,117 @@ func TestCreateReleasesWithCleanupContext(t *testing.T) {
 				}
 				if !seen.deadline {
 					t.Error("the Release context had no deadline, want exec-timeout")
+				}
+			})
+		}
+	})
+}
+
+// callsStartSnapshot is what a start hook saw of the manager's progress: how
+// many Ensure calls and lease hand-backs had been made when start ran.
+type callsStartSnapshot struct{ ensures, releases int }
+
+// TestCreateStartsCallsAfterEnsure checks that Create calls start once, with
+// the tenant and the new sandbox's identifier, after Ensure succeeded and the
+// lease was handed back, and that a hand-back that fails calls it never.
+func TestCreateStartsCallsAfterEnsure(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("handed back", func(t *testing.T) {
+			f := newCreateFixture(t, e)
+			var seen []callsStartSnapshot
+			f.calls.startFn = func(string, string) {
+				seen = append(seen, callsStartSnapshot{
+					ensures:  len(f.runtime.ensureCalls.all()),
+					releases: len(f.leaser.releaseCalls.all()),
+				})
+			}
+			got, err := f.m.Create(f.ctx, createDeclaration())
+			if err != nil {
+				t.Fatalf("Create failed: %v", err)
+			}
+			want := []fakeCallsStart{{TenantID: string(tablesTestTenant), SandboxID: got.ID}}
+			if started := f.calls.startCalls.all(); !reflect.DeepEqual(started, want) {
+				t.Errorf("start calls = %+v, want %+v", started, want)
+			}
+			if !reflect.DeepEqual(seen, []callsStartSnapshot{{ensures: 1, releases: 1}}) {
+				t.Errorf("start ran after %+v, want one Ensure and one hand-back", seen)
+			}
+			if n := len(f.calls.stopCalls.all()); n != 0 {
+				t.Errorf("stopAll was called %d times by Create, want none", n)
+			}
+		})
+		t.Run("hand-back fails", func(t *testing.T) {
+			f := newCreateFixture(t, e)
+			f.leaser.releaseFn = func(context.Context, *fakeHeldLease, func(*gorm.DB, *sandboxRow) error) error {
+				return sandbox.ErrSandboxBusy
+			}
+			if _, err := f.m.Create(f.ctx, createDeclaration()); !errors.Is(err, sandbox.ErrSandboxBusy) {
+				t.Fatalf("Create error = %v, want ErrSandboxBusy", err)
+			}
+			f.wantEnsureCalls(t, 1)
+			if started := f.calls.startCalls.all(); len(started) != 0 {
+				t.Errorf("start calls = %+v after a failed hand-back, want none", started)
+			}
+		})
+	})
+}
+
+// TestCreateUndoStartsNoCalls checks that a Create whose Ensure fails, and so
+// is undone, never calls start.
+func TestCreateUndoStartsNoCalls(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for name, fail := range map[string]error{
+			"plain error": errors.New("daemon down"),
+			"sentinel":    sandbox.ErrImageUnusable,
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+					return sandbox.EnsureResult{}, fail
+				}
+				if _, err := f.m.Create(f.ctx, createDeclaration()); err == nil {
+					t.Fatal("Create succeeded with a failing Ensure")
+				}
+				f.wantEnsureCalls(t, 1)
+				if started := f.calls.startCalls.all(); len(started) != 0 {
+					t.Errorf("start calls = %+v after an undone Create, want none", started)
+				}
+			})
+		}
+	})
+}
+
+// TestCreateHitStartsCalls checks that a Create that meets the sandbox of its
+// idempotency key and resumes it calls start for that sandbox, whether it was
+// running or suspended.
+func TestCreateHitStartsCalls(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, suspended := range []bool{false, true} {
+			name := "running"
+			if suspended {
+				name = "suspended"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				first := createExisting(t, f, "k1")
+				if suspended {
+					f.suspendRow(t, first.ID)
+				}
+				before := len(f.calls.startCalls.all())
+
+				d := createDeclaration()
+				d.IdempotencyKey = "k1"
+				got, err := f.m.Create(f.ctx, d)
+				if err != nil {
+					t.Fatalf("Create failed: %v", err)
+				}
+				if got.ID != first.ID {
+					t.Fatalf("Create returned %s, want the existing %s", got.ID, first.ID)
+				}
+				started := f.calls.startCalls.all()
+				want := fakeCallsStart{TenantID: string(tablesTestTenant), SandboxID: first.ID}
+				if len(started) != before+1 || started[before] != want {
+					t.Errorf("start calls = %+v, want one more for %+v after the first %d", started, want, before)
 				}
 			})
 		}

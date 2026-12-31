@@ -171,6 +171,9 @@ func (m *manager) createRunning(ctx context.Context, tenantID string, lease held
 	releaseErr := lease.Release(cleanup, func(tx *gorm.DB, held *sandboxRow) error {
 		return m.writePublished(tx, held, ensured.Ports)
 	})
+	if releaseErr == nil {
+		m.calls.start(tenantID, row.ID)
+	}
 	text, err := encodeColumnList("published", ensured.Ports)
 	if err != nil {
 		return sandbox.Sandbox{}, errors.Join(err, releaseErr)

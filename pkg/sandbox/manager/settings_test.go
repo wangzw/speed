@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ func newLayeredStore() *layeredStore {
 		defaultCPUMillisPath: d.DefaultCPUMillis, defaultMemoryBytesPath: d.DefaultMemoryBytes,
 		defaultPIDsPath: d.DefaultPIDs, commandTimeoutPath: d.CommandTimeout,
 		cancelGracePath: d.CancelGrace, recordLimitPath: d.RecordLimit, fileLimitPath: d.FileLimit,
+		callLimitPath: d.CallLimit, callTimeoutPath: d.CallTimeout,
 		execTimeoutPath: d.ExecTimeout, startGracePath: d.StartGrace, leaseDurationPath: d.LeaseDuration,
 	} {
 		s.put(settings.Global(), path, value)
@@ -134,13 +136,13 @@ func errorLines(out *lockedBuffer) []string {
 	return lines
 }
 
-// TestSettingsDeclareTwelveItems checks the key set and the declared defaults.
-func TestSettingsDeclareTwelveItems(t *testing.T) {
+// TestSettingsDeclareFourteenItems checks the key set and the declared defaults.
+func TestSettingsDeclareFourteenItems(t *testing.T) {
 	schema := settingsSchema()
 	want := []string{
 		"max-sandboxes", "tenant-max-sandboxes", "default-cpu-millis", "default-memory-bytes",
 		"default-pids", "command-timeout", "cancel-grace", "record-limit", "file-limit",
-		"exec-timeout", "start-grace", "lease-duration",
+		"call-limit", "call-timeout", "exec-timeout", "start-grace", "lease-duration",
 	}
 	if len(schema.Items) != len(want) {
 		t.Errorf("the schema declares %d items, want %d", len(schema.Items), len(want))
@@ -163,7 +165,8 @@ func TestSettingsDeclareTwelveItems(t *testing.T) {
 	}
 	wantDefaults := sandboxSettings{
 		DefaultPIDs: 1024, CancelGrace: 10 * time.Second, RecordLimit: 1 << 30, FileLimit: 16 << 20,
-		ExecTimeout: 30 * time.Second, StartGrace: time.Minute, LeaseDuration: 2 * time.Minute,
+		CallLimit: 1 << 20, CallTimeout: 30 * time.Second, ExecTimeout: 30 * time.Second,
+		StartGrace: time.Minute, LeaseDuration: 2 * time.Minute,
 	}
 	if settingDefaults != wantDefaults {
 		t.Errorf("the declared defaults are %+v, want %+v", settingDefaults, wantDefaults)
@@ -190,6 +193,7 @@ func TestSettingsDomains(t *testing.T) {
 		{"default-pids", pidsInDomain, []int64{0, 16, 1024}, []int64{-1, 1, 15}},
 		{"record-limit", recordLimitInDomain, []int64{16 << 20, 1 << 30}, []int64{0, 16<<20 - 1}},
 		{"file-limit", fileLimitInDomain, []int64{1, 16 << 20}, []int64{0, -1}},
+		{"call-limit", callLimitInDomain, []int64{1, 1 << 20, math.MaxInt64}, []int64{0, -1}},
 	}
 	for _, c := range ints {
 		for _, v := range c.in {
@@ -210,6 +214,11 @@ func TestSettingsDomains(t *testing.T) {
 			"cancel-grace", cancelGraceInDomain,
 			[]time.Duration{time.Second, 5 * time.Minute},
 			[]time.Duration{time.Second - ms, 5*time.Minute + ms},
+		},
+		{
+			"call-timeout", callTimeoutInDomain,
+			[]time.Duration{time.Second, 10 * time.Minute, 30 * time.Second},
+			[]time.Duration{0, time.Second - ms, 10*time.Minute + ms},
 		},
 		{
 			"exec-timeout", execTimeoutInDomain,
@@ -241,7 +250,7 @@ func TestSettingsDomains(t *testing.T) {
 	}
 }
 
-// TestTunablesWithoutStoreUseDefaults checks that all ten reads answer the
+// TestTunablesWithoutStoreUseDefaults checks that all twelve reads answer the
 // declared defaults when no settings module is assembled.
 func TestTunablesWithoutStoreUseDefaults(t *testing.T) {
 	logger, out := newTunablesLogger()
@@ -269,6 +278,12 @@ func TestTunablesWithoutStoreUseDefaults(t *testing.T) {
 	}
 	if v := tun.fileLimit(ctx); v != 16<<20 {
 		t.Errorf("fileLimit = %d, want 16 MiB", v)
+	}
+	if v := tun.callLimit(ctx); v != 1<<20 {
+		t.Errorf("callLimit = %d, want 1 MiB", v)
+	}
+	if v := tun.callTimeout(ctx); v != 30*time.Second {
+		t.Errorf("callTimeout = %s, want 30s", v)
 	}
 	if v := tun.execTimeout(ctx); v != 30*time.Second {
 		t.Errorf("execTimeout = %s, want 30s", v)
@@ -371,7 +386,7 @@ func TestTunablesStrictReadsFailClosed(t *testing.T) {
 	}
 }
 
-// TestTunablesLenientReadsFallBack checks the six reads that take the declared
+// TestTunablesLenientReadsFallBack checks the eight reads that take the declared
 // default, log one Error line per fault and log the same fault again after a
 // recovery.
 func TestTunablesLenientReadsFallBack(t *testing.T) {
@@ -400,6 +415,16 @@ func TestTunablesLenientReadsFallBack(t *testing.T) {
 			"fileLimit", fileLimitPath, int64(0), int64(1 << 20),
 			func(tun *settingsTunables) any { return tun.fileLimit(context.Background()) },
 			settingDefaults.FileLimit, int64(1 << 20),
+		},
+		{
+			"callLimit", callLimitPath, int64(0), int64(1 << 22),
+			func(tun *settingsTunables) any { return tun.callLimit(context.Background()) },
+			settingDefaults.CallLimit, int64(1 << 22),
+		},
+		{
+			"callTimeout", callTimeoutPath, 11 * time.Minute, 5 * time.Second,
+			func(tun *settingsTunables) any { return tun.callTimeout(context.Background()) },
+			settingDefaults.CallTimeout, 5 * time.Second,
 		},
 		{
 			"execTimeout", execTimeoutPath, 11 * time.Minute, 5 * time.Second,

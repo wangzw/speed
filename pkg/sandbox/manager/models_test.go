@@ -81,6 +81,7 @@ func TestMigrationsApply(t *testing.T) {
 			"tenant_id", "id", "state", "idempotency_key", "image", "uid", "gid", "mounts", "env", "ports",
 			"limits", "isolated", "declared_limits", "suspend_reason", "suspended_at", "published",
 			"generation", "lease_holder", "lease_until", "created_at", "updated_at",
+			"calls", "calls_holder", "calls_lease_until", "resume_pending", "arch",
 		},
 		labelsTable: {"tenant_id", "sandbox_id", "key", "value"},
 		commandsTable: {
@@ -122,6 +123,61 @@ func TestMigrationsApply(t *testing.T) {
 		}
 		if got := rec.failures(); len(got) != 1 || !errors.Is(got[0], gorm.ErrDuplicatedKey) {
 			t.Errorf("the refused row failed %v, want one statement failing with gorm.ErrDuplicatedKey", got)
+		}
+	})
+}
+
+// TestCallsColumnsDefaults checks that a sandbox row written with only the
+// columns that existed before the calls, event and architecture columns reads
+// back the five new columns at their defaults, and that a row built by
+// newSandboxRow stores the same values.
+func TestCallsColumnsDefaults(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		database := openSandboxDatabase(t, e)
+		err := database.session(t).Exec(
+			"INSERT INTO sandboxes (id, tenant_id, state, image, uid, gid, mounts, env, ports, limits, "+
+				"isolated, declared_limits, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"sbx-old", string(tablesTestTenant), rowStateRunning, "alpine:3.20", 1000, 1000, "[]", "{}", "[]", "{}",
+			false, "{}", 1_700_000_000_000, 1_700_000_000_000,
+		).Error
+		if err != nil {
+			t.Fatalf("inserting a row with the earlier columns only: %v", err)
+		}
+		fresh := tablesSandboxRow(t, "sbx-new", tablesDeclaration())
+		if err = tablesCreate(t, database, &fresh); err != nil {
+			t.Fatalf("inserting a row built by newSandboxRow: %v", err)
+		}
+
+		for _, id := range []string{"sbx-old", "sbx-new"} {
+			var got sandboxRow
+			err = database.session(t).
+				Select("calls", "calls_holder", "calls_lease_until", "resume_pending", "arch").
+				Where("id = ?", id).Take(&got).Error
+			if err != nil {
+				t.Fatalf("reading the new columns of %s: %v", id, err)
+			}
+			if got.Calls || got.CallsHolder != "" || got.CallsLeaseUntil != 0 || got.ResumePending || got.Arch != "" {
+				t.Errorf("%s reads calls=%v holder=%q lease_until=%d resume_pending=%v arch=%q, want the defaults",
+					id, got.Calls, got.CallsHolder, got.CallsLeaseUntil, got.ResumePending, got.Arch)
+			}
+		}
+
+		set := map[string]any{
+			"calls": true, "calls_holder": "mark", "calls_lease_until": int64(42), "resume_pending": true, "arch": "arm64",
+		}
+		if err = database.session(t).Model(&sandboxRow{}).Where("id = ?", "sbx-old").Updates(set).Error; err != nil {
+			t.Fatalf("writing the new columns: %v", err)
+		}
+		var written sandboxRow
+		err = database.session(t).
+			Select("calls", "calls_holder", "calls_lease_until", "resume_pending", "arch").
+			Where("id = ?", "sbx-old").Take(&written).Error
+		if err != nil {
+			t.Fatalf("reading the written columns: %v", err)
+		}
+		if !written.Calls || written.CallsHolder != "mark" || written.CallsLeaseUntil != 42 ||
+			!written.ResumePending || written.Arch != "arm64" {
+			t.Errorf("the written columns read back as %+v", written)
 		}
 	})
 }

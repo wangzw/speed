@@ -10,7 +10,7 @@ import (
 )
 
 // TestRootPathConstantsMatchWire checks that the root package's record,
-// supervisor and generation paths equal the wire package's.
+// supervisor, generation and call paths equal the wire package's.
 func TestRootPathConstantsMatchWire(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -19,6 +19,7 @@ func TestRootPathConstantsMatchWire(t *testing.T) {
 		{"RecordDir", sandbox.RecordDir, wire.RecordDir},
 		{"SupervisorDir", sandbox.SupervisorDir, wire.SupervisorDir},
 		{"GenerationPath", sandbox.GenerationPath, wire.GenerationPath},
+		{"CallPath", sandbox.CallPath, wire.CallPath},
 	}
 	for _, c := range cases {
 		if c.root != c.wire {

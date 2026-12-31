@@ -31,9 +31,22 @@ type tunables interface {
 	cancelGrace(ctx context.Context) time.Duration
 	recordLimit(ctx context.Context) int64
 	fileLimit(ctx context.Context) int64
+	callLimit(ctx context.Context) int64
+	callTimeout(ctx context.Context) time.Duration
 	execTimeout(ctx context.Context) time.Duration
 	startGrace(ctx context.Context) time.Duration
 	leaseDuration(ctx context.Context) time.Duration
+}
+
+// callsServer is the background part that takes the requests a sandbox sends
+// out. start does not block the caller; it does nothing when the sandbox does
+// not declare Calls or another replica already holds the mark. stopAll ends
+// every serve-calls, cancels the HandleCall calls in progress and clears each
+// mark that is still its own. stopAll may be called when start never ran, and a
+// start after stopAll does nothing.
+type callsServer interface {
+	start(tenant, sandboxID string)
+	stopAll(ctx context.Context)
 }
 
 // config is the decoded and validated configuration.
