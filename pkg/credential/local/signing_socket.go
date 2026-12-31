@@ -35,10 +35,6 @@ const (
 	signingAcceptBackoff = 50 * time.Millisecond
 )
 
-// signingPlacement serializes PlaceSocket and RemoveSocket, which look up,
-// replace and retire the listener at an address.
-var signingPlacement sync.Mutex
-
 // signingDigestName names the signing socket of a helper item: the hex of the
 // first signingDigestBytes bytes of the SHA-256 of the tenant, the environment
 // id and the helper path, each preceded by its length as four bytes.
@@ -97,13 +93,16 @@ func (c *carrier) PlaceSocket(ctx context.Context, id string, helper delivery.He
 	}
 	address := c.signingAddress(key, helper.Path)
 
-	signingPlacement.Lock()
-	defer signingPlacement.Unlock()
+	c.signingPlace.Lock()
+	defer c.signingPlace.Unlock()
+	if c.shutdown.stopping() {
+		return fmt.Errorf("%s: placing the signing entry of environment %s: %w", ModuleName, key.id, errStopped)
+	}
 	if held := c.signingListenerAt(address); held != nil {
 		if held.stillBound() {
 			return nil
 		}
-		held.retire()
+		c.retireSigning(held)
 	}
 	return c.signingListen(key, helper.Path, address)
 }
@@ -146,6 +145,9 @@ func (c *carrier) signingListen(key envKey, helperPath, address string) error {
 		_ = os.Remove(address)
 		return fmt.Errorf("%s: inspecting the signing entry of environment %s: %w", ModuleName, key.id, err)
 	}
+	c.signingMu.Lock()
+	c.signingAt[address] = sl
+	c.signingMu.Unlock()
 	go sl.accept()
 	return nil
 }
@@ -163,10 +165,10 @@ func (c *carrier) RemoveSocket(ctx context.Context, id string, helper delivery.H
 	}
 	address := c.signingAddress(key, helper.Path)
 
-	signingPlacement.Lock()
-	defer signingPlacement.Unlock()
+	c.signingPlace.Lock()
+	defer c.signingPlace.Unlock()
 	if held := c.signingListenerAt(address); held != nil {
-		held.retire()
+		c.retireSigning(held)
 	}
 	if err = os.Remove(address); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s: removing the signing entry of environment %s: %w", ModuleName, id, err)
@@ -177,21 +179,25 @@ func (c *carrier) RemoveSocket(ctx context.Context, id string, helper delivery.H
 // signingListenerAt returns the signing listener this carrier holds at
 // address, nil when there is none.
 func (c *carrier) signingListenerAt(address string) *signingListener {
-	s := c.shutdown
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for entry := range s.listeners {
-		if sl, ok := entry.ln.(*signingListener); ok && sl.address == address {
-			return sl
-		}
+	c.signingMu.Lock()
+	defer c.signingMu.Unlock()
+	return c.signingAt[address]
+}
+
+// retireSigning retires sl and forgets it. The caller holds signingPlace.
+func (c *carrier) retireSigning(sl *signingListener) {
+	sl.retire()
+	c.signingMu.Lock()
+	if c.signingAt[sl.address] == sl {
+		delete(c.signingAt, sl.address)
 	}
-	return nil
+	c.signingMu.Unlock()
 }
 
 // signingListener is the listener of one signing socket. It is registered with
 // the stop framework, which closes it through the Close it inherits from the
 // unix listener. info and release are written and read only under
-// signingPlacement, and retired and conns under mu.
+// signingPlace, and retired and conns under mu.
 type signingListener struct {
 	*net.UnixListener
 	owner      *carrier
