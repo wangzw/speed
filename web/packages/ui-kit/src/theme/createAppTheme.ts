@@ -71,8 +71,8 @@ const REM_BASE = 16
 const ELEVATION_SLOTS = [1, 2, 4, 8, 16, 24] as const
 
 /**
- * The two color modes a speed theme ships. Dark mode reads the neutral ramp
- * from its dark end, so it needs no second palette.
+ * The two color modes a speed theme ships. Dark mode reads the dark ramp
+ * (`neutralDark`, else `neutral`) from its dark end and each role's dark tone.
  */
 export type AppThemeMode = 'light' | 'dark'
 
@@ -144,10 +144,16 @@ function mixWithWhite(hex: string, weight: number): string {
   return `#${mixed.toString(16).padStart(6, '0').toUpperCase()}`
 }
 
+/** The ramp a mode reads: dark mode takes `neutralDark` when the tokens give it. */
+function modeNeutral(color: ColorTokens, mode: AppThemeMode): NeutralScale {
+  return mode === 'dark' ? (color.neutralDark ?? color.neutral) : color.neutral
+}
+
 /**
  * A semantic role's palette entries for a mode. Light maps the tokens key
- * for key. Dark takes the role's light tone as `main` and `light`, neutral
- * 900 as `contrastText`, and mixes `dark` toward white for a readable hover.
+ * for key. Dark takes the role's dark tone (`lightDark`, else `light`) as
+ * `main` and `light`, the mode's neutral 900 as `contrastText`, and mixes
+ * `dark` toward white for a readable hover.
  */
 function roleOptions(
   color: ColorTokens['semantic'][SemanticRole],
@@ -155,10 +161,11 @@ function roleOptions(
   neutral: NeutralScale,
 ): PaletteColorOptions {
   if (mode === 'dark') {
+    const tone = color.lightDark ?? color.light
     return {
-      main: color.light,
-      light: color.light,
-      dark: mixWithWhite(color.light, DARK_HOVER_WHITE_MIX),
+      main: tone,
+      light: tone,
+      dark: mixWithWhite(tone, DARK_HOVER_WHITE_MIX),
       contrastText: neutral[900],
     }
   }
@@ -210,7 +217,7 @@ function shadowRamp(shadows: ShadowTokens): ThemeOptions['shadows'] {
 
 /**
  * The palette surface colors for a mode: the token values directly in light
- * mode, the neutral ramp's dark end in dark mode.
+ * mode, the dark ramp's dark end in dark mode.
  */
 function surfacePalette(
   tokens: SpeedTokens,
@@ -230,7 +237,7 @@ function surfacePalette(
       divider: tokens.color.divider,
     }
   }
-  const neutral = tokens.color.neutral
+  const neutral = modeNeutral(tokens.color, mode)
   return {
     text: {
       primary: neutral[50],
@@ -264,15 +271,16 @@ function tokensToThemeOptions(
     letterSpacing: letterSpacing ?? t.letterSpacing.normal,
   })
   const surfaceSlots = surfacePalette(tokens, mode)
+  const neutral = modeNeutral(tokens.color, mode)
   const palette: PaletteOptions = {
     mode,
-    primary: roleOptions(tokens.color.semantic.primary, mode, tokens.color.neutral),
-    secondary: roleOptions(tokens.color.semantic.secondary, mode, tokens.color.neutral),
-    error: roleOptions(tokens.color.semantic.error, mode, tokens.color.neutral),
-    warning: roleOptions(tokens.color.semantic.warning, mode, tokens.color.neutral),
-    info: roleOptions(tokens.color.semantic.info, mode, tokens.color.neutral),
-    success: roleOptions(tokens.color.semantic.success, mode, tokens.color.neutral),
-    grey: neutralAsGrey(tokens.color.neutral),
+    primary: roleOptions(tokens.color.semantic.primary, mode, neutral),
+    secondary: roleOptions(tokens.color.semantic.secondary, mode, neutral),
+    error: roleOptions(tokens.color.semantic.error, mode, neutral),
+    warning: roleOptions(tokens.color.semantic.warning, mode, neutral),
+    info: roleOptions(tokens.color.semantic.info, mode, neutral),
+    success: roleOptions(tokens.color.semantic.success, mode, neutral),
+    grey: neutralAsGrey(neutral),
     ...surfaceSlots,
   }
   return {

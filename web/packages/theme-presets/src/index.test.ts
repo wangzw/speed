@@ -102,14 +102,19 @@ function contrastRatio(first: Rgb, second: Rgb): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
+/** The ramp dark mode reads: `neutralDark`, else the neutral ramp. */
+function darkNeutral(tokens: SpeedTokens): SpeedTokens['color']['neutral'] {
+  return tokens.color.neutralDark ?? tokens.color.neutral
+}
+
 function inheritedFill(tokens: SpeedTokens, mode: ColorMode, role: Role): string {
   if (mode === 'light') {
     if (role === 'page') return tokens.color.background.default
     if (role === 'header') return tokens.color.neutral[50]
     return tokens.color.background.paper
   }
-  if (role === 'page' || role === 'header') return tokens.color.neutral[900]
-  return tokens.color.neutral[800]
+  if (role === 'page' || role === 'header') return darkNeutral(tokens)[900]
+  return darkNeutral(tokens)[800]
 }
 
 /** MUI's own modal backdrop color, painted where the tokens declare none. */
@@ -238,11 +243,11 @@ function paintedSurfaces(
 }
 
 function bodyText(tokens: SpeedTokens, mode: ColorMode): string {
-  return mode === 'light' ? tokens.color.text.primary : tokens.color.neutral[50]
+  return mode === 'light' ? tokens.color.text.primary : darkNeutral(tokens)[50]
 }
 
 function secondaryText(tokens: SpeedTokens, mode: ColorMode): string {
-  return mode === 'light' ? tokens.color.text.secondary : tokens.color.neutral[300]
+  return mode === 'light' ? tokens.color.text.secondary : darkNeutral(tokens)[300]
 }
 
 function semanticText(
@@ -251,7 +256,7 @@ function semanticText(
   role: keyof SpeedTokens['color']['semantic'],
 ): string {
   const tone = tokens.color.semantic[role]
-  return mode === 'light' ? tone.main : tone.light
+  return mode === 'light' ? tone.main : (tone.lightDark ?? tone.light)
 }
 
 /**
@@ -407,6 +412,25 @@ describe('compact', () => {
       defaultTokens.typography.lineHeight.normal,
     )
   })
+})
+
+describe('the default family in light mode', () => {
+  const family = [defaultThemePreset, compactThemePreset, classicThemePreset, modernThemePreset]
+
+  for (const preset of family) {
+    it(`${preset.id} sets the page apart from the paper and draws a divider that reads on the paper`, () => {
+      const tokens = deepMerge(defaultTokens, preset.tokens)
+      const paper = parseHex(tokens.color.background.paper)
+      expect(
+        contrastRatio(parseHex(tokens.color.background.default), paper),
+        `${preset.id}: page against paper`,
+      ).toBeGreaterThanOrEqual(1.08)
+      expect(
+        contrastRatio(parseHex(tokens.color.divider), paper),
+        `${preset.id}: divider on paper`,
+      ).toBeGreaterThanOrEqual(1.35)
+    })
+  }
 })
 
 describe('glass', () => {
@@ -637,7 +661,7 @@ describe('contrast', () => {
         ).toBeGreaterThanOrEqual(4.5)
         expect(
           contrastRatio(
-            parseHex(tokens.color.neutral[900]),
+            parseHex(darkNeutral(tokens)[900]),
             parseHex(semanticText(tokens, 'dark', role)),
           ),
           `${preset.id}: dark mode, ${role} filled label`,

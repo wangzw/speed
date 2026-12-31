@@ -25,7 +25,7 @@ const DEFAULT_BEFORE = JSON.stringify(defaultTokens)
 const PRISTINE_ERROR_MAIN = defaultTokens.color.semantic.error.main
 
 describe('defaultTokens', () => {
-  it('ships every semantic role with main, light, dark and contrastText hex colors', () => {
+  it('ships every semantic role with main, light, lightDark, dark and contrastText hex colors', () => {
     const roles = [
       'primary',
       'secondary',
@@ -36,8 +36,8 @@ describe('defaultTokens', () => {
     ] as const
     for (const role of roles) {
       const color = defaultTokens.color.semantic[role]
-      for (const key of ['main', 'light', 'dark', 'contrastText'] as const) {
-        expect(HEX_COLOR.test(color[key]), `${role}.${key}`).toBe(true)
+      for (const key of ['main', 'light', 'lightDark', 'dark', 'contrastText'] as const) {
+        expect(HEX_COLOR.test(color[key] ?? ''), `${role}.${key}`).toBe(true)
       }
     }
   })
@@ -48,8 +48,18 @@ describe('defaultTokens', () => {
       const value = defaultTokens.color.neutral[tone]
       expect(HEX_COLOR.test(value), `neutral.${tone}`).toBe(true)
     }
-    expect(defaultTokens.color.neutral[50]).toBe('#F8FAFC')
-    expect(defaultTokens.color.neutral[950]).toBe('#020617')
+    expect(defaultTokens.color.neutral[50]).toBe('#F6F7F4')
+    expect(defaultTokens.color.neutral[950]).toBe('#111824')
+  })
+
+  it('ships a full dark-mode ramp as hex colors, darkest at 950', () => {
+    const tones = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
+    for (const tone of tones) {
+      const value = defaultTokens.color.neutralDark?.[tone] ?? ''
+      expect(HEX_COLOR.test(value), `neutralDark.${tone}`).toBe(true)
+    }
+    expect(defaultTokens.color.neutralDark?.[50]).toBe('#F8FAFC')
+    expect(defaultTokens.color.neutralDark?.[950]).toBe('#020617')
   })
 
   it('ships the text, background and divider colors as hex literals', () => {
@@ -308,6 +318,22 @@ describe('defaultTokens dark-mode surface fields and the modal backdrop', () => 
     deepMerge(defaultTokens, { surface: { backdrop: { color: 1 } } })
     // @ts-expect-error the backdrop has no border, unlike a surface role
     deepMerge(defaultTokens, { surface: { backdrop: { borderColor: '#000000' } } })
+  })
+})
+
+describe('defaultTokens dark-mode color fields', () => {
+  it('accepts a dark tone override without touching the shared tone, and only a whole dark ramp', () => {
+    const merged = deepMerge(defaultTokens, {
+      color: { semantic: { primary: { lightDark: '#123456' } } },
+    })
+    expect(merged.color.semantic.primary.lightDark).toBe('#123456')
+    expect(merged.color.semantic.primary.light).toBe(defaultTokens.color.semantic.primary.light)
+    deepMerge(defaultTokens, {
+      // @ts-expect-error the dark ramp is replaced whole, like the canvas
+      color: { neutralDark: { 50: '#FFFFFF' } },
+    })
+    // @ts-expect-error lightDark is a CSS color string
+    deepMerge(defaultTokens, { color: { semantic: { primary: { lightDark: 1 } } } })
   })
 })
 

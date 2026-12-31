@@ -8,6 +8,7 @@ import Dialog from '@mui/material/Dialog'
 import { drawerClasses } from '@mui/material/Drawer'
 import { listItemTextClasses } from '@mui/material/ListItemText'
 import { paperClasses } from '@mui/material/Paper'
+import { alpha, decomposeColor } from '@mui/material/styles'
 import { toolbarClasses } from '@mui/material/Toolbar'
 import { switchLanguage } from '@speed/i18n'
 import { createAppTheme } from '@speed/ui-kit'
@@ -118,16 +119,19 @@ describe('AppShell', () => {
 
     it('tints the navigation states with the theme primary instead of a neutral wash', () => {
       mockMatchMedia(true)
+      const primary = createAppTheme().theme.palette.primary.main
+      const [red, green, blue] = decomposeColor(primary).values
+      expect(red === green && green === blue).toBe(false)
       const { getByRole } = renderWithProviders(
         <AppShell navItems={NAV_ITEMS}>content</AppShell>,
       )
       const css = emittedStyleText()
-      expect(css).toContain('rgba(37, 99, 235, 0.08)')
-      expect(css).toContain('rgba(37, 99, 235, 0.14)')
-      expect(css).toContain('rgba(37, 99, 235, 0.18)')
+      expect(css).toContain(alpha(primary, 0.08))
+      expect(css).toContain(alpha(primary, 0.14))
+      expect(css).toContain(alpha(primary, 0.18))
       expect(
         getComputedStyle(getByRole('link', { name: 'Home' })).backgroundColor,
-      ).toBe('rgba(37, 99, 235, 0.14)')
+      ).toBe(alpha(primary, 0.14))
     })
 
     it('renders an item without href as a button and fires onClick', async () => {

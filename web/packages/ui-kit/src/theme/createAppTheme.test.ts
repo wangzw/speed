@@ -173,9 +173,9 @@ describe('createAppTheme color modes', () => {
     expect(theme.palette.text.primary).toBe(defaultTokens.color.text.primary)
   })
 
-  it('reads the neutral ramp for surfaces in dark mode and the light tones for roles', () => {
+  it('reads the dark ramp for surfaces in dark mode and the dark tones for roles', () => {
     const { theme } = createAppTheme(undefined, undefined, 'dark')
-    const neutral = defaultTokens.color.neutral
+    const neutral = defaultTokens.color.neutralDark ?? defaultTokens.color.neutral
     expect(theme.palette.mode).toBe('dark')
     expect(theme.palette.background.default).toBe(neutral[900])
     expect(theme.palette.background.paper).toBe(neutral[800])
@@ -184,10 +184,45 @@ describe('createAppTheme color modes', () => {
     expect(theme.palette.text.disabled).toBe(neutral[500])
     expect(theme.palette.divider).toBe(neutral[700])
     for (const role of SEMANTIC_ROLES) {
-      expect(theme.palette[role].main).toBe(defaultTokens.color.semantic[role].light)
+      const tone = defaultTokens.color.semantic[role]
+      expect(theme.palette[role].main).toBe(tone.lightDark ?? tone.light)
       expect(theme.palette[role].contrastText).toBe(neutral[900])
     }
     expect(theme.palette.grey[100]).toBe(neutral[100])
+  })
+
+  it('reads an overridden dark ramp and dark tone in dark mode only', () => {
+    const ramp = {
+      50: '#F0F0F0',
+      100: '#E0E0E0',
+      200: '#D0D0D0',
+      300: '#C0C0C0',
+      400: '#A0A0A0',
+      500: '#808080',
+      600: '#606060',
+      700: '#404040',
+      800: '#303030',
+      900: '#202020',
+      950: '#101010',
+    }
+    const override: TokensOverride = {
+      color: { neutralDark: ramp, semantic: { primary: { lightDark: '#ABCDEF' } } },
+    }
+    const dark = createAppTheme(override, undefined, 'dark').theme
+    expect(dark.palette.background.default).toBe(ramp[900])
+    expect(dark.palette.background.paper).toBe(ramp[800])
+    expect(dark.palette.text.primary).toBe(ramp[50])
+    expect(dark.palette.divider).toBe(ramp[700])
+    expect(dark.palette.grey[600]).toBe(ramp[600])
+    expect(dark.palette.primary.main).toBe('#ABCDEF')
+    expect(dark.palette.primary.light).toBe('#ABCDEF')
+    expect(dark.palette.primary.dark).toBe('#BCD7F2')
+    expect(dark.palette.primary.contrastText).toBe(ramp[900])
+    expect(dark.palette.error.contrastText).toBe(ramp[900])
+
+    const light = createAppTheme(override).theme
+    expect(light.palette.grey[600]).toBe(defaultTokens.color.neutral[600])
+    expect(light.palette.primary.light).toBe(defaultTokens.color.semantic.primary.light)
   })
 
   it('reads a declared dark divider in dark mode and leaves light mode on divider', () => {

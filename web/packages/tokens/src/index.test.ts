@@ -7,7 +7,7 @@ describe('@speed/tokens entry', () => {
   })
 
   it('exports the default token tree', () => {
-    expect(tokens.defaultTokens.color.semantic.primary.main).toBe('#2563EB')
+    expect(tokens.defaultTokens.color.semantic.primary.main).toBe('#1D5BB8')
     expect(typeof tokens.defaultTokens).toBe('object')
   })
 

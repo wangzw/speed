@@ -101,13 +101,24 @@ describe('theme.surface resolution', () => {
     expect(theme.surface.header.fill).toBe(defaultTokens.color.neutral[50])
   })
 
-  it('resolves every dark surface from the dark end of the ramp', () => {
+  it('resolves every dark surface from the dark end of the dark ramp', () => {
     const { theme } = createAppTheme(undefined, undefined, 'dark')
     expect(theme.surface.page.fill).toBe(theme.palette.background.default)
     expect(theme.surface.container.fill).toBe(theme.palette.background.paper)
     expect(theme.surface.overlay.fill).toBe(theme.palette.background.paper)
     expect(theme.surface.container.borderColor).toBe(theme.palette.divider)
-    expect(theme.surface.header.fill).toBe(defaultTokens.color.neutral[900])
+    expect(theme.surface.header.fill).toBe(
+      (defaultTokens.color.neutralDark ?? defaultTokens.color.neutral)[900],
+    )
+  })
+
+  it('takes the dark header fill from an overridden dark ramp and the light one from the neutral ramp', () => {
+    const ramp = { ...defaultTokens.color.neutral, 900: UNIQUE_FILL }
+    const override: TokensOverride = { color: { neutralDark: ramp } }
+    expect(createAppTheme(override, undefined, 'dark').theme.surface.header.fill).toBe(UNIQUE_FILL)
+    expect(createAppTheme(override).theme.surface.header.fill).toBe(
+      defaultTokens.color.neutral[50],
+    )
   })
 
   it('follows an overridden background.paper with no surface override', () => {

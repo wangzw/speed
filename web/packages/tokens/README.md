@@ -9,7 +9,7 @@ theme factory, apps that need raw values) import data and types only.
 
 | Module | Section of the token tree |
 |---|---|
-| `color.ts` | Semantic palette (6 roles x main/light/dark/contrastText), neutral ramp (slate, 50..950), text/background/divider, optional `dividerDark` |
+| `color.ts` | Semantic palette (6 roles x main/light/dark/contrastText, each with an optional `lightDark`), neutral ramp (warm grey-green, 50..950) and the optional dark-mode `neutralDark` ramp, text/background/divider, optional `dividerDark` |
 | `typography.ts` | Font families (Latin-first stacks ending in CJK-capable fallbacks), font sizes 12..48px, weights, line heights, letter spacing |
 | `spacing.ts` | Spacing unit (8px base) |
 | `shape.ts` | Border radius (single 8px value) |
@@ -36,7 +36,7 @@ adapter in `ui-kit` maps them onto the MUI theme **without contortions**:
 | Token section | MUI theme slot | Parity today |
 |---|---|---|
 | `color.semantic.<role>.{main,light,dark,contrastText}` | `palette.<role>.{main,light,dark,contrastText}` | same shape |
-| `color.neutral` | `palette.grey` equivalent | values chosen to read as the neutral ramp; adapter decision |
+| `color.neutral` / `color.neutralDark` | `palette.grey` equivalent | values chosen to read as the neutral ramp, `neutralDark` in dark mode; adapter decision |
 | `typography.fontFamily.sans/mono` | `typography.fontFamily` | stack carries CJK fallbacks |
 | `typography.fontSize/lineHeight/letterSpacing` | font size/weight/line-height slots | adapter decision |
 | `spacing.unit` | `theme.spacing` base | equal (8) |
@@ -90,7 +90,7 @@ import { defaultTokens, deepMerge, type TokensOverride } from '@speed/tokens'
 const override: TokensOverride = {
   color: {
     semantic: {
-      primary: { main: '#0F766E', light: '#5EEAD4', dark: '#115E59' },
+      primary: { main: '#0F766E', light: '#5EEAD4', lightDark: '#5EEAD4', dark: '#115E59' },
     },
   },
   zIndex: { values: { drawer: 1400 } },
@@ -98,12 +98,17 @@ const override: TokensOverride = {
 const tokens = deepMerge(defaultTokens, override)
 ```
 
-A role's three tones serve different surfaces: `main` is the tone for
-light surfaces, `light` the tone for dark ones, and `dark` the deepest
-step. The `ui-kit` theme factory maps them that way, so a brand recolor
-names the tone each mode reads -- overriding only `main` leaves dark mode
-on the role's light tone, and in dark mode the factory derives the hover
-fill from `light` (see the `ui-kit` README).
+A role's tones serve different surfaces: `main` is the tone for light
+surfaces, `light` the pale tone light mode derives alert tints from,
+`lightDark` the tone dark mode reads as the role's color, and `dark` the
+deepest step. A `…Dark` field replaces its shared field in dark mode only,
+and `light` serves both modes only in a merged tree without `lightDark`;
+the same holds for `neutralDark` and `neutral`. The default tree gives both
+dark fields, so a brand recolor names the tone each mode reads -- overriding
+only `main` or `light` leaves dark mode on the default `lightDark`, and in dark mode
+the factory derives the hover fill from `lightDark` (see the `ui-kit`
+README). A preset that overrides `neutral` gives its own `neutralDark` for
+the same reason.
 
 Shape drift (an unknown section, a string where a hex belongs) is a
 **compile-time** error via `TokensOverride`; the acceptance test in

@@ -771,7 +771,11 @@ describe('bootstrapSpeedApp', () => {
       )
     }
     const projectTokens = {
-      color: { semantic: { primary: { main: '#123456', light: '#89ABCD' } } },
+      color: {
+        semantic: {
+          primary: { main: '#123456', light: '#89ABCD', lightDark: '#9ABCDE' },
+        },
+      },
     }
     const darkContainer = document.createElement('div')
     document.body.appendChild(darkContainer)
@@ -779,7 +783,7 @@ describe('bootstrapSpeedApp', () => {
       view: <ThemeProbe />,
       theme: { projectTokens, defaultMode: 'dark' },
     })
-    expect(darkContainer.textContent).toBe('dark:#89ABCD')
+    expect(darkContainer.textContent).toBe('dark:#9ABCDE')
     await teardown(darkBoot, darkContainer)
 
     const lightContainer = document.createElement('div')

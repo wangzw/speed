@@ -89,7 +89,7 @@ function colorModeOptionLabel(
   return copy('accountUi', `appearance.colorMode.options.${mode}`, {}, locale)
 }
 
-const LIGHT_PAGE_BACKGROUND = 'rgb(248, 250, 252)'
+const LIGHT_PAGE_BACKGROUND = 'rgb(242, 244, 240)'
 const DARK_PAGE_BACKGROUND = 'rgb(15, 23, 42)'
 
 function sessionsSection(page: Page, locale: CopyLocale): Locator {

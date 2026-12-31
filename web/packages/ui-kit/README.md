@@ -335,23 +335,25 @@ const appTheme = createAppTheme(projectTokens, tenantOverrides, mode)
 ```
 
 The third argument is the color mode (`'light' | 'dark'`, default
-`'light'`), which sets `palette.mode`. The token tree defines one set of
-surface colors (a light palette) and the neutral ramp is a full scale, so
-the dark mode reads the ramp from its dark end for background / text
-rather than carrying a second palette. The dark `palette.divider` is the
-preset's optional `color.dividerDark`, falling back to neutral 700; the
-divider and table-row rules fall back to `alpha(text.primary, 0.16)`
-instead when `dividerDark` is absent. The semantic roles follow
-the same direction: each role's `main` tone is chosen for light surfaces
-and its `light` tone for dark ones, so in dark mode `main` maps to the
-role's `light` tone and `contrastText` to the dark end of the neutral ramp
-(neutral 900) -- a filled control keeps a readable label. MUI paints the
-hover background of its contained controls (Button, filled Chip, Fab) from
-the role's `dark` slot, where the token's deepest tone would drop that
-label below 4.5:1; dark mode therefore maps `dark` to the light tone mixed
-20% toward white, a visible hover step that keeps the label readable. A
-brand recolor names `main` (light surfaces) and `light` (dark surfaces):
-overriding only `main` leaves dark mode on the role's light tone.
+`'light'`), which sets `palette.mode`. The token tree's text, background
+and divider colors serve light mode; dark mode reads background / text
+from the dark end of the dark ramp (`color.neutralDark`, else
+`color.neutral`) rather than carrying a second palette. The dark
+`palette.divider` is the preset's optional `color.dividerDark`, falling
+back to the dark ramp's 700; the divider and table-row rules fall back to
+`alpha(text.primary, 0.16)` instead when `dividerDark` is absent. The
+semantic roles follow the same direction: each role's `main` tone is
+chosen for light surfaces and its `lightDark` tone (else `light`) for
+dark ones, so in dark mode `main` and `light` map to that tone and
+`contrastText` to the dark ramp's 900 -- a filled control keeps a
+readable label. MUI paints the hover background of its contained controls
+(Button, filled Chip, Fab) from the role's `dark` slot, where the token's
+deepest tone would drop that label below 4.5:1; dark mode therefore maps
+`dark` to the dark-mode tone mixed 20% toward white, a visible hover step
+that keeps the label readable. A brand recolor names `main` (light
+surfaces) and `lightDark` (dark surfaces): the default tree gives
+`lightDark`, so overriding only `main` or `light` leaves dark mode on the
+default tone.
 `createAppTheme` accepts only a resolved mode. The preference is a
 separate type, `AppThemeModePreference` (`'light' | 'dark' | 'system'`).
 `AppThemeProvider` holds that preference in its own state (starting at its
@@ -394,9 +396,9 @@ MUI's theme surface:
 
 | Token section | MUI theme slot | Adapter decision |
 |---|---|---|
-| `color.semantic.<role>` | `palette.<role>` (main/light/dark/contrastText) | light mode: key-for-key; dark mode: `main` and `light` map to the role's `light` tone, `contrastText` to neutral 900, and `dark` to that light tone mixed 20% toward white (MUI's hover fill under the neutral-900 label) |
-| `color.neutral` | `palette.grey` | steps 50-900 by number; A100/A200/A400/A700 alias the same-number steps (MUI's own grey aliasing); tone 950 has no MUI slot and stays token-only |
-| `color.text/background/divider/dividerDark` | `palette.text/background/divider` | `text` and `background` map directly; MUI has no `dividerDark` slot, so light `palette.divider` is `divider` and dark `palette.divider` is `dividerDark`, or neutral 700 when absent; the divider and table-row rule colour is described with the divider |
+| `color.semantic.<role>` | `palette.<role>` (main/light/dark/contrastText) | light mode: key-for-key; dark mode: `main` and `light` map to the role's `lightDark` tone (else `light`), `contrastText` to the dark ramp's 900, and `dark` to that tone mixed 20% toward white (MUI's hover fill under that label) |
+| `color.neutral` / `color.neutralDark` | `palette.grey` | light mode reads `neutral`, dark mode `neutralDark` (else `neutral`); steps 50-900 by number; A100/A200/A400/A700 alias the same-number steps (MUI's own grey aliasing); tone 950 has no MUI slot and stays token-only |
+| `color.text/background/divider/dividerDark` | `palette.text/background/divider` | light mode maps `text` and `background` directly, dark mode reads the dark ramp (text 50/300/500, background 900/800); MUI has no `dividerDark` slot, so light `palette.divider` is `divider` and dark `palette.divider` is `dividerDark`, or the dark ramp's 700 when absent; the divider and table-row rule colour is described with the divider |
 | `typography.fontFamily.sans` | `typography.fontFamily` | direct; the stack ends in CJK-capable fallbacks |
 | `typography.fontFamily.mono` | `typography.fontFamilyMono` | module augmentation on MUI's typography surface (MUI has no monospace slot); read it like `fontFamily`, including from `sx` callbacks |
 | `typography` sizes/weights | `typography` variant roles | h1-h6 from 5xl..lg (tight line height, semibold); subtitle1/2 from md/sm (normal, medium); body1/2 from md/sm (normal, regular); button from sm (medium); caption from xs; overline from xs (semibold, wide spacing). Converted to rem on MUI's 16px default base; `fontWeight.light` has no token and keeps MUI's 300 |
@@ -1897,11 +1899,11 @@ router intercepts link activation without per-surface props.
 
 ### Per-mode palette override
 
-The factory's dark mode reads the neutral ramp from its dark end and maps
-each semantic role's `main` to that role's `light` tone with a neutral-900
-label, deriving the hover fill from that same tone; the token tree carries
-no second palette for it. A brand whose dark-surface primary is not the
-token's light tone overrides that role for that mode only. A palette
+The factory's dark mode reads the dark ramp from its dark end and maps
+each semantic role's `main` to that role's `lightDark` tone with a label
+from the dark ramp's 900, deriving the hover fill from that same tone. A
+brand whose dark-surface primary is not the token's dark tone overrides
+that role for that mode only. A palette
 override supplied here replaces the factory's derived `dark` slot as well,
 so name it whenever the hover fill needs its own tone:
 

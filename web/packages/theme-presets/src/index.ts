@@ -35,18 +35,20 @@ export const defaultThemePreset: ThemePreset = createPreset('default', {})
 /** Classic: the traditional admin-console look. */
 export const classicThemePreset: ThemePreset = createPreset('classic', {
   color: {
-    divider: '#94A3B8',
+    divider: '#858E84',
     semantic: {
       primary: {
-        main: '#1E3A8A',
-        light: '#60A5FA',
-        dark: '#172554',
+        main: '#163A73',
+        light: '#4F88D0',
+        lightDark: '#60A5FA',
+        dark: '#0F2950',
         contrastText: '#FFFFFF',
       },
       secondary: {
-        main: '#475569',
-        light: '#94A3B8',
-        dark: '#334155',
+        main: '#58616C',
+        light: '#A7AFA5',
+        lightDark: '#94A3B8',
+        dark: '#3E4752',
         contrastText: '#FFFFFF',
       },
     },
@@ -79,15 +81,17 @@ export const modernThemePreset: ThemePreset = createPreset('modern', {
   color: {
     semantic: {
       primary: {
-        main: '#7C3AED',
-        light: '#A78BFA',
-        dark: '#6D28D9',
+        main: '#6A45C2',
+        light: '#A68FE0',
+        lightDark: '#A78BFA',
+        dark: '#4E2F96',
         contrastText: '#FFFFFF',
       },
       secondary: {
-        main: '#BE185D',
-        light: '#F472B6',
-        dark: '#9D174D',
+        main: '#A8335F',
+        light: '#E29AB4',
+        lightDark: '#F472B6',
+        dark: '#7E2246',
         contrastText: '#FFFFFF',
       },
     },
@@ -164,36 +168,42 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       primary: {
         main: '#3730A3',
         light: '#A3CEFF',
+        lightDark: '#A3CEFF',
         dark: '#312E81',
         contrastText: '#FFFFFF',
       },
       secondary: {
         main: '#5B21B6',
         light: '#DDD6FE',
+        lightDark: '#DDD6FE',
         dark: '#4C1D95',
         contrastText: '#FFFFFF',
       },
       error: {
         main: '#991B1B',
         light: '#FF9C9C',
+        lightDark: '#FF9C9C',
         dark: '#7F1D1D',
         contrastText: '#FFFFFF',
       },
       info: {
         main: '#0C4A6E',
         light: '#7DD3FC',
+        lightDark: '#7DD3FC',
         dark: '#082F49',
         contrastText: '#FFFFFF',
       },
       success: {
         main: '#14532D',
         light: '#86EFAC',
+        lightDark: '#86EFAC',
         dark: '#052E16',
         contrastText: '#FFFFFF',
       },
       warning: {
         main: '#78350F',
         light: '#FCD34D',
+        lightDark: '#FCD34D',
         dark: '#451A03',
         contrastText: '#FFFFFF',
       },
@@ -253,6 +263,20 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
 const ASCII_FONT_STACK =
   "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', monospace"
 
+const ASCII_NEUTRAL = {
+  50: '#DCFCE7',
+  100: '#BBF7D0',
+  200: '#86EFAC',
+  300: '#86EFAC',
+  400: '#4ADE80',
+  500: '#22C55E',
+  600: '#16A34A',
+  700: '#166534',
+  800: '#08120B',
+  900: '#050A06',
+  950: '#020403',
+}
+
 /** ASCII: the terminal look -- one monospaced face, no radii, hard green rules, no shadows, a text glow. */
 export const asciiThemePreset: ThemePreset = createPreset('ascii', {
   color: {
@@ -266,53 +290,48 @@ export const asciiThemePreset: ThemePreset = createPreset('ascii', {
       disabled: '#4D7C0F',
     },
     divider: '#16A34A',
-    neutral: {
-      50: '#DCFCE7',
-      100: '#BBF7D0',
-      200: '#86EFAC',
-      300: '#86EFAC',
-      400: '#4ADE80',
-      500: '#22C55E',
-      600: '#16A34A',
-      700: '#166534',
-      800: '#08120B',
-      900: '#050A06',
-      950: '#020403',
-    },
+    neutral: ASCII_NEUTRAL,
+    neutralDark: ASCII_NEUTRAL,
     semantic: {
       primary: {
         main: '#15803D',
         light: '#4ADE80',
+        lightDark: '#4ADE80',
         dark: '#166534',
         contrastText: '#F0FDF4',
       },
       secondary: {
         main: '#B45309',
         light: '#FBBF24',
+        lightDark: '#FBBF24',
         dark: '#92400E',
         contrastText: '#F0FDF4',
       },
       error: {
         main: '#B91C1C',
         light: '#FCA5A5',
+        lightDark: '#FCA5A5',
         dark: '#991B1B',
         contrastText: '#F0FDF4',
       },
       info: {
         main: '#0369A1',
         light: '#7DD3FC',
+        lightDark: '#7DD3FC',
         dark: '#075985',
         contrastText: '#F0FDF4',
       },
       success: {
         main: '#15803D',
         light: '#4ADE80',
+        lightDark: '#4ADE80',
         dark: '#166534',
         contrastText: '#F0FDF4',
       },
       warning: {
         main: '#B45309',
         light: '#FBBF24',
+        lightDark: '#FBBF24',
         dark: '#92400E',
         contrastText: '#F0FDF4',
       },

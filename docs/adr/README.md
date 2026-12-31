@@ -146,7 +146,7 @@
 | [宿主可为平台命名空间补整套语言，注册期全覆盖规则不变](adr-web-host-language-sets.md) |
 | [认证复用扩展点的归属](adr-web-auth-seams.md) |
 | [界面表面由语义角色 token、主题映射与 SectionCard 原语共同承担](adr-web-surface-system.md) |
-| [浅色模式的 warning、info 与 success 取 700 调，使 main 同时满足文字与填充两种读法](adr-web-light-contrast.md) |
+| [浅色模式的 warning、info 与 success 取深色调，使 main 同时满足文字与填充两种读法](adr-web-light-contrast.md) |
 | [应用外壳的形态在装配期选定并由一组内置变体表达，不交给宿主自由拼装](adr-web-shell-layout-variant.md) |
 | [应用侧栏只放业务导航，账户设置、组织管理与管理后台是各有侧栏的独立区域，当前组织是账户菜单的第一行](adr-web-shell-areas.md) |
 | [主题预设是纯数据的 token 覆写，效果由 ui-kit 映射，预设不承载组件覆盖](adr-web-theme-presets.md) |

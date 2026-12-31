@@ -62,7 +62,7 @@ export type DeepPartial<T>     // 递归可选；数组与函数是叶子
 
 ## UML 图
 
-图给出 `SpeedTokens` 的段划分与运行时符号的位置。图里画不出的约束：每个段字段都是 `readonly`，装配后的整棵树深度冻结；`SurfaceRoleTokens` 的每个字段可选，共用字段缺省表示继承既有槽，`…Dark` 字段缺省表示深色模式沿用同名共用字段（见核心数据结构）；`opacity` 与 `opacityDark` 只作用于已解析的 `#RRGGBB` 填充，其它 CSS 颜色原样保留；`SurfaceTokens.backdrop` 与 `SurfaceBackdropTokens` 的每个字段都可选，默认树不含 `backdrop`；`typography.textGlow` 与 `color.background.canvas` 同样缺席即无声明；`DeepPartial` 把数组与函数当叶子（整体替换，不逐项合并），token 树不含数组与函数，但辅助函数是泛型的因而必须如此；`deepMerge` 的层数是变参，图上的入参只是当次调用。
+图给出 `SpeedTokens` 的段划分与运行时符号的位置。图里画不出的约束：每个段字段都是 `readonly`，装配后的整棵树深度冻结；`SurfaceRoleTokens` 的每个字段可选，共用字段缺省表示继承既有槽，`…Dark` 字段缺省表示深色模式沿用同名共用字段（见核心数据结构）；`ColorTokens.neutralDark` 与 `SemanticColor.lightDark` 同样可选，默认树两者都给出，只覆写 `neutral` 或 `light` 的覆写层深色仍取默认值，要改深色就写对应的 `…Dark` 字段，缺这两个字段的树深色才沿用 `neutral` 与 `light`；`opacity` 与 `opacityDark` 只作用于已解析的 `#RRGGBB` 填充，其它 CSS 颜色原样保留；`SurfaceTokens.backdrop` 与 `SurfaceBackdropTokens` 的每个字段都可选，默认树不含 `backdrop`；`typography.textGlow` 与 `color.background.canvas` 同样缺席即无声明；`DeepPartial` 把数组与函数当叶子（整体替换，不逐项合并），token 树不含数组与函数，但辅助函数是泛型的因而必须如此；`deepMerge` 的层数是变参，图上的入参只是当次调用。
 
 ```mermaid
 classDiagram
@@ -101,6 +101,20 @@ classDiagram
         +backdropFilter string
         +backdropFilterDark string
     }
+    class ColorTokens {
+        +semantic SemanticPalette
+        +neutral NeutralScale
+        +neutralDark NeutralScale
+        +divider string
+        +dividerDark string
+    }
+    class SemanticColor {
+        +main string
+        +light string
+        +lightDark string
+        +dark string
+        +contrastText string
+    }
     class defaultTokens
     class deepMerge {
         +deepMerge(base, ...overrides) T
@@ -118,6 +132,7 @@ classDiagram
     SpeedTokens *-- SurfaceTokens
     SurfaceTokens *-- SurfaceRoleTokens
     SurfaceTokens *-- SurfaceBackdropTokens
+    ColorTokens *-- SemanticColor
     defaultTokens ..> SpeedTokens : 类型为
     deepMerge ..> defaultTokens : base
     deepMerge ..> TokensOverride : overrides
@@ -137,7 +152,7 @@ classDiagram
 
 | 段 | 结构 |
 |---|---|
-| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText`：`main` 是浅色表面上的色调、`light` 是给深色表面的色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}` |
+| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText` 与可选的 `lightDark`：`main` 是浅色表面上的色调、`light` 是浅色调（浅色模式下 MUI 的提示组件由它派生底色、字色与描边）、`lightDark` 是深色模式的角色色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶，`neutralDark` 可选，是深色模式读取的色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}` |
 | `typography` | `fontFamily.sans`/`mono`（拉丁优先、附 CJK 回退）、`fontSize` 命名步、`fontWeight` 命名权重、`lineHeight`、`letterSpacing`；可选 `textGlow`（正文 `text-shadow` 值） |
 | `spacing` | `unit`，布局间隙为它的整数倍 |
 | `shape` | `borderRadius` 单一半径 |
@@ -148,15 +163,15 @@ classDiagram
 
 ### 表面段
 
-**表面段的字段缺省即继承。** `surface` 的每个角色只为“主题需要加重的那几项”留位：`fill`、`opacity`、`borderColor`、`borderWidth`、`elevation`、`backdropFilter` 及其深色对应字段全部可选，缺省值不是写死的颜色，而是表示“沿用主题本来读取的那个槽”：`page` 继承 `color.background.default`，`container` 与 `overlay` 继承 `color.background.paper`，边框继承 `color.divider`，`header` 继承 `color.neutral` 色阶（浅色取 50，深色由主题改取 900）。因此该段不携带任何表面颜色字面量：只覆写 `background.paper` 的项目，表面取值不会改变。缺省槽的解析由 [ui-kit](design-web-ui-kit.md) 主题工厂完成，本包只陈述这份继承契约。默认值为 `page: {}`、`container: { borderWidth: 1 }`、`overlay: {}`、`header: {}`，不含 `backdrop`；`elevation` 缺省时保留各 MUI 组件自身的层级，不被拉平；圆角复用 `shape.borderRadius`，不新增字段。语义分层与主题映射的决策见 [ADR-web-surface-system](../../../adr/adr-web-surface-system.md)。
+**表面段的字段缺省即继承。** `surface` 的每个角色只为“主题需要加重的那几项”留位：`fill`、`opacity`、`borderColor`、`borderWidth`、`elevation`、`backdropFilter` 及其深色对应字段全部可选，缺省值不是写死的颜色，而是表示“沿用主题本来读取的那个槽”：`page` 继承 `color.background.default`，`container` 与 `overlay` 继承 `color.background.paper`，边框继承 `color.divider`，`header` 浅色继承 `color.neutral` 的 50，深色继承深色色阶（`color.neutralDark`，缺席时为 `color.neutral`）的 900。因此该段不携带任何表面颜色字面量：只覆写 `background.paper` 的项目，表面取值不会改变。缺省槽的解析由 [ui-kit](design-web-ui-kit.md) 主题工厂完成，本包只陈述这份继承契约。默认值为 `page: {}`、`container: { borderWidth: 1 }`、`overlay: {}`、`header: {}`，不含 `backdrop`；`elevation` 缺省时保留各 MUI 组件自身的层级，不被拉平；圆角复用 `shape.borderRadius`，不新增字段。语义分层与主题映射的决策见 [ADR-web-surface-system](../../../adr/adr-web-surface-system.md)。
 
-**取值随底色明暗而变的字段各带一个深色对应字段。** `fill`、`opacity`、`borderColor`、`backdropFilter` 决定表面在底色上合成出来的样子，各有一个可选的 `fillDark`、`opacityDark`、`borderColorDark`、`backdropFilterDark`；`borderWidth` 与 `elevation` 是几何取值，与模式无关，不带深色字段。取值次序逐字段独立：深色模式先取 `…Dark`，缺席时取同名共用字段，再缺席时继承既有槽；浅色模式只读共用字段。共用字段因此既是浅色取值，也是深色的缺省，两种模式只需一套取值的预设不必写 `…Dark` 字段。一份填充加一份 alpha 无法同时服务两种模式：深色的继承纸色（中性色阶 800）比画布暗，半透明合成后与画布分不开，深色面需要比画布亮的低 alpha 浅色填充，浅色面需要的 alpha 则高得多。上层只覆写共用字段时，下层（例如预设）给出的 `…Dark` 仍在深色模式生效；要同时改两种模式，两个字段都要写。
+**取值随底色明暗而变的字段各带一个深色对应字段。** `fill`、`opacity`、`borderColor`、`backdropFilter` 决定表面在底色上合成出来的样子，各有一个可选的 `fillDark`、`opacityDark`、`borderColorDark`、`backdropFilterDark`；`borderWidth` 与 `elevation` 是几何取值，与模式无关，不带深色字段。取值次序逐字段独立：深色模式先取 `…Dark`，缺席时取同名共用字段，再缺席时继承既有槽；浅色模式只读共用字段。共用字段因此既是浅色取值，也是深色的缺省，两种模式只需一套取值的预设不必写 `…Dark` 字段。一份填充加一份 alpha 无法同时服务两种模式：深色的继承纸色（深色色阶 800）比画布暗，半透明合成后与画布分不开，深色面需要比画布亮的低 alpha 浅色填充，浅色面需要的 alpha 则高得多。上层只覆写共用字段时，下层（例如预设）给出的 `…Dark` 仍在深色模式生效；要同时改两种模式，两个字段都要写。
 
 **`opacity` 是填充色的 alpha。** 它与 `opacityDark` 都取 0～1，缺省为 1（不透明）。主题适配器把按模式选出的 alpha 乘在**按模式选出并解析好的**填充色上：填充是 `#RRGGBB` 时转成同色相的 `rgba(...)`；填充不是六位十六进制时原样保留，与主题工厂其它颜色派生的口径一致。
 
 **遮罩是表面段的可选字段，不是表面角色。** `surface.backdrop` 描述模态弹层打开时铺在页面之上、弹层之下的那一层：`color` 是一个完整的 CSS 颜色，透明度由颜色自带；`backdropFilter` 是 CSS `backdrop-filter` 的值；`colorDark`、`backdropFilterDark` 是两者的深色对应字段，取值次序与表面角色相同。遮罩不承载内容，没有描边与层级，也没有可继承的主题槽，因此不进闭合的角色集。整个字段缺席时主题不改 MUI 的遮罩；字段给出而某一项按模式选不出取值时，该项沿用 MUI 的缺省。映射与“只作用于可见遮罩”的规则归 [ui-kit](design-web-ui-kit.md)。
 
-**深色表面的角色色调来自 `light`。** ui-kit 的主题工厂在深色模式下把 `main` 与 `light` 都取角色的 `light` 色调，悬停填充由该色调向白色派生；因此给品牌换色只覆写 `main` 不会作用于深色模式，需同时设置 `light`。
+**深色模式的角色色调与色阶取颜色段的深色对应字段。** ui-kit 的主题工厂在深色模式下把 `main` 与 `light` 都取角色的 `lightDark`，缺席时取 `light`，悬停填充由该色调向白色派生；深色的背景、正文、分隔线的回落色、语义角色的 `contrastText`、表头底色与 `palette.grey` 读 `neutralDark`，缺席时读 `neutral`。取值次序与表面段的 `…Dark` 字段相同：共用字段 `light`、`neutral` 是浅色取值，合并后的树缺对应的 `…Dark` 时也是深色取值。一套色阶无法同时服务两种模式：浅色要的是衬白色表面的浅色页面与看得见的描边，深色要的是一组由暗到亮的表面，两端的色相与间距都不同。默认树两组深色字段都给出，因此只覆写共用字段的预设与覆写层深色仍取默认值：给品牌换色只覆写 `main` 或 `light` 时，深色仍取默认的 `lightDark`，要改深色就写 `lightDark`；覆写 `neutral` 的预设要写自己的 `neutralDark`。
 
 ### 页面画布与文字辉光
 
@@ -166,7 +181,7 @@ classDiagram
 - **绘制次序：背景图在背景色之上。** 不透明的画布会盖住 `surface.page.fill`；需要页填充参与合成时，画布止色要自带透明度。以画布作为页面底色的预设不设 `surface.page` 填充。
 - **`textGlow` 是正文的 `text-shadow` 值。** 它放在排版段，因为它是文字的取值而不是表面的取值；沿用 `surface.backdropFilter` 允许一个 CSS 值的先例，它是设计取值而非组件覆盖。缺席即无辉光。
 
-`color.dividerDark`、`opacity`、表面角色的深色对应字段、`surface.backdrop`、`textGlow` 与 `canvas` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标，不接受任意 CSS 背景。
+`color.dividerDark`、`opacity`、表面角色的深色对应字段、`surface.backdrop`、`textGlow` 与 `canvas` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`color.neutralDark` 与语义角色的 `lightDark` 同为可选字段，但默认树给出了它们，深色模式的取值因此来自它们。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标，不接受任意 CSS 背景。
 
 **颜色字面量按段各置一处**：`defaultTokens` 从各段模块装配，同一段里的十六进制值只在该段模块里拼写一次。
 
@@ -205,7 +220,7 @@ classDiagram
 
 **`surface` 段对上述条件的落实：** 它在 `SpeedTokens` 上是一个 `readonly` 字段，结构与默认值在 `surface.ts`，经 `defaultTokens` 的装配受深度冻结，`TokensOverride` 由树派生而自动覆盖四个角色与 `backdrop`。该段不对应 MUI 的某个默认值，故不在对齐表上加行，MUI 对齐口径的测试不涉及它。
 
-**纯附加字段同样走准入条件。** `SurfaceRoleTokens.opacity` 与各个 `…Dark` 字段、`SurfaceTokens.backdrop`、`TypographyTokens.textGlow` 与 `ColorTokens['background'].canvas` 都是可选字段：默认值不出现，`defaultTokens` 的精确相等断言与深度冻结不受影响；它们的主题映射归 [ui-kit](design-web-ui-kit.md)，本包只定义取值结构。给既有类型加这些可选字段、新增导出类型 `SurfaceBackdropTokens`，按对外接口一节的分类都是源码兼容的变更。
+**纯附加字段同样走准入条件。** `SurfaceRoleTokens.opacity` 与各个 `…Dark` 字段、`SurfaceTokens.backdrop`、`TypographyTokens.textGlow` 与 `ColorTokens['background'].canvas` 都是可选字段：默认值不出现，`defaultTokens` 的精确相等断言与深度冻结不受影响；它们的主题映射归 [ui-kit](design-web-ui-kit.md)，本包只定义取值结构。给既有类型加这些可选字段、新增导出类型 `SurfaceBackdropTokens`，按对外接口一节的分类都是源码兼容的变更。`ColorTokens.neutralDark` 与 `SemanticColor.lightDark` 在类型上同样是新增的可选字段，但默认树给出它们，深色模式改读它们：只覆写 `neutral` 或某个角色 `light` 的上层，深色结果从自己的覆写值变为默认的深色取值，`light` 与 `neutral` 的含义随之收窄为浅色取值，按对外接口一节的分类是不兼容变更。
 
 **新增一个表面角色是段结构的变更。** 角色集是闭合的语义集；新增角色要在 `SurfaceTokens` 上加字段，并在 [ui-kit](design-web-ui-kit.md) 的主题解析与组件映射里给它落点，按不兼容变更处理。`backdrop` 不是角色：它是 `SurfaceTokens` 上的可选字段，没有继承槽，主题只在它给出时改动遮罩。
 
@@ -217,6 +232,7 @@ classDiagram
 | 各段取值与默认值 | 已实现 | `web/packages/tokens/src/color.ts`、`typography.ts`、`spacing.ts`、`shape.ts`、`breakpoints.ts`、`z-index.ts`、`shadows.ts`、`surface.ts` |
 | 表面段四个角色与缺省继承契约 | 已实现 | `web/packages/tokens/src/surface.ts` `surfaceTokens`、`SurfaceRoleTokens`、`SurfaceTokens`；`web/packages/tokens/src/defaultTokens.ts` `defaultTokens` |
 | 表面角色的深色对应字段 `fillDark`、`opacityDark`、`backdropFilterDark` 与遮罩字段 `surface.backdrop` | 已实现 | `web/packages/tokens/src/surface.ts` `SurfaceRoleTokens`、`SurfaceTokens.backdrop`、`SurfaceBackdropTokens` |
+| 颜色段的深色对应字段 `neutralDark` 与语义角色的 `lightDark` | 已实现 | `web/packages/tokens/src/color.ts` `ColorTokens.neutralDark`、`SemanticColor.lightDark`、`colorTokens` |
 | 表面填充的 `opacity`、正文的 `textGlow` 与页面画布 `canvas` | 已实现 | `web/packages/tokens/src/surface.ts` `SurfaceRoleTokens.opacity`；`web/packages/tokens/src/typography.ts` `TypographyTokens.textGlow`；`web/packages/tokens/src/color.ts` `CanvasTokens`、`ColorTokens.background.canvas` |
 | 默认树装配与深度冻结 | 已实现 | `web/packages/tokens/src/defaultTokens.ts` `defaultTokens`、`deepFreeze` |
 | 合并辅助函数与写时复制、恶意键处置 | 已实现 | `web/packages/tokens/src/merge.ts` `deepMerge` |

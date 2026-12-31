@@ -269,7 +269,7 @@ describe('AppThemeProvider', () => {
     expect(control?.mode).toBe('light')
     expect(control?.preference).toBe('light')
     expect(seen?.palette.mode).toBe('light')
-    const neutral = defaultTokens.color.neutral
+    const neutral = defaultTokens.color.neutralDark ?? defaultTokens.color.neutral
 
     act(() => {
       control?.setPreference('dark')
@@ -351,7 +351,7 @@ describe('AppThemeProvider', () => {
     expect(control?.mode).toBe('dark')
     expect(seen?.palette.mode).toBe('dark')
     expect(seen?.palette.background.default).toBe(
-      defaultTokens.color.neutral[900],
+      (defaultTokens.color.neutralDark ?? defaultTokens.color.neutral)[900],
     )
   })
 

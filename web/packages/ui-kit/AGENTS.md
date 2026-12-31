@@ -9,7 +9,8 @@ coarse-pointer 44px floor for the base controls, `AppThemeProvider`
 `AppThemeModePreference` -- `'light'`/`'dark'`/`'system'` -- is held as a
 preference and resolved to an `AppThemeMode` through `useAppThemeMode`,
 `'system'` following the device while it is selected, the dark surface
-reading the neutral ramp from its dark end), and the controlled
+reading the dark ramp, `neutralDark` else `neutral`, from its dark end),
+and the controlled
 components (`PageLayout`, `PageHeader`, `SectionCard`, `EmptyState`,
 `ConfirmDialog`, `SidePanel`,
 `FormField`, `FormLayout`, `PhoneNumberField`, `DataTable`,
