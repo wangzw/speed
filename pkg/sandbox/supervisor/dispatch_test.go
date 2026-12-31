@@ -202,3 +202,102 @@ func TestHandlerTableReportsRegistration(t *testing.T) {
 		t.Errorf("the global table reports a subcommand outside the set as registered")
 	}
 }
+
+// entryCheckNewSubcommand checks sub against a table of its own and against the global table: a
+// stand-in is reached with no command ID, a command ID is refused with the bad-arguments exit code,
+// and a global table without a handler for sub answers the unknown-subcommand exit code with one
+// line.
+func entryCheckNewSubcommand(t *testing.T, sub wire.Subcommand) {
+	t.Helper()
+	var reached int
+	var gotID string
+	table := handlerTable{}
+	table.add(sub, func(_ context.Context, inv invocation) int {
+		reached++
+		gotID = inv.CommandID
+		return 23
+	})
+	code, stderr := entryRun(t, table, wire.Version, string(sub))
+	if code != 23 || reached != 1 || gotID != "" {
+		t.Errorf("exit code %d, handler reached %d times with command ID %q, want 23, once, empty", code, reached, gotID)
+	}
+	if stderr != "" {
+		t.Errorf("standard error = %q, want nothing on success", stderr)
+	}
+
+	code, stderr = entryRun(t, table, wire.Version, string(sub), "c1")
+	if code != exitBadArguments || reached != 1 {
+		t.Errorf("with a command ID: exit code %d, handler reached %d times, want %d and still once", code, reached, exitBadArguments)
+	}
+	entryOneLine(t, stderr)
+	if strings.Contains(stderr, "c1") {
+		t.Errorf("standard error %q echoes the command ID", stderr)
+	}
+
+	saved := handlers
+	handlers = handlerTable{}
+	t.Cleanup(func() { handlers = saved })
+	var errOut bytes.Buffer
+	code = dispatch(context.Background(), []string{wire.Version, string(sub)}, invocation{Stderr: &errOut})
+	if code != exitUnknownSubcommand {
+		t.Errorf("without a handler: exit code = %d, want %d", code, exitUnknownSubcommand)
+	}
+	entryOneLine(t, errOut.String())
+	if !strings.Contains(errOut.String(), string(sub)) {
+		t.Errorf("standard error %q does not name the subcommand", errOut.String())
+	}
+}
+
+// TestDispatchRemoveFile checks that remove-file takes the version and the subcommand and no
+// command ID, and that it answers as unknown while no handler is registered for it.
+func TestDispatchRemoveFile(t *testing.T) { entryCheckNewSubcommand(t, wire.SubRemoveFile) }
+
+// TestDispatchServeCalls checks that serve-calls takes the version and the subcommand and no
+// command ID, and that it answers as unknown while no handler is registered for it.
+func TestDispatchServeCalls(t *testing.T) { entryCheckNewSubcommand(t, wire.SubServeCalls) }
+
+// TestCallByProgramName checks that a program named call, by any path whose last element is that of
+// wire.CallPath, runs the call entry with the arguments after its name, and that every other name,
+// call given as a subcommand included, runs dispatch.
+func TestCallByProgramName(t *testing.T) {
+	type run struct {
+		entry string
+		args  []string
+	}
+	var got []run
+	record := func(entry string) entryFunc {
+		return func(_ context.Context, args []string, _ invocation) int {
+			got = append(got, run{entry, args})
+			return len(got)
+		}
+	}
+	entries := entryPoints{call: record("call"), dispatch: record("dispatch")}
+
+	for name, tc := range map[string]struct {
+		argv []string
+		want run
+	}{
+		"full path":               {[]string{wire.CallPath, "svc"}, run{"call", []string{"svc"}}},
+		"relative":                {[]string{"call", "svc"}, run{"call", []string{"svc"}}},
+		"relative with a dir":     {[]string{"./x/call", "svc"}, run{"call", []string{"svc"}}},
+		"no arguments":            {[]string{wire.CallPath}, run{"call", []string{}}},
+		"surplus arguments":       {[]string{"call", "a", "b"}, run{"call", []string{"a", "b"}}},
+		"the supervisor":          {[]string{"/.speed-sandbox/abc", wire.Version, "status", "c1"}, run{"dispatch", []string{wire.Version, "status", "c1"}}},
+		"idle":                    {[]string{"/.speed-sandbox/abc", "idle"}, run{"dispatch", []string{"idle"}}},
+		"call as a subcommand":    {[]string{"/.speed-sandbox/abc", wire.Version, "call"}, run{"dispatch", []string{wire.Version, "call"}}},
+		"call as an argument":     {[]string{"/bin/other", "call"}, run{"dispatch", []string{"call"}}},
+		"a longer name":           {[]string{"/x/recall", "svc"}, run{"dispatch", []string{"svc"}}},
+		"a directory called call": {[]string{"/call/supervisor", "idle"}, run{"dispatch", []string{"idle"}}},
+		"no program name":         {nil, run{"dispatch", nil}},
+	} {
+		got = nil
+		code := entries.run(context.Background(), tc.argv, invocation{})
+		if len(got) != 1 || code != 1 {
+			t.Errorf("%s: %d entries ran, exit code %d, want one and 1", name, len(got), code)
+			continue
+		}
+		if got[0].entry != tc.want.entry || !slices.Equal(got[0].args, tc.want.args) {
+			t.Errorf("%s: ran %s with %q, want %s with %q", name, got[0].entry, got[0].args, tc.want.entry, tc.want.args)
+		}
+	}
+}
