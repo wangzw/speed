@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/vislake/speed/pkg/credential"
 )
 
@@ -303,6 +305,163 @@ func TestDirStoreRebuildLosesRaceCleanly(t *testing.T) {
 		}
 		if data, err := os.ReadFile(filepath.Join(target, "theirs")); err != nil || string(data) != "replica" {
 			t.Errorf("the other replica's file holds %q, %v", data, err)
+		}
+		if temps := f.tempEntries(t, dirTenant); len(temps) != 0 {
+			t.Errorf("rebuild directories %q are left", temps)
+		}
+	})
+}
+
+// credentialRead is what watchCredentialReads sees of one query: the state of
+// its context when it started.
+type credentialRead struct {
+	ctxErr      error
+	deadline    time.Time
+	hasDeadline bool
+}
+
+// watchCredentialReads records every later query of the credential rows and,
+// when fail is not nil, makes each of them answer fail.
+func watchCredentialReads(t *testing.T, f *dirFixture, name string, fail error) *fakeCalls[credentialRead] {
+	t.Helper()
+	reads := &fakeCalls[credentialRead]{}
+	watch := func(tx *gorm.DB) {
+		if tx.Statement.Table != credentialsTable {
+			return
+		}
+		read := credentialRead{ctxErr: tx.Statement.Context.Err()}
+		read.deadline, read.hasDeadline = tx.Statement.Context.Deadline()
+		reads.record(read)
+		if fail != nil {
+			_ = tx.AddError(fail)
+		}
+	}
+	if err := f.tm.m.db.Callback().Query().Before("gorm:query").Register(name, watch); err != nil {
+		t.Fatalf("registering the query callback: %v", err)
+	}
+	return reads
+}
+
+// TestEnsureKeepsDirectoryOnReadError checks that a directory ensure has
+// renamed into place stays when the second read of the credential row fails
+// for a reason other than a missing or deleting credential: the path is
+// already in another caller's hands, and the leftover is for reclaim or the
+// next ensure.
+func TestEnsureKeepsDirectoryOnReadError(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newDirFixture(t, e)
+		f.seed(t, dirTenant, "c1", dirKindName, dirSnapshot)
+		injected := errors.New("injected read failure")
+		f.store.beforeRename = func(string, string) {
+			watchCredentialReads(t, f, "test:ensure-fail-reread", injected)
+		}
+
+		path, err := f.store.ensure(t.Context(), dirTenant, "c1")
+
+		if !errors.Is(err, injected) || errors.Is(err, credential.ErrUnavailable) || path != "" {
+			t.Errorf("ensure = %q, %v; want no path and the read error", path, err)
+		}
+		if _, err := os.Lstat(f.path(dirTenant, "c1")); err != nil {
+			t.Errorf("the rebuilt directory after the failed read: %v, want it kept", err)
+		} else if names := dirEntriesOf(t, f.path(dirTenant, "c1")); !slices.Equal(names, []string{"auth.json", "sub"}) {
+			t.Errorf("the rebuilt directory holds %q after the failed read, want it kept whole", names)
+		}
+		if temps := f.tempEntries(t, dirTenant); len(temps) != 0 {
+			t.Errorf("rebuild directories %q are left", temps)
+		}
+	})
+}
+
+// TestEnsureRereadsUnderEndedContext checks that a caller's context that ends
+// after the rename does not decide the second read of the credential row: the
+// read still runs, within renew-timeout, so the directory stays for a
+// credential that is still wanted and goes for one that is not.
+func TestEnsureRereadsUnderEndedContext(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, deleted := range []bool{false, true} {
+			name := "credential kept"
+			if deleted {
+				name = "credential deleted"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newDirFixture(t, e)
+				f.seed(t, dirTenant, "c1", dirKindName, dirSnapshot)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var reads *fakeCalls[credentialRead]
+				f.store.beforeRename = func(tenantID, id string) {
+					reads = watchCredentialReads(t, f, "test:ensure-ended-reread", nil)
+					if deleted {
+						err := f.tm.database.session(t).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&credentialRow{}).Error
+						if err != nil {
+							t.Errorf("deleting the row of %s: %v", id, err)
+						}
+					}
+					cancel()
+				}
+
+				start := time.Now()
+				path, err := f.store.ensure(ctx, dirTenant, "c1")
+				finish := time.Now()
+
+				target := f.path(dirTenant, "c1")
+				if deleted {
+					if !errors.Is(err, credential.ErrUnavailable) || path != "" {
+						t.Errorf("ensure = %q, %v; want no path and ErrUnavailable", path, err)
+					}
+					if _, statErr := os.Lstat(target); !errors.Is(statErr, os.ErrNotExist) {
+						t.Errorf("the directory of the deleted credential: %v, want it gone", statErr)
+					}
+				} else {
+					if err != nil || path != target {
+						t.Errorf("ensure = %q, %v; want %s and no error", path, err, target)
+					}
+					if _, statErr := os.Lstat(target); statErr != nil {
+						t.Errorf("the rebuilt directory: %v, want it kept", statErr)
+					} else if names := dirEntriesOf(t, target); !slices.Equal(names, []string{"auth.json", "sub"}) {
+						t.Errorf("the rebuilt directory holds %q, want it kept whole", names)
+					}
+				}
+				got := reads.all()
+				if len(got) != 1 {
+					t.Fatalf("the credential row was read %d times after the rename, want once", len(got))
+				}
+				if got[0].ctxErr != nil {
+					t.Errorf("the second read ran under an ended context: %v", got[0].ctxErr)
+				}
+				timeout := f.tm.tunables.RenewTimeout
+				deadline := got[0].deadline
+				if !got[0].hasDeadline || deadline.Before(start.Add(timeout)) || deadline.After(finish.Add(timeout)) {
+					t.Errorf("the second read's deadline is %v (set: %t) after the start, want renew-timeout %v",
+						deadline.Sub(start), got[0].hasDeadline, timeout)
+				}
+			})
+		}
+	})
+}
+
+// TestEnsureDropsRebuildOfDeletingCredential checks that a directory rebuilt
+// for a credential that is marked as being deleted while the rebuild runs is
+// removed again and ensure answers ErrUnavailable.
+func TestEnsureDropsRebuildOfDeletingCredential(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newDirFixture(t, e)
+		f.seed(t, dirTenant, "c1", dirKindName, dirSnapshot)
+		f.store.beforeRename = func(tenantID, id string) {
+			err := f.tm.database.session(t).Model(&credentialRow{}).
+				Where("tenant_id = ? AND id = ?", tenantID, id).Update("deleting", true).Error
+			if err != nil {
+				t.Errorf("marking %s as being deleted: %v", id, err)
+			}
+		}
+
+		path, err := f.store.ensure(t.Context(), dirTenant, "c1")
+
+		if !errors.Is(err, credential.ErrUnavailable) || path != "" {
+			t.Errorf("ensure = %q, %v; want no path and ErrUnavailable", path, err)
+		}
+		if _, err := os.Lstat(f.path(dirTenant, "c1")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the directory of the deleting credential: %v, want it gone", err)
 		}
 		if temps := f.tempEntries(t, dirTenant); len(temps) != 0 {
 			t.Errorf("rebuild directories %q are left", temps)

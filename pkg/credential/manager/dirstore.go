@@ -247,17 +247,19 @@ func ensureWanted(id string, row credentialRow, found bool) error {
 }
 
 // ensureKept reads the credential row again once a rebuilt directory is in
-// place. When the credential was deleted meanwhile, or the row cannot be read,
-// it removes that directory, which a later ensure can rebuild, and answers the
-// error.
+// place. When the credential was deleted meanwhile or is being deleted, it
+// removes that directory, which a later ensure can rebuild, and answers the
+// error. When the row cannot be read it keeps the directory, which another
+// caller may already hold, and answers the error. The read outlives the
+// caller's context and is bounded by renew-timeout.
 func (k *dirKeeper) ensureKept(ctx context.Context, tenantID, id string) error {
-	row, found, err := k.row(ctx, tenantID, id, "id", "deleting")
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), k.m.tunables.renewTimeout(ctx))
+	defer cancel()
+	row, found, err := k.row(readCtx, tenantID, id, "id", "deleting")
 	if err != nil {
-		err = fmt.Errorf("credential.manager: reading credential %s after rebuilding its directory: %w", id, err)
-	} else {
-		err = ensureWanted(id, row, found)
+		return fmt.Errorf("credential.manager: reading credential %s after rebuilding its directory: %w", id, err)
 	}
-	if err == nil {
+	if err = ensureWanted(id, row, found); err == nil {
 		return nil
 	}
 	tr, exists, openErr := k.openTenant(tenantID)
