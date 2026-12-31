@@ -12,8 +12,9 @@ import (
 // Forget releases env from the core and then deletes its delivery rows and its
 // plan row. A kind with no registered carrier is refused before the core is
 // asked. The core is asked before anything is deleted and its error is
-// returned as it is, with the rows untouched. An environment with no plan is released all the same. It
-// does not reach the carrier: the environment no longer exists.
+// returned as it is, with the rows untouched. An environment with no plan is
+// released all the same. It does not reach the carrier: the environment no
+// longer exists.
 func (d *deliverer) Forget(ctx context.Context, env Environment) error {
 	tenantID, err := tenantOf(ctx)
 	if err != nil {

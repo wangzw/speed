@@ -17,10 +17,10 @@ import (
 // delivery row and removes what the rows record from the environment, signing
 // sockets first, deleting each row once its thing is gone. A row under which
 // nothing was ever written is deleted without reaching the carrier, so nothing
-// this module did not write is removed. It enters the tenant
-// whatever the tenant's status, touches neither the uses nor the directories,
-// and answers nil only when every row is gone. A row the carrier cannot remove
-// now stays and the error wraps the cause, so the call can be repeated.
+// this module did not write is removed. It enters the tenant whatever the
+// tenant's status, touches neither the uses nor the directories, and answers
+// nil only when every row is gone. A row the carrier cannot remove now stays
+// and the error wraps the cause, so the call can be repeated.
 func (d *deliverer) Withdraw(ctx context.Context, env Environment) error {
 	tenantID, err := tenantOf(ctx)
 	if err != nil {

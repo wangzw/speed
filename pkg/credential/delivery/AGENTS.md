@@ -151,9 +151,8 @@ does nothing before `Start` and after `Stop`.
   the signing sockets before the files and deletes a row only once its thing is
   gone; a row the carrier cannot remove stays and the error wraps the cause. A
   row under which nothing was ever written, none being under way or uncertain,
-  is deleted without reaching the carrier.
-  `Forget` releases the environment from the core before it deletes any row,
-  and never reaches the carrier.
+  is deleted without reaching the carrier. `Forget` releases the environment
+  from the core before it deletes any row, and never reaches the carrier.
 
 ## Convergence
 
