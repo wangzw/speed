@@ -5,8 +5,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/internal/openapigen"
+	"github.com/vislake/speed/pkg/ops/openapi"
 )
 
 const (
@@ -41,5 +43,17 @@ func TestTheFragmentIsGeneratedFromTheDeclarations(t *testing.T) {
 				"with UPDATE_FRAGMENTS=1 go -C pkg test ./credential/admin "+
 				"-run TestTheFragmentIsGeneratedFromTheDeclarations", fragment.path)
 		}
+	}
+}
+
+// TestTheTwoFragmentsMerge checks that the two groups' fragments merge into one
+// document, as they do when the ops module serves both.
+func TestTheTwoFragmentsMerge(t *testing.T) {
+	_, err := openapi.Merge([]core.Resource[speedhttp.Spec]{
+		{Module: ModuleName, Value: tenantSpec},
+		{Module: ModuleName, Value: selfSpec},
+	}, openapi.Options{Title: fragmentTitle, Version: fragmentVersion})
+	if err != nil {
+		t.Fatalf("merging the two groups' fragments: %v", err)
 	}
 }
