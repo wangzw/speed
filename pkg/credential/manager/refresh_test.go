@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/credential"
 )
 
@@ -440,6 +442,65 @@ func TestRefreshSkipsNonValidAndGenericKinds(t *testing.T) {
 		}
 		if n := f.runner.runCalls.count(); n != 0 {
 			t.Errorf("the runner ran %d times", n)
+		}
+	})
+}
+
+// TestRefreshInspectsUnderTheGate checks that the inspection after a refresh
+// waits, at most renew-timeout, for an inspection of the same credential
+// already under way, so that no two inspections of it run at once.
+func TestRefreshInspectsUnderTheGate(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newDirFixture(t, e)
+		f.tm.tunables.RenewTimeout = coretest.Scale(300 * time.Millisecond)
+		refreshIdleConfig(f, time.Minute)
+		row := refreshSeed(t, f, "c1", dirKindName, map[string]any{"content_changed_at": refreshAgo(t, f, time.Hour)})
+		var running, most atomic.Int32
+		var first atomic.Bool
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		f.kind.inspectFn = func(credential.Dir) (credential.DirState, error) {
+			n := running.Add(1)
+			defer running.Add(-1)
+			for {
+				m := most.Load()
+				if n <= m || most.CompareAndSwap(m, n) {
+					break
+				}
+			}
+			if first.CompareAndSwap(false, true) {
+				close(entered)
+				select {
+				case <-release:
+				case <-time.After(coretest.Scale(10 * time.Second)):
+				}
+			}
+			return credential.DirState{Login: credential.LoginUsable}, nil
+		}
+		ctx := t.Context()
+		var other sync.WaitGroup
+		f.kind.refreshFn = func(_ context.Context, _ credential.Support, dir credential.Dir, _ credential.Runner, _ credential.RunSpec) error {
+			if err := dir.WriteFile("auth.json", 0o600, []byte("fresh")); err != nil {
+				return err
+			}
+			other.Go(func() { _ = f.store.inspectSerial(ctx, dirTenant, "c1") })
+			select {
+			case <-entered:
+			case <-time.After(coretest.Scale(10 * time.Second)):
+				t.Error("the other inspection never reached the kind")
+			}
+			return nil
+		}
+
+		err := f.store.refresh(ctx, row, renewBackground)
+		close(release)
+		other.Wait()
+
+		if n := most.Load(); n != 1 {
+			t.Errorf("%d inspections of the credential ran at once, want 1", n)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("refresh = %v, want the wait for the other inspection bounded by renew-timeout", err)
 		}
 	})
 }

@@ -71,7 +71,7 @@ status of each part is in the design's implementation status table.
 | `withdraw.go` | `credentialWithdraw`, which takes back the values a credential issued to its holders and marks its revocation rows, with the holder list, the use-lease clearing, the withdrawn event and the after-commit call of the revoker |
 | `replace.go` | `Replace` |
 | `delete.go` | `Delete` and the `deleter` implementation, `newDeleter` |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
@@ -343,6 +343,132 @@ nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
   resumed in `deleteRequestedForce` keeps its row, and a hook or personal
   deletion that finishes what `Delete` started writes none. A deletion
   through `Delete` writes none.
+
+## Directory credentials
+
+`newDirStore` builds `dirKeeper`, the `dirStore` over `config.directoryRoot`.
+
+| File | Holds |
+|---|---|
+| `dir.go` | `dirHandle`, the `credential.Dir` a kind receives, and `openDir` |
+| `root.go` | `rootGuard`, which judges whether the root is mounted |
+| `dirstore.go` | `dirKeeper` and its `create`, `ensure`, `clear`, `remove` and `rootMounted` |
+| `snapshot.go` | collecting a directory's content and its digest |
+| `inspect.go` | `inspectCredential`, the one place a directory's content becomes the row's state, snapshot, digest and events |
+| `refresh.go` | `refreshDirectory`, behind `dirStore.refresh` |
+| `reclaim.go` | `reclaimRound`, which works off `credential_reclaims` |
+| `scan.go` | `scanRound` and the gate that runs one inspection of a credential at a time |
+| `watch.go` | the fsnotify watcher and `dirKeeper.Close` |
+
+**Layout.** The directory of a credential is
+`<directory-root>/<tenant>/<credential>`; every level the package creates has
+permissions `0700` and belongs to the process's uid. A tenant or credential
+identifier that is empty, holds a separator or NUL, or starts with a dot does
+not name a directory, so nothing the package names collides with the marker
+file or with a rebuild's temporary directory, `<tenant>/.rebuild-<random>`.
+
+**The marker.** `.credential-root`, directly under the root, `0600`, holds the
+marker of the single `credential_roots` row. `rootMounted` judges afresh on
+every call and keeps no verdict: on a table without a row it inserts one with
+a new marker, and while the row says the marker is not written it writes the
+file and records that; once it is recorded, a file that is missing or holds
+another marker means the root is not mounted. A root or a table that cannot be
+read is not mounted and changes no row. It answers false without a configured
+root and on Windows. The Warn is written when a root judged mounted is not,
+and the Info when a root judged not mounted is again, not on every call; a
+first verdict of not mounted writes neither.
+
+**Paths.** A kind reaches a directory only through `dirHandle`, which goes
+through `pkg/credential/internal/nofollow` and names paths relative to the
+directory in its errors. The package itself uses the standard library for what
+`nofollow` lacks: `os.Rename` moves a rebuilt directory into place, and
+`clear` empties through an `os.Root` opened on the credential directory, which
+resolves nothing outside it and restores `0700` on a directory a tool made
+unreadable before it removes it.
+
+**The store.**
+
+- `create`, `ensure`, `clear` and `remove` answer an error wrapping
+  `credential.ErrUnsupported` while the root is not mounted, and touch
+  nothing.
+- `create` makes the directory and may be repeated.
+- `ensure` returns a directory that exists as it is. A missing one is
+  rebuilt from the row's snapshot, or made empty without one, in a temporary
+  directory renamed into place; a directory another replica rebuilt first is
+  kept and the temporary one dropped. A symbolic link or a file in its place
+  is an error. A credential whose row is gone or that is being deleted gets
+  no directory and an error wrapping `credential.ErrUnavailable`; the row is
+  read again once a rebuilt directory is in place, and the directory is
+  removed again when the credential was deleted meanwhile.
+- `clear` takes the kind's `Lock`, waiting at most `renew-timeout` and
+  clearing without it after that, and deletes every entry, following no link.
+  A generic kind has no lock.
+- `remove` clears and deletes the directory. It needs neither the
+  credential row nor the tenant, so it works after the row or the tenant is
+  gone; a missing directory is a success.
+- `create` and `ensure` tell the watcher about a directory they made or
+  rebuilt, so it is watched before the next round.
+
+**A scan round** does nothing while the root is not mounted. Otherwise it:
+
+1. starts the watcher with the round's context when none runs;
+2. reads every directory credential not being deleted, skips the tenants
+   that are deleted, enters the others through `EnterRegistered` whatever
+   their status, keeps each credential's watches in step with its directory
+   and inspects it, a failure being logged without stopping the round;
+3. asks `renewer.renew` in `renewBackground` for each valid credential of a
+   `DirKind` this module can refresh whose directory has gone idle;
+4. sweeps the `Runner`, when there is one, logging a failure;
+5. runs `reclaimRound`.
+
+It answers an error only for a step that fails as a whole, such as the
+credentials or the reclaim table not being readable.
+
+**The watcher only makes a change seen sooner; the scan is what every change
+is found by.** It watches each credential directory and every directory below
+it, one watch each and none recursive. From the first event queued it gathers
+events for `watchDebounce`, whatever their operation, then inspects each
+credential they belong to once. A directory that appears is watched, and then
+every directory already below it, before the credential is queued, so a file
+written before the watch existed is read by that inspection. The directories
+are listed through an `os.Root` on the credential directory, so the walk
+reaches nothing outside it. A watch that cannot be added, a watcher that cannot be made
+and an overflow each log one Warn; an overflow also queues every watched
+credential. The scan round drops the watches of directories that are gone. The
+watcher stops when the round's context is done or when `Close` runs; the
+module's `Stop` calls `Close`, after which no round starts it again.
+
+**Refresh.** What a refresh does is the kind's: the package gives
+`DirKind.Refresh` the handle, the `Runner` and a `RunSpec` holding the
+configured image, the run identity recorded on the row, the directory and
+`refresh-timeout`, and inspects the directory again afterwards whatever the
+refresh answered, through the same gate as the scan and the watcher, waiting
+and inspecting for at most `renew-timeout`. A failed refresh is logged at
+Debug; the Warn is the renewal entry's. A kind whose `NeedsRunner` is true is not refreshed without
+a runner, an image or a run identity.
+
+**For kind authors.** `Dir.Flock` takes a flock(2) lock, which on a local file
+system does not see fcntl record locks: a kind whose official tool locks with
+record locks cannot exclude the tool through `Dir.Flock`, and its `Lock` takes
+the tool's kind of lock. A tool that locks by making a directory records a
+process ID from the container's PID namespace, which tells the host nothing
+about whether the holder lives; such a lock outlives a killed holder, and
+`Lock` does not judge a lock stale by that ID. `clear` already goes on after
+`renew-timeout`.
+
+**Tests.** `dirhelpers_test.go` holds `dirFixture`: a manager with the real
+`dirStore` over a fresh root under `t.TempDir()`, `testDirKind` and a generic
+kind. Symbolic links and pipes are made by `dirSymlink` and `dirMkfifo`
+(`os.Symlink`, `unix.Mkfifo`) in files built for `unix`; the assertions for
+Windows are in files built for `windows` and are only type-checked. A unix socket entry is bound under a
+short directory made by `os.MkdirTemp("", ...)` and renamed into the
+credential directory, because a socket path is limited to 107 bytes on Linux
+and 103 on darwin; such a case fails, naming the length, when `TMPDIR` is too
+long, and runs with a shorter `TMPDIR`. The cases that make a directory `000`
+fail when run as root, which reads and writes regardless of permission bits.
+The watch cases drive the debounce with the manual clock and wait through
+`coretest.Scale`. The cases that read or write the tables also run on
+PostgreSQL under the `integration` tag, as described below.
 
 ## Tests
 
