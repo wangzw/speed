@@ -24,10 +24,6 @@ func (stubOAuthRenewer) Discard(context.Context, credential.Support, map[string]
 
 func (stubOAuthRenewer) PerHolder() bool { return false }
 
-func (m *manager) Begin(context.Context, credential.AuthRequest) (credential.AuthSession, error) {
-	return credential.AuthSession{}, errNotImplemented
-}
-
 func (m *manager) Complete(context.Context, credential.Owner, string, string) (credential.Credential, error) {
 	return credential.Credential{}, errNotImplemented
 }
@@ -35,11 +31,3 @@ func (m *manager) Complete(context.Context, credential.Owner, string, string) (c
 func (m *manager) Poll(context.Context, string) (credential.AuthSession, error) {
 	return credential.AuthSession{}, errNotImplemented
 }
-
-func (m *manager) Session(context.Context, string) (credential.AuthSession, error) {
-	return credential.AuthSession{}, errNotImplemented
-}
-
-func (m *manager) Cancel(context.Context, string) error { return errNotImplemented }
-
-func (m *manager) Providers(context.Context) ([]string, error) { return nil, errNotImplemented }
