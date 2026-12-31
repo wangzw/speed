@@ -45,6 +45,10 @@ func testCreateDeclarationAccepts(t *testing.T) {
 		{"reserved-looking sibling", func(d *sandbox.Declaration) {
 			d.Mounts = []sandbox.Mount{{Source: "a", Target: "/.speed-sandboxes"}}
 		}},
+		{"scratch dir prefix sibling", func(d *sandbox.Declaration) {
+			d.Mounts = []sandbox.Mount{{Source: "a", Target: "/.speed-scratch-2"}, {Source: "b", Target: "/.speed-scratch.d"}}
+		}},
+		{"calls", func(d *sandbox.Declaration) { d.Calls = true }},
 		{"sub path with inner dot dot", func(d *sandbox.Declaration) {
 			d.Mounts = []sandbox.Mount{{Source: "a", SubPath: "x/../y", Target: "/srv"}}
 		}},
@@ -132,6 +136,10 @@ func testCreateDeclarationRejects(t *testing.T) {
 		{"inside record dir", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/.speed-sandbox-record/x"}), invalid},
 		{"supervisor dir", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/.speed-sandbox"}), invalid},
 		{"inside supervisor dir", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/.speed-sandbox/x"}), invalid},
+		{"scratch dir", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/.speed-scratch"}), invalid},
+		{"scratch dir with trailing slash", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/.speed-scratch/"}), invalid},
+		{"inside scratch dir", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/.speed-scratch/x"}), invalid},
+		{"scratch dir through dot dot", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/a/../.speed-scratch/x"}), invalid},
 		{"reserved dir through dot dot", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(sandbox.Mount{Source: "a", Target: "/srv/../.speed-sandbox/x"}), invalid},
 		{"duplicate target", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, mountWith(
 			sandbox.Mount{Source: "a", Target: "/srv/x"}, sandbox.Mount{Source: "b", Target: "/srv/x"}), invalid},
@@ -296,6 +304,7 @@ func TestCreateSameKeyComparison(t *testing.T) {
 		{"disk", func(d *sandbox.Declaration) { d.Limits.DiskBytes = 1 }},
 		{"limits left to the defaults", func(d *sandbox.Declaration) { d.Limits = sandbox.Limits{} }},
 		{"isolated", func(d *sandbox.Declaration) { d.Isolated = false }},
+		{"calls", func(d *sandbox.Declaration) { d.Calls = true }},
 		{"label value", func(d *sandbox.Declaration) { d.Labels["a"] = "9" }},
 		{"label key", func(d *sandbox.Declaration) { d.Labels["c"] = "1" }},
 		{"label dropped", func(d *sandbox.Declaration) { delete(d.Labels, "b") }},
@@ -311,6 +320,23 @@ func TestCreateSameKeyComparison(t *testing.T) {
 		})
 	}
 
+	t.Run("a stored calls declaration is compared both ways", func(t *testing.T) {
+		withCalls := base()
+		withCalls.Calls = true
+		callsRow, callsLabels := store(t, complete(t, withCalls))
+		for _, tc := range []struct {
+			name  string
+			calls bool
+			want  bool
+		}{{"calls kept", true, true}, {"calls dropped", false, false}} {
+			d := base()
+			d.Calls = tc.calls
+			got, err := sameStoredDeclaration(callsRow, callsLabels, complete(t, d))
+			if err != nil || got != tc.want {
+				t.Fatalf("%s: sameStoredDeclaration = %v, %v, want %v", tc.name, got, err, tc.want)
+			}
+		}
+	})
 	t.Run("nil and empty collections are the same", func(t *testing.T) {
 		bare := complete(t, declarationTestBase())
 		bareRow, bareLabels := store(t, bare)

@@ -71,7 +71,7 @@ func checkDeclaredMounts(mounts []sandbox.Mount) error {
 		if target == "/" {
 			return fmt.Errorf("%w: mounts[%d] target is the root directory", sandbox.ErrInvalidRequest, i)
 		}
-		for _, reserved := range []string{sandbox.RecordDir, sandbox.SupervisorDir} {
+		for _, reserved := range []string{sandbox.RecordDir, sandbox.SupervisorDir, sandbox.ScratchDir} {
 			if pathWithin(target, reserved) || pathWithin(reserved, target) {
 				return fmt.Errorf("%w: mounts[%d] target %q overlaps %s", sandbox.ErrInvalidRequest, i, m.Target, reserved)
 			}
@@ -176,6 +176,7 @@ func sameStoredDeclaration(row sandboxRow, labels []labelRow, d sandbox.Declarat
 		slices.EqualFunc(stored.ports, d.Ports, samePortOnWire) &&
 		declaredLimits == d.Limits &&
 		row.Isolated == d.Isolated &&
+		row.Calls == d.Calls &&
 		maps.Equal(storedLabels, d.Labels), nil
 }
 

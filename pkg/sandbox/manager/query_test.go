@@ -195,6 +195,49 @@ func TestGetReturnsView(t *testing.T) {
 	})
 }
 
+// TestSandboxViewCallsAndArch checks that Get and List read the calls and
+// arch columns of running and suspended rows into Calls and Arch, and that a
+// row holding the column defaults reads as no calls and an empty Arch.
+func TestSandboxViewCallsAndArch(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newQueryFixture(t, e)
+		running := f.seed(t, tablesTestTenant, nil, func(r *sandboxRow) {
+			r.Calls = true
+			r.Arch = "arm64"
+		})
+		suspended := f.seed(t, tablesTestTenant, nil, func(r *sandboxRow) {
+			r.State = rowStateSuspended
+			r.Calls = true
+			r.Arch = "amd64"
+		})
+		plain := f.seed(t, tablesTestTenant, nil, nil)
+
+		want := map[string]struct {
+			calls bool
+			arch  string
+		}{running: {true, "arm64"}, suspended: {true, "amd64"}, plain: {false, ""}}
+		for id, w := range want {
+			got, err := f.m.Get(f.ctx, id)
+			if err != nil {
+				t.Fatalf("Get(%s) = %v", id, err)
+			}
+			if got.Calls != w.calls || got.Arch != w.arch {
+				t.Errorf("Get(%s) has Calls = %v, Arch = %q, want %v and %q", id, got.Calls, got.Arch, w.calls, w.arch)
+			}
+		}
+		list, err := f.m.List(f.ctx, sandbox.ListQuery{})
+		if err != nil || len(list) != len(want) {
+			t.Fatalf("List = %d sandboxes, %v, want %d", len(list), err, len(want))
+		}
+		for _, s := range list {
+			w := want[s.ID]
+			if s.Calls != w.calls || s.Arch != w.arch {
+				t.Errorf("List has %s with Calls = %v, Arch = %q, want %v and %q", s.ID, s.Calls, s.Arch, w.calls, w.arch)
+			}
+		}
+	})
+}
+
 // TestGetHidesInvisible checks that Get answers not-found for another tenant's
 // sandbox, a destroyed one and a malformed or unknown ID, and fails with an
 // internal error when no tenant is bound.

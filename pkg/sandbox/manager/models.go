@@ -182,6 +182,7 @@ func newSandboxRow(tenantID tenant.ID, id string, d sandbox.Declaration, limits 
 		Limits:         effective,
 		Isolated:       d.Isolated,
 		DeclaredLimits: declared,
+		Calls:          d.Calls,
 		CreatedAt:      at,
 		UpdatedAt:      at,
 	}, nil
@@ -264,6 +265,8 @@ func (r sandboxRow) view(labels []labelRow) (sandbox.Sandbox, error) {
 		Ports:     declared.ports,
 		Limits:    declared.limits,
 		Isolated:  r.Isolated,
+		Calls:     r.Calls,
+		Arch:      r.Arch,
 		CreatedAt: time.UnixMilli(r.CreatedAt).UTC(),
 		UpdatedAt: time.UnixMilli(r.UpdatedAt).UTC(),
 	}

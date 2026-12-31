@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -279,6 +280,80 @@ func TestCreateRejectsWithoutRow(t *testing.T) {
 	})
 }
 
+// TestMountTargetNotScratchDir checks that Create refuses a mount whose target
+// is the scratch directory, lies inside it or spells it through dot dot,
+// naming the directory and writing no row, and accepts targets that only share
+// its prefix.
+func TestMountTargetNotScratchDir(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, target := range []string{
+			sandbox.ScratchDir, sandbox.ScratchDir + "/", sandbox.ScratchDir + "/x/y", "/a/../.speed-scratch/x",
+		} {
+			t.Run("rejects "+target, func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				d := createDeclaration()
+				d.Mounts = []sandbox.Mount{{Source: "scratch", Target: target}}
+				_, err := f.m.Create(f.ctx, d)
+				if !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Fatalf("Create error = %v, want ErrInvalidRequest", err)
+				}
+				if !strings.Contains(err.Error(), sandbox.ScratchDir) {
+					t.Errorf("Create error = %q, want it to name %s", err, sandbox.ScratchDir)
+				}
+				f.wantNoRow(t)
+				f.wantInsertCalls(t, 0)
+				f.wantEnsureCalls(t, 0)
+			})
+		}
+		for _, target := range []string{"/.speed-scratch-2", "/.speed-scratch.d"} {
+			t.Run("accepts "+target, func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				d := createDeclaration()
+				d.Mounts = []sandbox.Mount{{Source: "scratch", Target: target}}
+				if _, err := f.m.Create(f.ctx, d); err != nil {
+					t.Fatalf("Create failed: %v", err)
+				}
+				if n := f.count(t, &sandboxRow{}); n != 1 {
+					t.Errorf("the database holds %d sandboxes, want 1", n)
+				}
+			})
+		}
+	})
+}
+
+// TestCreateStoresCalls checks that Create writes the declared Calls to the
+// row once and hands it back through Create, Get and List, and that a
+// declaration without Calls stores false.
+func TestCreateStoresCalls(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, calls := range []bool{true, false} {
+			t.Run(fmt.Sprintf("calls %v", calls), func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				d := createDeclaration()
+				d.Calls = calls
+				created, err := f.m.Create(f.ctx, d)
+				if err != nil {
+					t.Fatalf("Create failed: %v", err)
+				}
+				if created.Calls != calls {
+					t.Errorf("Create returned Calls = %v, want %v", created.Calls, calls)
+				}
+				if row := f.stored(t, created.ID); row.Calls != calls {
+					t.Errorf("the calls column = %v, want %v", row.Calls, calls)
+				}
+				got, err := f.m.Get(f.ctx, created.ID)
+				if err != nil || got.Calls != calls {
+					t.Errorf("Get returned Calls = %v, %v, want %v", got.Calls, err, calls)
+				}
+				list, err := f.m.List(f.ctx, sandbox.ListQuery{})
+				if err != nil || len(list) != 1 || list[0].Calls != calls {
+					t.Errorf("List returned %+v, %v, want one sandbox with Calls = %v", list, err, calls)
+				}
+			})
+		}
+	})
+}
+
 // TestCreateResolvesLimits checks that Create fills unset limits from the
 // tunable defaults, keeps declared ones, fails when the defaults are
 // unreadable, and records a disk limit only where the backend supports it.
@@ -453,6 +528,41 @@ func TestCreateSameKeyDifferentDeclaration(t *testing.T) {
 			t.Errorf("the stored sandbox changed: image %q state %q", after.Image, after.State)
 		}
 		f.wantEnsureCalls(t, 1)
+	})
+}
+
+// TestIdempotentCreateComparesCalls checks that a repeated Create under the
+// same key hits the stored sandbox when Calls matches and answers an
+// idempotency conflict when only Calls differs, in either direction.
+func TestIdempotentCreateComparesCalls(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, stored := range []bool{true, false} {
+			t.Run(fmt.Sprintf("stored calls %v", stored), func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				first := createDeclaration()
+				first.IdempotencyKey = "k1"
+				first.Calls = stored
+				created, err := f.m.Create(f.ctx, first)
+				if err != nil {
+					t.Fatalf("creating the first sandbox: %v", err)
+				}
+				f.leaser.insertErr = errIdempotencyTaken
+
+				same, err := f.m.Create(f.ctx, first)
+				if err != nil || same.ID != created.ID || same.Calls != stored {
+					t.Fatalf("Create with the same Calls = %s, Calls %v, %v; want %s with Calls %v",
+						same.ID, same.Calls, err, created.ID, stored)
+				}
+				other := first
+				other.Calls = !stored
+				if _, err = f.m.Create(f.ctx, other); !errors.Is(err, sandbox.ErrIdempotencyConflict) {
+					t.Fatalf("Create with Calls = %v error = %v, want ErrIdempotencyConflict", !stored, err)
+				}
+				if n := f.count(t, &sandboxRow{}); n != 1 {
+					t.Errorf("the database holds %d sandboxes, want 1", n)
+				}
+			})
+		}
 	})
 }
 
