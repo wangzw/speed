@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,7 +29,9 @@ import (
 	"github.com/vislake/speed/pkg/core/coretest"
 	dbpostgres "github.com/vislake/speed/pkg/db/postgres"
 	"github.com/vislake/speed/pkg/db/sqlite"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/event/memory"
+	"github.com/vislake/speed/pkg/event/outbox/relay"
 	"github.com/vislake/speed/pkg/internal/dockertest"
 	"github.com/vislake/speed/pkg/internal/pgpool/pgtest"
 	"github.com/vislake/speed/pkg/log"
@@ -54,6 +57,8 @@ const (
 	// journeyMaxDeployments bounds the deployments alive at once: each brings up two networks, and
 	// the daemon's default address pools run out at 31.
 	journeyMaxDeployments = 4
+	// journeyEchoService is the service name of the bed's call handler.
+	journeyEchoService = "echo"
 )
 
 var journeyDeploymentSlots = make(chan struct{}, journeyMaxDeployments)
@@ -124,8 +129,9 @@ func journeyIdentity() sandbox.User {
 }
 
 // journeyBed is one case's fixture: a database, a deployment name, the two networks, the mount
-// source and the supervisor file, shared by every registry the case opens on it. Images and
-// Settings may be changed before a registry is opened; each opening reads them anew.
+// source and the supervisor file, shared by every registry the case opens on it. Images,
+// Settings, Outbox, Echo, ReconcileInterval and the event collectors may be changed before a
+// registry is opened; each opening reads them anew.
 type journeyBed struct {
 	Engine          journeyEngine
 	Dir             string
@@ -140,7 +146,16 @@ type journeyBed struct {
 	// Settings maps sandbox.manager setting items, named without the namespace, to the value
 	// every registry writes to the global layer when it opens; the value has the item's type.
 	Settings map[string]any
+	// Outbox true assembles the transactional outbox, without which sandbox.manager publishes
+	// no state event.
+	Outbox bool
+	// Echo true assembles a fresh journeyEchoHandler in every registry, as journeyRegistry.Echo.
+	Echo bool
+	// ReconcileInterval is the reconcile-interval every registry is configured with; zero takes
+	// journeyReconcileInterval.
+	ReconcileInterval time.Duration
 
+	subscriptions  []journeySubscription
 	supervisorArch string
 	supervisorFile string
 	opened         atomic.Int64
@@ -198,6 +213,13 @@ func (b *journeyBed) LogFiles() []string {
 	return append([]string(nil), b.logFiles...)
 }
 
+func (b *journeyBed) reconcileInterval() time.Duration {
+	if b.ReconcileInterval == 0 {
+		return journeyReconcileInterval
+	}
+	return b.ReconcileInterval
+}
+
 func (b *journeyBed) document(logFile string) map[string]any {
 	return map[string]any{
 		"db": map[string]any{b.Engine.section: map[string]any{
@@ -210,7 +232,7 @@ func (b *journeyBed) document(logFile string) map[string]any {
 		"sandbox": map[string]any{
 			"manager": map[string]any{
 				"images":             b.Images,
-				"reconcile-interval": journeyReconcileInterval.String(),
+				"reconcile-interval": b.reconcileInterval().String(),
 				"supervisor":         map[string]string{b.supervisorArch: b.supervisorFile},
 			},
 			"docker": map[string]any{
@@ -237,12 +259,15 @@ func journeyDockerModule(t *testing.T) core.Module {
 	return m
 }
 
-// journeyRegistry is one running assembly on a bed: the database, log, tenant roster, settings,
-// sandbox.manager and sandbox.docker modules.
+// journeyRegistry is one running assembly on a bed: the database, log, tenant roster, event bus,
+// settings, sandbox.manager and sandbox.docker modules, plus what the bed turns on.
 type journeyRegistry struct {
 	Sandboxes sandbox.Sandboxes
 	Runtime   sandbox.Runtime
 	Catalog   tenant.Catalog
+	Bus       event.Bus
+	// Echo is the registry's own call handler; nil unless the bed's Echo is set.
+	Echo *journeyEchoHandler
 	// LogFile holds the registry's log output as JSON lines.
 	LogFile string
 
@@ -256,6 +281,7 @@ type journeyCapabilities struct {
 	sandboxes sandbox.Sandboxes
 	runtime   sandbox.Runtime
 	catalog   tenant.Catalog
+	bus       event.Bus
 }
 
 // open starts a registry on the bed, writes the bed's settings through it and returns it once
@@ -286,6 +312,17 @@ func (b *journeyBed) open(t *testing.T) *journeyRegistry {
 		manager.Module(),
 		journeyDockerModule(t),
 	}
+	if b.Outbox {
+		modules = append(modules, relay.Module())
+	}
+	var echo *journeyEchoHandler
+	if b.Echo {
+		echo = &journeyEchoHandler{}
+		modules = append(modules, journeyEchoModule(echo))
+	}
+	if len(b.subscriptions) > 0 {
+		modules = append(modules, journeySubscriberModule(slices.Clone(b.subscriptions)))
+	}
 	loading := core.New()
 	loading.Register(jsonformat.Module())
 	loading.Register(filesource.Module())
@@ -313,6 +350,7 @@ func (b *journeyBed) open(t *testing.T) *journeyRegistry {
 	reg.Supply(reader, config.ModuleName)
 
 	r := &journeyRegistry{
+		Echo:    echo,
 		LogFile: logFile,
 		engine:  b.Engine.name,
 		release: make(chan struct{}),
@@ -340,7 +378,7 @@ func (b *journeyBed) open(t *testing.T) *journeyRegistry {
 	defer timer.Stop()
 	select {
 	case caps := <-delivered:
-		r.Sandboxes, r.Runtime, r.Catalog = caps.sandboxes, caps.runtime, caps.catalog
+		r.Sandboxes, r.Runtime, r.Catalog, r.Bus = caps.sandboxes, caps.runtime, caps.catalog, caps.bus
 		return r
 	case driveErr := <-r.done:
 		r.closeOnce.Do(func() {})
@@ -403,6 +441,9 @@ func journeyResolve(ctx context.Context, reg *core.Registry, values map[string]a
 		return journeyCapabilities{}, err
 	}
 	if caps.catalog, err = core.Resolve[tenant.Catalog](reg); err != nil {
+		return journeyCapabilities{}, err
+	}
+	if caps.bus, err = core.Resolve[event.Bus](reg); err != nil {
 		return journeyCapabilities{}, err
 	}
 	return caps, nil
@@ -579,6 +620,254 @@ func journeyObserved(t *testing.T, rt sandbox.Runtime) map[string]sandbox.Observ
 	return out
 }
 
+// journeyEchoHandler is the sandbox.CallHandler of journeyEchoService: it answers every request
+// with a JSON-encoded journeyEchoAnswer and records the call. Safe for concurrent use.
+type journeyEchoHandler struct {
+	mu    sync.Mutex
+	calls []journeyEchoCall
+}
+
+// journeyEchoCall is one call the echo handler took.
+type journeyEchoCall struct {
+	SandboxID string
+	// Tenant is the tenant HandleCall's context carried; empty when it carried none.
+	Tenant  string
+	Request []byte
+}
+
+// journeyEchoAnswer is the echo handler's answer. Request is the request body as a JSON string, so
+// bytes that are not UTF-8 come back replaced.
+type journeyEchoAnswer struct {
+	Request   string `json:"request"`
+	SandboxID string `json:"sandbox_id"`
+	Tenant    string `json:"tenant"`
+}
+
+func (*journeyEchoHandler) Service() string { return journeyEchoService }
+
+func (h *journeyEchoHandler) HandleCall(ctx context.Context, sandboxID string, request []byte) ([]byte, error) {
+	id, _ := tenant.FromContext(ctx)
+	h.mu.Lock()
+	h.calls = append(h.calls, journeyEchoCall{SandboxID: sandboxID, Tenant: string(id), Request: bytes.Clone(request)})
+	h.mu.Unlock()
+	return json.Marshal(journeyEchoAnswer{Request: string(request), SandboxID: sandboxID, Tenant: string(id)})
+}
+
+// Calls returns the calls taken so far, in the order they arrived.
+func (h *journeyEchoHandler) Calls() []journeyEchoCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.calls)
+}
+
+func journeyEchoModule(h *journeyEchoHandler) core.Module {
+	return core.Module{
+		Name:     "journey.echo",
+		Provides: []core.Provision{{Token: (*sandbox.CallHandler)(nil)}},
+		New:      func(context.Context, *core.Registry) (any, error) { return h, nil },
+	}
+}
+
+// journeySubscription is a subscriber every registry opened on a bed registers in its Init; the
+// bus refuses a subscription made after the start stage.
+type journeySubscription struct {
+	eventType string
+	name      string
+	handler   func(caps journeyCapabilities) event.Handler
+}
+
+// journeySubscriberModule subscribes subs on the registry's bus, each handler built on the
+// registry's sandboxes and tenant roster.
+func journeySubscriberModule(subs []journeySubscription) core.Module {
+	return core.Module{
+		Name: "journey.subscribers",
+		Requires: []core.Requirement{
+			{Token: (*event.Bus)(nil)},
+			{Token: (*sandbox.Sandboxes)(nil)},
+			{Token: (*tenant.Catalog)(nil)},
+		},
+		New: func(context.Context, *core.Registry) (any, error) { return subs, nil },
+		Init: func(_ context.Context, reg *core.Registry, _ any) error {
+			var caps journeyCapabilities
+			var err error
+			if caps.bus, err = core.Resolve[event.Bus](reg); err != nil {
+				return err
+			}
+			if caps.sandboxes, err = core.Resolve[sandbox.Sandboxes](reg); err != nil {
+				return err
+			}
+			if caps.catalog, err = core.Resolve[tenant.Catalog](reg); err != nil {
+				return err
+			}
+			for _, s := range subs {
+				caps.bus.Subscribe(s.eventType, s.name, s.handler(caps))
+			}
+			return nil
+		},
+	}
+}
+
+// journeyEventLook is a case's look at a sandbox at the moment one of its state events first
+// arrives. ctx belongs to the event's tenant and is bounded by the outbox's publish bound of one
+// minute; s is the receiving registry's.
+type journeyEventLook func(ctx context.Context, s sandbox.Sandboxes, evt journeyStateEvent) string
+
+// journeyLookState is a journeyEventLook that reports the sandbox's state through Get, or Get's
+// error prefixed with "error: ".
+func journeyLookState(ctx context.Context, s sandbox.Sandboxes, evt journeyStateEvent) string {
+	sbx, err := s.Get(ctx, evt.Changed.SandboxID)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return string(sbx.State)
+}
+
+// journeyStateEvent is one distinct state event a collector received.
+type journeyStateEvent struct {
+	ID       string
+	Type     string
+	TenantID string
+	Changed  sandbox.StateChanged
+	// Look is what the collector's look reported on the first delivery; empty without a look.
+	Look string
+	// Err is why the payload could not be decoded or the tenant could not be entered.
+	Err error
+}
+
+// journeyStateEvents collects the three state events of every registry opened on its bed, one entry
+// per event identifier however often the event is delivered, in the order they first arrived.
+// Safe for concurrent use.
+type journeyStateEvents struct {
+	look journeyEventLook
+
+	mu     sync.Mutex
+	seen   map[string]bool
+	events []journeyStateEvent
+	next   int
+	// arrived is closed and replaced on every new entry.
+	arrived chan struct{}
+}
+
+// CollectStateEvents subscribes a collector, under name, to the three state event types in every
+// registry opened on the bed from now on, and returns it. look, when not nil, runs once per
+// distinct event before it is recorded. Events reach it only when the bed's Outbox is set.
+func (b *journeyBed) CollectStateEvents(name string, look journeyEventLook) *journeyStateEvents {
+	c := &journeyStateEvents{look: look, seen: map[string]bool{}, arrived: make(chan struct{})}
+	for _, eventType := range []string{sandbox.EventStateSuspended, sandbox.EventStateResumed, sandbox.EventStateDestroyed} {
+		b.subscriptions = append(b.subscriptions, journeySubscription{eventType: eventType, name: name, handler: c.handler})
+	}
+	return c
+}
+
+func (c *journeyStateEvents) handler(caps journeyCapabilities) event.Handler {
+	return func(ctx context.Context, evt event.Event) error {
+		c.mu.Lock()
+		if c.seen[evt.ID] {
+			c.mu.Unlock()
+			return nil
+		}
+		c.seen[evt.ID] = true
+		c.mu.Unlock()
+
+		got := journeyStateEvent{ID: evt.ID, Type: evt.Type, TenantID: evt.TenantID}
+		if err := event.DecodePayload(evt.Payload, &got.Changed); err != nil {
+			got.Err = fmt.Errorf("decoding the payload: %w", err)
+		} else if c.look != nil {
+			lookCtx, err := caps.catalog.Enter(ctx, tenant.ID(evt.TenantID))
+			if err != nil {
+				got.Err = fmt.Errorf("entering the tenant %q: %w", evt.TenantID, err)
+			} else {
+				got.Look = c.look(lookCtx, caps.sandboxes, got)
+			}
+		}
+
+		c.mu.Lock()
+		c.events = append(c.events, got)
+		close(c.arrived)
+		c.arrived = make(chan struct{})
+		c.mu.Unlock()
+		return nil
+	}
+}
+
+// All returns every distinct event received so far, taken or not.
+func (c *journeyStateEvents) All() []journeyStateEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.events)
+}
+
+// Next takes the earliest event not taken yet, waiting for one for at most within, scaled by
+// coretest.Scale. It fails the test when none arrives or the event carries an Err.
+func (c *journeyStateEvents) Next(t *testing.T, within time.Duration) journeyStateEvent {
+	t.Helper()
+	return c.take(t, "", within)
+}
+
+// NextOfType takes events until one of eventType, waiting for it for at most within, scaled by
+// coretest.Scale; the events of other types it passes are taken too. It fails the test when none
+// arrives or the event carries an Err.
+func (c *journeyStateEvents) NextOfType(t *testing.T, eventType string, within time.Duration) journeyStateEvent {
+	t.Helper()
+	return c.take(t, eventType, within)
+}
+
+func (c *journeyStateEvents) take(t *testing.T, eventType string, within time.Duration) journeyStateEvent {
+	t.Helper()
+	bound := coretest.Scale(within)
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	for {
+		c.mu.Lock()
+		for c.next < len(c.events) {
+			got := c.events[c.next]
+			c.next++
+			if eventType == "" || got.Type == eventType {
+				c.mu.Unlock()
+				if got.Err != nil {
+					t.Fatalf("the state event %s %s: %v", got.Type, got.ID, got.Err)
+				}
+				return got
+			}
+		}
+		arrived := c.arrived
+		c.mu.Unlock()
+		select {
+		case <-arrived:
+		case <-timer.C:
+			want := "state event"
+			if eventType != "" {
+				want = eventType + " event"
+			}
+			t.Fatalf("no further %s arrived within %s; received so far: %+v", want, bound, c.All())
+		}
+	}
+}
+
+// journeyCall runs sandbox.CallPath for service in the sandbox with body on its standard input,
+// and returns its two streams and its finished record, whose ExitCode is call's. The whole run is
+// bounded by two minutes, scaled by coretest.Scale.
+func journeyCall(t *testing.T, ctx context.Context, s sandbox.Sandboxes, sandboxID, service string, body []byte) journeyResult {
+	t.Helper()
+	runCtx, cancel := context.WithTimeout(ctx, coretest.Scale(2*time.Minute))
+	defer cancel()
+	argv := []string{sandbox.CallPath, service}
+	c, err := s.Run(runCtx, sandboxID, sandbox.CommandSpec{Argv: argv, Stdin: true})
+	if err != nil {
+		t.Fatalf("running %q in the sandbox %s: %v", argv, sandboxID, err)
+	}
+	if _, err = s.WriteInput(runCtx, c.ID, bytes.NewReader(body), true); err != nil {
+		t.Fatalf("writing the request to the command %s %q: %v", c.ID, argv, err)
+	}
+	stdout := journeyReadOutput(t, ctx, s, c.ID, sandbox.Stdout, 2*time.Minute)
+	stderr := journeyReadOutput(t, ctx, s, c.ID, sandbox.Stderr, time.Minute)
+	return journeyResult{
+		Stdout:  stdout,
+		Stderr:  stderr,
+		Command: journeyWaitCommand(t, ctx, s, c.ID, time.Minute),
+	}
+}
+
 // TestHarnessRunsACommand checks that the harness runs a command and reads a file in a sandbox on
 // the real daemon, and that destroying the sandbox removes its compute instance.
 func TestHarnessRunsACommand(t *testing.T) {
@@ -618,6 +907,79 @@ func TestHarnessRunsACommand(t *testing.T) {
 		}
 		if strings.TrimSpace(got.Stderr) != "" {
 			t.Errorf("true wrote to standard error: %q", got.Stderr)
+		}
+	})
+}
+
+// TestHarnessEchoHandlerAnswers checks that the bed's echo handler answers a request sent through
+// sandbox.CallPath from a sandbox that declares Calls.
+func TestHarnessEchoHandlerAnswers(t *testing.T) {
+	t.Parallel()
+	forEachJourneyEngine(t, func(t *testing.T, e journeyEngine) {
+		bed := newJourneyBed(t, e)
+		bed.Echo = true
+		reg := bed.open(t)
+		ctx := journeyTenant(t, reg, "acme")
+
+		d := bed.declaration("echo")
+		d.Calls = true
+		sbx := journeyCreate(t, ctx, reg.Sandboxes, d)
+
+		body := []byte(`{"ask":"harness"}`)
+		got := journeyCall(t, ctx, reg.Sandboxes, sbx.ID, journeyEchoService, body)
+		if got.Command.Reason != sandbox.ReasonExited || got.Command.ExitCode != 0 {
+			t.Fatalf("call finished with reason %q and exit code %d, want %q and 0; standard error: %q",
+				got.Command.Reason, got.Command.ExitCode, sandbox.ReasonExited, got.Stderr)
+		}
+		var answer journeyEchoAnswer
+		if err := json.Unmarshal([]byte(got.Stdout), &answer); err != nil {
+			t.Fatalf("decoding the answer %q: %v", got.Stdout, err)
+		}
+		want := journeyEchoAnswer{Request: string(body), SandboxID: sbx.ID, Tenant: "acme"}
+		if answer != want {
+			t.Errorf("the answer is %+v, want %+v", answer, want)
+		}
+		calls := reg.Echo.Calls()
+		if len(calls) != 1 || calls[0].SandboxID != sbx.ID || calls[0].Tenant != "acme" || !bytes.Equal(calls[0].Request, body) {
+			t.Errorf("the handler recorded %+v, want one call from %s under acme with %q", calls, sbx.ID, body)
+		}
+	})
+}
+
+// TestHarnessReceivesStateEvents checks that a collector on a bed with the outbox receives the
+// sandbox's suspension and destruction events with their tenant and payload.
+func TestHarnessReceivesStateEvents(t *testing.T) {
+	t.Parallel()
+	forEachJourneyEngine(t, func(t *testing.T, e journeyEngine) {
+		bed := newJourneyBed(t, e)
+		bed.Outbox = true
+		events := bed.CollectStateEvents("harness", journeyLookState)
+		reg := bed.open(t)
+		ctx := journeyTenant(t, reg, "acme")
+		sbx := journeyCreate(t, ctx, reg.Sandboxes, bed.declaration("events"))
+
+		suspendCtx, cancelSuspend := context.WithTimeout(ctx, coretest.Scale(2*time.Minute))
+		defer cancelSuspend()
+		if err := reg.Sandboxes.Suspend(suspendCtx, sbx.ID, sandbox.SuspendOptions{}); err != nil {
+			t.Fatalf("suspending the sandbox: %v", err)
+		}
+		got := events.Next(t, time.Minute)
+		want := sandbox.StateChanged{SandboxID: sbx.ID, Reason: sandbox.SuspendRequested}
+		if got.Type != sandbox.EventStateSuspended || got.TenantID != "acme" || got.Changed != want {
+			t.Errorf("the first state event is %+v, want %s under acme with %+v", got, sandbox.EventStateSuspended, want)
+		}
+		if got.Look != string(sandbox.StateSuspended) {
+			t.Errorf("the sandbox looked %q when the suspension event arrived, want %q", got.Look, sandbox.StateSuspended)
+		}
+
+		destroyCtx, cancelDestroy := context.WithTimeout(ctx, coretest.Scale(2*time.Minute))
+		defer cancelDestroy()
+		if err := reg.Sandboxes.Destroy(destroyCtx, sbx.ID); err != nil {
+			t.Fatalf("destroying the sandbox: %v", err)
+		}
+		got = events.NextOfType(t, sandbox.EventStateDestroyed, time.Minute)
+		if got.TenantID != "acme" || got.Changed != (sandbox.StateChanged{SandboxID: sbx.ID}) {
+			t.Errorf("the destruction event is %+v, want one under acme for %s with no reason", got, sbx.ID)
 		}
 	})
 }
