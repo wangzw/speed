@@ -84,6 +84,7 @@ flowchart TD
 | agent 如何以与 HTTP 调用相同的准入调用接口操作 | operation 声明导出为工具，MCP 模块从契约片段生成工具，工具调用经进程内分派在目标端点的整条链上重放 | [mcp](modules/design-mcp.md)、[http](modules/http/design-http.md) |
 | agent 如何在工具调用之外得知新的事件，断线期间的事件如何补上 | 模块声明 MCP 事件并登记能按位置读取的来源，MCP 模块以一个已有读取接口的答复决定能否订阅，再从来源读出事件写在订阅的应答流上 | [mcp](modules/design-mcp.md) |
 | 业务后端如何让 agent 的命令在隔离环境里执行，并在自身重启之后查到结果 | 沙箱与命令各落一行记录，计算实例经后端接口建立并可重建，命令由注入沙箱的监督程序监督、结果写在沙箱内的文件里 | [sandbox](modules/design-sandbox.md) |
+| 平台的代码与执行环境里的命令如何取得第三方凭据，凭据过期或被工具刷新之后如何保持可用 | 一份凭据有一个原件所在与一把锁，刷新只发生在原件所在；要用凭据的一方登记为使用者，核心按使用者记账、续期与撤销；送进执行环境的由投放层按计划写成环境变量、文件或助手程序，工具会自己刷新的凭据以工具读写的目录为原件 | [credential](modules/credential/design-credential.md) |
 
 ### 装配与驱动
 
@@ -377,6 +378,8 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 **沙箱的隔离强度同样是装配与部署的结果，不是框架的承诺**。沙箱里执行的是不受信任的命令，隔离由装配的后端与部署者的配置共同给出：Docker 后端以非特权、去掉全部 capability 的容器承载沙箱，与主机共享内核；出站网络不受限，沙箱之间缺省互通、声明了隔离的除外，能挂进沙箱的内容不出部署者声明的各个挂载源，一个挂载源之内不再隔离。阻断沙箱对主机所在内网的访问、限制挂载目录的用量都不在任何模块之内（[sandbox](modules/design-sandbox.md) 的装配契约与非保证）。
 
+**进了执行环境的凭据不受框架保护**。[credential](modules/credential/design-credential.md) 的投放层把凭据以明文送进沙箱与主机上的运行环境，那里的任何进程都读得到；框架只承诺凭据在数据库里是密文、不进它自己的日志。泄露之后的损失由凭据自己的权限与寿命决定，这两项由登记凭据的一方控制（[ADR-credential-plaintext-delivery](../adr/adr-credential-plaintext-delivery.md)）。
+
 **请求路径的 panic 兜底是这条取向的一处例外：它是入口模块的承诺**。兜底层由 [http](modules/http/design-http.md) 内建、每端唯一，不装任何别的模块的进程同样有它。判据是这条能力不需要任何产生于依赖图上层的概念：不要身份、不要租户、不要执行变更的一方，只要接住一次调用并写出一次错误响应（结构由默认的 `application/problem+json` 或已交付的 `ErrorResponder` 决定，[REF-rfc9457](../references.md)），这里的“执行变更的一方”泛指发出调用的一方，与[认证](modules/authn/design-authn.md)身份上的实际操作者不是同一个概念，该文术语表有界定。因而按横切归属的判据落在持有拦截点的模块（[ADR-http-recovery](../adr/adr-http-recovery.md)、[ADR-http-errors](../adr/adr-http-errors.md)）。宿主为入口模块预置的实例不是它的产物时，这份承诺不随之而来，那个实例怎样对外提供服务由预置的一方负责（见 [http](modules/http/design-http.md)）。
 
 **同一个二进制、同一份配置下，未认证者借 HTTP 应答的差异判断不出一个路由模块是否在运行，只要它不对端点上的每个请求起作用、在各端点上也没有[匿名路由](../glossary.md)；模块内随装配挂载、不含匿名路由的路由组同样如此**。这是入口模块与认证网关合起来的承诺：入口模块只按端点在配置里写的[认领前缀](../glossary.md)为请求选端，选端不随装配变化（[http](modules/http/design-http.md) 的分派 handler）；受守端点上不命中匿名登记的未认证请求，网关一律写出与匹配了哪条路由、有没有匹配都无关的同一个拒绝（[authn-gate](modules/authn/design-authn-gate.md) 的请求期判定）。承诺带前提：网关与入口模块的路由器都由各自的模块构造，两次运行中对端点上每个请求起作用的模块相同、配置与运行期状态相同，链上排在网关之外的层不按路由作答，同一端点上匿名路由与其余路由的匹配域不相交；任一条不成立时不作承诺，逐条见 [http](modules/http/design-http.md)（[ADR-http-dispatch](../adr/adr-http-dispatch.md)、[ADR-authn-unmatched-request](../adr/adr-authn-unmatched-request.md)）。**承诺不覆盖对端点上每个请求都起作用、不按路由区分的模块**，它们的在场体现在每个应答上，例如凭据后端、`http.cors`、`http.hostguard`、i18n 与 `ratelimit` 的来源地址层，判定见 [http](modules/http/design-http.md) 术语表的应答塑形模块；**也不覆盖带匿名路由的模块**：匿名路由本就对未认证请求作答，所属模块的在场可经这些路由本身探出（[authn](modules/authn/design-authn.md) 的非保证）。
@@ -488,6 +491,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [notification](modules/notification/design-notification.md) | 已实现 |
 | [objectstore](modules/design-objectstore.md) | 已实现 |
 | [sandbox](modules/design-sandbox.md) | 部分实现 |
+| [credential](modules/credential/design-credential.md) | 未实现 |
 | [feature](modules/design-feature.md) | 已实现 |
 | [ops](modules/design-ops.md) | 已实现 |
 | [mcp](modules/design-mcp.md) | 已实现 |

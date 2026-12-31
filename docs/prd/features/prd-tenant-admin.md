@@ -253,9 +253,9 @@
 
 ### REQ-tenant-admin-026
 
-组织管理面必须只展示治理权限供授予。治理集是封闭集：`authz.tenant.role.read`、`authz.tenant.role.manage`、`settings.tenant.read`、`settings.tenant.write`、`tenant.profile.read`、`tenant.profile.write`、`authn.membership.manage` 与 `authn.idp.manage`；服务账户的管理权限是否在其中，由 REQ-service-account-033 规定；平台域权限与其他非治理权限不出现在目录中。目录返回完整治理集，不按调用者可授予集合过滤。目录读取本身的行为契约见 REQ-platform-config-026。
+组织管理面必须只展示治理权限供授予。治理集是封闭集：`authz.tenant.role.read`、`authz.tenant.role.manage`、`settings.tenant.read`、`settings.tenant.write`、`tenant.profile.read`、`tenant.profile.write`、`authn.membership.manage` 与 `authn.idp.manage`；服务账户的管理权限是否在其中，由 REQ-service-account-033 规定；部署装配了凭据的管理接口时另含凭据的读取与管理权限（REQ-credential-042）；平台域权限与其他非治理权限不出现在目录中。目录返回完整治理集，不按调用者可授予集合过滤。目录读取本身的行为契约见 REQ-platform-config-026。
 
-- **验收**：权限目录只含上列治理权限与 REQ-service-account-033 规定的那一项；平台管理、账户、会话、审计、租户名册、代为操作、短信模板与全局设置相关权限都不出现；调用者不持有某项治理权限时该项仍出现，只是不可授予；目录不因某个模块新声明一条权限而自动扩大。
+- **验收**：权限目录只含上列治理权限、REQ-service-account-033 规定的那一项，以及装配了凭据的管理接口时凭据的读取与管理权限；平台管理、账户、会话、审计、租户名册、代为操作、短信模板与全局设置相关权限都不出现；调用者不持有某项治理权限时该项仍出现，只是不可授予；目录不因某个模块新声明一条权限而自动扩大。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the administrator invites, governs and switches the organization` 的 step 10 覆盖目录默认折叠、展开后的治理集与平台权限不出现；不可授予标记未由 e2e 驱动。
 

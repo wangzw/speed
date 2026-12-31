@@ -69,6 +69,7 @@
 | REF-rfc8414 | RFC 8414: OAuth 2.0 Authorization Server Metadata | IETF 标准，定义授权服务器在 well-known 路径发布的元数据文档 | <https://www.rfc-editor.org/info/rfc8414/> | — |
 | REF-rfc8555 | RFC 8555: Automatic Certificate Management Environment (ACME) | IETF 标准，定义自动签发证书的 ACME 协议及 HTTP-01 等挑战 | <https://www.rfc-editor.org/info/rfc8555/> | — |
 | REF-rfc8615 | RFC 8615: Well-Known Uniform Resource Identifiers (URIs) | IETF 标准，定义 `/.well-known/` 路径前缀及其登记规则 | <https://www.rfc-editor.org/info/rfc8615/> | — |
+| REF-rfc8628 | RFC 8628: OAuth 2.0 Device Authorization Grant | IETF 标准，定义 OAuth 2.0 的设备授权流程 | <https://www.rfc-editor.org/info/rfc8628/> | — |
 | REF-rfc8693 | RFC 8693: OAuth 2.0 Token Exchange | IETF 标准，定义 OAuth 2.0 令牌交换及 `act` 等声明 | <https://www.rfc-editor.org/info/rfc8693/> | — |
 | REF-rfc8707 | RFC 8707: Resource Indicators for OAuth 2.0 | IETF 标准，定义授权与令牌请求中点名目标资源的 `resource` 参数及 `invalid_target` 错误 | <https://www.rfc-editor.org/info/rfc8707/> | — |
 | REF-rfc8705 | RFC 8705: OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens | IETF 标准，定义以双向 TLS 认证 OAuth 客户端并把访问令牌绑定到证书 | <https://www.rfc-editor.org/info/rfc8705/> | — |
@@ -132,6 +133,8 @@
 | REF-gin-contrib-cors | gin-contrib/cors | Gin 的跨源资源共享（CORS）中间件 | <https://github.com/gin-contrib/cors> | v1 |
 | REF-gin-contrib-sessions | gin-contrib/sessions | Gin 的会话中间件，建立在 gorilla/sessions 之上 | <https://github.com/gin-contrib/sessions> | — |
 | REF-gmsm | tjfoc/gmsm | 国密 SM2、SM3、SM4 算法的 Go 实现 | <https://github.com/tjfoc/gmsm> | — |
+| REF-fsnotify | fsnotify | Go 语言的跨平台文件系统通知库 | <https://github.com/fsnotify/fsnotify> | v1 |
+| REF-git-credentials | gitcredentials | Git 的手册页，说明 Git 怎样取得用户名与口令，以及 credential helper 的用法 | <https://git-scm.com/docs/gitcredentials> | — |
 | REF-go-crypt | go-crypt/crypt | Go 语言的多算法口令哈希库，解码、校验与写出多种 crypt 格式 | <https://github.com/go-crypt/crypt> | — |
 | REF-go-github | go-github | GitHub REST API 的 Go 客户端库 | <https://github.com/google/go-github> | — |
 | REF-go-jose | go-jose | Go 语言的 JOSE 实现，覆盖 JWS、JWE、JWK 与 JWT | <https://github.com/go-jose/go-jose> | v4 |
@@ -214,7 +217,11 @@
 | REF-aliyun-sms | 阿里云短信服务 | 阿里云的短信发送服务文档，含签名与模板审核 | <https://help.aliyun.com/zh/sms/> | — |
 | REF-amazon-s3 | Amazon S3 | AWS 对象存储服务及其 API，含预签名 URL | <https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html> | — |
 | REF-aws-end-user-messaging-sms | AWS End User Messaging SMS (Amazon Pinpoint SMS and Voice, version 2) API | AWS 短信与语音发送服务的 API 文档，含 `SendTextMessage` | <https://docs.aws.amazon.com/pinpoint/latest/apireference_smsvoicev2/Welcome.html> | v2 |
+| REF-claude-code-authentication | Claude Code: Authentication | Claude Code 的认证文档，含登录凭据的存放位置、长期令牌与登录的截止时间 | <https://code.claude.com/docs/en/authentication> | 2026-12-31 |
+| REF-claude-code-env-vars | Claude Code: Environment variables | Claude Code 的环境变量参考 | <https://code.claude.com/docs/en/env-vars> | 2026-12-31 |
+| REF-claude-code-troubleshoot-install | Claude Code: Troubleshoot installation and login | Claude Code 的安装与登录排障文档，含登录过期的各种成因 | <https://code.claude.com/docs/en/troubleshoot-install> | 2026-12-31 |
 | REF-cloudflare-turnstile | Cloudflare Turnstile | Cloudflare 的人机验证服务，含服务端校验接口 siteverify | <https://developers.cloudflare.com/turnstile/> | — |
+| REF-codex-ci-auth | Codex: Maintain Codex account auth in CI/CD | Codex 在持续集成里以账号登录运行时的登录文件维护办法 | <https://learn.chatgpt.com/docs/auth/ci-cd-auth.md> | 2026-12-31 |
 | REF-fly-io | Fly.io | 应用部署平台，含 Machines、卷、机密、Fly Proxy 与 `Fly-Client-IP` 头 | <https://docs.fly.io/> | — |
 | REF-github-actions-oidc | GitHub Actions OpenID Connect 参考 | Actions 为一次运行签发的 OIDC 令牌：所需权限、签发者、受众和声明 | <https://docs.github.com/en/actions/reference/security/oidc> | — |
 | REF-github-oauth-apps | GitHub: Authorizing OAuth apps | GitHub OAuth 应用的授权码流程文档 | <https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps> | — |

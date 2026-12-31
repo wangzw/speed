@@ -34,6 +34,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [notification](modules/notification/README.md) | 通知：站内信收件箱、按类型的渠道偏好、经作业队列的出站投递与实时推送；收件箱、偏好、投递与推送为其子模块 |
 | [objectstore](modules/design-objectstore.md) | 对象存储：对象的声明与生命周期、上传窗口与过期清扫，字节经可插拔接口存取；本地目录与 S3（[REF-amazon-s3](../references.md)）各为一个后端 |
 | [sandbox](modules/design-sandbox.md) | agent 沙箱：沙箱的创建、挂起、恢复与销毁，沙箱内命令的执行、输出读取与取消，并发上限与对账；计算实例经可插拔的后端接口建立，Docker（[REF-docker-engine-api](../references.md)）为一个后端 |
+| [credential](modules/credential/README.md) | 凭据：第三方凭据的保管、使用者与取用的记账、取值的续期与用户授权的取得；原件在数据库或由工具读写的目录里；把凭据送进执行环境的投放层与管理面为其子模块 |
 | [feature](modules/design-feature.md) | 特性：模块以资源声明的特性、条件特性在运行期的报告、按启用集算出并只对已认证者发布的特性文档 |
 | [ops](modules/design-ops.md) | 运维模块：探针路由与合并后的 API 规格，读取各模块声明的 OpenAPI（[REF-openapi](../references.md)）片段 |
 | [mcp](modules/design-mcp.md) | MCP 服务器：从导出的 operation 的契约片段生成工具，工具调用在进程内经目标端点的链重放；模块声明的 MCP 事件经 events 扩展供 agent 订阅 |

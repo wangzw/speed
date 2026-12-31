@@ -465,6 +465,15 @@
 | [沙箱的挂载经部署者声明的挂载源，不收任意主机路径](adr-sandbox-mount-sources.md) |
 | [沙箱里命令的输出只交付一次，没有读走的部分按沙箱设总量上限，到上限时删最早的](adr-sandbox-output-delivery.md) |
 
+## 凭据
+
+| 记录 |
+|---|
+| [凭据以明文交给执行环境，不在执行环境与第三方服务之间做代理](adr-credential-plaintext-delivery.md) |
+| [工具会刷新的凭据以工具读写的目录为原件所在，在同一台主机上共用](adr-credential-directory-form.md) |
+| [工具自有的登录由官方工具在临时沙箱里刷新，平台不作它的客户端](adr-credential-refresh-by-official-tool.md) |
+| [沙箱里的助手程序经沙箱模块提供的通道向平台取值，不经挂载目录里的套接字](adr-credential-helper-channel.md) |
+
 ## 宿主
 
 | 记录 |

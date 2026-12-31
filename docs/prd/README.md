@@ -1,6 +1,6 @@
 # starters/demo：需求文档
 
-这套文档规定 starters/demo 对使用者的行为义务。demo 是本仓库可运行、可拷走的 SaaS 骨架，把 `pkg/` 的模块装配成一个可部署给终端用户的程序；文档从系统外部描述它必须做到什么，覆盖登录与注册、账户与安全、程序化访问、服务账户、租户与成员、租户管理、平台运营、通知、界面偏好、部署运维；另含提供给使用者所写业务模块的能力 agent 沙箱，demo 自身不装配它。
+这套文档规定 starters/demo 对使用者的行为义务。demo 是本仓库可运行、可拷走的 SaaS 骨架，把 `pkg/` 的模块装配成一个可部署给终端用户的程序；文档从系统外部描述它必须做到什么，覆盖登录与注册、账户与安全、程序化访问、服务账户、租户与成员、租户管理、平台运营、通知、界面偏好、部署运维；另含提供给使用者所写业务模块的能力 agent 沙箱、第三方凭据与凭据的投放，demo 自身不装配它们。
 
 ## 索引
 
@@ -42,6 +42,9 @@
 | 为第三方工具开一个服务账户并交付密钥 | [为第三方工具开一个服务账户并交付密钥](journeys/journey-service-account-for-tool.md) |
 | 在沙箱里完成一项跨越重启的长时间工作 | [在沙箱里完成一项跨越重启的长时间工作](journeys/journey-sandbox-long-running-work.md) |
 | 与沙箱里的交互式程序协作 | [与沙箱里的交互式程序协作并访问它开的服务](journeys/journey-sandbox-interactive-program.md) |
+| 授权之后在沙箱里持续推送代码 | [成员授权代码托管服务之后，沙箱里的长时间工作持续可以推送代码](journeys/journey-credential-authorized-repository-work.md) |
+| 多个沙箱共用一份工具登录 | [在一个沙箱里登录命令行工具，多个沙箱共用这份登录](journeys/journey-credential-shared-tool-login.md) |
+| 服务端直接取用凭据与主机上运行工具 | [业务模块在服务端代成员调用第三方接口，并在主机上直接运行工具](journeys/journey-credential-backend-direct-use.md) |
 
 ### 能力
 
@@ -59,6 +62,8 @@
 | 平台设置与授权 | [平台设置与授权](features/prd-platform-config.md) |
 | 通知 | [通知](features/prd-notifications.md) |
 | agent 沙箱 | [agent 沙箱](features/prd-sandbox.md) |
+| 第三方凭据 | [第三方凭据](features/prd-credential.md) |
+| 凭据的投放 | [凭据的投放](features/prd-credential-delivery.md) |
 | 防滥用 | [防滥用](features/prd-abuse.md) |
 | 界面偏好 | [界面偏好](features/prd-presentation.md) |
 | 部署与运维 | [部署与运维](features/prd-deployment.md) |

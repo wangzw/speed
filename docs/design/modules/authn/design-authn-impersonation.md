@@ -500,6 +500,7 @@ authn 之外的模块与宿主经 `Gate.Impersonable` 登记的路由不在这�
 | `DELETE Bt/:tenant/members/:account` | 照常 | 收回成员资格，不授予任何人。 |
 | `DELETE Bt/:tenant/sso/providers/:id`、`DELETE Bt/:tenant/sso/providers/:id/domains/:domain`、`POST Bt/:tenant/sso/providers/:id/reverify-domains` | 照常 | 只能拿掉登录途径；重新验证只复核已验证的域，复核不过的域退出发现。 |
 | `POST Bt/:tenant/sso/providers/:id/metadata/refresh` | 照常 | 从提供方已存的元数据地址取数据，换地址要改写提供方，而改写已被拒绝。 |
+| `credential.admin` 租户组的写：`/api/v1/tenants/:tenant/credentials` 之下的 `POST`、`PUT`、`PATCH`、`DELETE` 各条路由 | 照常 | 写的是租户级的第三方凭据，不授予任何人登录或成员资格；归成员的凭据不经这些路由，对它们的写入由 [credential.admin](../credential/design-credential-admin.md) 在代为操作期间拒绝。 |
 | `DELETE Bt/:tenant/invitations/:id`、`POST Bt/:tenant/invitations/:id/resend` | 照常 | 撤销只收回；重发不改地址、角色与期限，接受要求接受人持有被邀请地址的已证明邮箱，发起者拿到新令牌也兑现不了。 |
 | `POST Bt/:tenant/service-accounts`、`PATCH Bt/:tenant/service-accounts/:id`、`DELETE Bt/:tenant/service-accounts/:id`、`POST Bt/:tenant/service-accounts/:id/status` | 照常 | 新建的服务账户没有凭据，服务密钥的签发在代为操作期间已被拒绝，工作负载身份映射到哪个服务账户由宿主的 `WorkloadResolver` 决定；启用只恢复代为操作之外签出的密钥，发起者拿不到这些密钥（[design-authn-serviceaccount](design-authn-serviceaccount.md)）。 |
 | `POST Bt/:tenant/service-accounts/:id/secrets`、`DELETE Bt/:tenant/service-accounts/:id/secrets/:secret` | 拒绝 | 见上表“服务密钥的签发与撤销”。 |
