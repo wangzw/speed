@@ -162,14 +162,14 @@ func leaseAwaitPause(t *testing.T, gdb *gorm.DB, refused *atomic.Int64, n int64)
 	if err != nil {
 		t.Fatalf("reaching the connection pool: %v", err)
 	}
-	leaseWaitFor(t, fmt.Sprintf("%d refused takes", n), func() bool {
+	leaseWaitFor(t, fmt.Sprintf("%d refused takes", n), coretest.Scale(5*time.Second), func() bool {
 		return refused.Load() >= n && pool.Stats().InUse == 0
 	})
 }
 
-func leaseWaitFor(t *testing.T, what string, cond func() bool) {
+func leaseWaitFor(t *testing.T, what string, limit time.Duration, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(coretest.Scale(5 * time.Second))
+	deadline := time.Now().Add(limit)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -459,16 +459,22 @@ func TestLeaseAcquireMissingRowIsNotFound(t *testing.T) {
 func TestLeaseRenewsInRealTime(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newLeaseFixture(t, e)
-		f.td.tunables.LeaseDuration = 2 * time.Second
+		// A renewal statement that outlasts its timeout, a quarter of the
+		// duration, loses the lease at once, even when it committed: 10s, the
+		// shortest lease-duration the setting accepts, gives each one 2.5s.
+		f.td.tunables.LeaseDuration = coretest.Scale(10 * time.Second)
 		f.seed(t, tablesTestTenant, leaseEnv, "", nil)
 		lease := f.take(t, leaseEnv, false)
 		duration := f.td.tunables.LeaseDuration
+		// The renewal a round waits for starts within a quarter of the duration
+		// after the clock read and ends within its timeout, another quarter.
+		limit := duration/2 + coretest.Scale(5*time.Second)
 
 		for round := 1; round <= 2; round++ {
 			token := f.row(t, leaseEnv).LeaseHolder
 			f.setLease(t, leaseEnv, token, new(int64(5)))
 			before := f.dbNow(t)
-			leaseWaitFor(t, fmt.Sprintf("renewal %d", round), func() bool {
+			leaseWaitFor(t, fmt.Sprintf("renewal %d", round), limit, func() bool {
 				until := f.row(t, leaseEnv).LeaseUntil
 				return until != nil && *until >= before+duration.Milliseconds()
 			})
