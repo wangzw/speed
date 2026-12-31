@@ -43,6 +43,11 @@ func (p *product) routes(g group) []route {
 			routeOf(p, g, tenantDisableOperation, switchCredential[tenantCredentialInput](p, false)),
 			routeOf(p, g, tenantEnableOperation, switchCredential[tenantCredentialInput](p, true)),
 			routeOf(p, g, tenantDeleteOperation, deleteCredential[tenantDeleteInput](p)),
+			routeOf(p, g, tenantAuthBeginOperation, beginAuthorization[tenantAuthBeginInput](p)),
+			routeOf(p, g, tenantAuthCompleteOperation, completeAuthorization[tenantAuthCompleteInput](p)),
+			routeOf(p, g, tenantAuthPollOperation, pollAuthorization[tenantAuthInput](p)),
+			routeOf(p, g, tenantAuthGetOperation, showAuthorization[tenantAuthInput](p)),
+			routeOf(p, g, tenantAuthCancelOperation, cancelAuthorization[tenantAuthInput](p)),
 		}
 	}
 	return []route{
@@ -56,6 +61,11 @@ func (p *product) routes(g group) []route {
 		routeOf(p, g, selfDisableOperation, switchCredential[selfCredentialInput](p, false)),
 		routeOf(p, g, selfEnableOperation, switchCredential[selfCredentialInput](p, true)),
 		routeOf(p, g, selfDeleteOperation, deleteCredential[selfDeleteInput](p)),
+		routeOf(p, g, selfAuthBeginOperation, beginAuthorization[selfAuthBeginInput](p)),
+		routeOf(p, g, selfAuthCompleteOperation, completeAuthorization[selfAuthCompleteInput](p)),
+		routeOf(p, g, selfAuthPollOperation, pollAuthorization[selfAuthInput](p)),
+		routeOf(p, g, selfAuthGetOperation, showAuthorization[selfAuthInput](p)),
+		routeOf(p, g, selfAuthCancelOperation, cancelAuthorization[selfAuthInput](p)),
 	}
 }
 

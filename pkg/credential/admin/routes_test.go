@@ -482,7 +482,7 @@ type openGate struct {
 
 func (g *openGate) Open(method, path string) { g.opened = append(g.opened, mountedRoute{method, path}) }
 
-// TestEveryRouteIsMountedGuardedAndDeclaredOpen checks that both groups mount their ten routes on every endpoint, only the tenant group passes the route guard, and the gate is told all twenty are open.
+// TestEveryRouteIsMountedGuardedAndDeclaredOpen checks that both groups mount their fifteen routes on every endpoint, only the tenant group passes the route guard, and the gate is told all thirty are open.
 func TestEveryRouteIsMountedGuardedAndDeclaredOpen(t *testing.T) {
 	rig := newProductRig()
 	counting := &countingGuard{}
@@ -496,16 +496,16 @@ func TestEveryRouteIsMountedGuardedAndDeclaredOpen(t *testing.T) {
 	}
 	rig.p.declareOpen()
 
-	if counting.wrapped != 20 {
-		t.Errorf("the tenant administration guard wrapped %d handlers, want 20: ten routes on each of two endpoints", counting.wrapped)
+	if counting.wrapped != 30 {
+		t.Errorf("the tenant administration guard wrapped %d handlers, want 30: fifteen routes on each of two endpoints", counting.wrapped)
 	}
 	for _, name := range []string{"api", "internal"} {
 		var paths []string
 		for _, route := range router.endpoints[name].registered() {
 			paths = append(paths, route.method+" "+route.path)
 		}
-		if len(paths) != 20 {
-			t.Errorf("endpoint %s carries %d routes %v, want 20", name, len(paths), paths)
+		if len(paths) != 30 {
+			t.Errorf("endpoint %s carries %d routes %v, want 30", name, len(paths), paths)
 		}
 		for _, route := range router.endpoints[name].registered() {
 			if !strings.HasPrefix(route.path, "/api/v1/tenants/:tenant/credentials") && !strings.HasPrefix(route.path, selfBase) {
@@ -513,8 +513,8 @@ func TestEveryRouteIsMountedGuardedAndDeclaredOpen(t *testing.T) {
 			}
 		}
 	}
-	if len(gate.opened) != 20 {
-		t.Fatalf("the gate was told %d routes are open, want 20: %v", len(gate.opened), gate.opened)
+	if len(gate.opened) != 30 {
+		t.Fatalf("the gate was told %d routes are open, want 30: %v", len(gate.opened), gate.opened)
 	}
 	api := router.endpoints["api"].registered()
 	for _, open := range gate.opened {
@@ -527,8 +527,8 @@ func TestEveryRouteIsMountedGuardedAndDeclaredOpen(t *testing.T) {
 // TestNoOperationExportedAsTool checks that no declared operation exports an MCP tool.
 func TestNoOperationExportedAsTool(t *testing.T) {
 	for _, set := range []speedhttp.Operations{tenantOperations, selfOperations} {
-		if len(set) != 10 {
-			t.Errorf("an operation set holds %d operations, want 10", len(set))
+		if len(set) != 15 {
+			t.Errorf("an operation set holds %d operations, want 15", len(set))
 		}
 		for _, declared := range set {
 			if d := declared.Descriptor(); d.Tool != nil {

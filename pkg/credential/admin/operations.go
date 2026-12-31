@@ -319,6 +319,11 @@ var tenantOperations = speedhttp.Operations{
 	tenantDisableOperation,
 	tenantEnableOperation,
 	tenantDeleteOperation,
+	tenantAuthBeginOperation,
+	tenantAuthCompleteOperation,
+	tenantAuthPollOperation,
+	tenantAuthGetOperation,
+	tenantAuthCancelOperation,
 }
 
 var selfOperations = speedhttp.Operations{
@@ -332,4 +337,155 @@ var selfOperations = speedhttp.Operations{
 	selfDisableOperation,
 	selfEnableOperation,
 	selfDeleteOperation,
+	selfAuthBeginOperation,
+	selfAuthCompleteOperation,
+	selfAuthPollOperation,
+	selfAuthGetOperation,
+	selfAuthCancelOperation,
 }
+
+const (
+	tenantAuthBeginPath    = "/:tenant/credentials/authorizations"
+	tenantAuthCompletePath = "/:tenant/credentials/authorizations/complete"
+	tenantAuthOnePath      = "/:tenant/credentials/authorizations/:auth"
+	tenantAuthPollPath     = "/:tenant/credentials/authorizations/:auth/poll"
+
+	selfAuthBeginPath    = "/credentials/authorizations"
+	selfAuthCompletePath = "/credentials/authorizations/complete"
+	selfAuthOnePath      = "/credentials/authorizations/:auth"
+	selfAuthPollPath     = "/credentials/authorizations/:auth/poll"
+)
+
+type tenantAuthBeginInput struct {
+	_ struct{} `description:"The body of a request that starts an authorization for a tenant-level credential."`
+
+	Tenant string `path:"tenant" description:"The tenant's name, and the route's policy domain named in the path. The path-tenant layer holds it to the tenant the request resolved to; the platform domain and a name that is not that tenant answer 404 without a body."`
+
+	Provider    string   `json:"provider" required:"true" description:"The provider to authorize at, as GET kinds lists it in providers."`
+	Flow        string   `json:"flow" required:"true" description:"The authorization flow: code or device."`
+	Name        string   `json:"name" description:"The new credential's name, unique among the tenant's credentials. Required unless credential is given."`
+	Description string   `json:"description" description:"The new credential's free-text description. Absent means empty."`
+	Scopes      []string `json:"scopes" description:"The scopes to ask the provider for. Absent means the provider's configured scopes."`
+	Credential  string   `json:"credential" description:"The identifier of a tenant-level credential to authorize again. Absent starts an authorization for a new credential."`
+}
+
+type selfAuthBeginInput struct {
+	_ struct{} `description:"The body of a request that starts an authorization for one of the caller's own credentials."`
+
+	Provider    string   `json:"provider" required:"true" description:"The provider to authorize at, as GET kinds lists it in providers."`
+	Flow        string   `json:"flow" required:"true" description:"The authorization flow: code or device."`
+	Name        string   `json:"name" description:"The new credential's name, unique among the caller's own credentials. Required unless credential is given."`
+	Description string   `json:"description" description:"The new credential's free-text description. Absent means empty."`
+	Scopes      []string `json:"scopes" description:"The scopes to ask the provider for. Absent means the provider's configured scopes."`
+	Credential  string   `json:"credential" description:"The identifier of one of the caller's own credentials to authorize again. Absent starts an authorization for a new credential."`
+}
+
+type tenantAuthCompleteInput struct {
+	_ struct{} `description:"The body of a request that completes a code-flow authorization with what the provider's callback brought back."`
+
+	Tenant string `path:"tenant" description:"The tenant's name, and the route's policy domain named in the path. The path-tenant layer holds it to the tenant the request resolved to; the platform domain and a name that is not that tenant answer 404 without a body."`
+
+	State string `json:"state" required:"true" description:"The state the provider's callback brought back. It must not be empty."`
+	Code  string `json:"code" description:"The code the provider's callback brought back. Empty or absent when the user refused at the provider, which fails the authorization as denied."`
+}
+
+type selfAuthCompleteInput struct {
+	_ struct{} `description:"The body of a request that completes a code-flow authorization with what the provider's callback brought back."`
+
+	State string `json:"state" required:"true" description:"The state the provider's callback brought back. It must not be empty."`
+	Code  string `json:"code" description:"The code the provider's callback brought back. Empty or absent when the user refused at the provider, which fails the authorization as denied."`
+}
+
+type tenantAuthInput struct {
+	Tenant string `path:"tenant" description:"The tenant's name, and the route's policy domain named in the path. The path-tenant layer holds it to the tenant the request resolved to; the platform domain and a name that is not that tenant answer 404 without a body."`
+	Auth   string `path:"auth" description:"The authorization session's identifier, which is not a secret. A session that does not exist, has expired or was not started for a tenant-level credential answers 404."`
+}
+
+type selfAuthInput struct {
+	Auth string `path:"auth" description:"The authorization session's identifier, which is not a secret. A session that does not exist, has expired or was not started by the caller answers 404."`
+}
+
+// authFailures is accessFailures for an authorization route, whose 404 also
+// covers the object the route names: missing describes it.
+func authFailures(g group, write bool, missing string, extra ...speedhttp.Response) []speedhttp.Response {
+	failures := accessFailures(g, write, false, extra...)
+	for i := range failures {
+		if failures[i].Status == http.StatusNotFound {
+			failures[i].Description += ", or " + missing + " (not-found)"
+		}
+	}
+	return failures
+}
+
+const (
+	missingSession         = "the authorization session does not exist, has expired or lies outside the group's scope"
+	authorizationConflicts = "another call is completing the authorization (authorization-busy), or the authorization has failed (authorization-failed, with the classified cause in detail when it is known)"
+	obtainingConflicts     = ", the name is taken among the group's credentials (name-taken), the credential quota is reached (quota-exceeded), or the authorization reached another third-party account than the credential holds (account-changed)"
+
+	authBeginSummary    = "Start an authorization at a provider"
+	authBeginText       = "Starts an authorization that obtains a credential through the user's consent at a provider, or authorizes an existing credential of the group again. A new credential's identifier is generated here and written to the mandatory audit row before the core is called; if that row cannot be written nothing is started and the answer is 503. The answer carries the session's identifier and deadline, with url and state for the code flow, or user_code, verification_url and interval for the device flow. state and url appear in this answer only."
+	authCompleteSummary = "Complete a code-flow authorization"
+	authCompleteText    = "Completes a code-flow authorization with the state and code the provider's callback brought back; the host's callback page calls it. The session must have been started in the same group by the same owner, or the answer is 404. An empty code records the user's refusal and fails the session as denied. A mandatory audit row is written before the core is called; if it cannot be written nothing changes and the answer is 503. Completing the same session again answers the same credential."
+	authPollSummary     = "Ask the provider once whether a device-flow authorization has completed"
+	authPollText        = "Asks the provider once whether the user has completed a device-flow authorization. Every call writes a mandatory audit row before the provider is asked; if it cannot be written the provider is not asked and the answer is 503. An authorization that has not completed yet answers 200 with status pending, the interval to wait before the next poll and the session's deadline, and leaves a failed audit row beside the allowed one."
+	authGetSummary      = "Show an authorization's progress"
+	authGetText         = "Shows an authorization session's status without asking the provider: the credential once it has completed, the classified cause once it has failed. A completed session answers the same until it expires. state and url are always null here."
+	authCancelSummary   = "Cancel an authorization in progress"
+	authCancelText      = "Cancels an authorization that has not finished; completing or polling it afterwards answers 404. A mandatory audit row is written before the core is called; if it cannot be written nothing changes and the answer is 503."
+)
+
+func authBeginOperation[In any](id, path string, g group, name string) speedhttp.Operation[In, CredentialAdminAuthorizationView] {
+	return speedhttp.NewOperation[In, CredentialAdminAuthorizationView](id, http.MethodPost, path, authBeginSummary, authBeginText,
+		jsonBody("The authorization to start.", name),
+		responsesOf(okWithBody(http.StatusCreated, "The authorization was started"), authFailures(g, true,
+			"the credential to authorize again does not exist or lies outside the group's scope",
+			invalidFailure("The body is malformed, the provider or flow is empty, the flow is neither code nor device, the name is empty for a new credential, or the provider is not declared"),
+			conflictFailure("The core refused the authorization: "+authorizationConflicts+obtainingConflicts))))
+}
+
+func authCompleteOperation[In any](id, path string, g group) speedhttp.Operation[In, CredentialAdminAuthorizationView] {
+	return speedhttp.NewOperation[In, CredentialAdminAuthorizationView](id, http.MethodPost, path, authCompleteSummary, authCompleteText,
+		jsonBody("What the provider's callback brought back.", "CredentialAdminAuthorizationCompleteRequest"),
+		responsesOf(okWithBody(http.StatusOK, "The authorization has completed; only status and credential carry values"),
+			authFailures(g, true, "the state matches no session the group's owner started",
+				invalidFailure("The body is malformed or the state is empty"),
+				conflictFailure("The core refused the completion: "+authorizationConflicts+obtainingConflicts))))
+}
+
+func authPollOperation[In any](id, path string, g group) speedhttp.Operation[In, CredentialAdminAuthorizationView] {
+	return speedhttp.NewOperation[In, CredentialAdminAuthorizationView](id, http.MethodPost, path, authPollSummary, authPollText, nil,
+		responsesOf(okWithBody(http.StatusOK, "The authorization has completed (status completed, with the credential), or has not completed yet (status pending, with interval)"),
+			authFailures(g, true, missingSession,
+				invalidFailure("The session identifier is malformed"),
+				conflictFailure("The core refused the poll: "+authorizationConflicts+obtainingConflicts))))
+}
+
+func authGetOperation[In any](id, path string, g group) speedhttp.Operation[In, CredentialAdminAuthorizationView] {
+	return speedhttp.NewOperation[In, CredentialAdminAuthorizationView](id, http.MethodGet, path, authGetSummary, authGetText, nil,
+		responsesOf(okWithBody(http.StatusOK, "The authorization session"),
+			authFailures(g, false, missingSession,
+				invalidFailure("The session identifier is malformed"),
+				conflictFailure("The core refused the read: "+authorizationConflicts))))
+}
+
+func authCancelOperation[In any](id, path string, g group) speedhttp.Operation[In, credentialGone] {
+	return speedhttp.NewOperation[In, credentialGone](id, http.MethodDelete, path, authCancelSummary, authCancelText, nil,
+		responsesOf(noContent("The authorization was cancelled"),
+			authFailures(g, true, missingSession,
+				invalidFailure("The session identifier is malformed"),
+				conflictFailure("The core refused the cancellation: "+authorizationConflicts))))
+}
+
+var (
+	tenantAuthBeginOperation    = authBeginOperation[tenantAuthBeginInput]("credential.admin.tenant.authorizations.begin", tenantAuthBeginPath, tenantGroup, "CredentialAdminTenantAuthorizationBeginRequest")
+	tenantAuthCompleteOperation = authCompleteOperation[tenantAuthCompleteInput]("credential.admin.tenant.authorizations.complete", tenantAuthCompletePath, tenantGroup)
+	tenantAuthPollOperation     = authPollOperation[tenantAuthInput]("credential.admin.tenant.authorizations.poll", tenantAuthPollPath, tenantGroup)
+	tenantAuthGetOperation      = authGetOperation[tenantAuthInput]("credential.admin.tenant.authorizations.get", tenantAuthOnePath, tenantGroup)
+	tenantAuthCancelOperation   = authCancelOperation[tenantAuthInput]("credential.admin.tenant.authorizations.cancel", tenantAuthOnePath, tenantGroup)
+
+	selfAuthBeginOperation    = authBeginOperation[selfAuthBeginInput]("credential.admin.self.authorizations.begin", selfAuthBeginPath, selfGroup, "CredentialAdminSelfAuthorizationBeginRequest")
+	selfAuthCompleteOperation = authCompleteOperation[selfAuthCompleteInput]("credential.admin.self.authorizations.complete", selfAuthCompletePath, selfGroup)
+	selfAuthPollOperation     = authPollOperation[selfAuthInput]("credential.admin.self.authorizations.poll", selfAuthPollPath, selfGroup)
+	selfAuthGetOperation      = authGetOperation[selfAuthInput]("credential.admin.self.authorizations.get", selfAuthOnePath, selfGroup)
+	selfAuthCancelOperation   = authCancelOperation[selfAuthInput]("credential.admin.self.authorizations.cancel", selfAuthOnePath, selfGroup)
+)
