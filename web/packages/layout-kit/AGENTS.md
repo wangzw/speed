@@ -117,7 +117,9 @@ rule. The public surface is `src/index.ts`; everything under
   the AppBar Toolbar/`headerActions` `flexWrap: 'wrap'` are purely
   additive styling with no prop added or changed. The one non-CSS
   piece is a ResizeObserver on the one fixed head container (the app bar
-  or minimal top bar, where one renders, plus the banner slot below it),
+  or minimal top bar, where one renders, plus the banner slot below it at
+  `md` and up; below `md` the banner sits in a fixed layer of its own
+  under the temporary drawer, which the same observer measures),
   whose measurement feeds the offset placeholders that keep content
   clear of the fixed (wrap-capable) head -- internal-only, no prop and no
   host-visible behavior. A `sidebar` shell renders that container only

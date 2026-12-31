@@ -713,15 +713,23 @@ export function AppShell({
 
   const hasBanner = hasSlotContent(banner)
 
+  // Below md the banner leaves the head for a fixed layer under the drawer, so the open temporary drawer and its scrim cover it while the bar stays above both.
+  const bannerLayer = hasBanner && !isDesktop
+
   // A desktop sidebar shell with no banner has no fixed head, hence no spacers (a theme-height hole otherwise).
   const hasFixedHead = !sidebarLayout || hasBanner || !isDesktop
 
-  // One ResizeObserver on the fixed head keeps every spacer at its rendered height.
+  // One ResizeObserver keeps every spacer at the rendered height of what it clears: the fixed head, and below md the banner layer.
   const [headHeight, setHeadHeight] = useState<number | null>(null)
+  const [bannerLayerHeight, setBannerLayerHeight] = useState<number | null>(null)
   const headRef = useRef<HTMLDivElement | null>(null)
+  const bannerLayerRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     setHeadHeight(null)
   }, [shellLayout, isDesktop])
+  useEffect(() => {
+    setBannerLayerHeight(null)
+  }, [shellLayout, isDesktop, bannerLayer])
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') {
       return undefined
@@ -730,16 +738,23 @@ export function AppShell({
     if (head === null) {
       return undefined
     }
+    const layer = bannerLayerRef.current
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
+        const height = Math.round(entry.contentRect.height)
         if (entry.target === head) {
-          setHeadHeight(Math.round(entry.contentRect.height))
+          setHeadHeight(height)
+        } else if (entry.target === layer) {
+          setBannerLayerHeight(height)
         }
       }
     })
     observer.observe(head)
+    if (layer !== null) {
+      observer.observe(layer)
+    }
     return () => observer.disconnect()
-  }, [hasFixedHead, shellLayout, isDesktop])
+  }, [hasFixedHead, shellLayout, isDesktop, bannerLayer])
 
   const mainContentRef = useRef<HTMLDivElement | null>(null)
 
@@ -778,14 +793,14 @@ export function AppShell({
   )
 
   // The measured height is an inline style, never sx: the theme toolbar mixin's breakpoint min-height would override an sx height.
-  const spacerMinHeight = headHeight
-  const spacer = hasFixedHead ? (
-    <Toolbar
-      style={
-        spacerMinHeight !== null ? { minHeight: spacerMinHeight } : undefined
-      }
-    />
-  ) : null
+  const spacerFor = (height: number | null): ReactNode =>
+    hasFixedHead ? (
+      <Toolbar style={height !== null ? { minHeight: height } : undefined} />
+    ) : null
+  const spacer = spacerFor(headHeight)
+  const mainSpacer = spacerFor(
+    bannerLayer ? (bannerLayerHeight ?? headHeight) : headHeight,
+  )
 
   const mobileNavToggle = !isDesktop ? (
     <IconButton
@@ -1037,7 +1052,26 @@ export function AppShell({
               </Toolbar>
             </AppBar>
           )}
-          {hasBanner && <Box sx={{ width: '100%' }}>{banner}</Box>}
+          {hasBanner && !bannerLayer && (
+            <Box sx={{ width: '100%' }}>{banner}</Box>
+          )}
+        </Box>
+      )}
+      {bannerLayer && (
+        <Box
+          ref={bannerLayerRef}
+          sx={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: theme.zIndex.appBar,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {spacer}
+          <Box sx={{ width: '100%' }}>{banner}</Box>
         </Box>
       )}
       <Box
@@ -1124,7 +1158,7 @@ export function AppShell({
           },
         }}
       >
-        {spacer}
+        {mainSpacer}
         {children}
       </Box>
     </Box>

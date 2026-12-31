@@ -156,35 +156,34 @@ describe('AppShell geometry in Chromium', () => {
           </AppShell>,
         )
 
-        const head = fixedHead()
         const header = screen.getByRole('banner')
         const banner = screen.getByTestId('banner')
         const spacer = mainSpacer()
-        await waitForMeasuredSpacer(spacer)
+        // Below md main clears the banner layer, whose height settles one observer round after the head it stacks under.
+        await waitFor(() => {
+          expect(spacer.getBoundingClientRect().height).toBeCloseTo(
+            banner.getBoundingClientRect().bottom,
+            0,
+          )
+        })
 
-        const headRect = head.getBoundingClientRect()
         const headerRect = header.getBoundingClientRect()
         const bannerRect = banner.getBoundingClientRect()
-        const spacerRect = spacer.getBoundingClientRect()
 
         expect(bannerRect.height).toBeCloseTo(bannerHeight, 0)
-        expect(headRect.height).toBeCloseTo(
-          headerRect.height + bannerRect.height,
-          0,
-        )
-
-        expect(spacerRect.height).toBeCloseTo(headRect.height, 0)
+        expect(bannerRect.top).toBeCloseTo(headerRect.bottom, 0)
+        // Below md the temporary drawer covers the banner, so it clears the app bar alone.
         expect(drawerSpacer().getBoundingClientRect().height).toBeCloseTo(
-          headRect.height,
+          viewport.desktop ? bannerRect.bottom : headerRect.bottom,
           0,
         )
 
         const probe = screen.getByTestId('probe')
         const probeRect = probe.getBoundingClientRect()
-        expect(probeRect.top).toBeGreaterThanOrEqual(headRect.bottom - 0.5)
+        expect(probeRect.top).toBeGreaterThanOrEqual(bannerRect.bottom - 0.5)
         const hit = document.elementFromPoint(
           probeRect.left + probeRect.width / 2,
-          headRect.bottom + 1,
+          bannerRect.bottom + 1,
         )
         expect(hit).not.toBeNull()
         expect(probe.contains(hit as Node)).toBe(true)
@@ -278,6 +277,50 @@ describe('AppShell geometry in Chromium', () => {
       head.getBoundingClientRect().height,
       0,
     )
+  })
+
+  it('stacks the open temporary drawer over the banner, under the app bar, and starts its navigation right under the app bar', async () => {
+    await page.viewport(400, VIEWPORT_HEIGHT)
+    renderShell(
+      <AppShell navItems={NAV_ITEMS} banner={<Banner height={72} />}>
+        <div style={{ height: 240 }}>
+          <h1>content</h1>
+        </div>
+      </AppShell>,
+    )
+    await waitForMeasuredSpacer(mainSpacer())
+    await userEvent.click(screen.getByRole('button', { name: OPEN_NAV }))
+    const paper = document.querySelector<HTMLElement>(`.${drawerClasses.paper}`)
+    await waitFor(() => {
+      expect(paper?.getBoundingClientRect().left).toBeCloseTo(0, 0)
+    })
+
+    const header = screen.getByRole('banner', { hidden: true })
+    const nav = (paper as HTMLElement).querySelector('nav') as HTMLElement
+    expect(nav.getBoundingClientRect().top).toBeCloseTo(
+      header.getBoundingClientRect().bottom,
+      0,
+    )
+    expect(nav.getBoundingClientRect().top).toBeLessThan(
+      screen.getByTestId('banner').getBoundingClientRect().bottom,
+    )
+
+    const fixedAround = (element: Element): HTMLElement => {
+      let node = element.parentElement
+      while (node !== null && getComputedStyle(node).position !== 'fixed') {
+        node = node.parentElement
+      }
+      if (node === null) {
+        throw new Error('AppShell: no fixed ancestor')
+      }
+      return node
+    }
+    const zIndexOf = (element: Element): number =>
+      Number(getComputedStyle(element).zIndex)
+    const drawerRoot = document.querySelector<HTMLElement>(`.${drawerClasses.root}`)
+    const drawerLayer = zIndexOf(drawerRoot as HTMLElement)
+    expect(zIndexOf(fixedAround(screen.getByTestId('banner')))).toBeLessThan(drawerLayer)
+    expect(zIndexOf(fixedAround(header))).toBeGreaterThan(drawerLayer)
   })
 
   it('keeps the temporary drawer focus trap holding on the mobile layout', async () => {

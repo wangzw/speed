@@ -187,7 +187,9 @@ below `md`. Otherwise the shell renders no head container and its three
 offset placeholders (`spacer`) render `null`. Without that rule jsdom's
 unmeasured fallback would leave the theme toolbar height (56/64px) as a
 permanent gap above the content. When a head exists, one
-`ResizeObserver` measures it and every placeholder clears that height;
+`ResizeObserver` measures it and every placeholder clears that height
+(below `md` with a banner, `main`'s placeholder clears the banner layer
+instead, which the same observer measures);
 switching layouts or crossing the breakpoint resets the measurement, so
 a height measured for one arrangement never survives into another.
 
@@ -231,7 +233,7 @@ measurement and drawer variants this component owns.
 | `header` | `ReactNode` | start-of-AppBar content (logo, product name). The `sidebar` layout moves it to the drawer paper's top row, and to the minimal top bar below `md` |
 | `headerActions` | `AppShellNavSlot` | end-of-AppBar content (search, notifications). The `sidebar` layout moves it to the drawer paper's bottom row; the render-function form receives the shell state, so a control too wide for the collapsed rail renders its icon form there |
 | `userMenu` | `AppShellNavSlot` | far end-of-AppBar content (account menu trigger). The `sidebar` layout moves it after `headerActions` in the bottom row, with the same slot state |
-| `banner` | `ReactNode` | a full-width banner below the app bar, host content and already translated. It is part of the fixed shell head: one fixed container holds the app bar first (where one renders) and the banner after it in normal flow, so the two never overlap; the content spacers reserve the head's measured height (each height counted once). A desktop `sidebar` shell renders no app bar, so there the banner is the head's only child, at the very top. The banner stays in view while the page scrolls, at every breakpoint, and the head sits above page content but below modal panels and dialogs. The slot adds no padding, border or minimum height -- an empty node adds no height. It belongs to the shell, so a route change never unmounts it. It adds no landmark and no live region -- the node the host passes carries the roles it needs, and the banner landmark remains the app bar (the minimal top bar below `md` in a sidebar shell; a desktop sidebar shell has no banner landmark). Absent, `null` or `false` renders no slot container and adds no height |
+| `banner` | `ReactNode` | a full-width banner below the app bar, host content and already translated. It is part of the fixed shell head: at `md` and up one fixed container holds the app bar first (where one renders) and the banner after it in normal flow, so the two never overlap; the content spacers reserve the head's measured height (each height counted once). Below `md` the banner moves to a fixed layer of its own right after the head, which clears the app bar with the drawer paper's placeholder and sits under the temporary drawer: the open drawer and its scrim cover the banner while the app bar stays above both, and the drawer's placeholder clears the app bar alone. A desktop `sidebar` shell renders no app bar, so there the banner is the head's only child, at the very top. The banner stays in view while the page scrolls, at every breakpoint, and the head sits above page content but below modal panels and dialogs. The slot adds no padding, border or minimum height -- an empty node adds no height. It belongs to the shell, so a route change never unmounts it; crossing `md` moves it between the head and its own layer, which remounts the host node, so focus inside it falls to the body and state the node holds resets. It adds no landmark and no live region -- the node the host passes carries the roles it needs, and the banner landmark remains the app bar (the minimal top bar below `md` in a sidebar shell; a desktop sidebar shell has no banner landmark). Absent, `null` or `false` renders no slot container and adds no height |
 | `navLabel` | `string` | the navigation landmark's accessible name (and the temporary drawer's dialog name); defaults to the `appShell.navLabel` string. A host mounting AppShell beside a second shell's navigation supplies a distinguishing name so the landmarks do not read alike |
 | `navHeader` | `ReactNode \| ((state: AppShellNavSlotState) => ReactNode)` | host content inside the drawer paper, immediately before the nav landmark, in both drawer variants. A render function receives `{ narrow, closeDrawer }`: `narrow` is true only in the collapsed rail (never in the temporary drawer), and `closeDrawer` closes an uncontrolled temporary drawer, reports `false` through `onMobileOpenChange` when the drawer is controlled, and is a no-op for the permanent drawer. The slot is a sibling of the landmark, so the landmark and its name are unchanged. Absent, `null` or `false` renders nothing and adds no height |
 | `navFooter` | `ReactNode \| ((state: AppShellNavSlotState) => ReactNode)` | host content inside the drawer paper, immediately after the nav landmark, with the same state and rendering contract as `navHeader` |
@@ -318,8 +320,9 @@ consumer is visually unaffected outside the narrow-viewport cases
 these protections exist for. Because a wrapped header row is taller
 than the theme's single-row toolbar height, the fixed head container's
 rendered height is measured (one ResizeObserver on the container that holds
-the app bar or minimal top bar, where one renders, and the banner below it,
-where the browser provides one) and the three
+the app bar or minimal top bar, where one renders, and the banner below it
+at `md` and up -- below `md` the same observer also measures the banner's
+own layer -- where the browser provides one) and the three
 offset placeholders that keep content clear of that fixed head -- inside the
 drawer paper and inside `main`, for whichever drawer variant is mounted --
 derive their height from that measurement, so a wrapped header never covers

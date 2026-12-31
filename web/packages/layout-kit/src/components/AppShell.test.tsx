@@ -943,7 +943,7 @@ describe('AppShell', () => {
       ).not.toBeNull()
     })
 
-    it('places the banner below the minimal top bar below md', () => {
+    it('places the banner below the minimal top bar below md, in a fixed layer of its own under the drawer', () => {
       mockMatchMedia(false)
       const { getByTestId, getByRole } = renderWithProviders(
         <AppShell
@@ -960,10 +960,14 @@ describe('AppShell', () => {
       expect(
         bar.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy()
-      const head = notice.parentElement?.parentElement ?? null
-      expect(head).not.toBeNull()
-      expect((head as HTMLElement).children[0]).toBe(bar)
-      expect((head as HTMLElement).children[1]).toBe(notice.parentElement)
+      const head = bar.parentElement as HTMLElement
+      const layer = notice.parentElement?.parentElement as HTMLElement
+      expect(head).not.toContainElement(notice)
+      expect(layer.previousElementSibling).toBe(head)
+      const { theme } = createAppTheme()
+      expect(getComputedStyle(layer).position).toBe('fixed')
+      expect(Number(getComputedStyle(layer).zIndex)).toBeLessThan(theme.zIndex.drawer)
+      expect(Number(getComputedStyle(head).zIndex)).toBeGreaterThan(theme.zIndex.drawer)
     })
 
     it('renders a minimal top bar below md with the trigger and the brand, and puts the actions in the open drawer, with the brand appearing once', async () => {
@@ -1622,7 +1626,23 @@ describe('AppShell', () => {
       expect(drawerSpacer?.style.minHeight).toBe('160px')
     })
 
-    it('reserves the head height in the temporary drawer at narrow widths', () => {
+    it('drops the banner layer height when the banner leaves below md, so a returning banner never reuses it', () => {
+      mockMatchMedia(false)
+      const resizeObserver = stubResizeObserver()
+      const notice = <p data-testid="notice">Impersonating</p>
+      const { getByRole, getByTestId, rerender } = renderWithProviders(
+        <AppShell navItems={NAV_ITEMS} banner={notice}>content</AppShell>,
+      )
+      resizeObserver.emitHeightFor(getByRole('banner').parentElement as HTMLElement, 56)
+      resizeObserver.emitHeightFor(headOf(getByTestId('notice')), 104)
+      rerender(<AppShell navItems={NAV_ITEMS}>content</AppShell>)
+      rerender(<AppShell navItems={NAV_ITEMS} banner={notice}>content</AppShell>)
+      expect(
+        getByRole('main').querySelector(`.${toolbarClasses.root}`),
+      ).toHaveStyle({ minHeight: '56px' })
+    })
+
+    it('reserves the app bar in the temporary drawer and the banner layer, and both in main, at narrow widths', () => {
       mockMatchMedia(false)
       const resizeObserver = stubResizeObserver()
       const { getByTestId, getByRole } = renderWithProviders(
@@ -1633,17 +1653,22 @@ describe('AppShell', () => {
           content
         </AppShell>,
       )
-      const head = headOf(getByTestId('notice'))
-      const drawerSpacer =
-        document.querySelector(`.${drawerClasses.paper} .${toolbarClasses.root}`)
-      expect(drawerSpacer).not.toBeNull()
+      const head = getByRole('banner').parentElement as HTMLElement
+      const layer = headOf(getByTestId('notice'))
+      expect(resizeObserver.observedElements()).toEqual([head, layer])
 
-      resizeObserver.emitHeightFor(head, 104)
+      resizeObserver.emitHeightFor(head, 56)
+      resizeObserver.emitHeightFor(layer, 104)
 
       expect(
         getByRole('main').querySelector(`.${toolbarClasses.root}`),
       ).toHaveStyle({ minHeight: '104px' })
-      expect(drawerSpacer).toHaveStyle({ minHeight: '104px' })
+      expect(
+        document.querySelector(`.${drawerClasses.paper} .${toolbarClasses.root}`),
+      ).toHaveStyle({ minHeight: '56px' })
+      expect(layer.querySelector(`.${toolbarClasses.root}`)).toHaveStyle({
+        minHeight: '56px',
+      })
     })
 
     it('keeps the plain theme toolbar spacer where no ResizeObserver exists', () => {
