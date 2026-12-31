@@ -12,16 +12,21 @@ import (
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 )
 
-// ioFilePathErr checks what needs no database: p must be absolute and fit a
-// request header.
-func ioFilePathErr(p string, validate func() error) error {
+// ioFilePathErr checks what needs no database: p must be absolute, and req,
+// the request that carries it, must be valid and encode to a header frame no
+// larger than wire.MaxHeaderPayload. It returns the encoded header.
+func ioFilePathErr(p string, req wire.Message) ([]byte, error) {
 	if !path.IsAbs(p) {
-		return fmt.Errorf("%w: file path %q is not absolute", sandbox.ErrInvalidRequest, p)
+		return nil, fmt.Errorf("%w: file path %q is not absolute", sandbox.ErrInvalidRequest, p)
 	}
-	if err := validate(); err != nil {
-		return fmt.Errorf("%w: %w", sandbox.ErrInvalidRequest, err)
+	header, err := wire.EncodeMessage(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", sandbox.ErrInvalidRequest, err)
 	}
-	return nil
+	if len(header) > wire.MaxHeaderPayload {
+		return nil, fmt.Errorf("%w: the request header has %d bytes, over %d", sandbox.ErrInvalidRequest, len(header), wire.MaxHeaderPayload)
+	}
+	return header, nil
 }
 
 // ioWriteFileState is what one WriteFile call learns. Send and Recv run
@@ -53,7 +58,7 @@ func (m *manager) WriteFile(ctx context.Context, id, filePath string, r io.Reade
 	req := wire.WriteFileRequest{
 		Path: filePath, Size: size, Limit: limit, Mode: uint32(opts.Mode), Parents: opts.Parents,
 	}
-	if err = ioFilePathErr(filePath, req.Validate); err != nil {
+	if _, err = ioFilePathErr(filePath, req); err != nil {
 		return err
 	}
 	if r == nil {
@@ -208,15 +213,9 @@ func (m *manager) RemoveFile(ctx context.Context, id, filePath string) (err erro
 	defer func() { m.recordOperation(ctx, "RemoveFile", err) }()
 
 	req := wire.RemoveFileRequest{Path: filePath}
-	if err = ioFilePathErr(filePath, req.Validate); err != nil {
-		return err
-	}
-	header, err := wire.EncodeMessage(req)
+	header, err := ioFilePathErr(filePath, req)
 	if err != nil {
-		return fmt.Errorf("%w: %w", sandbox.ErrInvalidRequest, err)
-	}
-	if len(header) > wire.MaxHeaderPayload {
-		return fmt.Errorf("%w: the request header has %d bytes, over %d", sandbox.ErrInvalidRequest, len(header), wire.MaxHeaderPayload)
+		return err
 	}
 	sb, err := m.ioSandboxTarget(ctx, id)
 	if err != nil {
@@ -324,7 +323,7 @@ func (m *manager) ReadFile(ctx context.Context, id, filePath string) (rc io.Read
 
 	limit := m.tunables.fileLimit(ctx)
 	req := wire.ReadFileRequest{Path: filePath, Limit: limit}
-	if err = ioFilePathErr(filePath, req.Validate); err != nil {
+	if _, err = ioFilePathErr(filePath, req); err != nil {
 		return nil, err
 	}
 	sb, err := m.ioSandboxTarget(ctx, id)

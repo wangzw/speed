@@ -582,6 +582,16 @@ func ioRejectCases(env *ioFileEnv, call func(ctx context.Context, id string) err
 	}
 }
 
+// ioOversizePaths returns paths whose encoded request header is over
+// wire.MaxHeaderPayload: one by its byte count, one only after JSON escapes
+// each of its bytes into several.
+func ioOversizePaths() []struct{ name, path string } {
+	return []struct{ name, path string }{
+		{"path over the header capacity", "/" + strings.Repeat("a", wire.MaxHeaderPayload)},
+		{"path that escapes past the header capacity", "/" + strings.Repeat("<", wire.MaxHeaderPayload/2)},
+	}
+}
+
 // TestWriteFileRejects checks that WriteFile rejects a bad path or size as
 // invalid and a missing, suspended or other tenant's sandbox with the
 // matching error, without calling the supervisor.
@@ -603,6 +613,14 @@ func TestWriteFileRejects(t *testing.T) {
 			err := env.m.WriteFile(env.ctx, "sbx-run", c.path, strings.NewReader("x"), c.size, sandbox.WriteOptions{})
 			if !errors.Is(err, sandbox.ErrInvalidRequest) {
 				t.Errorf("%s: WriteFile = %v, want ErrInvalidRequest", c.name, err)
+			}
+		}
+		for _, c := range ioOversizePaths() {
+			for _, id := range []string{"sbx-run", "sbx-none"} {
+				err := env.m.WriteFile(env.ctx, id, c.path, strings.NewReader("x"), 1, sandbox.WriteOptions{})
+				if !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Errorf("%s on %s: WriteFile = %v, want ErrInvalidRequest", c.name, id, err)
+				}
 			}
 		}
 		for _, c := range ioRejectCases(env, func(ctx context.Context, id string) error {
@@ -933,6 +951,13 @@ func TestReadFileRejects(t *testing.T) {
 		for _, p := range []string{"rel/file", "", "/a\x00b"} {
 			if rc, err := env.m.ReadFile(env.ctx, "sbx-run", p); rc != nil || !errors.Is(err, sandbox.ErrInvalidRequest) {
 				t.Errorf("ReadFile(%q) = %v, %v, want ErrInvalidRequest", p, rc, err)
+			}
+		}
+		for _, c := range ioOversizePaths() {
+			for _, id := range []string{"sbx-run", "sbx-none"} {
+				if rc, err := env.m.ReadFile(env.ctx, id, c.path); rc != nil || !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Errorf("%s on %s: ReadFile = %v, %v, want ErrInvalidRequest", c.name, id, rc, err)
+				}
 			}
 		}
 		for _, c := range ioRejectCases(env, func(ctx context.Context, id string) error {
