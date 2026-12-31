@@ -125,3 +125,56 @@ func TestDisableTransactionAcrossDialects(t *testing.T) {
 		}
 	})
 }
+
+// TestReplaceLastWriterWins checks on each engine that concurrent replacements
+// of one credential are serialized by its row lock: each takes its own
+// version, and the original stored is the one that took the last.
+func TestReplaceLastWriterWins(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		tm, ctx := withdrawManager(t, e)
+		got := modifyUsed(t, tm, ctx, "raced-replace")
+		const rounds, racers = 5, 2
+		version := got.Version
+		for round := range rounds {
+			start := make(chan struct{})
+			views := make([]credential.Credential, racers)
+			errs := make([]error, racers)
+			originals := make([]map[string][]byte, racers)
+			var wg sync.WaitGroup
+			for i := range racers {
+				originals[i] = map[string][]byte{"token": fmt.Appendf(nil, "round-%d-racer-%d", round, i)}
+				wg.Go(func() {
+					<-start
+					views[i], errs[i] = tm.m.Replace(ctx, got.ID, originals[i])
+				})
+			}
+			close(start)
+			wg.Wait()
+			last := -1
+			for i, err := range errs {
+				if err != nil {
+					t.Fatalf("round %d: concurrent Replace %d answered %v", round, i, err)
+				}
+				if views[i].Version == version+racers {
+					last = i
+				}
+			}
+			if last < 0 || views[0].Version == views[1].Version {
+				t.Fatalf("round %d: the replacements took versions %d and %d, want %d and %d",
+					round, views[0].Version, views[1].Version, version+1, version+racers)
+			}
+			version += racers
+			row := withdrawRow(t, tm, got.ID)
+			if row.Version != version {
+				t.Errorf("round %d: the row is at version %d, want %d", round, row.Version, version)
+			}
+			if fields := replaceDecodedFields(t, row); string(fields["token"]) != string(originals[last]["token"]) {
+				t.Errorf("round %d: the stored original is %q, want the one of the replacement at version %d",
+					round, fields["token"], version)
+			}
+		}
+		if n := tm.changes.bumpCalls.count(); n != rounds*racers {
+			t.Errorf("bump was called %d times, want %d", n, rounds*racers)
+		}
+	})
+}
