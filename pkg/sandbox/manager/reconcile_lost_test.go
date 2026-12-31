@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -454,6 +455,159 @@ func TestReconcileOnceLeavesConsistentSandboxesAlone(t *testing.T) {
 			if line.Msg != reconcileRoundMessage {
 				t.Errorf("unexpected line %+v: a consistent sandbox is not logged about", line)
 			}
+		}
+	})
+}
+
+// reconcileLostEvents decodes the state events the fake outbox holds.
+func reconcileLostEvents(t *testing.T, tm *testManager) []suspendStagedEvent {
+	t.Helper()
+	return suspendDecodeEvents(t, tm.outbox.staged(t))
+}
+
+// TestReconcileLostStagesSuspended checks that suspending a row whose instance
+// is gone stages one suspended event with the instance-lost reason, in the
+// transaction that also gives the slot back and finishes the commands, so a
+// failure there takes the event back.
+func TestReconcileLostStagesSuspended(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("the round commits the event", func(t *testing.T) {
+			h := newReconcileHarness(t, e, withOutbox())
+			seedReconcileSandbox(t, h.testManager, tablesTestTenant, "gone", rowStateRunning)
+			seedReconcileCommand(t, h.testManager, tablesTestTenant, "gone", "cmd-1")
+			reconcileObserving(h.testManager, nil)
+			var state string
+			var inside []event.Event
+			h.slots.vacateFn = func(tx *gorm.DB, _ string) error {
+				if err := tx.Raw(`SELECT state FROM ` + sandboxesTable + ` WHERE id = 'gone'`).Scan(&state).Error; err != nil {
+					t.Errorf("reading the row through the transaction vacate was given: %v", err)
+				}
+				inside = h.outbox.stagedIn(t, tx)
+				return nil
+			}
+
+			if err := h.round(t); err != nil {
+				t.Fatalf("reconcileOnce: %v", err)
+			}
+
+			if state != rowStateSuspended || len(inside) != 1 {
+				t.Errorf("the transaction saw state %q and %d events, want suspended and 1", state, len(inside))
+			}
+			want := suspendStagedEvent{
+				Type:     sandbox.EventStateSuspended,
+				TenantID: string(tablesTestTenant),
+				Payload:  sandbox.StateChanged{SandboxID: "gone", Reason: sandbox.SuspendInstanceLost},
+			}
+			if got := reconcileLostEvents(t, h.testManager); len(got) != 1 || got[0] != want {
+				t.Errorf("staged events = %+v, want [%+v]", got, want)
+			}
+			if cmd := reconcileStoredCommand(t, h.testManager, tablesTestTenant, "cmd-1"); cmd.State != rowCommandFinished {
+				t.Errorf("command state = %q, want finished", cmd.State)
+			}
+		})
+
+		t.Run("the event goes with the row when the transaction fails", func(t *testing.T) {
+			h := newReconcileHarness(t, e, withOutbox())
+			seedReconcileSandbox(t, h.testManager, tablesTestTenant, "gone", rowStateRunning)
+			reconcileObserving(h.testManager, nil)
+			h.slots.vacateFn = func(*gorm.DB, string) error { return errors.New("slot table unavailable") }
+
+			if err := h.round(t); err != nil {
+				t.Fatalf("reconcileOnce: %v", err)
+			}
+			if got := h.outbox.attempts.all(); len(got) != 1 {
+				t.Errorf("staging attempts = %d, want 1: the event is staged before the slot is given back", len(got))
+			}
+			if got := reconcileLostEvents(t, h.testManager); len(got) != 0 {
+				t.Errorf("staged events = %+v, want none after the rollback", got)
+			}
+			if row := reconcileStoredSandbox(t, h.testManager, tablesTestTenant, "gone"); row.State != rowStateRunning {
+				t.Errorf("state = %q, want running after the rollback", row.State)
+			}
+		})
+
+		t.Run("a refused event leaves the row running", func(t *testing.T) {
+			h := newReconcileHarness(t, e, withOutbox())
+			seedReconcileSandbox(t, h.testManager, tablesTestTenant, "gone", rowStateRunning)
+			reconcileObserving(h.testManager, nil)
+			h.outbox.failWith(errors.New("outbox refused the event"))
+
+			if err := h.round(t); err != nil {
+				t.Fatalf("reconcileOnce: %v", err)
+			}
+			if row := reconcileStoredSandbox(t, h.testManager, tablesTestTenant, "gone"); row.State != rowStateRunning {
+				t.Errorf("state = %q, want running", row.State)
+			}
+			failures := h.logs.withMessage(t, reconcileFailureMessage)
+			if len(failures) != 1 || failures[0].Fields["operation"] != reconcileStepSuspendLost {
+				t.Errorf("failure lines = %+v, want one for operation suspend-lost", failures)
+			}
+			if n := len(h.slots.vacateCalls.all()); n != 0 {
+				t.Errorf("vacate calls = %d, want 0", n)
+			}
+		})
+	})
+}
+
+// TestReconcileLostRowChangedStagesNothing checks that a row that changed
+// after the round read it gets no suspended event.
+func TestReconcileLostRowChangedStagesNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileHarness(t, e, withOutbox())
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "gone", rowStateRunning)
+		h.runtime.observeFn = func(context.Context) ([]sandbox.Observed, error) {
+			reconcileExec(t, h.testManager, `UPDATE `+sandboxesTable+` SET generation = generation + 1 WHERE id = 'gone'`)
+			return nil, nil
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if row := reconcileStoredSandbox(t, h.testManager, tablesTestTenant, "gone"); row.State != rowStateRunning {
+			t.Errorf("state = %q, want running", row.State)
+		}
+		if got := h.outbox.attempts.all(); len(got) != 0 {
+			t.Errorf("staging attempts = %+v, want none", got)
+		}
+		if got := reconcileLostEvents(t, h.testManager); len(got) != 0 {
+			t.Errorf("staged events = %+v, want none", got)
+		}
+	})
+}
+
+// TestReconcileLostClearsResumePending checks that suspending a lost instance
+// clears the resume mark of the row, with or without an outbox, and stages the
+// suspended event alone.
+func TestReconcileLostClearsResumePending(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, withEvents := range []bool{true, false} {
+			name := "without an outbox"
+			var opts []testOption
+			if withEvents {
+				name = "with an outbox"
+				opts = append(opts, withOutbox())
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newReconcileHarness(t, e, opts...)
+				seedReconcileSandbox(t, h.testManager, tablesTestTenant, "gone", rowStateRunning)
+				reconcileExec(t, h.testManager, `UPDATE `+sandboxesTable+` SET resume_pending = ? WHERE id = 'gone'`, true)
+				reconcileObserving(h.testManager, nil)
+
+				if err := h.round(t); err != nil {
+					t.Fatalf("reconcileOnce: %v", err)
+				}
+				row := reconcileStoredSandbox(t, h.testManager, tablesTestTenant, "gone")
+				if row.State != rowStateSuspended || row.ResumePending {
+					t.Errorf("row = state %q resume_pending %v, want suspended and false", row.State, row.ResumePending)
+				}
+				if !withEvents {
+					return
+				}
+				got := reconcileLostEvents(t, h.testManager)
+				if len(got) != 1 || got[0].Type != sandbox.EventStateSuspended {
+					t.Errorf("staged events = %+v, want the suspended event alone", got)
+				}
+			})
 		}
 	})
 }

@@ -15,7 +15,8 @@ const forcedSuspendCause = "forced-suspend"
 // Suspend releases the compute instance of a running sandbox and frees its
 // slot. Suspending a suspended sandbox releases the instance again and changes
 // nothing stored. With Force it also records the commands still running as
-// lost.
+// lost. Suspending a running sandbox stages the suspended event in the same
+// transaction as the row; a failed release does not take it back.
 func (m *manager) Suspend(ctx context.Context, id string, opts sandbox.SuspendOptions) error {
 	err := m.suspend(ctx, id, opts)
 	m.recordOperation(ctx, "Suspend", err)
@@ -134,10 +135,14 @@ func (m *manager) suspendLockedRow(tx *gorm.DB, row *sandboxRow, force bool) err
 		"suspend_reason": string(reason),
 		"suspended_at":   now,
 		"published":      nil,
+		"resume_pending": false,
 		"updated_at":     now,
 	}).Error
 	if err != nil {
 		return fmt.Errorf("sandbox %s: marking suspended: %w", row.ID, err)
+	}
+	if err = m.stageStateEvent(tx, tenantID, sandbox.EventStateSuspended, row.ID, reason); err != nil {
+		return err
 	}
 	if err = m.slots.vacate(tx, tenantID); err != nil {
 		return fmt.Errorf("sandbox %s: vacating the slot: %w", row.ID, err)

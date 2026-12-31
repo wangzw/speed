@@ -19,23 +19,26 @@ const (
 )
 
 // suspendLostInstance is step 4: a running row whose compute instance is gone
-// becomes suspended, its slot is given back and its running commands are
-// finished as lost, all in one transaction. A row that changed since the
-// round read it is left alone.
+// becomes suspended, its slot is given back, its running commands are
+// finished as lost and the suspended event is staged, all in one
+// transaction. A row that changed since the round read it is left alone.
 func (r *reconcileRound) suspendLostInstance(ctx context.Context, row reconcileRow) error {
 	m := r.m
 	var ids []string
 	var finished int64
 	err := m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Exec(`UPDATE `+sandboxesTable+` SET state = ?, suspend_reason = ?, suspended_at = `+m.stmts.Now+
-			`, published = NULL, generation = generation + 1, updated_at = `+m.stmts.Now+
+			`, published = NULL, resume_pending = ?, generation = generation + 1, updated_at = `+m.stmts.Now+
 			` WHERE tenant_id = ? AND id = ? AND generation = ? AND state = ?`,
-			rowStateSuspended, reconcileCauseInstanceLost, row.TenantID, row.ID, row.Generation, rowStateRunning)
+			rowStateSuspended, reconcileCauseInstanceLost, false, row.TenantID, row.ID, row.Generation, rowStateRunning)
 		if result.Error != nil {
 			return fmt.Errorf("suspending the row: %w", result.Error)
 		}
 		if result.RowsAffected == 0 {
 			return errReconcileRowChanged
+		}
+		if err := m.stageStateEvent(tx, row.TenantID, sandbox.EventStateSuspended, row.ID, sandbox.SuspendInstanceLost); err != nil {
+			return err
 		}
 		if err := m.slots.vacate(tx, row.TenantID); err != nil {
 			return fmt.Errorf("giving the slot back: %w", err)

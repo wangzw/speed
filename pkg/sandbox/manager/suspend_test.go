@@ -17,6 +17,7 @@ import (
 
 	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -606,6 +607,234 @@ func TestSuspendReleasesWithCleanupContext(t *testing.T) {
 		}
 		if row := f.stored(t, id); row.Generation != suspendSeededGeneration+2 {
 			t.Errorf("generation = %d, want %d: the hand-back did not complete", row.Generation, suspendSeededGeneration+2)
+		}
+	})
+}
+
+// suspendStagedEvent is one state event the fake outbox holds, with its
+// payload decoded.
+type suspendStagedEvent struct {
+	Type     string
+	TenantID string
+	Payload  sandbox.StateChanged
+}
+
+// assembleOutbox gives the fixture's manager a fake outbox.
+func (f *suspendFixture) assembleOutbox(t *testing.T) *fakeTxOutbox {
+	t.Helper()
+	outbox := newFakeTxOutbox(t, f.m.db)
+	f.m.outbox = outbox
+	return outbox
+}
+
+// suspendDecodeEvents decodes the payloads of events as state-change payloads.
+func suspendDecodeEvents(t *testing.T, events []event.Event) []suspendStagedEvent {
+	t.Helper()
+	out := make([]suspendStagedEvent, 0, len(events))
+	for _, evt := range events {
+		var payload sandbox.StateChanged
+		if err := event.DecodePayload(evt.Payload, &payload); err != nil {
+			t.Fatalf("decoding the payload of %s: %v", evt.Type, err)
+		}
+		out = append(out, suspendStagedEvent{Type: evt.Type, TenantID: evt.TenantID, Payload: payload})
+	}
+	return out
+}
+
+// TestSuspendStagesEvent checks that a suspend of a running sandbox stages one
+// suspended event carrying the reason it wrote, in the transaction that marks
+// the row, so a failure in that transaction takes the event back.
+func TestSuspendStagesEvent(t *testing.T) {
+	cases := []struct {
+		name   string
+		force  bool
+		reason sandbox.SuspendReason
+	}{
+		{"requested", false, sandbox.SuspendRequested},
+		{"forced", true, sandbox.SuspendForced},
+	}
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newSuspendFixture(t, e)
+				outbox := f.assembleOutbox(t)
+				id := f.seedSandbox(t, tablesTestTenant, nil)
+				if tc.force {
+					f.seedCommand(t, "cmd-1", id, nil)
+				}
+				var state string
+				var inside []event.Event
+				f.slots.vacateFn = func(tx *gorm.DB, _ string) error {
+					if err := tx.Raw(`SELECT state FROM `+sandboxesTable+` WHERE id = ?`, id).Scan(&state).Error; err != nil {
+						t.Errorf("reading the row through the transaction vacate was given: %v", err)
+					}
+					inside = outbox.stagedIn(t, tx)
+					return nil
+				}
+
+				if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{Force: tc.force}); err != nil {
+					t.Fatalf("Suspend = %v", err)
+				}
+
+				if state != rowStateSuspended || len(inside) != 1 {
+					t.Errorf("the suspend transaction saw state %q and %d events, want suspended and 1", state, len(inside))
+				}
+				want := suspendStagedEvent{
+					Type:     sandbox.EventStateSuspended,
+					TenantID: string(tablesTestTenant),
+					Payload:  sandbox.StateChanged{SandboxID: id, Reason: tc.reason},
+				}
+				got := suspendDecodeEvents(t, outbox.staged(t))
+				if len(got) != 1 || got[0] != want {
+					t.Errorf("staged events = %+v, want [%+v]", got, want)
+				}
+			})
+		}
+
+		t.Run("the event goes with the row when the transaction fails", func(t *testing.T) {
+			f := newSuspendFixture(t, e)
+			outbox := f.assembleOutbox(t)
+			id := f.seedSandbox(t, tablesTestTenant, nil)
+			f.slots.vacateFn = func(*gorm.DB, string) error { return errors.New("slot table unavailable") }
+
+			if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{}); err == nil {
+				t.Fatal("Suspend succeeded although the slot could not be given back")
+			}
+			if got := outbox.attempts.all(); len(got) != 1 {
+				t.Errorf("staging attempts = %d, want 1: the event is staged before the slot is given back", len(got))
+			}
+			if got := outbox.staged(t); len(got) != 0 {
+				t.Errorf("staged events = %+v, want none after the rollback", got)
+			}
+			if row := f.stored(t, id); row.State != rowStateRunning {
+				t.Errorf("state = %q, want running after the rollback", row.State)
+			}
+		})
+
+		t.Run("a refused event fails the suspend", func(t *testing.T) {
+			f := newSuspendFixture(t, e)
+			outbox := f.assembleOutbox(t)
+			id := f.seedSandbox(t, tablesTestTenant, nil)
+			refused := errors.New("outbox refused the event")
+			outbox.failWith(refused)
+
+			err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{})
+			if !errors.Is(err, refused) {
+				t.Fatalf("Suspend = %v, want the outbox's error", err)
+			}
+			if row := f.stored(t, id); row.State != rowStateRunning || row.Published == nil {
+				t.Errorf("row = state %q published %v, want it untouched", row.State, row.Published)
+			}
+			if n := len(f.runtime.releaseCalls.all()); n != 0 {
+				t.Errorf("Release calls = %d, want 0", n)
+			}
+			if n := len(f.vacated()); n != 0 {
+				t.Errorf("vacate calls = %d, want 0", n)
+			}
+		})
+	})
+}
+
+// TestSuspendRejectedStagesNothing checks that a suspend refused for running
+// commands rolls back its transaction, event included.
+func TestSuspendRejectedStagesNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newSuspendFixture(t, e)
+		outbox := f.assembleOutbox(t)
+		id := f.seedSandbox(t, tablesTestTenant, nil)
+		f.seedCommand(t, "cmd-1", id, nil)
+
+		if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{}); !errors.Is(err, sandbox.ErrCommandsRunning) {
+			t.Fatalf("Suspend = %v, want ErrCommandsRunning", err)
+		}
+		if got := outbox.attempts.all(); len(got) != 0 {
+			t.Errorf("staging attempts = %+v, want none", got)
+		}
+		if got := outbox.staged(t); len(got) != 0 {
+			t.Errorf("staged events = %+v, want none", got)
+		}
+	})
+}
+
+// TestSuspendReleaseFailureKeepsEvent checks that a failed release of the
+// compute instance does not take the committed suspended event back.
+func TestSuspendReleaseFailureKeepsEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newSuspendFixture(t, e)
+		outbox := f.assembleOutbox(t)
+		id := f.seedSandbox(t, tablesTestTenant, nil)
+		f.runtime.releaseFn = func(context.Context, string) error { return errors.New("the backend refused") }
+
+		if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{}); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Suspend = %v, want ErrRuntimeUnavailable", err)
+		}
+		if row := f.stored(t, id); row.State != rowStateSuspended {
+			t.Errorf("state = %q, want suspended", row.State)
+		}
+		got := suspendDecodeEvents(t, outbox.staged(t))
+		if len(got) != 1 || got[0].Type != sandbox.EventStateSuspended || got[0].Payload.SandboxID != id {
+			t.Errorf("staged events = %+v, want one suspended event for %s", got, id)
+		}
+	})
+}
+
+// TestRepeatSuspendNoEvent checks that suspending a suspended sandbox again,
+// plain or forced, stages no event.
+func TestRepeatSuspendNoEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newSuspendFixture(t, e)
+		outbox := f.assembleOutbox(t)
+		id := f.seedSandbox(t, tablesTestTenant, nil)
+
+		if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{}); err != nil {
+			t.Fatalf("first Suspend = %v", err)
+		}
+		for i, opts := range []sandbox.SuspendOptions{{}, {Force: true}} {
+			if err := f.m.Suspend(f.ctx, id, opts); err != nil {
+				t.Fatalf("repeated Suspend %d = %v", i, err)
+			}
+		}
+		if got := outbox.attempts.all(); len(got) != 1 {
+			t.Errorf("staging attempts = %d, want 1: only the first suspend changes the state", len(got))
+		}
+		if got := outbox.staged(t); len(got) != 1 {
+			t.Errorf("staged events = %d, want 1", len(got))
+		}
+	})
+}
+
+// TestSuspendClearsResumePending checks that a suspend of a row whose resume
+// has not completed clears the mark, with or without an outbox, and stages the
+// suspended event alone.
+func TestSuspendClearsResumePending(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, withOutboxCase := range []bool{true, false} {
+			name := "without an outbox"
+			if withOutboxCase {
+				name = "with an outbox"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newSuspendFixture(t, e)
+				var outbox *fakeTxOutbox
+				if withOutboxCase {
+					outbox = f.assembleOutbox(t)
+				}
+				id := f.seedSandbox(t, tablesTestTenant, func(r *sandboxRow) { r.ResumePending = true })
+
+				if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{}); err != nil {
+					t.Fatalf("Suspend = %v", err)
+				}
+				if row := f.stored(t, id); row.State != rowStateSuspended || row.ResumePending {
+					t.Errorf("row = state %q resume_pending %v, want suspended and false", row.State, row.ResumePending)
+				}
+				if outbox == nil {
+					return
+				}
+				got := suspendDecodeEvents(t, outbox.staged(t))
+				if len(got) != 1 || got[0].Type != sandbox.EventStateSuspended {
+					t.Errorf("staged events = %+v, want the suspended event alone", got)
+				}
+			})
 		}
 	})
 }
