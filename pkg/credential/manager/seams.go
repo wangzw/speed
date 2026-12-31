@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"crypto/x509"
 	"net/http"
 	"net/url"
 	"time"
@@ -41,6 +42,9 @@ type config struct {
 	providers map[string]provider
 	// kinds is keyed by kind name.
 	kinds map[string]kindConfig
+	// rootCAs is the pool the outbound clients verify against; nil means the
+	// system roots. Only tests set it: the configuration decoding leaves it nil.
+	rootCAs *x509.CertPool
 }
 
 // provider is one entry of the providers configuration. An address that is not
