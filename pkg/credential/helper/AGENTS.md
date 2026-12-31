@@ -33,6 +33,14 @@ directly with substitute streams.
 Both modes are placeholders at this point: each writes one line to standard
 error and exits 1.
 
+## Structure
+
+| File | What it holds |
+|---|---|
+| `main.go` | `main`, the `.conf` path, the `invocation` and `handler` types, and `run`, which dispatches on the first argument. |
+| `stub_fetch.go`, `stub_serve.go` | The two modes. |
+| `channel.go` | The channel round trip and the retry on an unreachable channel, shared by the two modes: `exchange` sends one request through a `call` or `unix` channel and reads the reply, and `retryUnreachable` repeats an attempt while the failure wraps `errUnreachable`. |
+
 ## Building it
 
 The deployer builds one copy per architecture from the same module version as
