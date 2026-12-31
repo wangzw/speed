@@ -18,7 +18,12 @@ type convergeEngine struct {
 	d *deliverer
 	// forget is called when the carrier reports the environment gone.
 	forget func(ctx context.Context, env Environment) error
+	// pending is what the last convergence round counted.
+	pending pendingTally
 }
+
+// tally returns what the last convergence round counted.
+func (e *convergeEngine) tally() *pendingTally { return &e.pending }
 
 func newConverger(d *deliverer) converger {
 	return &convergeEngine{
