@@ -44,11 +44,11 @@ var writeFileTempCreated func()
 // is created, before any data is read, and not reduced by the umask. An existing file is
 // replaced by the new one with the new mode; a symbolic link is replaced itself.
 //
-// With Parents, a path that is not in its cleaned form (a trailing slash, a "." or ".." element,
-// a repeated slash) is invalid before the file system is looked at. Otherwise the directories
-// missing on the path are created before any data is read, each with mode 0700 and owned by the
-// run identity, and they stay when the write fails later. An existing element of the path that
-// is not a directory, a symbolic link included, is refused.
+// A path that is not in its cleaned form (a trailing slash, a "." or ".." element, a repeated
+// slash) is invalid before the file system is looked at. With Parents, the directories missing on
+// the path are created before any data is read, each with mode 0700 and owned by the run
+// identity, and they stay when the write fails later. An existing element of the path that is not
+// a directory, a symbolic link included, is refused.
 // A refusal known before any data arrives is answered at once, without reading the data frames.
 // The temporary file is removed on every failure and on a signal. Standard error never names
 // the path.
@@ -174,8 +174,9 @@ func writeFilePrecheck(req wire.WriteFileRequest) (code wire.Code, refused bool,
 	if !filepath.IsAbs(req.Path) {
 		return wire.CodeInvalid, true, nil
 	}
-	// The levels are created along the cleaned path while the kernel resolves the path as given.
-	if req.Parents && filepath.Clean(req.Path) != req.Path {
+	// The temporary file is created in the lexical parent directory while the kernel resolves the
+	// path as given, so a ".." behind a symbolic link would put the two in different directories.
+	if filepath.Clean(req.Path) != req.Path {
 		return wire.CodeInvalid, true, nil
 	}
 	if req.Size > req.Limit {

@@ -944,3 +944,61 @@ func TestWriteFileParentsRefusesUncleanPath(t *testing.T) {
 		t.Errorf("the directory reached through the link holds %v, want it empty", names)
 	}
 }
+
+// TestWriteFileRefusesUncleanPath checks that without Parents a path that is not in its cleaned
+// form is invalid too: nothing is created, no temporary file is left, and nothing is written
+// where a symbolic link behind a ".." element points.
+func TestWriteFileRefusesUncleanPath(t *testing.T) {
+	root := t.TempDir()
+	elsewhere := t.TempDir()
+	for _, dir := range []string{
+		filepath.Join(root, "x"),
+		filepath.Join(elsewhere, "w", "z"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, "w", "z"), filepath.Join(root, "x", "wlink")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	for _, tc := range []struct{ name, path string }{
+		{"dot-dot behind a link", root + "/x/wlink/../file"},
+		{"dot element", root + "/x/./f"},
+		{"repeated slash", root + "/x//f"},
+		{"trailing slash", root + "/x/f/"},
+	} {
+		if code := writeFileTestPutWith(t, tc.path, []byte("data"), 0, false); code != wire.CodeInvalid {
+			t.Errorf("%s: code = %q, want invalid", tc.name, code)
+		}
+	}
+	if names := writeFileTestEntries(t, filepath.Join(root, "x")); !slices.Equal(names, []string{"wlink"}) {
+		t.Errorf("x holds %v, want only wlink", names)
+	}
+	if names := writeFileTestEntries(t, filepath.Join(elsewhere, "w")); !slices.Equal(names, []string{"z"}) {
+		t.Errorf("the directory reached through the link holds %v, want only z", names)
+	}
+}
+
+// TestWriteFileUncleanPathNeedsNoData checks that an unclean path is answered as invalid from the
+// header alone, before the size is compared with the limit and before any data is read.
+func TestWriteFileUncleanPathNeedsNoData(t *testing.T) {
+	dir := t.TempDir()
+	for name, tc := range map[string]struct {
+		req  wire.WriteFileRequest
+		want wire.Code
+	}{
+		"unclean path":                 {wire.WriteFileRequest{Path: dir + "/./f", Size: 5, Limit: 10}, wire.CodeInvalid},
+		"unclean path above the limit": {wire.WriteFileRequest{Path: dir + "//f", Size: 11, Limit: 10}, wire.CodeInvalid},
+		"unclean path with Parents":    {wire.WriteFileRequest{Path: dir + "/a/../f", Size: 5, Limit: 10, Parents: true}, wire.CodeInvalid},
+	} {
+		exit, code, stderr := writeFileTestCall(t, bytes.NewReader(writeFileTestFrames(t, tc.req, nil, 1, false)))
+		if exit != 0 || code != tc.want {
+			t.Errorf("%s: exit %d (%q), code %q, want 0 and %q", name, exit, stderr, code, tc.want)
+		}
+	}
+	if names := writeFileTestEntries(t, dir); len(names) != 0 {
+		t.Errorf("directory holds %v, want it empty", names)
+	}
+}
