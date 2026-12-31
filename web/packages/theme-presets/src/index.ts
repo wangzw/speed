@@ -142,15 +142,17 @@ export const compactThemePreset: ThemePreset = createPreset('compact', {
 
 /**
  * Glass: liquid glass -- large radii, translucent surfaces over a canvas
- * gradient, blur and saturation. Raised surfaces declare opacity but no fill, so
- * each mode inherits its paper; a white fill would drop dark text below 4.5:1.
+ * gradient, blur and saturation. Light raised surfaces declare opacity but no
+ * fill and inherit the white paper; dark ones declare a translucent light fill
+ * that sits above the darker canvas, so the inherited dark paper never merges
+ * into it.
  */
 export const glassThemePreset: ThemePreset = createPreset('glass', {
   color: {
     background: {
       canvas: {
         light: { from: '#C7D2FE', to: '#FBCFE8' },
-        dark: { from: '#4338CA', to: '#9D174D' },
+        dark: { from: '#1D2045', to: '#2C1D38' },
       },
     },
     text: {
@@ -173,7 +175,7 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       },
       error: {
         main: '#991B1B',
-        light: '#FFB8B8',
+        light: '#FF9C9C',
         dark: '#7F1D1D',
         contrastText: '#FFFFFF',
       },
@@ -203,18 +205,24 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
   surface: {
     container: {
       opacity: 0.5,
+      fillDark: '#FFFFFF',
+      opacityDark: 0.07,
       borderColor: 'rgba(15, 23, 42, 0.30)',
       borderColorDark: 'rgba(255, 255, 255, 0.55)',
       borderWidth: 1,
       backdropFilter: 'blur(22px) saturate(180%)',
+      backdropFilterDark: 'blur(22px) saturate(120%)',
       elevation: 2,
     },
     overlay: {
-      opacity: 0.44,
+      opacity: 0.7,
+      fillDark: '#FFFFFF',
+      opacityDark: 0.1,
       borderColor: 'rgba(15, 23, 42, 0.26)',
       borderColorDark: 'rgba(255, 255, 255, 0.62)',
       borderWidth: 1,
       backdropFilter: 'blur(32px) saturate(180%)',
+      backdropFilterDark: 'blur(32px) saturate(120%)',
       elevation: 8,
     },
     header: {
@@ -225,14 +233,20 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       borderColorDark: 'rgba(255, 255, 255, 0.5)',
       borderWidth: 1,
     },
+    backdrop: {
+      color: 'rgba(55, 48, 163, 0.18)',
+      colorDark: 'rgba(2, 6, 23, 0.6)',
+      backdropFilter: 'blur(6px)',
+      backdropFilterDark: 'none',
+    },
   },
   shadows: {
     1: '0 2px 10px rgba(15, 23, 42, 0.06)',
     2: '0 6px 20px rgba(15, 23, 42, 0.08)',
     4: '0 10px 30px rgba(15, 23, 42, 0.10)',
-    8: '0 18px 44px rgba(15, 23, 42, 0.12)',
-    16: '0 28px 64px rgba(15, 23, 42, 0.14)',
-    24: '0 40px 90px rgba(15, 23, 42, 0.18)',
+    8: '0 18px 44px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+    16: '0 28px 64px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+    24: '0 40px 90px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
   },
 })
 

@@ -256,6 +256,61 @@ describe('defaultTokens optional effect fields', () => {
   })
 })
 
+describe('defaultTokens dark-mode surface fields and the modal backdrop', () => {
+  it('leaves the dark-mode role fields and the backdrop absent by default', () => {
+    for (const role of Object.values(defaultTokens.surface)) {
+      expect('fillDark' in role).toBe(false)
+      expect('opacityDark' in role).toBe(false)
+      expect('backdropFilterDark' in role).toBe(false)
+    }
+    expect('backdrop' in defaultTokens.surface).toBe(false)
+  })
+
+  it('accepts dark-mode role fields and a backdrop as deep overrides', () => {
+    const merged = deepMerge(defaultTokens, {
+      surface: {
+        overlay: {
+          fillDark: '#FFFFFF',
+          opacityDark: 0.1,
+          backdropFilterDark: 'blur(32px) saturate(120%)',
+        },
+        backdrop: {
+          color: 'rgba(55, 48, 163, 0.18)',
+          colorDark: 'rgba(2, 6, 23, 0.6)',
+          backdropFilter: 'blur(6px)',
+          backdropFilterDark: 'none',
+        },
+      },
+    })
+    expect(merged.surface.overlay).toEqual({
+      fillDark: '#FFFFFF',
+      opacityDark: 0.1,
+      backdropFilterDark: 'blur(32px) saturate(120%)',
+    })
+    expect(merged.surface.backdrop).toEqual({
+      color: 'rgba(55, 48, 163, 0.18)',
+      colorDark: 'rgba(2, 6, 23, 0.6)',
+      backdropFilter: 'blur(6px)',
+      backdropFilterDark: 'none',
+    })
+    expect(merged.surface.container).toBe(defaultTokens.surface.container)
+    expect('backdrop' in defaultTokens.surface).toBe(false)
+  })
+
+  it('enforces the dark-mode and backdrop field types at compile time', () => {
+    deepMerge(defaultTokens, { surface: { container: { opacityDark: 0.08 } } })
+    // @ts-expect-error opacityDark is a number, not a CSS string
+    deepMerge(defaultTokens, { surface: { container: { opacityDark: '0.08' } } })
+    // @ts-expect-error fillDark is a CSS color string
+    deepMerge(defaultTokens, { surface: { container: { fillDark: 0 } } })
+    deepMerge(defaultTokens, { surface: { backdrop: { colorDark: 'rgba(0, 0, 0, 0.6)' } } })
+    // @ts-expect-error the backdrop color is a CSS color string
+    deepMerge(defaultTokens, { surface: { backdrop: { color: 1 } } })
+    // @ts-expect-error the backdrop has no border, unlike a surface role
+    deepMerge(defaultTokens, { surface: { backdrop: { borderColor: '#000000' } } })
+  })
+})
+
 describe('defaultTokens light-mode contrast', () => {
   const roles = [
     'primary',

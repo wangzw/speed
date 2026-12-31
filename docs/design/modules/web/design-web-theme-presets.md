@@ -53,7 +53,7 @@ export const themePresets: readonly ThemePreset[]
 | `classic` | 圆角 2；行高 1.15 / 1.4 / 1.6；间距基数 `spacing.unit` 为 7；主色更深（`#1E3A8A`）；分隔线与阴影更硬 |
 | `modern` | 圆角 20；行高 1.35 / 1.7 / 1.95；间距基数 `spacing.unit` 为 9；主色更亮（`#7C3AED`）；阴影更柔更大 |
 | `compact` | 字号阶整体缩小；行高 1.15 / 1.35 / 1.5；间距基数 `spacing.unit` 为 6 |
-| `glass` | 圆角 24；`container`/`overlay` 半透明（不写填充，按模式继承纸色）加背景模糊与饱和；`header` 填充透明且不加模糊，表头随卡片本身呈玻璃效果、由分隔线区分；画布渐变的明暗两套止色；`color.divider` 与 `color.dividerDark` 各给浅色、深色的分隔线与表格行线墨色；raised 表面的描边也分两套（浅色深描边、深色白描边）；浅色语义主色取保留色相的深色调（主色 `#3730A3`），次要文字取浅于正文的 `#475569`；深色语义角色的 `light` 色调保持可辨彩度，主色取饱和的蓝，供链接与焦点环使用 |
+| `glass` | 圆角 24；`container`/`overlay` 半透明加背景模糊与饱和：浅色不写填充，继承白色纸面，`overlay` 比 `container` 更实；深色经 `fillDark`、`opacityDark` 取比画布亮的低透明度浅色填充；`header` 填充透明且不加模糊，表头随卡片本身呈玻璃效果、由分隔线区分；画布渐变的明暗两套止色，深色止色偏暗且饱和度低；遮罩 `surface.backdrop` 浅色带靛色调并加模糊，深色为中性压暗且不加模糊；阴影 8、16、24 档带一层内侧顶部高光；`color.divider` 与 `color.dividerDark` 各给浅色、深色的分隔线与表格行线墨色；raised 表面的描边也分两套（浅色深描边、深色白描边）；浅色语义主色取保留色相的深色调（主色 `#3730A3`），次要文字取浅于正文的 `#475569`；深色语义角色的 `light` 色调保持可辨彩度，主色取饱和的蓝，供链接与焦点环使用 |
 | `ascii` | 全站等宽字体栈（末尾补 CJK 回退）；圆角 0；近黑表面配硬绿描边；绿/琥珀语义色；阴影全为 `none`；正文辉光 |
 
 **对外接口。** `ThemePreset`、`ThemePresetTokens`、`defaultThemePreset`、`classicThemePreset`、`modernThemePreset`、`compactThemePreset`、`glassThemePreset`、`asciiThemePreset` 与 `themePresets` 的类型与结构，是宿主与 [ui-kit](design-web-ui-kit.md) 据以编写的接口。新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名是不兼容变更。随包预设的 `id` 是宿主的语言资源键与设备存储值，改名同样是不兼容变更。
@@ -117,11 +117,23 @@ classDiagram
 
 ### 半透明与画布的合成
 
-`glass` 一类预设经 `surface.*.opacity` 与 `color.background.canvas` 表达半透明。预设不写 `fill`：主题适配器先按活动模式解析出继承的纸色（浅色为白、深色为深色纸面），再乘 alpha，因此同一份 `opacity` 在明暗两种模式下都与该模式的文字色保持对比度；写死白色填充会在深色画布上合成出中灰，令深色模式的浅色文字跌破 4.5:1。画布按模式取对应的止色，绘制在页填充之上。三个字段的结构与绘制次序见 [tokens](design-web-tokens.md)；映射归 [ui-kit](design-web-ui-kit.md)。
+`glass` 一类预设经 `surface.*.opacity`、表面角色的深色对应字段与 `color.background.canvas` 表达半透明。预设不写共用的 `fill`：浅色模式下主题适配器解析出继承的白色纸面，再乘 `opacity`，与深色文字保持对比度。深色模式另写 `fillDark` 与 `opacityDark`：继承的深色纸面比画布暗，半透明合成后与画布分不开，深色面因此取比画布亮的低 alpha 浅色填充；浅色填充合成得越亮，浅色文字的对比度越低，`opacityDark` 的上限由下文的最差合成色决定。浅色 `overlay` 的 `opacity` 高于 `container`，浮层因此比其下的卡片更实。画布按模式取对应的止色，绘制在页填充之上。各字段的结构与绘制次序见 [tokens](design-web-tokens.md)；映射归 [ui-kit](design-web-ui-kit.md)。
+
+**对比度按模式各算一次，每个表面取最差合成色。** 随包预设的对比度测试（`web/packages/theme-presets/src/index.test.ts`）对每种模式分别求出每个表面可能呈现的全部合成色，文字色在其中最差一个上的对比度须达到各自的下限。所有预设共用的下限与 `glass` 的专属断言用同一套求法，只在 MUI 深色提亮一项上不同：
+
+- **填充与 alpha 按 ui-kit 的选取次序取。** 深色先取 `fillDark`、`opacityDark`，缺席取共用字段，再缺席取继承的纸色；填充是否为 `transparent` 也按选出的填充判定。
+- **合成按组件计，每个组件合成在它实际落上的底色上。** 页面一层的底色是该模式画布的两个止色与页填充；`container` 合成在页面一层上；`header` 合成在 `container` 的合成色上。`overlay` 的组件分两类：菜单、弹出层与提示气泡不压遮罩，合成在页面一层与 `container` 的合成色上，因为它们会叠在卡片之上；对话框与临时抽屉只压在遮罩上，底色是页面一层与 `container` 的合成色经遮罩合成后的结果。遮罩色取该模式从 `surface.backdrop` 选出的颜色，选不出时按 MUI 的缺省遮罩色 `rgba(0, 0, 0, 0.5)` 计。深色面用浅色填充时，叠层越多合成越亮，叠在卡片上的菜单与提示气泡因此是深色模式下最亮的合成色。
+- **MUI 的深色提亮只在 `glass` 的专属断言里计入。** MUI 在深色模式下给 `elevation` 变体的 Paper 叠一层白色，alpha 按 MUI 的公式随组件的 elevation 增大；ui-kit 在给了 `fillDark` 的角色上去掉它（见 [ui-kit](design-web-ui-kit.md)）。所有预设共用的下限不计这层提亮。`glass` 的专属断言按主题实际绘制的结果计：给了 `fillDark` 的角色不计，未给的角色按组件的 elevation 计，应用栏取 MUI 的缺省 4，菜单与弹出层取 8，临时抽屉取 16，对话框取 24。
+- **滤镜不计入。** 背景模糊与饱和滤镜近似不改变明度，测试不模拟它们。
+- **两种模式各取各的最小值。** 每种模式的文字色只与同一模式的合成色比，两套结果各自判定。
 
 **玻璃预设为两种模式各声明一条分隔线墨色，并让深色语义色保持可辨彩度。** `color.divider` 与 `color.dividerDark` 是两份半透明墨色：浅色用深墨、深色用浅墨，合成到该模式的画布止色与 `container`／`overlay` 半透明填充上，最差值都不低于 1.5:1，且保持半透明以透出玻璃表面。深色模式下的语义角色取各自的 `light` 色调，`glass` 给主色、error、success、info 与 warning 选带彩度的中间调而非近白：状态标签的描边与标签同色、链接取主色，因而在玻璃深色底上仍可按色相区分，并各自在表面角色上守住语义文字的 4.5:1 下限。
 
-**玻璃预设的浅色语义色保留色相，次要文字浅于正文。** 浅色模式下语义角色取 `main`，`glass` 给每个语义角色选保留色相的深色调而非近黑，悬停用的 `dark` 比 `main` 更深：链接、错误态、危险按钮、成功标签与主按钮因而可按色相与正文区分。`color.text.secondary` 取 `#475569`，次要文字、表头与输入框描边随之与正文分出层级，输入框描边仍不低于控件边界的 3:1。浅色的正文、次要文字、语义文字与填充按钮标签在最差合成色上不低于 5:1：对比度模型只按画布止色与半透明填充合成，不含背景滤镜的模糊与饱和，5:1 比 4.5:1 的下限为此留出余量。次要文字与语义文字对正文的对比度不低于 1.5:1。
+**玻璃预设的浅色语义色保留色相，次要文字浅于正文。** 浅色模式下语义角色取 `main`，`glass` 给每个语义角色选保留色相的深色调而非近黑，悬停用的 `dark` 比 `main` 更深：链接、错误态、危险按钮、成功标签与主按钮因而可按色相与正文区分。`color.text.secondary` 取 `#475569`，次要文字、表头与输入框描边随之与正文分出层级，输入框描边仍不低于控件边界的 3:1。浅色的正文、次要文字、语义文字与填充按钮标签在最差合成色上不低于 5:1：对比度模型只按画布止色、半透明填充与遮罩合成，不含背景滤镜的模糊与饱和，5:1 比 4.5:1 的下限为此留出余量。次要文字与语义文字对正文的对比度不低于 1.5:1。
+
+**玻璃预设的遮罩按模式分开。** 浅色遮罩取带靛色调的低透明度颜色并加背景模糊，对话框与侧边面板透出的底色保留画布的色相；深色遮罩为中性压暗，不加模糊。遮罩的取值次序与表面角色相同，深色字段缺席时深色沿用浅色的带色遮罩，`glass` 因此把 `colorDark` 与 `backdropFilterDark` 都写出。
+
+**玻璃预设的浮层高光写在阴影槽里。** `glass` 的阴影 8、16、24 档在外投影之外各带一层白色低 alpha 的内侧顶部高光（`inset` 阴影），深色画布上的浮层因此有一道上缘。高光不另设 token 字段：`shadows` 的槽值本是完整的 `box-shadow`，可含多层。高光随高度槽生效，凡按 8 档及以上取阴影的组件都带它，包括 `overlay` 角色与 MUI 实心按钮的按下态，后者的 `:active` 取 8 档阴影。浮层在浅色模式是近白的半透明面，白色高光落在上面几乎不可见，浮层的高光因此一份取值服务两种模式；实心按钮按下时高光落在按钮底色上，在浅色主色 `#3730A3` 这样的深色调上看得见。
 
 ## 错误与失败语义
 
@@ -147,4 +159,6 @@ classDiagram
 | 预设结构与可写段（排除 `breakpoints`/`zIndex`） | 已实现 | `web/packages/theme-presets/src/index.ts` `ThemePreset`、`ThemePresetTokens` |
 | 基线预设 | 已实现 | `web/packages/theme-presets/src/index.ts` `defaultThemePreset` |
 | 随包风格 | 已实现 | `web/packages/theme-presets/src/index.ts` `classicThemePreset`、`modernThemePreset`、`compactThemePreset`、`glassThemePreset`、`asciiThemePreset` |
+| `glass` 的深色表面、遮罩与浮层高光 | 已实现 | `web/packages/theme-presets/src/index.ts` `glassThemePreset` |
+| 对比度测试按模式选字段，并按组件计入叠层与遮罩的合成色 | 已实现 | `web/packages/theme-presets/src/index.test.ts` `paintedSurfaces` |
 | 随包货架与冻结 | 已实现 | `web/packages/theme-presets/src/index.ts` `themePresets`、`createPreset` |

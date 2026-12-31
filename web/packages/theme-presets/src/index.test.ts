@@ -14,7 +14,7 @@ import type { ThemePresetTokens } from './index'
 
 type ColorMode = 'light' | 'dark'
 
-const ROLES = ['page', 'container', 'overlay', 'header'] as const
+type Role = 'page' | 'container' | 'overlay' | 'header'
 
 const forbiddenBreakpoints: ThemePresetTokens = {
   // @ts-expect-error breakpoints are a layout contract, not a style
@@ -102,7 +102,7 @@ function contrastRatio(first: Rgb, second: Rgb): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
-function inheritedFill(tokens: SpeedTokens, mode: ColorMode, role: (typeof ROLES)[number]): string {
+function inheritedFill(tokens: SpeedTokens, mode: ColorMode, role: Role): string {
   if (mode === 'light') {
     if (role === 'page') return tokens.color.background.default
     if (role === 'header') return tokens.color.neutral[50]
@@ -110,6 +110,131 @@ function inheritedFill(tokens: SpeedTokens, mode: ColorMode, role: (typeof ROLES
   }
   if (role === 'page' || role === 'header') return tokens.color.neutral[900]
   return tokens.color.neutral[800]
+}
+
+/** MUI's own modal backdrop color, painted where the tokens declare none. */
+const MUI_BACKDROP = 'rgba(0, 0, 0, 0.5)'
+
+interface ModelOptions {
+  /**
+   * Count the white tint MUI paints over an elevation-variant Paper in dark
+   * mode, on the roles where the theme keeps it (no `fillDark`).
+   */
+  readonly elevationOverlay: boolean
+}
+
+/** Every preset's contract: composites without MUI's dark elevation tint. */
+const SHARED_MODEL: ModelOptions = { elevationOverlay: false }
+
+/** What the theme paints: MUI's tint counted wherever ui-kit keeps it. */
+const PAINTED_MODEL: ModelOptions = { elevationOverlay: true }
+
+/** MUI's `getOverlayAlpha`: the white tint's alpha for a Paper elevation. */
+function overlayAlpha(elevation: number): number {
+  const value = elevation < 1 ? 5.11916 * elevation ** 2 : 4.5 * Math.log(elevation + 1) + 2
+  return Math.round(value * 10) / 1000
+}
+
+/** The role's fill and alpha for the mode, in ui-kit's order: dark field, shared field, slot. */
+function pickedFill(
+  tokens: SpeedTokens,
+  mode: ColorMode,
+  role: Role,
+): { readonly fill: string; readonly opacity: number | undefined } {
+  const surface = tokens.surface[role]
+  return {
+    fill:
+      (mode === 'dark' ? surface.fillDark : undefined) ??
+      surface.fill ??
+      inheritedFill(tokens, mode, role),
+    opacity: (mode === 'dark' ? surface.opacityDark : undefined) ?? surface.opacity,
+  }
+}
+
+/** The role composited over each base it can land on; a transparent role shows the bases. */
+function layered(tokens: SpeedTokens, mode: ColorMode, role: Role, bases: readonly Rgb[]): Rgb[] {
+  const { fill, opacity } = pickedFill(tokens, mode, role)
+  if (fill === 'transparent') {
+    return [...bases]
+  }
+  const color = parseHex(fill)
+  return opacity === undefined || opacity >= 1
+    ? [color]
+    : bases.map((base) => composite(color, opacity, base))
+}
+
+/** The bodies with MUI's tint for `elevation`, or none where the tint is not painted or not counted. */
+function tinted(
+  tokens: SpeedTokens,
+  mode: ColorMode,
+  role: Role,
+  bodies: readonly Rgb[],
+  elevation: number,
+  options: ModelOptions,
+): Rgb[] {
+  if (!options.elevationOverlay || mode !== 'dark' || tokens.surface[role].fillDark !== undefined) {
+    return []
+  }
+  const white: Rgba = { r: 255, g: 255, b: 255, a: overlayAlpha(elevation) }
+  return bodies.map((body) => compositeRgba(white, body))
+}
+
+function backdropColor(tokens: SpeedTokens, mode: ColorMode): Rgba {
+  const backdrop = tokens.surface.backdrop
+  return parseColor(
+    (mode === 'dark' ? backdrop?.colorDark : undefined) ?? backdrop?.color ?? MUI_BACKDROP,
+  )
+}
+
+interface PaintedSurface {
+  readonly label: string
+  readonly bodies: readonly Rgb[]
+}
+
+/**
+ * Every color a surface can show in the mode, component by component: the
+ * container over the page layer, the header over the container, menus,
+ * popovers and tooltips over the page layer or a container, and dialogs and
+ * temporary drawers over that same set seen through the modal backdrop.
+ * MUI's dark tint uses each component's elevation: the app bar's default 4,
+ * menus and popovers 8, the temporary drawer 16, the dialog 24.
+ */
+function paintedSurfaces(
+  tokens: SpeedTokens,
+  mode: ColorMode,
+  options: ModelOptions,
+): PaintedSurface[] {
+  const canvas = tokens.color.background.canvas
+  const pageLayer = backdropStops(tokens, mode)
+  const container = layered(tokens, mode, 'container', pageLayer)
+  const floatingBases = [...pageLayer, ...container]
+  const dim = backdropColor(tokens, mode)
+  const modalBases = floatingBases.map((base) => compositeRgba(dim, base))
+  const floating = layered(tokens, mode, 'overlay', floatingBases)
+  const modal = layered(tokens, mode, 'overlay', modalBases)
+  const modalTinted = [
+    ...tinted(tokens, mode, 'overlay', modal, 16, options),
+    ...tinted(tokens, mode, 'overlay', modal, 24, options),
+  ]
+  return [
+    {
+      label: 'page',
+      bodies: canvas === undefined ? pageLayer : [parseHex(canvas[mode].from), parseHex(canvas[mode].to)],
+    },
+    {
+      label: 'container',
+      bodies: [...container, ...tinted(tokens, mode, 'container', container, 4, options)],
+    },
+    { label: 'header', bodies: layered(tokens, mode, 'header', container) },
+    {
+      label: 'menu, popover and tooltip',
+      bodies: [...floating, ...tinted(tokens, mode, 'overlay', floating, 8, options)],
+    },
+    {
+      label: 'dialog and temporary drawer',
+      bodies: modalTinted.length > 0 ? modalTinted : modal,
+    },
+  ]
 }
 
 function bodyText(tokens: SpeedTokens, mode: ColorMode): string {
@@ -129,29 +254,27 @@ function semanticText(
   return mode === 'light' ? tone.main : tone.light
 }
 
+/**
+ * The page fill the theme paints on the body for the mode: a translucent fill
+ * composited over its inherited slot; a transparent one shows that slot.
+ */
+function pageColor(tokens: SpeedTokens, mode: ColorMode): Rgb {
+  const slot = parseHex(inheritedFill(tokens, mode, 'page'))
+  const { fill, opacity } = pickedFill(tokens, mode, 'page')
+  if (fill === 'transparent') {
+    return slot
+  }
+  const color = parseHex(fill)
+  return opacity === undefined || opacity >= 1 ? color : composite(color, opacity, slot)
+}
+
 function backdropStops(tokens: SpeedTokens, mode: ColorMode): Rgb[] {
-  const page = parseHex(inheritedFill(tokens, mode, 'page'))
+  const page = pageColor(tokens, mode)
   const canvas = tokens.color.background.canvas
   if (canvas === undefined) {
     return [page]
   }
   return [parseHex(canvas[mode].from), parseHex(canvas[mode].to), page]
-}
-
-function surfaceBodies(tokens: SpeedTokens, mode: ColorMode, role: (typeof ROLES)[number]): Rgb[] {
-  const canvas = tokens.color.background.canvas
-  if (role === 'page' && canvas !== undefined) {
-    return [parseHex(canvas[mode].from), parseHex(canvas[mode].to)]
-  }
-  const surface = tokens.surface[role]
-  if (surface.fill === 'transparent') {
-    return surfaceBodies(tokens, mode, role === 'header' ? 'container' : 'page')
-  }
-  const fill = parseHex(surface.fill ?? inheritedFill(tokens, mode, role))
-  const opacity = surface.opacity
-  return opacity === undefined || opacity >= 1
-    ? [fill]
-    : backdropStops(tokens, mode).map((stop) => composite(fill, opacity, stop))
 }
 
 function splitLayers(value: string): string[] {
@@ -295,7 +418,8 @@ describe('glass', () => {
     }
   })
 
-  it('gives the raised surfaces a border that reads on either page', () => {    for (const role of ['container', 'overlay'] as const) {
+  it('gives the raised surfaces a border that reads on either page', () => {
+    for (const role of ['container', 'overlay'] as const) {
       const surface = glassThemePreset.tokens.surface?.[role]
       expect(surface?.borderColor, role).toBeTruthy()
       expect(surface?.borderColorDark, role).toBeTruthy()
@@ -303,10 +427,69 @@ describe('glass', () => {
     }
   })
 
-  it('ships both stops of the canvas gradient for both modes', () => {    const canvas = glassThemePreset.tokens.color?.background?.canvas
+  it('ships both stops of the canvas gradient for both modes', () => {
+    const canvas = glassThemePreset.tokens.color?.background?.canvas
     for (const mode of ['light', 'dark'] as const) {
       expect(canvas?.[mode]?.from, mode).toMatch(/^#[0-9a-fA-F]{6}$/)
       expect(canvas?.[mode]?.to, mode).toMatch(/^#[0-9a-fA-F]{6}$/)
+    }
+  })
+
+  it('makes the light overlay more opaque than the container beneath it', () => {
+    const surface = glassThemePreset.tokens.surface
+    expect(surface?.overlay?.opacity).toBeGreaterThan(surface?.container?.opacity ?? 1)
+  })
+
+  it('lifts the dark raised surfaces above the canvas with a translucent light fill', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    const stops = backdropStops(tokens, 'dark').slice(0, 2)
+    for (const role of ['container', 'overlay'] as const) {
+      const surface = tokens.surface[role]
+      expect(surface.fillDark, role).toBeDefined()
+      expect(surface.opacityDark, role).toBeLessThan(1)
+      const lifted = layered(tokens, 'dark', role, stops)
+      stops.forEach((stop, index) => {
+        expect(luminance(lifted[index] ?? stop), `${role} over stop ${index}`).toBeGreaterThan(
+          luminance(stop),
+        )
+      })
+    }
+  })
+
+  it('lowers the saturation boost of the backdrop filter in dark mode', () => {
+    const boost = (filter: string | undefined): number =>
+      Number(/saturate\((\d+(?:\.\d+)?)%\)/.exec(filter ?? '')?.[1] ?? Number.NaN)
+    for (const role of ['container', 'overlay'] as const) {
+      const surface = glassThemePreset.tokens.surface?.[role]
+      expect(boost(surface?.backdropFilterDark), role).toBeLessThan(boost(surface?.backdropFilter))
+    }
+  })
+
+  it('tints and blurs the light backdrop and dims the dark one without a blur', () => {
+    const backdrop = glassThemePreset.tokens.surface?.backdrop
+    const light = parseColor(backdrop?.color ?? MUI_BACKDROP)
+    expect(light.b).toBeGreaterThan(light.r)
+    expect(light.b).toBeGreaterThan(light.g)
+    expect(light.a).toBeLessThan(parseColor(MUI_BACKDROP).a)
+    const blur = Number(/blur\((\d+)px\)/.exec(backdrop?.backdropFilter ?? '')?.[1])
+    expect(blur).toBeGreaterThanOrEqual(4)
+    expect(blur).toBeLessThanOrEqual(8)
+    expect(backdrop?.colorDark).toBeDefined()
+    expect(backdrop?.backdropFilterDark).toBeDefined()
+    expect(backdrop?.backdropFilterDark).not.toContain('blur(')
+  })
+
+  it('adds an inset top highlight to the 8, 16 and 24 shadows only', () => {
+    const shadows = glassThemePreset.tokens.shadows ?? {}
+    const highlighted = (slot: 1 | 2 | 4 | 8 | 16 | 24): boolean =>
+      splitLayers(shadows[slot] ?? '').some((layer) =>
+        /^inset\s+0\s+1px\s+0\s+rgba\(255,\s*255,\s*255,/.test(layer.trim()),
+      )
+    for (const slot of [8, 16, 24] as const) {
+      expect(highlighted(slot), `shadow ${slot}`).toBe(true)
+    }
+    for (const slot of [1, 2, 4] as const) {
+      expect(highlighted(slot), `shadow ${slot}`).toBe(false)
     }
   })
 
@@ -317,12 +500,12 @@ describe('glass', () => {
         mode === 'light' ? tokens.color.divider : tokens.color.dividerDark
       expect(declared, mode).toBeDefined()
       const divider = parseColor(declared ?? '')
-      for (const role of ROLES) {
-        for (const body of surfaceBodies(tokens, mode, role)) {
+      for (const surface of paintedSurfaces(tokens, mode, PAINTED_MODEL)) {
+        for (const body of surface.bodies) {
           const drawn = compositeRgba(divider, body)
           expect(
             contrastRatio(drawn, body),
-            `glass: ${mode} mode divider on ${role}`,
+            `glass: ${mode} mode divider on ${surface.label}`,
           ).toBeGreaterThanOrEqual(1.5)
         }
       }
@@ -371,6 +554,27 @@ describe('ascii', () => {
   })
 })
 
+describe('the contrast model', () => {
+  it('reads the page fill the theme paints, dark field first, when there is no canvas', () => {
+    const tokens = deepMerge(defaultTokens, { surface: { page: { fillDark: '#FFFFFF' } } })
+    const white = parseHex('#FFFFFF')
+    const page = paintedSurfaces(tokens, 'dark', SHARED_MODEL).find(({ label }) => label === 'page')
+    expect(page?.bodies).toEqual([white])
+    expect(backdropStops(tokens, 'dark')).toEqual([white])
+    expect(backdropStops(tokens, 'light')).toEqual([parseHex(defaultTokens.color.background.default)])
+  })
+
+  it('composites a translucent page fill over its slot and falls back to the slot for a transparent one', () => {
+    const slot = parseHex(defaultTokens.color.background.default)
+    const translucent = deepMerge(defaultTokens, {
+      surface: { page: { fill: '#000000', opacity: 0.5 } },
+    })
+    expect(backdropStops(translucent, 'light')).toEqual([composite(parseHex('#000000'), 0.5, slot)])
+    const transparent = deepMerge(defaultTokens, { surface: { page: { fill: 'transparent' } } })
+    expect(backdropStops(transparent, 'light')).toEqual([slot])
+  })
+})
+
 describe('contrast', () => {
   const SEMANTIC_ROLES = [
     'primary',
@@ -381,11 +585,14 @@ describe('contrast', () => {
     'success',
   ] as const
 
-  function worstOn(tokens: SpeedTokens, mode: ColorMode, color: string): number {
-    const ratios = ROLES.flatMap((role) =>
-      surfaceBodies(tokens, mode, role).map((body) =>
-        contrastRatio(parseHex(color), body),
-      ),
+  function worstOn(
+    tokens: SpeedTokens,
+    mode: ColorMode,
+    color: string,
+    options: ModelOptions = SHARED_MODEL,
+  ): number {
+    const ratios = paintedSurfaces(tokens, mode, options).flatMap((surface) =>
+      surface.bodies.map((body) => contrastRatio(parseHex(color), body)),
     )
     return Math.min(...ratios)
   }
@@ -398,13 +605,8 @@ describe('contrast', () => {
           ['primary', bodyText(tokens, mode)],
           ['secondary', secondaryText(tokens, mode)],
         ] as const) {
-          const ratios = ROLES.flatMap((role) =>
-            surfaceBodies(tokens, mode, role).map((body) =>
-              contrastRatio(parseHex(color), body),
-            ),
-          )
           expect(
-            Math.min(...ratios),
+            worstOn(tokens, mode, color),
             `${preset.id}: ${mode} mode, ${label} text`,
           ).toBeGreaterThanOrEqual(4.5)
         }
@@ -468,7 +670,7 @@ describe('contrast', () => {
     it('keeps text and filled-control labels at 5:1, a margin over the 4.5:1 contract', () => {
       for (const [label, color] of allText) {
         expect(
-          worstOn(tokens, 'light', color),
+          worstOn(tokens, 'light', color, PAINTED_MODEL),
           `glass: light mode, ${label} text`,
         ).toBeGreaterThanOrEqual(5)
       }
@@ -490,6 +692,24 @@ describe('contrast', () => {
           contrastRatio(parseHex(color), body),
           `glass: light mode, ${label} text against body text`,
         ).toBeGreaterThanOrEqual(1.5)
+      }
+    })
+  })
+
+  describe('glass in dark mode', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+
+    it('keeps text at 4.5:1 on what the theme paints, MUI’s elevation tint included where it is kept', () => {
+      const text: readonly (readonly [string, string])[] = [
+        ['body', bodyText(tokens, 'dark')],
+        ['secondary', secondaryText(tokens, 'dark')],
+        ...SEMANTIC_ROLES.map((role) => [role, semanticText(tokens, 'dark', role)] as const),
+      ]
+      for (const [label, color] of text) {
+        expect(
+          worstOn(tokens, 'dark', color, PAINTED_MODEL),
+          `glass: dark mode, ${label} text`,
+        ).toBeGreaterThanOrEqual(4.5)
       }
     })
   })

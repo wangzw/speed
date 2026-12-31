@@ -2,11 +2,16 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { createTheme, ThemeProvider } from '@mui/material/styles'
+import type { Theme } from '@mui/material/styles'
 import { enUS } from '@mui/material/locale'
 import AppBar from '@mui/material/AppBar'
+import { backdropClasses } from '@mui/material/Backdrop'
 import Card from '@mui/material/Card'
 import Dialog, { dialogClasses } from '@mui/material/Dialog'
 import Drawer, { drawerClasses } from '@mui/material/Drawer'
+import Menu, { menuClasses } from '@mui/material/Menu'
+import MenuItem from '@mui/material/MenuItem'
+import Popover, { popoverClasses } from '@mui/material/Popover'
 import Tooltip, { tooltipClasses } from '@mui/material/Tooltip'
 import { themePresets } from '@speed/theme-presets'
 import { deepMerge, defaultTokens } from '@speed/tokens'
@@ -224,11 +229,15 @@ function renderCard(projectTokens?: TokensOverride): Element {
 }
 
 function classesDeclaringBackground(css: string, fill: string): string[] {
+  return classesDeclaring(css, `background-color:${fill}`)
+}
+
+function classesDeclaring(css: string, declaration: string): string[] {
   const names: string[] = []
-  const normalizedFill = fill.replace(/\s+/g, '')
+  const normalized = declaration.replace(/\s+/g, '')
   for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const [, selector = '', declarations = ''] = rule
-    if (!declarations.replace(/\s+/g, '').includes(`background-color:${normalizedFill}`)) {
+    if (!declarations.replace(/\s+/g, '').includes(normalized)) {
       continue
     }
     for (const name of selector.matchAll(/\.([A-Za-z0-9_-]+)/g)) {
@@ -443,6 +452,305 @@ describe('tooltip text color', () => {
       })
     }
   }
+})
+
+describe('dark-mode surface fields', () => {
+  it('takes the fill, alpha and backdrop filter from the dark fields in dark mode only', () => {
+    const tokens: TokensOverride = {
+      surface: {
+        overlay: {
+          fill: '#111111',
+          fillDark: '#FFFFFF',
+          opacity: 0.6,
+          opacityDark: 0.1,
+          backdropFilter: 'blur(4px) saturate(180%)',
+          backdropFilterDark: 'blur(4px) saturate(120%)',
+        },
+      },
+    }
+    const light = createAppTheme(tokens).theme.surface.overlay
+    const dark = createAppTheme(tokens, undefined, 'dark').theme.surface.overlay
+    expect(light.fill).toBe('rgba(17, 17, 17, 0.6)')
+    expect(light.backdropFilter).toBe('blur(4px) saturate(180%)')
+    expect(dark.fill).toBe('rgba(255, 255, 255, 0.1)')
+    expect(dark.backdropFilter).toBe('blur(4px) saturate(120%)')
+  })
+
+  it('falls back field by field to the shared field, then to the inherited slot', () => {
+    const fillOnly = createAppTheme(
+      { surface: { container: { opacity: 0.5, fillDark: '#E0E7FF' } } },
+      undefined,
+      'dark',
+    ).theme
+    expect(fillOnly.surface.container.fill).toBe('rgba(224, 231, 255, 0.5)')
+
+    const alphaOnly: TokensOverride = { surface: { container: { opacityDark: 0.2 } } }
+    expect(createAppTheme(alphaOnly, undefined, 'dark').theme.surface.container.fill).toBe(
+      'rgba(30, 41, 59, 0.2)',
+    )
+    const light = createAppTheme(alphaOnly).theme
+    expect(light.surface.container.fill).toBe(light.palette.background.paper)
+
+    const filterShared = createAppTheme(
+      { surface: { overlay: { backdropFilter: 'blur(8px)' } } },
+      undefined,
+      'dark',
+    ).theme
+    expect(filterShared.surface.overlay.backdropFilter).toBe('blur(8px)')
+  })
+
+  it('leaves every shipped preset other than glass without a backdrop or an overlay switch', () => {
+    for (const preset of themePresets.filter(({ id }) => id !== 'glass')) {
+      for (const mode of ['light', 'dark'] as const) {
+        const { theme } = createAppTheme(preset.tokens, undefined, mode)
+        expect(theme.surface.backdrop, `${preset.id} ${mode}`).toBeUndefined()
+        for (const role of ['page', 'container', 'overlay', 'header'] as const) {
+          expect('elevationOverlay' in theme.surface[role], `${preset.id} ${mode} ${role}`).toBe(
+            false,
+          )
+        }
+      }
+    }
+  })
+})
+
+/** The `MuiBackdrop` root override evaluated for one backdrop. */
+function backdropRootStyle(theme: Theme, invisible: boolean): unknown {
+  const root = theme.components?.MuiBackdrop?.styleOverrides?.root
+  if (typeof root !== 'function') {
+    return root ?? {}
+  }
+  const call = root as unknown as (props: {
+    theme: Theme
+    ownerState: { invisible: boolean; open: boolean }
+  }) => unknown
+  return call({ theme, ownerState: { invisible, open: true } })
+}
+
+describe('modal backdrop', () => {
+  const backdrop: TokensOverride = {
+    surface: {
+      backdrop: {
+        color: 'rgba(1, 2, 3, 0.2)',
+        colorDark: 'rgba(4, 5, 6, 0.6)',
+        backdropFilter: 'blur(6px)',
+        backdropFilterDark: 'none',
+      },
+    },
+  }
+
+  it('leaves theme.surface.backdrop absent when the tokens carry none', () => {
+    expect(createAppTheme().theme.surface.backdrop).toBeUndefined()
+    expect(createAppTheme(undefined, undefined, 'dark').theme.surface.backdrop).toBeUndefined()
+  })
+
+  it('resolves the backdrop color and filter per mode', () => {
+    expect(createAppTheme(backdrop).theme.surface.backdrop).toEqual({
+      color: 'rgba(1, 2, 3, 0.2)',
+      backdropFilter: 'blur(6px)',
+    })
+    expect(createAppTheme(backdrop, undefined, 'dark').theme.surface.backdrop).toEqual({
+      color: 'rgba(4, 5, 6, 0.6)',
+      backdropFilter: 'none',
+    })
+  })
+
+  it('falls back to the shared backdrop fields in dark mode and leaves an unset one absent', () => {
+    const shared: TokensOverride = { surface: { backdrop: { color: 'rgba(1, 2, 3, 0.2)' } } }
+    expect(createAppTheme(shared, undefined, 'dark').theme.surface.backdrop).toEqual({
+      color: 'rgba(1, 2, 3, 0.2)',
+    })
+  })
+
+  it('emits no backdrop declaration without a backdrop token or for an invisible backdrop', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const plain = createAppTheme(undefined, undefined, mode).theme
+      expect(backdropRootStyle(plain, false), mode).toEqual({})
+      expect(backdropRootStyle(plain, true), mode).toEqual({})
+      const tokened = createAppTheme(backdrop, undefined, mode).theme
+      expect(backdropRootStyle(tokened, true), mode).toEqual({})
+    }
+  })
+
+  it('paints the token color and filter on a dialog backdrop', () => {
+    const { theme } = createAppTheme(backdrop)
+    render(
+      <ThemeProvider theme={theme}>
+        <Dialog open>dialog body</Dialog>
+      </ThemeProvider>,
+    )
+    const style = getComputedStyle(document.querySelector(`.${backdropClasses.root}`) as Element)
+    expect(style.backgroundColor).toBe('rgba(1, 2, 3, 0.2)')
+    expect(style.getPropertyValue('backdrop-filter')).toBe('blur(6px)')
+  })
+
+  it('leaves a menu backdrop invisible: neither tinted nor filtered', () => {
+    const { theme } = createAppTheme(backdrop)
+    render(
+      <ThemeProvider theme={theme}>
+        <Menu open anchorReference="anchorPosition" anchorPosition={{ top: 0, left: 0 }}>
+          <MenuItem>menu item</MenuItem>
+        </Menu>
+      </ThemeProvider>,
+    )
+    const element = document.querySelector(`.${backdropClasses.invisible}`) as Element
+    expect(element).not.toBeNull()
+    const css = emittedStyleText()
+    for (const declaration of ['background-color:rgba(1, 2, 3, 0.2)', 'backdrop-filter']) {
+      expect(
+        classesDeclaring(css, declaration).some((name) => element.classList.contains(name)),
+        declaration,
+      ).toBe(false)
+    }
+  })
+
+  it('keeps MUI’s own dialog backdrop without a backdrop token', () => {
+    const { theme } = createAppTheme()
+    render(
+      <ThemeProvider theme={theme}>
+        <Dialog open>dialog body</Dialog>
+      </ThemeProvider>,
+    )
+    const element = document.querySelector(`.${backdropClasses.root}`) as Element
+    expect(getComputedStyle(element).backgroundColor).toBe('rgba(0, 0, 0, 0.5)')
+    expect(
+      classesDeclaring(emittedStyleText(), 'backdrop-filter').some((name) =>
+        element.classList.contains(name),
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('MUI dark elevation overlay', () => {
+  const darkFilled: TokensOverride = {
+    surface: {
+      container: { fillDark: '#FFFFFF', opacityDark: 0.07 },
+      overlay: { fillDark: '#FFFFFF', opacityDark: 0.1 },
+    },
+  }
+
+  function paperDropsOverlay(paper: Element): boolean {
+    return getComputedStyle(paper).backgroundImage === 'none'
+  }
+
+  interface PaperProbe {
+    /** The paper's computed `background-image` is `none`. */
+    readonly drops: boolean
+    /** A class on the paper declares `background-image: none`. */
+    readonly resets: boolean
+    /** The paper's inline `--Paper-overlay`, empty when MUI set none. */
+    readonly overlay: string
+  }
+
+  function renderOverlays(theme: Theme): Record<string, PaperProbe> {
+    const papers: Record<string, PaperProbe> = {}
+    const cases = [
+      ['dialog', <Dialog key="dialog" open>dialog body</Dialog>, dialogClasses.paper],
+      [
+        'temporary drawer',
+        <Drawer key="drawer" variant="temporary" open>
+          drawer body
+        </Drawer>,
+        drawerClasses.paper,
+      ],
+      [
+        'menu',
+        <Menu key="menu" open anchorReference="anchorPosition" anchorPosition={{ top: 0, left: 0 }}>
+          <MenuItem>menu item</MenuItem>
+        </Menu>,
+        menuClasses.paper,
+      ],
+      [
+        'popover',
+        <Popover
+          key="popover"
+          open
+          anchorReference="anchorPosition"
+          anchorPosition={{ top: 0, left: 0 }}
+        >
+          popover body
+        </Popover>,
+        popoverClasses.paper,
+      ],
+    ] as const
+    for (const [label, element, paperClass] of cases) {
+      const { unmount } = render(<ThemeProvider theme={theme}>{element}</ThemeProvider>)
+      const paper = document.querySelector(`.${paperClass}`) as HTMLElement
+      papers[label] = {
+        drops: paperDropsOverlay(paper),
+        resets: classesDeclaring(emittedStyleText(), 'background-image:none').some((name) =>
+          paper.classList.contains(name),
+        ),
+        overlay: paper.style.getPropertyValue('--Paper-overlay'),
+      }
+      unmount()
+    }
+    return papers
+  }
+
+  const OVERLAY_PAPERS = ['dialog', 'temporary drawer', 'menu', 'popover'] as const
+
+  it('drops the overlay on dialog, temporary drawer, menu and popover papers when the overlay role gives a dark fill', () => {
+    const { theme } = createAppTheme(darkFilled, undefined, 'dark')
+    expect(theme.surface.overlay.elevationOverlay).toBe(false)
+    const papers = renderOverlays(theme)
+    for (const label of OVERLAY_PAPERS) {
+      expect(papers[label]?.drops, label).toBe(true)
+    }
+  })
+
+  it('drops the overlay on the app bar when the container role gives a dark fill', () => {
+    const { theme } = createAppTheme(darkFilled, undefined, 'dark')
+    expect(theme.surface.container.elevationOverlay).toBe(false)
+    render(
+      <ThemeProvider theme={theme}>
+        <AppBar position="static" color="inherit">
+          app bar
+        </AppBar>
+      </ThemeProvider>,
+    )
+    expect(paperDropsOverlay(screen.getByRole('banner'))).toBe(true)
+  })
+
+  it('decides per role: the overlay papers drop the tint while a container without a dark fill keeps it', () => {
+    const tokens: TokensOverride = { surface: { overlay: { fillDark: '#FFFFFF', opacityDark: 0.1 } } }
+    const { theme } = createAppTheme(tokens, undefined, 'dark')
+    expect('elevationOverlay' in theme.surface.container).toBe(false)
+    const papers = renderOverlays(theme)
+    for (const label of OVERLAY_PAPERS) {
+      expect(papers[label]?.drops, label).toBe(true)
+    }
+    render(
+      <ThemeProvider theme={theme}>
+        <AppBar position="static" color="inherit">
+          app bar
+        </AppBar>
+      </ThemeProvider>,
+    )
+    expect(paperDropsOverlay(screen.getByRole('banner'))).toBe(false)
+  })
+
+  it('keeps MUI’s overlay where the role gives no dark fill', () => {
+    for (const tokens of [undefined, { surface: { overlay: { opacity: 0.44 } } }]) {
+      const { theme } = createAppTheme(tokens, undefined, 'dark')
+      expect('elevationOverlay' in theme.surface.overlay).toBe(false)
+      const papers = renderOverlays(theme)
+      for (const label of OVERLAY_PAPERS) {
+        expect(papers[label]?.drops, label).toBe(false)
+        expect(papers[label]?.overlay, label).toContain('linear-gradient')
+      }
+    }
+  })
+
+  it('emits no overlay reset in light mode, where MUI paints no overlay', () => {
+    const { theme } = createAppTheme(darkFilled)
+    expect('elevationOverlay' in theme.surface.overlay).toBe(false)
+    expect('elevationOverlay' in theme.surface.container).toBe(false)
+    const papers = renderOverlays(theme)
+    for (const label of OVERLAY_PAPERS) {
+      expect(papers[label]?.resets, label).toBe(false)
+    }
+  })
 })
 
 describe('component map merge', () => {

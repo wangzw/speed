@@ -42,9 +42,13 @@ the provider wiring.
 2. Keep ids unique and lowercase, hyphenated for multi-word names, as the
    shipped ones are.
 3. Make sure the shipped value still meets the contrast contract: body text
-   on every surface role, in both color modes, at least 4.5:1. A
-   translucent fill is composited over both stops of that mode's canvas
-   gradient and the worse stop is the one that counts.
+   on every surface, in both color modes, at least 4.5:1. A translucent
+   fill is composited, component by component, over every base it lands
+   on (both stops of that mode's canvas and the page slot, a container
+   beneath a menu, the modal backdrop beneath a dialog or temporary
+   drawer) and the worst composite is the one that counts. The shared
+   floor leaves MUI's dark elevation tint out; glass's own assertions
+   count it wherever the theme keeps it.
 4. Add the display name to every host locale resource that offers the
    preset list (the package itself stays text-free).
 5. Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — all
@@ -61,20 +65,25 @@ deep-frozen presets, the exclusion of `breakpoints`/`zIndex` (a pair of
 exclusion ever loosens, plus the merged tree's identity sharing those
 two branches with `defaultTokens`), every preset merging into a complete
 token tree, the visible distinction among classic/modern/compact, glass's
-translucent and blurred roles with a two-mode canvas, ascii's
-monospace-with-CJK stack, zero radius, near-black ruled surfaces, legal
-text shadow and all-`none` shadows, and the contrast contract: body text
-and semantic text roles at least 4.5:1 on every surface role in both
-modes, glass's light and dark divider inks at least 1.5:1 on every glass
-surface, glass's light-mode text and filled-control labels at 5:1 with its
-secondary and semantic text at least 1.5:1 from body text, plus the 3:1
-focus-ring floor, with a translucent fill composited over both canvas stops
-and the page slot, the worse result counted.
+translucent and blurred roles with a two-mode canvas, its dark fills
+above the canvas, its light overlay more opaque than the container, its
+lower dark saturation boost, its tinted and blurred light backdrop beside
+an unblurred dark one and its inset highlight on the 8, 16 and 24
+shadows, ascii's monospace-with-CJK stack, zero radius, near-black ruled
+surfaces, legal text shadow and all-`none` shadows, and the contrast
+contract: body text and semantic text roles at least 4.5:1 on every
+surface in both modes, glass's light and dark divider inks at least 1.5:1
+on every glass surface, glass's light-mode text and filled-control labels
+at 5:1 with its secondary and semantic text at least 1.5:1 from body text,
+glass's dark-mode text at 4.5:1 on what the theme paints, plus the 3:1
+focus-ring floor, with each component's fill composited over every base
+it lands on, the worst result counted.
 
 The package cannot import the ui-kit adapter (that would pull React and
 MUI into pure data), so the suite restates the adapter's resolution rules
--- which fill a role inherits, which text color a mode uses, how many
-canvas stops a fill composites over. When the adapter's rules change,
+-- which field a mode picks, which fill a role inherits, which text color
+a mode uses, which bases each component lands on, and where MUI's dark
+elevation tint stays. When the adapter's rules change,
 this suite changes with them; otherwise the contrast promise is measured
 against a stale model.
 

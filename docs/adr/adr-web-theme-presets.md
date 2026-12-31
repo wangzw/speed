@@ -34,8 +34,8 @@ token 树是一棵默认树加一次深合并，层数与层名由调用方决�
 - 预设可改的段排除 `breakpoints` 与 `zIndex`（`ThemePresetTokens = Omit<TokensOverride, 'breakpoints' | 'zIndex'>`），由类型排除并有测试守住随包预设。
 - 装配层序从低到高为 `defaultTokens`、预设、`projectTokens`、`tenantOverrides`：客户品牌色与项目级 token 压过预设，租户层最高。
 - `AppThemeProvider` 新增 `presets` 与 `defaultPreset`，新增 `useAppThemePreset()`；`createAppTheme` 的签名不变。活动预设是 provider 的局部状态，与明暗模式正交；`presets` 缺席或为空时不叠预设层；`defaultPreset` 不在列表内时取列表第一项，不抛错；没有 provider 时读取抛错。
-- 纯附加的 token 扩展：表面角色的 `opacity`（0～1）、排版的 `textGlow`（`text-shadow` 值）、背景的 `canvas`（明暗各一套 `from`/`to` 色标）。这些字段缺席时默认树逐字节不变。`opacity` 乘在已按模式解析的填充色上；`canvas` 只接受两套色标，是表面系统“不引入背景图”边界的有意延伸。
-- 新增取值的映射归 `ui-kit` 适配器：`surface.<角色>.opacity < 1` 时把填充色转成对应 alpha 的 rgba，明暗两种模式各自转换，非十六进制颜色原样保留；`MuiCssBaseline` 的 body 背景色取 `surface.page.fill`（缺省等于 `palette.background.default`，对现有宿主是 no-op）；`textGlow` 落到 body 的 `text-shadow`；`canvas` 落到 body 的 `background-image` 与 `background-attachment: fixed`，浅色取 `canvas.light`、深色取 `canvas.dark`。模糊、描边与阴影已由表面映射绘制，不需要新映射。
+- 纯附加的 token 扩展：表面角色的 `opacity`（0～1）与深色对应字段 `fillDark`、`opacityDark`、`borderColorDark`、`backdropFilterDark`，模态遮罩 `surface.backdrop`（`color`、`backdropFilter` 及其深色对应字段），排版的 `textGlow`（`text-shadow` 值），背景的 `canvas`（明暗各一套 `from`/`to` 色标）。这些字段缺席时默认树逐字节不变。深色模式先取 `…Dark` 字段，缺席取共用字段；选出的 alpha 乘在已按模式解析的填充色上；`canvas` 只接受两套色标，是表面系统“不引入背景图”边界的有意延伸。
+- 新增取值的映射归 `ui-kit` 适配器：表面解析按模式选字段，选出的 alpha 小于 1 时把填充色转成对应 alpha 的 rgba，非十六进制颜色原样保留；给了 `fillDark` 的角色，其 Paper 槽在深色模式不叠 MUI 的 elevation 提亮；`surface.backdrop` 按模式落到可见遮罩（`MuiBackdrop` 的根），`invisible` 的遮罩不受影响；`MuiCssBaseline` 的 body 背景色取 `surface.page.fill`（缺省等于 `palette.background.default`，对现有宿主是 no-op）；`textGlow` 落到 body 的 `text-shadow`；`canvas` 落到 body 的 `background-image` 与 `background-attachment: fixed`，浅色取 `canvas.light`、深色取 `canvas.dark`。模糊、描边与阴影仍由表面映射绘制；阴影槽的值本是完整的 `box-shadow`，多层取值（含 `inset` 高光）不需要新映射。
 - 随包预置 `classic`、`modern`、`compact`、`glass`、`ascii` 与基线 `default`。预设不持有文案，显示名归宿主 i18n；包不注册命名空间，也不 import i18n。
 - 切换入口在用户设置页，不占外壳 chrome；`account-ui` 交付受控的 `AppearanceSection`，预设列表与显示名由宿主提供。
 - `ui-kit` 对 `@speed/theme-presets` 是类型依赖（只 `import type { ThemePreset }`），预设数据不打进运行时；`package.json` 声明该依赖，构建的 filter 链加入该包。
@@ -46,7 +46,8 @@ token 树是一棵默认树加一次深合并，层数与层名由调用方决�
 - 预设改不了 `breakpoints` 与 `zIndex`：这两者是布局与层叠的功能契约，需要改它们的需求不是风格需求。
 - 预设不携带组件覆盖：新效果的落点是主题工厂与适配器，不是预设；这是表面系统“整体换风格只改一处”的延续。
 - 预设层位于项目层之下：客户品牌色始终压过预设，预设对主色与强调色的取值在那些客户处不显现。
-- 半透明与画布的对比度由预设作者负责：半透明填充按 `opacity` 合成到该模式画布的两个色标上取最坏值，正文对比度仍须不低于 4.5:1，明暗两套各算一次。
+- 半透明与画布的对比度由预设作者负责：半透明填充按该模式选出的填充与 alpha，逐个组件合成到它实际落上的底色上取最坏值，其中页面一层是画布的两个色标与页填充，菜单还会落在卡片上，对话框与临时抽屉只压在遮罩上；正文对比度仍须不低于 4.5:1，明暗两套各算一次。
+- 模态遮罩 `surface.backdrop` 不承载内容，没有描边、层级与继承槽，不是 [ADR-web-surface-system](adr-web-surface-system.md) 意义上的表面：它不进闭合的角色集，不触发该记录“出现四个角色覆盖不了的表面”的失效条件。
 - 改变间距基数的预设（`compact`）会改变所有按 `spacing` 计算的尺寸；触摸目标下限由外壳与控件自身保证，窄栏宽度取 `max(theme.spacing(7), 44)`（见 [ADR-web-shell-layout-variant](adr-web-shell-layout-variant.md)），不由预设重新裁定。
 - 预设显示名不在包内：新增预设时宿主须补语言包条目；未补时显示名没有来源。
 - 活动预设是 provider 的局部状态，不进 URL、不进会话；刷新后的恢复由宿主的设备存储完成，部署配置的默认只作用于没有设备选择的访问。

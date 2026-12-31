@@ -4,14 +4,14 @@ import type { CSSObject, Theme, ThemeOptions } from '@mui/material/styles'
 import type { SpeedTokens, SurfaceRoleTokens } from '@speed/tokens'
 
 /**
- * A surface role after inheritance: every field the theme paints with is
- * concrete. An absent `elevation` keeps the component's own; an absent
- * `backdropFilter` means no filter.
+ * A surface role after inheritance, for the theme's mode: every field the
+ * theme paints with is concrete. An absent `elevation` keeps the
+ * component's own; an absent `backdropFilter` means no filter.
  */
 export interface SurfaceThemeRole {
   /**
-   * The resolved fill color with the role's opacity applied (an inheriting
-   * slot when the token omits the fill).
+   * The resolved fill color with the mode's alpha applied (an inheriting
+   * slot when the token gives no fill for the mode).
    */
   readonly fill: string
   /** The resolved border color; surfaces only draw it at `borderWidth > 0`. */
@@ -22,6 +22,23 @@ export interface SurfaceThemeRole {
   readonly elevation?: number
   /** The backdrop filter to apply, or undefined for none. */
   readonly backdropFilter?: string
+  /**
+   * False when the role's papers drop the white tint MUI paints over an
+   * elevation-variant Paper in dark mode: set in dark mode for a role whose
+   * token gives `fillDark`. Absent, MUI's tint applies as MUI decides.
+   */
+  readonly elevationOverlay?: false
+}
+
+/**
+ * The modal backdrop resolved for the theme's mode. An absent field keeps
+ * MUI's default for it.
+ */
+export interface SurfaceThemeBackdrop {
+  /** The backdrop color, its alpha included. */
+  readonly color?: string
+  /** The backdrop's CSS backdrop-filter value. */
+  readonly backdropFilter?: string
 }
 
 /** The resolved surface roles, read by hosts and by the component overrides. */
@@ -30,6 +47,8 @@ export interface SurfaceTheme {
   readonly container: SurfaceThemeRole
   readonly overlay: SurfaceThemeRole
   readonly header: SurfaceThemeRole
+  /** The modal backdrop, present only when the tokens give `surface.backdrop`. */
+  readonly backdrop?: SurfaceThemeBackdrop
 }
 
 /** The palette slots the surface contract inherits from. */
@@ -57,41 +76,57 @@ function withOpacity(fill: string, opacity: number | undefined): string {
 }
 
 /**
- * Resolves the optional surface tokens against the theme's own slots: page
- * from `background.default`, container and overlay from
- * `background.paper`, borders from `divider`, header from neutral 50 or
- * 900 by mode. A role's `opacity` applies to the resolved fill in both
- * modes.
+ * Resolves the optional surface tokens for `mode`. Dark mode reads each
+ * `…Dark` field before its shared field, light mode the shared field only;
+ * what neither gives inherits the theme's own slot: page from
+ * `background.default`, container and overlay from `background.paper`,
+ * borders from `divider`, header from neutral 50 or 900 by mode. The
+ * picked alpha applies to the resolved fill. `backdrop` is present only
+ * when the tokens give `surface.backdrop`.
  */
 export function resolveSurfaceTheme(
   tokens: SpeedTokens,
   palette: SurfacePaletteSlots,
   mode: 'light' | 'dark',
 ): SurfaceTheme {
+  const dark = mode === 'dark'
   const resolve = (
     role: SurfaceRoleTokens,
     fill: string,
-  ): SurfaceThemeRole => ({
-    fill: withOpacity(role.fill ?? fill, role.opacity),
-    // One rim color cannot read on both a light and a dark surface.
-    borderColor:
-      (mode === 'dark' ? role.borderColorDark : undefined) ??
-      role.borderColor ??
-      palette.divider,
-    borderWidth: role.borderWidth ?? 0,
-    ...(role.elevation === undefined ? {} : { elevation: role.elevation }),
-    ...(role.backdropFilter === undefined
-      ? {}
-      : { backdropFilter: role.backdropFilter }),
-  })
+  ): SurfaceThemeRole => {
+    const backdropFilter = (dark ? role.backdropFilterDark : undefined) ?? role.backdropFilter
+    return {
+      fill: withOpacity(
+        (dark ? role.fillDark : undefined) ?? role.fill ?? fill,
+        (dark ? role.opacityDark : undefined) ?? role.opacity,
+      ),
+      borderColor: (dark ? role.borderColorDark : undefined) ?? role.borderColor ?? palette.divider,
+      borderWidth: role.borderWidth ?? 0,
+      ...(role.elevation === undefined ? {} : { elevation: role.elevation }),
+      ...(backdropFilter === undefined ? {} : { backdropFilter }),
+      ...(dark && role.fillDark !== undefined ? { elevationOverlay: false as const } : {}),
+    }
+  }
+  const backdrop = tokens.surface.backdrop
+  const backdropColor = (dark ? backdrop?.colorDark : undefined) ?? backdrop?.color
+  const backdropFilter =
+    (dark ? backdrop?.backdropFilterDark : undefined) ?? backdrop?.backdropFilter
   return {
     page: resolve(tokens.surface.page, palette.background.default),
     container: resolve(tokens.surface.container, palette.background.paper),
     overlay: resolve(tokens.surface.overlay, palette.background.paper),
     header: resolve(
       tokens.surface.header,
-      tokens.color.neutral[mode === 'dark' ? 900 : 50],
+      tokens.color.neutral[dark ? 900 : 50],
     ),
+    ...(backdrop === undefined
+      ? {}
+      : {
+          backdrop: {
+            ...(backdropColor === undefined ? {} : { color: backdropColor }),
+            ...(backdropFilter === undefined ? {} : { backdropFilter }),
+          },
+        }),
   }
 }
 
@@ -115,7 +150,16 @@ function overlayStyle(theme: Theme): CSSObject {
   return roleStyle(theme.surface.overlay, theme)
 }
 
-/** The theme's surface overrides, one concrete component slot per surface role. */
+/** MUI paints its dark elevation tint as an elevation-variant Paper's background image. */
+function paperTintStyle(role: SurfaceThemeRole): CSSObject {
+  return role.elevationOverlay === false ? { backgroundImage: 'none' } : {}
+}
+
+function overlayPaperStyle(theme: Theme): CSSObject {
+  return { ...overlayStyle(theme), ...paperTintStyle(theme.surface.overlay) }
+}
+
+/** The theme's surface overrides: the component slots each surface role paints, and the visible modal backdrop. */
 export const surfaceComponents: ThemeOptions['components'] = {
   MuiCard: {
     variants: [
@@ -135,24 +179,41 @@ export const surfaceComponents: ThemeOptions['components'] = {
         ...(theme.surface.container.backdropFilter === undefined
           ? {}
           : { backdropFilter: theme.surface.container.backdropFilter }),
+        ...paperTintStyle(theme.surface.container),
       }),
     },
   },
   MuiDialog: {
-    styleOverrides: { paper: ({ theme }) => overlayStyle(theme) },
+    styleOverrides: { paper: ({ theme }) => overlayPaperStyle(theme) },
   },
   MuiMenu: {
-    styleOverrides: { paper: ({ theme }) => overlayStyle(theme) },
+    styleOverrides: { paper: ({ theme }) => overlayPaperStyle(theme) },
   },
   MuiPopover: {
-    styleOverrides: { paper: ({ theme }) => overlayStyle(theme) },
+    styleOverrides: { paper: ({ theme }) => overlayPaperStyle(theme) },
+  },
+  MuiBackdrop: {
+    styleOverrides: {
+      root: ({ theme, ownerState }) => {
+        const backdrop = theme.surface.backdrop
+        if (backdrop === undefined || ownerState.invisible === true) {
+          return {}
+        }
+        return {
+          ...(backdrop.color === undefined ? {} : { backgroundColor: backdrop.color }),
+          ...(backdrop.backdropFilter === undefined
+            ? {}
+            : { backdropFilter: backdrop.backdropFilter }),
+        }
+      },
+    },
   },
   MuiDrawer: {
     styleOverrides: {
       // Only the temporary drawer floats; permanent and persistent panels are navigation chrome.
       paper: ({ theme, ownerState }) => {
         if (ownerState.variant === 'temporary') {
-          return overlayStyle(theme)
+          return overlayPaperStyle(theme)
         }
         // A standing column runs edge to edge with no radius and no elevation.
         const role = theme.surface.container
