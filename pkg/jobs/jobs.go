@@ -97,7 +97,10 @@ type Job struct {
 	// cancelled because its tenant was deleted carries the tenant's error here
 	// instead.
 	Error string
-	// Attempts is how many times the job has been handed to a handler.
+	// Attempts counts the attempts settled as a failure or a success. A failure
+	// is a handler error, an execution past Timeout, a type with no handler, or a
+	// tenant that refused entry other than by being deleted; an execution a stop
+	// cut short and gave back is not counted.
 	Attempts int
 	// MaxRetries is the job's retry limit; past it a further failure sends the
 	// job to dead_letter.

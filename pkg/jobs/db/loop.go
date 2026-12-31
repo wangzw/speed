@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 	"unicode/utf8"
 
@@ -99,9 +100,9 @@ func (q *queue) pass(w *worker) (time.Duration, bool) {
 		}
 		wait, staged, err := q.dueNext()
 		if err != nil {
-			q.logger.Error("jobs.db: reading when the next job falls due failed; the rows are left where they are",
-				"error", err)
-			return poll, true
+			q.report(slog.LevelError, "jobs.db: reading when the next job falls due failed; the rows are left "+
+				"where they are", "error", err)
+			return poll, !q.workCancelled()
 		}
 		switch {
 		case !staged:
@@ -111,8 +112,9 @@ func (q *queue) pass(w *worker) (time.Duration, bool) {
 		}
 		rows, err := q.claim(w)
 		if err != nil {
-			q.logger.Error("jobs.db: claiming the due jobs failed; the rows are left where they are", "error", err)
-			return poll, true
+			q.report(slog.LevelError, "jobs.db: claiming the due jobs failed; the rows are left where they are",
+				"error", err)
+			return poll, !q.workCancelled()
 		}
 		if len(rows) == 0 {
 			return poll, false
@@ -175,6 +177,10 @@ func (q *queue) runBatch(w *worker, rows []claimed) {
 func (q *queue) execute(w *worker, row claimed) {
 	cancelRequested, held, err := q.cancelCheck(w, row.ID)
 	if err != nil {
+		if q.workCancelled() {
+			q.giveBack(w, row)
+			return
+		}
 		q.logger.Error("jobs.db: reading whether a claimed job was cancelled failed; the row stays claimed "+
 			"until its claim runs out", "job_id", row.ID, "error", err)
 		return
@@ -192,6 +198,10 @@ func (q *queue) execute(w *worker, row claimed) {
 		return
 	}
 	if err != nil {
+		if q.workCancelled() {
+			q.giveBack(w, row)
+			return
+		}
 		q.settleFailure(w, row, err)
 		return
 	}
@@ -208,12 +218,12 @@ func (q *queue) execute(w *worker, row claimed) {
 		q.recordProgress(w, row.ID, pct, msg)
 	})
 	if expired := ctx.Err(); expired != nil {
-		cause := fmt.Errorf("the execution ran past the job's timeout of %s and did not return: %w",
-			job.Timeout, expired)
-		if !errors.Is(expired, context.DeadlineExceeded) {
-			cause = fmt.Errorf("the execution was cancelled before the handler returned: %w", expired)
+		if errors.Is(expired, context.Canceled) {
+			q.giveBack(w, row)
+			return
 		}
-		q.settleFailure(w, row, cause)
+		q.settleFailure(w, row, fmt.Errorf("the execution ran past the job's timeout of %s and did not return: %w",
+			job.Timeout, expired))
 		return
 	}
 	if err != nil {
@@ -239,7 +249,8 @@ func (q *queue) cancelCheck(w *worker, id string) (bool, bool, error) {
 
 func (q *queue) recordProgress(w *worker, id string, pct int, msg string) {
 	if _, err := q.exec(q.sql.progress, pct, msg, id, w.token); err != nil {
-		q.logger.Warn("jobs.db: recording a job's progress failed; the job runs on", "job_id", id, "error", err)
+		q.report(slog.LevelWarn, "jobs.db: recording a job's progress failed; the job runs on", "job_id", id,
+			"error", err)
 	}
 }
 
@@ -297,7 +308,7 @@ func (q *queue) settleMissed(what, id string, err error) {
 			"outcome is dropped and the executor holding it writes the row", "job_id", id, "settle", what)
 		return
 	}
-	q.logger.Error("jobs.db: settling a job failed; it is taken over once its claim runs out",
+	q.report(slog.LevelError, "jobs.db: settling a job failed; it is taken over once its claim runs out",
 		"job_id", id, "settle", what, "error", err)
 }
 
@@ -335,13 +346,35 @@ func (q *queue) release(token string) {
 	}
 }
 
+func (q *queue) giveBack(w *worker, row claimed) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(q.work), statementTimeout)
+	defer cancel()
+	if err := q.handle.WithContext(ctx).Exec(q.sql.giveBack, row.ID, w.token).Error; err != nil {
+		q.logger.Error("jobs.db: giving back a job whose execution the stop cut short failed; the executor gives "+
+			"its rows back as it ends", "job_id", row.ID, "error", err)
+		return
+	}
+	q.logger.Debug("jobs.db: the stop cut a job's execution short; the row is given back if this executor "+
+		"still held it, and the execution counts no attempt", "job_id", row.ID, "type", row.Type)
+}
+
+func (q *queue) workCancelled() bool { return errors.Is(q.work.Err(), context.Canceled) }
+
+func (q *queue) report(level slog.Level, msg string, args ...any) {
+	if q.workCancelled() {
+		level = slog.LevelDebug
+	}
+	q.logger.Log(context.Background(), level, msg, args...)
+}
+
 func (q *queue) republish() {
 	if q.bus == nil {
 		return
 	}
 	rows, err := q.owing()
 	if err != nil {
-		q.logger.Error("jobs.db: reading the jobs whose terminal event is unpublished failed", "error", err)
+		q.report(slog.LevelError, "jobs.db: reading the jobs whose terminal event is unpublished failed",
+			"error", err)
 		return
 	}
 	for _, row := range rows {
@@ -381,13 +414,13 @@ func (q *queue) publishFrom(id, tenant, typ string, status jobs.Status) {
 	ctx, cancel := context.WithTimeout(q.work, publishTimeout)
 	defer cancel()
 	if err := q.bus.Publish(ctx, evt); err != nil {
-		q.logger.Error("jobs.db: publishing a job's terminal event failed; the job keeps its terminal status "+
-			"and the event is published again", "job_id", id, "event", evt.Type, "error", err)
+		q.report(slog.LevelError, "jobs.db: publishing a job's terminal event failed; the job keeps its terminal "+
+			"status and the event is published again", "job_id", id, "event", evt.Type, "error", err)
 		return
 	}
 	if _, err := q.exec(q.sql.markPublished, id); err != nil {
-		q.logger.Error("jobs.db: recording that a terminal event was published failed; it is published "+
-			"again", "job_id", id, "error", err)
+		q.report(slog.LevelError, "jobs.db: recording that a terminal event was published failed; it is "+
+			"published again", "job_id", id, "error", err)
 	}
 }
 
