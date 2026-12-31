@@ -29,11 +29,3 @@ func (stubSigner) Keys(context.Context, credential.Support, map[string][]byte) (
 func (stubSigner) Sign(context.Context, credential.Support, map[string][]byte, credential.SignRequest) ([]byte, error) {
 	return nil, errNotImplemented
 }
-
-func (m *manager) Keys(context.Context, credential.Holder, string) ([]credential.PublicKey, error) {
-	return nil, errNotImplemented
-}
-
-func (m *manager) Sign(context.Context, credential.Holder, string, credential.SignRequest) ([]byte, error) {
-	return nil, errNotImplemented
-}
