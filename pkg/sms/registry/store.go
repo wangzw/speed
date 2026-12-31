@@ -3,8 +3,10 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -130,12 +132,7 @@ func resolveRuntime(rec runtimeTemplate, m sms.Message) (sms.Resolved, error) {
 }
 
 func hasParam(params []string, name string) bool {
-	for _, p := range params {
-		if p == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(params, name)
 }
 
 // Declared reports the templates in force in a stable order: the configuration
@@ -343,7 +340,7 @@ func initialApproval(model sms.CarrierModel) sms.ApprovalState {
 const upsertAttempts = 3
 
 func (s *registryStore) upsert(ctx context.Context, w templateWrite) (sms.Record, error) {
-	for attempt := 0; attempt < upsertAttempts; attempt++ {
+	for range upsertAttempts {
 		rec, retry, err := s.mergeOnce(ctx, w)
 		if err != nil {
 			return sms.Record{}, err
@@ -430,15 +427,9 @@ func (s *registryStore) mergeOnce(ctx context.Context, w templateWrite) (runtime
 		mergedBodies := cloneMap(existing.bodies)
 		mergedAttributes := cloneMap(existing.attributes)
 		mergedApprovals := cloneApprovals(existing.approvals)
-		for locale, code := range w.codes {
-			mergedCodes[locale] = code
-		}
-		for locale, body := range w.bodies {
-			mergedBodies[locale] = body
-		}
-		for key, value := range w.attributes {
-			mergedAttributes[key] = value
-		}
+		maps.Copy(mergedCodes, w.codes)
+		maps.Copy(mergedBodies, w.bodies)
+		maps.Copy(mergedAttributes, w.attributes)
 		for _, locale := range brought {
 			mergedApprovals[locale] = sms.Approval{State: w.approval}
 		}
@@ -566,7 +557,7 @@ func (s *registryStore) load(ctx context.Context) error {
 
 func (s *registryStore) reload(ctx context.Context) {
 	if _, err := s.swap(ctx); err != nil {
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			s.logger.Debug("sms.registry: a reload was withdrawn before it finished; the previous snapshot "+
 				"stays in use", "error", err)
 			return

@@ -2,6 +2,8 @@ package registry
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -70,6 +72,15 @@ func (s *registryStore) pollOnce(ctx context.Context) {
 	}
 }
 
+// failureLevel is Debug once ctx is canceled, because the module is stopping,
+// and Error otherwise, a passed deadline included.
+func failureLevel(ctx context.Context) slog.Level {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return slog.LevelDebug
+	}
+	return slog.LevelError
+}
+
 func hasPendingLanguage(rec runtimeTemplate) bool {
 	for _, locale := range rec.locales {
 		if rec.approvals[locale].State == sms.ApprovalPending {
@@ -90,8 +101,8 @@ func (s *registryStore) pollTemplate(ctx context.Context, rec runtimeTemplate) {
 		}
 		state, err := s.provider.Approval(ctx, rec.codes[locale])
 		if err != nil {
-			s.logger.Error("sms.registry: reading a template's review state from the carrier failed; "+
-				"the state stays as it is", "template", rec.name, "language", locale, "error", err)
+			s.logger.Log(ctx, failureLevel(ctx), "sms.registry: reading a template's review state from the carrier "+
+				"failed; the state stays as it is", "template", rec.name, "language", locale, "error", err)
 			continue
 		}
 		verdicts[locale] = state
@@ -103,10 +114,11 @@ func (s *registryStore) pollTemplate(ctx context.Context, rec runtimeTemplate) {
 }
 
 func (s *registryStore) recordVerdicts(ctx context.Context, name string, verdicts map[string]sms.Approval) {
-	for attempt := 0; attempt < upsertAttempts; attempt++ {
+	for range upsertAttempts {
 		retry, changed, err := s.recordVerdictsOnce(ctx, name, verdicts)
 		if err != nil {
-			s.logger.Error("sms.registry: recording a template's review state failed", "template", name, "error", err)
+			s.logger.Log(ctx, failureLevel(ctx), "sms.registry: recording a template's review state failed",
+				"template", name, "error", err)
 			return
 		}
 		if retry {
