@@ -21,11 +21,16 @@ records what a contributor to the package needs and does not restate it.
   and changing a plan field or the template syntax breaks every caller.
 - **Everything else is unexported.** The `deliverer` type satisfies the three
   interfaces; callers hold the interfaces.
-- **Time decisions use the database clock.** A lease or a retry is judged
-  against the database's current time, never against the process clock, so
-  replicas with skewed clocks agree. Time columns are integer milliseconds, and
-  `statements.Now` yields the expression for the current millisecond on each
-  dialect.
+- **Convergence is the only writer into an environment's files.** `Sync`, the
+  holder queue and the convergence loop all reach the carrier's write methods
+  through `converger.converge`, under the environment lease, and nothing else
+  in the package calls them. Convergence never calls `credential.Uses.Hold`.
+- **Lease decisions use the database clock.** A lease's expiry and its renewal
+  are judged against the database's current time, never against the process
+  clock, so replicas with skewed clocks agree. Time columns are integer
+  milliseconds, and `statements.Now` yields the expression for the current
+  millisecond on each dialect. The lifetime of a delivered value, which
+  `converge_at` records, is judged against `deliverer.clock`.
 - **Two tables, both tenant-scoped.** `credential_delivery_plans` holds one row
   per environment and `credential_deliveries` one row per delivered item, key
   `(tenant_id, kind, id, class, path)`. The `class` is `file`, `helper`,
@@ -54,19 +59,32 @@ records what a contributor to the package needs and does not restate it.
 | `deliverer.go` | `deliverer`, `deps`, `newDelivery`, `wakeQueue` |
 | `seams.go` | the internal interfaces below, `config`, `answerRecord`, `errLeaseLost` |
 | `carriers.go` | `newCarrierTable` and the `carriers` implementation |
-| `metrics.go` | `instruments`, `recordDelivery`, `recordHelperRequest` |
+| `metrics.go` | `instruments`, the instrument names, `recordDelivery`, `recordHelperRequest` |
 | `audit.go` | the `answerAudit` implementation and the audit vocabulary |
 | `answer.go` | `Answer`: the helper item, the route, the alias values and the audit and count of the call |
 | `protocols.go` | `valueProtocol`, `lookupValueProtocol`, `normalizeHost` and the `plain` convention |
 | `protocol_git.go`, `protocol_aws.go`, `protocol_docker.go` | the `git-credential`, `aws-credential-process` and `docker-credential` conventions |
 | `shared.go` | `tenantOf`, `readPlan` |
 | `protocol_sshagent.go` | `agentConvention`, `newAgentAnswerer`, `answerAgent` and `agentAliases`: the `ssh-agent` calling convention |
+| `lease.go` | `planLeaser` and `planLease`, the environment lease |
+| `converge.go` | `convergeEngine`, `newConverger`, the entry `converge`, steps 1 and 2 |
+| `converge_need.go` | `needsConvergence`, `configDigest` |
+| `converge_desired.go` | `desiredRow`, the rows of file items, step 3 and the recording of step 4 |
+| `converge_helper.go` | the rows of helper items: program, conf file and signing socket |
+| `converge_write.go` | step 5: `writeRows`, the carrier calls, directory placement |
+| `converge_finish.go` | step 6: `finish` |
+| `converge_failed.go` | `reporting`, the once-only failure event |
+| `sync.go` | `Sync` |
+| `queue.go` | `pendingHolders`, `HolderChanged` |
+| `rounds.go` | `convergeRound`, `tenantScope`, `roundConcurrency`, `roundPageSize` |
+| `liveness.go` | `livenessRound`, `forgetter` |
+| `gauges.go` | `registerGauges`, `pendingTally` |
 | `module.go`, `config.go`, `settings.go`, `messages.go`, `start.go` | the module descriptor, the `helper` configuration, the settings, their texts and the start and stop sequence |
 | `locales/` | the zh-CN and en-US texts, which must carry the same keys |
 | `validate.go`, `aliases.go` | the plan checks and the alias information they read |
 | `prepare.go`, `dirs.go`, `apply.go`, `env.go` | `Prepare`; the recorded directories and the hold set; `Apply`; `Env` |
 | `status.go`, `withdraw.go`, `forget.go` | `Status`, `Withdraw`, `Forget` |
-| `stub*.go` | the implementations a method or seam answers with until its own work exists, each with a test of the same name |
+| `stub.go` | `errNotImplemented`, which wraps no sentinel |
 
 `newDelivery` fills the defaults, picks `statements` for the dialect, builds the
 instruments and wires the seams through `newConverger`, `newLeaser`,
@@ -85,12 +103,15 @@ The internal interfaces, each declared in `seams.go`:
 - `carriers`: `carrier(kind)` and `list()`, the carriers by kind. `Init` builds
   the table from every `Carrier` the host delivers and fails on an empty or a
   repeated kind.
-- `converger`: `converge`, the single entry of convergence.
+- `converger`: `converge(ctx, env, fg)`, the single entry of convergence. With
+  `fg` true the caller waits for the lease; with `fg` false an environment
+  whose lease is held elsewhere is skipped and `converge` answers nil.
 - `leaser` and `heldLease`: `acquire` takes the environment lease and
   `heldLease` holds it; `heldLease` has `leaseContext`, `check` and `release`.
   `errLeaseLost` tells a write inside the lease to give up.
 - `holderQueue`: `push` and `drain`, the environments waiting for a background
-  convergence, one entry per environment.
+  convergence, one entry per environment. `drain` is the body of the queue
+  loop.
 - `agentAnswerer`: `answerAgent`, the answer to a call under the `ssh-agent`
   convention.
 - `answerAudit`: `record`, which writes the audit row of one answer.
@@ -133,6 +154,209 @@ does nothing before `Start` and after `Stop`.
   is deleted without reaching the carrier.
   `Forget` releases the environment from the core before it deletes any row,
   and never reaches the carrier.
+
+## Convergence
+
+`convergeEngine.converge` runs in this order. Before the lease it reads the
+plan row and answers nil when there is no plan, `plan_version` is zero or the
+plan is withdrawn. It takes one `Uses.Snapshot` and asks `needsConvergence`,
+which holds when the core's change sequence differs from the row's `converged`
+(an empty `converged` differs), `converge_at` has passed, `rewrite` is set, or
+`config_digest` differs from `configDigest`, the digest of the enabled
+credential kinds, the configured providers, the helper program digests and
+the `helper-retry` setting. When none holds it touches neither the carrier nor
+the lease. Otherwise it calls `Carrier.Stat`, which ends the convergence when
+the environment is not running, and gathers values with `Uses.Refresh` and
+`Uses.Directory` (`prefetch`). A gathering that fails does not stop the
+convergence: the missing aliases count as having no value, and a directory
+whose `Directory` answers `credential.ErrUnavailable` is left for later
+without making the convergence incomplete.
+
+Then `leases.acquire` takes the lease, and the steps run inside it:
+
+1. `begin` locks the plan row and rereads it. When `rewrite` is set, it marks
+   every delivery row of the environment uncertain, clears the placed mark of
+   every directory, empties `converged` and clears `rewrite`.
+2. `run` records the instant on `deliverer.clock`, takes a new `Snapshot` and
+   marks the directories whose alias has the reason `deleted` as lost.
+3. `desiredRows` works out what each delivery row should hold: `desiredFiles`
+   for file items and `desiredHelpers` for helper items.
+4. `record` brings the delivery table to that state: it inserts the rows that
+   are wanted and missing, sets `desired_digest` and `reason` on the others,
+   and empties the digest of a row whose item left the plan.
+5. `writeRows` makes the carrier calls for the rows and directories that are
+   not in line.
+6. `finish` records `converged`, `converge_at` and `config_digest`.
+
+Steps 1, 4 and 6 and each write of step 5 run in a transaction that begins
+with `heldLease.check`, which locks the plan row and answers `errLeaseLost`
+when the token is no longer this lease's. Steps 2 and 3 open no transaction:
+they ask the core and the carrier and write nothing. `errLeaseLost` comes back wrapped and
+the caller treats it as an outcome, not a failure: the loops and the queue
+test it with `errors.Is`, and a foreground caller gets it as it is. Carrier
+calls take their context from `heldLease.leaseContext`, so a lost lease cancels
+them. `Refresh` and `Directory` are never called inside the lease.
+
+`finish` writes its three columns only when every row is in line, nothing was
+deferred, every directory that is not lost is placed or was unavailable this
+time, no alias has the reason `pending`, and the plan row still has the
+`plan_version` and lease token step 1 read; the last two are conditions of the
+update statement itself. Otherwise the environment stays due.
+
+### Delivery rows
+
+The `class` of a row decides what it holds:
+
+| Class | `path` | Content and mode |
+|---|---|---|
+| `file` | the file item's `Path` | the rendered template, `FileTarget.Mode` or `0600` |
+| `helper` | the helper item's `Path` | the helper program of the architecture `Stat` reports, `0755` |
+| `conf` | the helper item's `Path` plus `.conf` | the file `helperwire.WriteConf` writes, `0644` |
+| `socket` | the helper item's `Path`; `socket` holds the listening path | nothing; an `ssh-agent` item only |
+
+`desired_digest` is the SHA-256 of content and mode, and empty means the thing
+should not exist. `written_digest` is what the carrier last took, and empty
+means nothing was written. A row is written when the two digests differ, when
+`uncertain` is set, or when `writing` is still set from an interrupted call. A
+file row, a helper program or a conf file is written with `WriteFile` and
+removed with `RemoveFile`; a socket row is placed with `PlaceSocket` and
+removed with `RemoveSocket`. A row is deleted only when both digests are empty
+and its content is certain. The program row's digest comes from
+`config.helperDigests`, so the binary is not hashed again.
+
+The `socket` column of a socket row is where the carrier last placed the
+socket. Step 4 leaves it alone and a successful `PlaceSocket` replaces it.
+When the helper item now listens elsewhere, step 5 first calls `RemoveSocket`
+for the recorded location, which obeys the same rules as any other call, and
+only then `PlaceSocket` for the new one. A failure of either leaves the row at
+the old location, so the next convergence removes it again.
+
+An item that keeps its current state (an alias with outcome `keep`) leaves a
+certain row alone, renders again an uncertain one, and inserts nothing when
+there is no row. An `ssh-agent` helper item has its three rows whether or not
+any alias has a value. For every other convention the program and conf rows
+exist when a route's alias has a value. When the architecture is not known yet,
+or the configuration has no program for it, the whole helper item is deferred.
+When the carrier cannot give the helper channel, only the conf row is deferred.
+A deferred row stays as it is, and the environment is not recorded as
+converged.
+
+`reason` on a delivery row is one of the twelve `credential.Reason` values the
+snapshot gives for an alias without a value, `write-failed` when the carrier
+could not take the thing (or the helper channel was unusable), or
+`unsupported` for a helper item the configuration has no program for in the
+environment's architecture. Step 4 clears the reason of a row whose thing
+should exist again, except `write-failed`, which stays until the thing is
+delivered. A row that step 5 finds already in line counts as delivered and
+loses its reason and `failure_notified`. A directory that could not be placed
+carries `place-failed` in its entry of the plan row's `dirs`.
+
+### Writing
+
+Step 5 marks a row `writing` and commits that before the carrier call, so a
+call whose outcome is unknown is redone. Each call is bounded by
+`write-timeout`, read at the call, and a call cut short by it leaves the row
+`writing`. What a carrier answers decides the rest of the step:
+
+- `ErrNotRunning` and `ErrBusy` stop the step without a failure; the
+  environment stays due.
+- `ErrGone` stops the step. The lease is released first and `forget` is called
+  after; the convergence answers nil when `forget` succeeds and an error
+  wrapping the error of `forget` when it fails.
+- Any other error is logged at `Warn`, recorded on the row (`writing` cleared,
+  `uncertain` set, reason `write-failed`) and reported, and the remaining rows
+  are still tried. The convergence then answers an error saying how many
+  deliveries failed.
+
+After a successful call the row records the written digest, the versions and
+the earliest expiry of the values it came from, and clears `writing`,
+`uncertain`, `reason` and `failure_notified`. Directories that are not lost,
+not placed and have a location go through `PlaceDir`; the plan row's `dirs`
+marks them placed, and a placed directory is not placed again.
+
+`Forget` is not called directly. `convergeEngine.forget` is a function field
+whose default calls `deliverer.Forget`; `deliverer.forgetter` hands the same
+function to the liveness round, and a test replaces the field with a recorder.
+The convergence and the rounds therefore do not depend on how `Forget` is
+implemented.
+
+### The failure event
+
+A delivery that cannot be written, or a directory that cannot be placed,
+publishes `EventDeliveryFailed` with `DeliveryFailed{Kind, EnvironmentID, Path}`
+once. `Path` is the plan item's: the helper item's `Path` for its conf file as
+well, and the `Target` of a directory. The row's `failure_notified`, or the
+`Notified` mark of the directory entry, is set in the same transaction that
+records the failure, and a repeated failure of the same thing publishes
+nothing. A successful delivery clears the mark, so a later failure is reported
+again. With an outbox in the assembly the
+event is staged in the transaction that records the failure, so a rolled-back
+transaction leaves no event. Without an outbox, and with a bus, the event is
+published after the transaction commits and a publication that fails is logged
+at `Warn` and does not stop the convergence. With neither, the failure is only
+logged and counted.
+
+### Sync
+
+`Sync` answers nil when the environment has no plan. Otherwise it sets
+`rewrite` on the plan row without the lease, so that whichever convergence
+runs next rewrites every row, and then calls `converge` in the foreground. If
+the context ends while it waits for the lease, `rewrite` stays set and the
+convergence loop does the rewrite.
+
+## Loops
+
+`Start` runs three loops, and their bodies are `convergeRound`,
+`livenessRound` and `holderQueue.drain`.
+
+- **Convergence.** `convergeRound` reads, for each carrier kind, the pages of
+  `Uses.Sequences` (`roundPageSize` holders at a time), skips the environments
+  with no plan or a withdrawn one, and applies `needsConvergence` to the
+  sequence the page gave, without a `Snapshot`. Those that need it are
+  converged with `fg` false, at most `roundConcurrency` at a time. An
+  environment's failure is logged at `Warn` and counted; a failure to read the
+  sequences or a plan row ends the round with an error and `Start`'s backoff
+  runs it again.
+- **Liveness.** `livenessRound` only asks `Stat`. It covers every environment
+  that has a plan row, including withdrawn ones and those that never held a
+  plan, and every holder the core keeps for a carrier kind that has no plan row.
+  An environment that answers `ErrGone` goes to `forget` and, once forgotten,
+  is logged at `Info` as no longer existing. A holder without a plan row is
+  released through it too and logged at `Info` as released. Environments that
+  hold only static credentials, whose sequence never changes, are covered by
+  this round.
+- **Queue.** `HolderChanged` ignores a holder whose kind has no carrier and
+  otherwise calls `push`, which adds the environment to the queue if it is not
+  there and wakes the queue loop through `wakeQueue`. It never waits.
+  `drain` takes what the queue holds, converges it in the background way, at
+  most `queueDrainLimit` at a time, and puts back what it had not started when
+  the context ends. An environment that cannot get the lease is dropped, which
+  is the normal case while `Apply` holds it; the convergence loop reaches it
+  later.
+
+All three enter an environment's tenant with `EnterRegistered`, after
+`TxCatalog.GetTx` has shown the tenant is not deleted. A disabled tenant's
+environments are still converged; a deleted tenant's rows are left where they
+are. `tenantScope` asks once per tenant in a round.
+
+## Metrics and logs
+
+- `credential.deliveries` counts one carrier call with the labels `carrier`,
+  `form` and `outcome`. `form` is `file` for a file row and `helper` for a
+  helper program, conf or socket row; `outcome` is `written`, `removed` or
+  `failed`.
+- `credential.deliveries.pending`, registered by `registerGauges`, is the
+  number of environments the latest convergence round judged to need a
+  convergence, by `carrier`. It is kept in the `pendingTally` of the
+  convergence engine, so reading it touches no database and queue activity
+  between two rounds is not in it. Before a round has ended it reports
+  nothing, and a `converger` that is not a `tallyKeeper`, such as a test
+  double, reports nothing either. A nil meter registers nothing.
+- Logs carry the kind, the environment id, the path and the cause, never a
+  value, rendered content or a helper request. A write the environment could not
+  take is logged at `Warn`, an environment that no longer exists at `Info`, the
+  end of a convergence round at `Debug` with `duration_ms`, `converged` and
+  `failed`, and a queued environment that did not converge at `Debug`.
 
 ## Assembly
 
@@ -294,9 +518,23 @@ constructor: `newConverger`, `newLeaser`, `newHolderQueue` or
 `withBus` and `withOutbox`. `fakes_check_test.go` tests the doubles
 themselves.
 
+The convergence cases build a `convergeFixture` with `newConvergeFixture`, or
+`newHelperFixture` for a carrier that reports an architecture and gives a helper
+channel; both live in `converge_helpers_test.go` and keep the real
+`newConverger`. They seed the plan and delivery rows, script the core's values
+with `setValue` and `setState`, and replace `convergeEngine.forget` with a
+recorder. `stopAtWrites` makes every carrier write answer `ErrBusy`, which
+leaves the table as step 4 made it. A case ends with a check that `Hold` was
+never called. The round cases use `newRoundFixture` and `newLivenessFixture`
+from `rounds_helpers_test.go`, which serve scripted pages of `Sequences`.
+
 `helpers_test.go` holds the list of engines the shared cases run against and
 the database opener; `helpers_integration_test.go` adds the PostgreSQL engine
-under the `integration` tag.
+under the `integration` tag. The lease, convergence, write, `Sync` and
+liveness cases run on every engine, so the PostgreSQL run exercises the
+conditional updates and the row lock, for instance
+`TestLeaseCheckLocksPlanRow`, `TestWriteLeaseLostAbandons` and
+`TestLivenessForgetsGoneEnvironments`.
 
 The `Answer` cases build their delivery with `newAnswerRig` from
 `answer_helpers_test.go`: a delivery with a readable meter and a context in the
