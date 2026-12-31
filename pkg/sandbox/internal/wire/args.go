@@ -115,7 +115,7 @@ func commandIDOK(id string) bool {
 	if id == "" || len(id) > maxCommandIDLen || id == "." || id == ".." {
 		return false
 	}
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		c := id[i]
 		switch {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '_', c == '-':

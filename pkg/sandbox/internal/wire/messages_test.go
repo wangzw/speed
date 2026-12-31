@@ -401,7 +401,7 @@ func TestServeCallsRequest(t *testing.T) {
 // can never overflow it.
 func TestStatusResponseFitsHeaderLimit(t *testing.T) {
 	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
-	for i := 0; i < len(charset); i++ {
+	for i := range len(charset) {
 		id := charset[i : i+1]
 		p, err := json.Marshal(id)
 		if err != nil || len(p) != len(id)+2 {

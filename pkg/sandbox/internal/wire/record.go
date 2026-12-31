@@ -75,7 +75,7 @@ func ParseSegmentName(name string) (int64, error) {
 	if len(name) != segmentNameWidth {
 		return 0, fmt.Errorf("wire: segment name %q is not %d digits", name, segmentNameWidth)
 	}
-	for i := 0; i < len(name); i++ {
+	for i := range len(name) {
 		if name[i] < '0' || name[i] > '9' {
 			return 0, fmt.Errorf("wire: segment name %q is not decimal", name)
 		}
