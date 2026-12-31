@@ -247,7 +247,7 @@ func TestRoundBodiesRunUnderStart(t *testing.T) {
 		queued := Environment{Kind: fakeCarrierKind, ID: "env-2"}
 		for _, env := range []Environment{rounded, queued} {
 			f.seedPlan(t, tablesTestTenant, env, nil)
-			td.uses.setAlias(env, "gh", fakeAlias{State: tokenState("t", 1)})
+			td.uses.setAlias(string(tablesTestTenant), env, "gh", fakeAlias{State: tokenState("t", 1)})
 		}
 		f.serve(holder(tablesTestTenant, fakeCarrierKind, rounded.ID, 1))
 		written := func(env Environment) bool {

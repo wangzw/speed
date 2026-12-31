@@ -527,7 +527,7 @@ func TestOwnNotificationDoesNotBlockOrRepeat(t *testing.T) {
 			f := newQueueFixture(t, e, "newConverger", "newLeaser")
 			ctx := f.td.enter(t, string(tablesTestTenant))
 			env := queueEnv("env-1")
-			f.td.uses.setAlias(env, "gh", fakeAlias{State: tokenState("t", 1)})
+			f.td.uses.setAlias(string(tablesTestTenant), env, "gh", fakeAlias{State: tokenState("t", 1)})
 			f.td.uses.setSequence(1)
 			f.td.d.HolderChanged(ctx, string(tablesTestTenant), env)
 			f.seedFilePlan(t, env, nil)
@@ -590,7 +590,7 @@ func TestRenewalNotificationConvergesOnce(t *testing.T) {
 		ctx := f.td.enter(t, string(tablesTestTenant))
 		env := queueEnv("env-1")
 		expiring := f.td.clock.Now().Add(time.Minute)
-		f.td.uses.setAlias(env, "gh", fakeAlias{State: credential.UseState{
+		f.td.uses.setAlias(string(tablesTestTenant), env, "gh", fakeAlias{State: credential.UseState{
 			Outcome: credential.OutcomeValue, Value: convergeValue(map[string]string{"token": "old"}, 1, &expiring),
 		}})
 		f.td.uses.setSequence(1)
@@ -609,7 +609,7 @@ func TestRenewalNotificationConvergesOnce(t *testing.T) {
 		var renewed atomic.Bool
 		f.td.uses.refreshFn = func(context.Context, credential.Holder) error {
 			if renewed.CompareAndSwap(false, true) {
-				f.td.uses.setAlias(env, "gh", fakeAlias{State: tokenState("new", 2)})
+				f.td.uses.setAlias(string(tablesTestTenant), env, "gh", fakeAlias{State: tokenState("new", 2)})
 				f.td.uses.setSequence(2)
 				f.td.d.HolderChanged(ctx, string(tablesTestTenant), env)
 			}
