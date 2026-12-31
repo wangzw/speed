@@ -1,0 +1,8 @@
+# Files written by generators; reviews and language statistics treat them as generated.
+**/openapi/*.json linguist-generated
+contracts/api.json linguist-generated
+contracts/features.json linguist-generated
+web/packages/api-sdk/src/index.ts linguist-generated
+web/packages/api-sdk/src/features.ts linguist-generated
+starters/demo/web/src/app-api/index.ts linguist-generated
+starters/demo/web/src/app-api/features.ts linguist-generated
