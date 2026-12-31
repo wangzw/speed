@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/credential"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -16,10 +17,12 @@ import (
 const (
 	memberAlice    authn.AccountID = "alice"
 	memberBob      authn.AccountID = "bob"
+	memberOperator authn.AccountID = "operator"
 	memberOrgA                     = "org-a"
 	memberOrgB                     = "org-b"
 	memberOrgC                     = "org-c"
 	memberPersonal                 = "personal-alice"
+	memberCallerOf                 = "org-caller"
 )
 
 // memberRegister registers a tenant in the roster with the given status; a
@@ -51,6 +54,16 @@ func memberRegister(t *testing.T, tm *testManager, id, name string, status tenan
 func memberSeedCredential(t *testing.T, tm *testManager, tenantID, id, owner string) {
 	t.Helper()
 	row := tablesBareCredentialRow(tenant.ID(tenantID), id, owner, id)
+	tablesMustCreate(t, tm.database, "credential "+tenantID+"/"+id, &row)
+}
+
+// memberSeedDeclared is memberSeedCredential for a credential of a kind the
+// manager declares, which the real deleter deletes without warning that no
+// module declares its kind.
+func memberSeedDeclared(t *testing.T, tm *testManager, tenantID, id, owner string) {
+	t.Helper()
+	row := tablesBareCredentialRow(tenant.ID(tenantID), id, owner, id)
+	row.Kind = createKindStatic
 	tablesMustCreate(t, tm.database, "credential "+tenantID+"/"+id, &row)
 }
 
@@ -137,6 +150,106 @@ func memberCheckLeft(t *testing.T, what string, got []string, want ...string) {
 	if !slices.Equal(got, want) {
 		t.Errorf("%s left are %v, want %v", what, got, want)
 	}
+}
+
+// memberCaller names a context a hook may be called under and builds it.
+type memberCaller struct {
+	name string
+	ctx  func(t *testing.T, tm *testManager) context.Context
+}
+
+// memberCallerContexts lists the contexts a hook may be called under, each
+// with the operator's identity: one that carries no tenant, as the account
+// deletion and the periodic reconcile run, and one that carries a tenant other
+// than the one the hook works in.
+func memberCallerContexts() []memberCaller {
+	return []memberCaller{
+		{"without a tenant", func(t *testing.T, _ *testManager) context.Context {
+			return authntest.Context(t, t.Context(), authntest.WithAccount(memberOperator))
+		}},
+		{"in another tenant", func(t *testing.T, tm *testManager) context.Context {
+			return authntest.Context(t, tm.enter(t, memberCallerOf), authntest.WithAccount(memberOperator))
+		}},
+	}
+}
+
+// memberCheckRemovedAudit checks that the removed rows in trail are exactly
+// want, in order, each with the actor of caller, once the audit rows staged for
+// after the commits have been written.
+func memberCheckRemovedAudit(
+	t *testing.T, tm *testManager, trail *memberAuditTrail, caller context.Context, want ...memberAuditRow,
+) {
+	t.Helper()
+	tm.changes.runPending()
+	id, ok := authn.FromContext(caller)
+	if !ok {
+		t.Fatal("the calling context carries no identity")
+	}
+	for i := range want {
+		want[i].Action, want[i].Actor = auditRemoved, id.Key()
+	}
+	got := slices.DeleteFunc(trail.rows.all(), func(r memberAuditRow) bool { return r.Action != auditRemoved })
+	if !slices.Equal(got, want) {
+		t.Errorf("the removed audit rows are %+v, want %+v", got, want)
+	}
+}
+
+// TestMemberRemovedAuditInCredentialTenant checks that removing a member
+// through the real deleter writes the removed audit row under the tenant the
+// credential is in and the operator who called the hook, whether the calling
+// context carries no tenant or another one.
+func TestMemberRemovedAuditInCredentialTenant(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, c := range memberCallerContexts() {
+			t.Run(c.name, func(t *testing.T) {
+				trail := &memberAuditTrail{}
+				tm, _ := createManager(t, e, withRealConstructors("newDeleter"), withAudit(trail))
+				memberRegister(t, tm, memberOrgA, memberOrgA, tenant.StatusActive)
+				memberRegister(t, tm, memberOrgB, memberOrgB, tenant.StatusActive)
+				memberSeedDeclared(t, tm, memberOrgA, "c1", string(memberAlice))
+				memberSeedDeclared(t, tm, memberOrgB, "c2", string(memberAlice))
+				caller := c.ctx(t, tm)
+
+				if err := tm.m.MembershipRemoved(caller, memberAlice, memberOrgA); err != nil {
+					t.Fatalf("MembershipRemoved = %v, want nil", err)
+				}
+				memberCheckLeft(t, "the credentials", memberCredentialsLeft(t, tm), "org-b/c2")
+				memberCheckRemovedAudit(t, tm, trail, caller, memberAuditRow{Tenant: memberOrgA, CredentialID: "c1"})
+			})
+		}
+	})
+}
+
+// TestAccountDeletedAuditInPersonalTenant checks that deleting an account
+// through the real deleter writes each removed audit row under the tenant the
+// credential is in, an organization's and the deleted personal tenant's alike,
+// and the operator who called the hook, whether the calling context carries no
+// tenant or another one.
+func TestAccountDeletedAuditInPersonalTenant(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, c := range memberCallerContexts() {
+			t.Run(c.name, func(t *testing.T) {
+				trail := &memberAuditTrail{}
+				tm, _ := createManager(t, e, withRealConstructors("newDeleter"), withAudit(trail))
+				memberRegister(t, tm, memberOrgA, memberOrgA, tenant.StatusActive)
+				memberRegister(t, tm, memberPersonal, "alice-home", tenant.StatusDeleted)
+				memberSeedDeclared(t, tm, memberOrgA, "a1", string(memberAlice))
+				memberSeedDeclared(t, tm, memberPersonal, "p1", string(memberAlice))
+				memberSeedDeclared(t, tm, memberPersonal, "p2", "")
+				caller := c.ctx(t, tm)
+
+				if err := tm.m.AccountDeleted(caller, memberAlice); err != nil {
+					t.Fatalf("AccountDeleted = %v, want nil", err)
+				}
+				memberCheckLeft(t, "the credentials", memberCredentialsLeft(t, tm))
+				memberCheckRemovedAudit(t, tm, trail, caller,
+					memberAuditRow{Tenant: memberOrgA, CredentialID: "a1"},
+					memberAuditRow{Tenant: memberPersonal, CredentialID: "p1"},
+					memberAuditRow{Tenant: memberPersonal, CredentialID: "p2"},
+				)
+			})
+		}
+	})
 }
 
 // TestMembershipRemovedDeletesOnlyThatUsersCredentials checks that removing a

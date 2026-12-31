@@ -326,7 +326,9 @@ nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
 - **`deleteCredential` takes the tenant from its argument.** Its statements
   name `tenant_id` and run under `tenant.CrossTenant`; it does not read the
   tenant of the context and does not `Enter` one, so the renewal loop and the
-  member hooks call it from any context.
+  member hooks call it from any context. The hooks hand it the context they
+  got from entering the tenant the credential is in, so that its removed audit
+  row is written under that tenant.
 - **Revocation and discard are tried once per call.** A failure of either is
   logged at `Warn` and does not stop the deletion; the revocation rows go
   with the credential. A deletion resumed after the second step calls

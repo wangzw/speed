@@ -44,10 +44,10 @@ func (m *manager) AccountDeleted(ctx context.Context, id authn.AccountID) error 
 
 // memberPurge removes the unfinished authorization sessions and the
 // credentials user owns in tenantID, each credential through the deleter in
-// deleteHook mode with ctx as given. A tenant the table does not hold, or holds
-// as deleted, is left alone; a disabled one is purged. A credential whose
-// deletion fails does not stop the others, and the joined errors are returned
-// so that a repeated call carries on with what is left.
+// deleteHook mode under the context of the entered tenant. A tenant the table
+// does not hold, or holds as deleted, is left alone; a disabled one is purged.
+// A credential whose deletion fails does not stop the others, and the joined
+// errors are returned so that a repeated call carries on with what is left.
 func (m *manager) memberPurge(ctx context.Context, tenantID string, user authn.AccountID) error {
 	entered, live, err := m.memberEnterTenant(ctx, tenantID)
 	if err != nil || !live {
@@ -68,7 +68,7 @@ func (m *manager) memberPurge(ctx context.Context, tenantID string, user authn.A
 	if err != nil {
 		return fmt.Errorf("credential.manager: listing the credentials of %q in tenant %q: %w", user, tenantID, err)
 	}
-	return m.memberDeleteEach(ctx, tenantID, ids, deleteHook)
+	return m.memberDeleteEach(entered, tenantID, ids, deleteHook)
 }
 
 // memberEnterTenant reads the tenant's status from the roster table and enters
@@ -97,9 +97,10 @@ func (m *manager) memberEnterTenant(ctx context.Context, tenantID string) (conte
 
 // memberPurgePersonal clears the personal tenant tenantID whatever its status:
 // every unfinished authorization session, every credential through the deleter
-// in deletePersonal mode, the uses of the credentials no longer there, and
-// every reclaim row together with its directory. A tenant the roster does not
-// know is no work. Failures do not stop the rest and are returned joined.
+// in deletePersonal mode under the context of the entered tenant, the uses of
+// the credentials no longer there, and every reclaim row together with its
+// directory. A tenant the roster does not know is no work. Failures do not stop
+// the rest and are returned joined.
 func (m *manager) memberPurgePersonal(ctx context.Context, tenantID string) error {
 	entered, err := m.catalog.EnterRegistered(ctx, tenant.ID(tenantID))
 	if errors.Is(err, tenant.ErrInvalidTenant) {
@@ -116,7 +117,7 @@ func (m *manager) memberPurgePersonal(ctx context.Context, tenantID string) erro
 	if err = m.db.WithContext(entered).Model(&credentialRow{}).Order("id").Pluck("id", &ids).Error; err != nil {
 		return fmt.Errorf("credential.manager: listing the credentials of tenant %q: %w", tenantID, err)
 	}
-	errs := []error{m.memberDeleteEach(ctx, tenantID, ids, deletePersonal), m.memberDropUses(entered, tenantID)}
+	errs := []error{m.memberDeleteEach(entered, tenantID, ids, deletePersonal), m.memberDropUses(entered, tenantID)}
 	var reclaims []string
 	err = m.db.WithContext(entered).Model(&reclaimRow{}).Order("credential_id").Pluck("credential_id", &reclaims).Error
 	if err != nil {

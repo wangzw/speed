@@ -5,6 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/catalog"
@@ -68,6 +69,35 @@ func (f *memberFakeMemberships) Membership(
 func (f *memberFakeMemberships) IsMember(_ context.Context, id authn.AccountID, tenantID string) (bool, error) {
 	f.isMemberCalls.record(memberMembershipCall{Tenant: tenantID, Account: id})
 	return false, nil
+}
+
+// memberAuditRow is one entry of a memberAuditTrail with the tenant and the
+// actor of the context it was recorded under, empty when the context has none.
+type memberAuditRow struct {
+	Action       string
+	Tenant       string
+	Actor        string
+	CredentialID string
+}
+
+// memberAuditTrail is an audit.Audit double that records, with each entry, what
+// the journal takes from the context: the tenant and the actor.
+type memberAuditTrail struct {
+	rows fakeCalls[memberAuditRow]
+}
+
+var _ audit.Audit = (*memberAuditTrail)(nil)
+
+func (a *memberAuditTrail) Record(ctx context.Context, e audit.Entry) error {
+	row := memberAuditRow{Action: e.Action, CredentialID: e.Detail[auditCredentialIDKey]}
+	if id, ok := tenant.FromContext(ctx); ok {
+		row.Tenant = string(id)
+	}
+	if id, ok := authn.FromContext(ctx); ok {
+		row.Actor = id.Key()
+	}
+	a.rows.record(row)
+	return nil
 }
 
 // memberFakeTxCatalog wraps the roster's catalog.TxCatalog and, when getTxFn
