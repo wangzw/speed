@@ -524,6 +524,29 @@ func TestJourneyLongRunningWorkInstanceLost(t *testing.T) {
 		if err != nil {
 			t.Fatalf("running the build: %v", err)
 		}
+		// Reconciliation finds the released instance gone and judges the build lost, both a Warn in
+		// the log table of docs/design/modules/design-sandbox.md.
+		bed.ExpectedLogs = []journeyLogExpect{{
+			Message: "sandbox.manager: a command was judged lost",
+			Fields:  map[string]any{"sandbox_id": sbx.ID, "command_id": build.ID, "cause": "instance-lost"},
+		}, {
+			Message: "sandbox.manager: the compute instance is gone, the sandbox is now suspended",
+			Fields:  map[string]any{"sandbox_id": sbx.ID, "tenant_id": journeyLongTenant},
+		}, {
+			// Before that judgment, a round refreshing the build against the instance lost outside the
+			// system fails, a reconciliation action failure the same table logs at Warn; how often, if
+			// at all, depends on timing, and the cause carries the backend's text.
+			Message:  "sandbox.manager: a reconciliation action failed",
+			Fields:   map[string]any{"sandbox_id": sbx.ID, "operation": "refresh-commands"},
+			Optional: true,
+		}, {
+			// The backend records that same timing-dependent exec at Error by the level rule for its
+			// outbound call records in docs/design/modules/design-sandbox.md: an exec is no probe and
+			// its context was not canceled.
+			Message:  "sandbox.docker: a daemon call failed",
+			Fields:   map[string]any{"sandbox_id": sbx.ID, "operation": "exec"},
+			Optional: true,
+		}}
 		counter := filepath.Join(project, journeyLongProgress)
 		progressed := journeyLongAwaitHostCounter(t, counter, 0, 2*time.Minute)
 

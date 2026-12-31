@@ -527,6 +527,12 @@ func TestJourneyInteractiveProgramSessions(t *testing.T) {
 		forced := journeyCreate(t, ctx, s, d)
 		forcedMarker := "journey-forced-" + forced.ID
 		term, shell = journeyInteractiveShell(t, ctx, s, forced.ID, size)
+		// The forced suspension judges the running shell lost, a Warn in the log table of
+		// docs/design/modules/design-sandbox.md.
+		bed.ExpectedLogs = []journeyLogExpect{{
+			Message: "sandbox command lost",
+			Fields:  map[string]any{"sandbox_id": forced.ID, "command_id": shell.ID, "cause": "forced-suspend"},
+		}}
 		term.waitFor(t, 0, journeyInteractivePrompt, time.Minute)
 		term.send(t, ctx, journeyInteractiveServeLine(forcedMarker, journeyInteractivePort, ""))
 		before := journeyGet(t, ctx, s, forced.ID)

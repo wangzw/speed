@@ -83,6 +83,12 @@ func TestRevokedBecomesInvalid(t *testing.T) {
 		cred := reg.Authorize(t, ctx, journeyGrant{
 			Owner: credential.Owner{User: journeyUserA}, Name: "alice-codehost", Account: account,
 		})
+		// The withdrawn grant makes the renewal rejected, and a credential becoming invalid is a Warn
+		// in the log table of docs/design/modules/credential/design-credential.md.
+		bed.ExpectedLogs = []journeyLogExpect{{
+			Message: "credential.manager: a credential became invalid",
+			Fields:  map[string]any{"credential_id": cred.ID, "tenant_id": journeyTenantID, "reason": "rejected"},
+		}}
 		h := credential.Holder{Kind: alternativesHolderKind, ID: "revoked-" + journeyUserA}
 		if err := alternativesHold(t, ctx, reg, h, journeyUserA, cred.ID); err != nil {
 			t.Fatalf("holding the credential on behalf of its owner: %v", err)
@@ -181,6 +187,12 @@ func TestUnwritableItemReported(t *testing.T) {
 		const id = "unwritable"
 		const blockedPath = "/blocked/token"
 		const writtenPath = "/home/app/.config/tool/token"
+		// Every convergence fails to write the blocked item, and an item that cannot be written is a
+		// Warn in the log table of docs/design/modules/credential/design-credential-delivery.md.
+		bed.ExpectedLogs = []journeyLogExpect{{
+			Message: "credential.delivery: a delivery could not be written into the environment",
+			Fields:  map[string]any{"kind": credlocal.Kind, "environment_id": id, "path": blockedPath},
+		}}
 		env := delivery.Environment{Kind: credlocal.Kind, ID: id}
 		if err = reg.Locals.Open(journeyBound(t, ctx), id, credlocal.LocalSpec{Root: bed.Root}); err != nil {
 			t.Fatalf("opening the local environment: %v", err)

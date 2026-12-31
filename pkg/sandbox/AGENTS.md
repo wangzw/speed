@@ -92,7 +92,11 @@ there. The cases assemble `sandbox.manager` and `sandbox.docker` with the real
 supervisor on the Docker daemon `DOCKER_HOST` names (the local unix socket when
 it is unset), and each runs once on SQLite and once on the PostgreSQL that
 `make deps-up` brings up from `compose.yaml`. A daemon or database that cannot
-be reached fails the case; no case is ever skipped. Each case takes its own
+be reached fails the case; no case is ever skipped. Each registry's log is read
+back when it closes or fails to start. A line that is not a JSON record with a
+level fails the case, as does a record at WARN or above that the case does not
+list in the bed's `ExpectedLogs`, and so does a listed entry not marked
+`Optional` that no record matches. Each case takes its own
 deployment name from `dockertest.Deployment`, and the containers, volumes and
 networks carrying that name's label are removed when the case ends. Run them by
 name from the repository root, with the backends' environment exported:

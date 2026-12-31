@@ -75,7 +75,11 @@ provider comes from `internal/oauthtest` and the code hosting service from
 the Go toolchain: the first case that needs the helper program builds it for
 the host with `go build`. Each case runs once on SQLite and once on the
 PostgreSQL that `make deps-up` brings up from `compose.yaml`. A database that
-cannot be reached fails the case; no case is ever skipped. `credential.local`'s
+cannot be reached fails the case; no case is ever skipped. Each registry's log
+is read back when it closes or fails to start. A line that is not a JSON record
+with a level fails the case, as does a record at WARN or above that the case
+does not list in the bed's `ExpectedLogs`, and so does a listed entry not
+marked `Optional` that no record matches. `credential.local`'s
 `socket-dir` is made directly under `TMPDIR`, and a case fails, naming the
 length of `TMPDIR`, when a socket path there would exceed the platform's limit;
 inside a worktree set `TMPDIR` to a short directory, for example

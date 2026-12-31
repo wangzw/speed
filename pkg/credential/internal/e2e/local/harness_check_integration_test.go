@@ -53,6 +53,15 @@ func TestJourneyHarness(t *testing.T) {
 		checkHarnessTree(t, bed)
 
 		reg.Close(t)
+		// The assembly without delivery opens the database the full one migrated, and the migrations
+		// no registered module declares are reported, per docs/design/modules/design-db.md.
+		bed.ExpectedLogs = []journeyLogExpect{{
+			Message: "unknown migrations",
+			Fields: map[string]any{
+				"count":      2,
+				"migrations": []string{"credential.delivery/0001_delivery.sql", "credential.local/0001_local.sql"},
+			},
+		}}
 		bed.WithoutDelivery = true
 		bare := bed.open(t)
 		if !errors.Is(bare.DeliveriesErr, core.ErrMissingProvider) {

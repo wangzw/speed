@@ -164,6 +164,12 @@ func TestStateEvents(t *testing.T) {
 		bed := newJourneyBed(t, e)
 		bed.Outbox = true
 		refused := journeyEventsRefuse(bed, sandbox.EventStateSuspended)
+		// The bus writes the refusing subscriber's failure to the log, as
+		// docs/design/modules/event/design-event.md has it report a subscriber failure.
+		bed.ExpectedLogs = []journeyLogExpect{{
+			Message: "event/memory: a subscriber failed; the publisher is not told",
+			Fields:  map[string]any{"event": sandbox.EventStateSuspended, "name": "refusing", "err": errJourneyEventsRefused.Error()},
+		}}
 		events := bed.CollectStateEvents("state-events", journeyEventsLook)
 		reg := bed.open(t)
 		ctx := journeyTenant(t, reg, journeyEventsTenant)
@@ -223,6 +229,12 @@ func TestStateEventOnInstanceLost(t *testing.T) {
 			reg := bed.open(t)
 			ctx := journeyTenant(t, reg, journeyEventsTenant)
 			sbx := journeyCreate(t, ctx, reg.Sandboxes, bed.declaration("instance-lost"))
+			// Reconciliation finds the removed instance gone, a Warn in the log table of
+			// docs/design/modules/design-sandbox.md.
+			bed.ExpectedLogs = []journeyLogExpect{{
+				Message: "sandbox.manager: the compute instance is gone, the sandbox is now suspended",
+				Fields:  map[string]any{"sandbox_id": sbx.ID, "tenant_id": journeyEventsTenant},
+			}}
 
 			journeyEventsRemoveInstance(t, ctx, reg.Runtime, sbx.ID)
 			journeyEventsCheck(t, events.Next(t, journeyEventsLostWithin), sandbox.EventStateSuspended,

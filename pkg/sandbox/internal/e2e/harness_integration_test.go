@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -154,6 +156,11 @@ type journeyBed struct {
 	// ReconcileInterval is the reconcile-interval every registry is configured with; zero takes
 	// journeyReconcileInterval.
 	ReconcileInterval time.Duration
+	// ExpectedLogs are the records at WARN or above the case expects. Each registry's log is
+	// checked against them when the registry closes or fails to start: a line that is not a JSON
+	// record with a level fails the case, as does a record no entry matches and, on a close
+	// before the case has failed, an entry that is not Optional and matches no record.
+	ExpectedLogs []journeyLogExpect
 
 	subscriptions  []journeySubscription
 	supervisorArch string
@@ -271,7 +278,7 @@ type journeyRegistry struct {
 	// LogFile holds the registry's log output as JSON lines.
 	LogFile string
 
-	engine    string
+	bed       *journeyBed
 	closeOnce sync.Once
 	release   chan struct{}
 	done      chan error
@@ -352,7 +359,7 @@ func (b *journeyBed) open(t *testing.T) *journeyRegistry {
 	r := &journeyRegistry{
 		Echo:    echo,
 		LogFile: logFile,
-		engine:  b.Engine.name,
+		bed:     b,
 		release: make(chan struct{}),
 		done:    make(chan error, 1),
 	}
@@ -381,7 +388,7 @@ func (b *journeyBed) open(t *testing.T) *journeyRegistry {
 		r.Sandboxes, r.Runtime, r.Catalog, r.Bus = caps.sandboxes, caps.runtime, caps.catalog, caps.bus
 		return r
 	case driveErr := <-r.done:
-		r.closeOnce.Do(func() {})
+		r.closeOnce.Do(func() { journeyCheckLog(t, logFile, b.ExpectedLogs, false) })
 		if driveErr == nil {
 			driveErr = errors.New("the drive ended without delivering the capabilities")
 		}
@@ -449,8 +456,10 @@ func journeyResolve(ctx context.Context, reg *core.Registry, values map[string]a
 	return caps, nil
 }
 
-// Close stops the registry, running every module's Stop and Close, and waits for it; a failure to
-// stop fails the test. It is safe to call more than once.
+// Close stops the registry, running every module's Stop and Close, waits for it and checks its log
+// with journeyCheckLog against the bed's ExpectedLogs, requiring the entries that are not Optional
+// unless the test has failed by then; a failure to stop fails the test. It is safe to call more
+// than once.
 func (r *journeyRegistry) Close(t *testing.T) {
 	t.Helper()
 	r.closeOnce.Do(func() {
@@ -458,12 +467,82 @@ func (r *journeyRegistry) Close(t *testing.T) {
 		select {
 		case err := <-r.done:
 			if err != nil {
-				t.Errorf("stopping the %s registry: %v", r.engine, err)
+				t.Errorf("stopping the %s registry: %v", r.bed.Engine.name, err)
 			}
 		case <-time.After(coretest.Scale(5 * time.Minute)):
-			t.Errorf("the %s registry did not stop within %s", r.engine, coretest.Scale(5*time.Minute))
+			t.Errorf("the %s registry did not stop within %s", r.bed.Engine.name, coretest.Scale(5*time.Minute))
 		}
+		journeyCheckLog(t, r.LogFile, r.bed.ExpectedLogs, !t.Failed())
 	})
+}
+
+// journeyLogExpect is a log record at WARN or above that a case expects: one whose msg is Message
+// and that carries every field of Fields with an equal value once both are encoded as JSON.
+type journeyLogExpect struct {
+	Message string
+	Fields  map[string]any
+	// Optional marks a record that timing decides whether the case causes, any number of times.
+	Optional bool
+}
+
+func (e journeyLogExpect) matches(record map[string]any) bool {
+	if record[slog.MessageKey] != e.Message {
+		return false
+	}
+	for key, value := range e.Fields {
+		encoded, err := json.Marshal(value)
+		var want any
+		if err != nil || json.Unmarshal(encoded, &want) != nil || !reflect.DeepEqual(record[key], want) {
+			return false
+		}
+	}
+	return true
+}
+
+// journeyCheckLog reads the JSON log file and fails the test, quoting the line, for each line that
+// is not a record with a level and for each record at WARN or above that no entry of expected
+// matches; it logs each record at WARN or above that an entry matches. With requireAll it also
+// fails the test for each entry that is not Optional and matches no record of the file.
+func journeyCheckLog(t *testing.T, file string, expected []journeyLogExpect, requireAll bool) {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Errorf("reading the log %s: %v", file, err)
+		return
+	}
+	matched := make([]bool, len(expected))
+	for raw := range strings.Lines(string(data)) {
+		line := strings.TrimSuffix(raw, "\n")
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil {
+			t.Errorf("the log %s holds a line that is not a JSON record: %s", file, line)
+			continue
+		}
+		var level slog.Level
+		if text, ok := record[slog.LevelKey].(string); !ok || level.UnmarshalText([]byte(text)) != nil {
+			t.Errorf("the log %s holds a record without a level: %s", file, line)
+			continue
+		}
+		if level < slog.LevelWarn {
+			continue
+		}
+		hit := false
+		for i, e := range expected {
+			if e.matches(record) {
+				matched[i], hit = true, true
+			}
+		}
+		if hit {
+			t.Logf("the log %s holds a record at %s the case expects: %s", file, level, line)
+		} else {
+			t.Errorf("the log %s holds a record at %s the case does not expect: %s", file, level, line)
+		}
+	}
+	for i, e := range expected {
+		if requireAll && !e.Optional && !matched[i] {
+			t.Errorf("the log %s holds no record the case expects: %q with %v", file, e.Message, e.Fields)
+		}
+	}
 }
 
 // journeyTenant registers the tenant id through the registry's roster unless it is registered
