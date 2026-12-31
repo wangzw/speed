@@ -223,6 +223,9 @@ func (p *product) wire(reg *core.Registry) error {
 		return err
 	}
 	p.declareOpen()
+	if err := p.subscribeNotifications(reg); err != nil {
+		return err
+	}
 	p.diagnose()
 	return nil
 }
