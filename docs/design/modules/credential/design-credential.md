@@ -382,6 +382,50 @@ v, err := uses.Value(ctx, h, "smtp") // 每次用之前取，取值快过期时�
 | `credential.renewal.failed` | 一份取值到期时仍未续上；同一份取值只发一次 | 凭据标识、用到它的各使用者 |
 | `credential.account.changed` | 目录型凭据里的账号与记下的不同 | 凭据标识 |
 
+载荷是根包里的导出类型，每个事件常量旁边一个，订阅方以 `event.DecodePayload` 解码；租户在 `event.Event.TenantID` 里。`Holder` 的两个字段在载荷里写作 `kind` 与 `id`。
+
+```go
+const (
+    EventCredentialChanged     = "credential.credential.changed"
+    EventCredentialInvalidated = "credential.credential.invalidated"
+    EventCredentialExpiring    = "credential.credential.expiring"
+    EventCredentialWithdrawn   = "credential.credential.withdrawn"
+    EventRenewalFailed         = "credential.renewal.failed"
+    EventAccountChanged        = "credential.account.changed"
+)
+
+type CredentialChanged struct {
+    CredentialID string   `json:"credential_id"`
+    Version      int64    `json:"version"`
+    Holders      []Holder `json:"holders"`
+}
+
+type CredentialInvalidated struct {
+    CredentialID string `json:"credential_id"`
+    Reason       string `json:"reason"` // rejected、logged-out、expired
+}
+
+type CredentialExpiring struct {
+    CredentialID string    `json:"credential_id"`
+    Deadline     time.Time `json:"deadline"`
+}
+
+type CredentialWithdrawn struct {
+    CredentialID string   `json:"credential_id"`
+    Reason       string   `json:"reason"` // disabled、deleted
+    Holders      []Holder `json:"holders"`
+}
+
+type RenewalFailed struct {
+    CredentialID string   `json:"credential_id"`
+    Holders      []Holder `json:"holders"`
+}
+
+type AccountChanged struct {
+    CredentialID string `json:"credential_id"`
+}
+```
+
 凭据的建立、替换、修改、停用、启用、删除与授权没有由宿主发布的审计动作常量：经管理路由发起的由 [credential.admin](design-credential-admin.md) 写审计，直接调接口的代码由它自己留痕。
 
 ### 登记单元与名字
@@ -529,6 +573,7 @@ classDiagram
     class Signer {
         <<interface>>
         +Check(ctx, Support, owner, fields) error
+        +Available(ctx, Support, state) Reason
         +Keys(ctx, Support, state) []PublicKey
         +Sign(ctx, Support, state, SignRequest) bytes
     }
@@ -606,7 +651,7 @@ sequenceDiagram
 
 ## 核心数据结构
 
-除根表之外各表都内嵌 `tenant.Model`，其余索引以租户列打头。
+除根表之外各表都内嵌 `tenant.Model`，索引以租户列打头，只有六条是例外：`credential_credentials` 的 `next_attempt_at` 与 `expires_at`，`credential_uses` 的 `next_attempt_at` 与 `requested_at`，`credential_revocations` 的 `next_attempt_at`，`credential_auth_sessions` 的 `expires_at`。这六条服务后台循环的跨租户粗筛：续期、撤销、续做删除、临期检查和清除过期会话的循环都不分租户，按到点的时间列扫描全部租户的行，再逐租户处理，以租户列打头的索引在这里用不上。
 
 凭据表 `credential_credentials`：
 
@@ -633,7 +678,7 @@ sequenceDiagram
 
 使用者表 `credential_holders`，一个使用者一行，键是 `(tenant_id, kind, id)`：变更序号 `sequence`，首次登记时的 `on_behalf_of`，闲置的期限，以及目录型取用的运行身份。
 
-取用表 `credential_uses`，一个使用者的一个别名一行，键是使用者加别名：凭据标识、所指的凭据是否已被删除、取值所依据的凭据版本、`Params` 的摘要、这个别名的 `RenewBefore`、是否交出过、最近一次被要求取值的时刻、最近一次续期成功的时刻、续期器按使用者给取值时这一行当前的取值与它的签发、到期时刻（取值加密）、租约、连续失败的次数、下一次可以尝试的时刻、最近一次失败的归类原因、到期未续上的事件是否已发。
+取用表 `credential_uses`，一个使用者的一个别名一行，键是使用者加别名：凭据标识、所指的凭据是否已被删除、取值所依据的凭据版本、`Params` 的摘要、这个别名的 `RenewBefore`、是否交出过、最近一次被要求取值的时刻、最近一次续期成功的时刻、续期器按使用者给取值时这一行当前的取值与它的签发、到期时刻（取值加密）、租约、连续失败的次数、下一次可以尝试的时刻、最近一次失败的归类原因、到期未续上的事件是否已发。`Params` 本身另存一份并加密落库：后台循环为按使用者签发的取用续期时要把它交给 `Renew`，摘要只用来判断它改没改。
 
 待撤销表 `credential_revocations`，要撤销或等它到期的一份取值一行，有自己的标识：凭据标识、使用者、别名、凭据的种类、撤销所需的原件状态与取值（加密）、取值的到期时刻、是否须撤销、失败的次数与下一次可以尝试的时刻。不须撤销的行只等到期；须撤销的行由登记取用、停用、删除、替换、释放与续期循环去撤销，失败的按次数退避重试，满 `revoke-attempts` 次时记一条 `Error` 并删除；种类暂时不在启用的模块里的行跳过这一轮并计一次失败，不立即删除：滚动升级期间旧副本不认识新的种类。撤销成功或取值到期即删除这一行。
 
@@ -641,7 +686,7 @@ sequenceDiagram
 
 根表 `credential_roots`，只有一行，不内嵌 `tenant.Model`：`directory-root` 的标记文件里的那个随机标识，以及标记文件是否已经写成。
 
-授权会话表 `credential_auth_sessions`：会话标识、`state` 的摘要、提供方、流程、归属、要建或要更新的凭据的各项、流程所需的校验值与设备码（加密）、状态、得到的凭据、设备码流程的轮询间隔与上一次轮询的时刻、正在完成它的那次调用的标记与期限、到期时刻。到期的行由续期循环清除。
+授权会话表 `credential_auth_sessions`：会话标识、`state` 的摘要、提供方、流程、归属、要建或要更新的凭据的各项、流程所需的校验值与设备码（加密）、状态、得到的凭据、设备码流程的轮询间隔与上一次轮询的时刻、正在完成它的那次调用的标记与期限、到期时刻。设备码流程另记交给用户的用户码（加密）与验证地址，`Session` 与 `Poll` 据它们交回 `UserCode` 与 `VerificationURL`；授权码流程的地址带着 `state`，不存。到期的行由续期循环清除。
 
 目录型凭据的目录是 `directory-root` 之下 `<租户标识>/<凭据标识>`，各级权限为 `0700`，归本进程的 uid。`directory-root` 之下另有一个标记文件，内容是一个随机的标识，同一个标识存在根表里。根表里没有时本模块生成一个并插入，这是这套部署第一次使用这个根；根表以唯一键保证只有一行，两个副本同时插入时后到的重读先到的那一行。行上另记着标记文件是否已经写成：没有写成时任何副本都按行里的标识把文件写下，再置上它。已经写成而文件不在或内容不符，即这个根没有挂上，本模块不监听、不扫描、不恢复、不建目录，`Directory` 答 `ErrUnsupported`，启动诊断写明：根目录没有挂上时不把全部凭据当作内容丢失，也不在别的位置按快照重建它们。这项判定在每一轮目录扫描时重做。快照是目录里属于凭据的各文件的路径、权限与内容；哪些文件属于凭据由种类给出，种类不给时是整个目录。内容超过 `snapshot-limit` 时只记摘要、不存快照，凭据照常可用。
 
@@ -1102,7 +1147,7 @@ type DirState struct {
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、种类的资源类型、哨兵 | 未实现 | — |
+| 接口与根包类型、种类的资源类型、哨兵 | 已实现 | `pkg/credential/credential.go` `Credentials`、`Spec`、`Owner`、`Patch`、`DeleteOptions`、`ListQuery`、`Credential`、`Form`、`State`、`Unavailable`、`KindInfo`；`pkg/credential/uses.go` `Uses`、`PublicKey`、`SignRequest`、`HolderSequence`、`Listener`、`Holder`、`HoldOptions`、`NeverIdle`、`User`、`Use`、`Value`、`Snapshot`、`UseState`、`Outcome`、`Reason`、`DirRef`、`Cursor`；`pkg/credential/authorizer.go` `Authorizer`、`AuthRequest`、`AuthSession`、`Flow`、`AuthStatus`；`pkg/credential/kind.go` `Kind`、`Support`、`Renewer`、`Renewed`、`Signer`、`DirKind`、`Dir`、`DirState`、`LoginState`；`pkg/credential/runner.go` `Runner`、`RunSpec`；`pkg/credential/events.go` `EventCredentialChanged`、`EventCredentialInvalidated`、`EventCredentialExpiring`、`EventCredentialWithdrawn`、`EventRenewalFailed`、`EventAccountChanged`、`CredentialChanged`、`CredentialInvalidated`、`CredentialExpiring`、`CredentialWithdrawn`、`RenewalFailed`、`AccountChanged`；`pkg/credential/errors.go` `ErrNotFound`、`ErrInvalidUse`、`ErrInvalidSpec`、`ErrNameTaken`、`ErrUnknownKind`、`ErrNotPermitted`、`ErrUnavailable`、`ErrInUse`、`ErrQuotaExceeded`、`ErrAccountChange`、`ErrUnsupported`、`ErrPending`、`ErrAuthFailed`、`ErrUpstream`、`ErrAddressNotAllowed`、`ErrUnknownKey`、`ErrRejected`、`ErrBadParams` |
 | 凭据的保管 | 未实现 | — |
 | 取用、变更序号与续期 | 未实现 | — |
 | 用户授权 | 未实现 | — |

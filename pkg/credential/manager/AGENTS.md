@@ -1,0 +1,168 @@
+# pkg/credential/manager
+
+The package behind `credential.Credentials`, `credential.Uses` and
+`credential.Authorizer`, and the two authn hooks `authn.MembershipLifecycle`
+and `authn.AccountLifecycle`. It keeps credentials, holders, uses, revocations
+and authorization sessions in the database. The design is
+`docs/design/modules/credential/design-credential.md`; this file records what a
+contributor to the package needs and does not restate it. The implementation
+status of each part is in the design's implementation status table.
+
+## Boundaries
+
+- **The package imports neither `pkg/sandbox` nor any consumer of the
+  capability** (`pkg/credential/delivery`, `pkg/credential/sandbox`,
+  `pkg/credential/local`, `pkg/credential/admin`). It reaches a carrier only
+  through `credential.Runner`. `deps_test.go` pins this.
+- **Everything is unexported except what the root package declares.** The
+  `manager` type satisfies the five interfaces named above; callers hold the
+  interfaces.
+- **The lease uses the database clock; value lifetimes use `m.clock`.** Taking a
+  lease and judging whether it has expired are done against the database's
+  current time, never against the process clock, so replicas with skewed clocks
+  agree. The lifetime of a value and `Support.Now` read `m.clock`. Every time
+  column is stored as integer milliseconds, and `statements.Now` yields the
+  expression for the current millisecond on each dialect.
+- **Seven tables.** `credential_credentials`, `credential_holders`,
+  `credential_uses`, `credential_revocations`, `credential_reclaims` and
+  `credential_auth_sessions` are tenant-scoped and embed `tenant.Model`;
+  `credential_roots` is not, and its single row is pinned by a check constraint.
+  The migrations live in `migrations/sqlite` and `migrations/postgres`, one file
+  per dialect, embedded as `migrations`.
+- **Secret columns are encrypted.** The credential's `fields`, `value` and
+  `snapshot`, a use's `params` and `value`, a revocation's `state` and `value`,
+  and an authorization session's `verifier`, `device_code` and `user_code` use
+  `gorm:"serializer:encrypted"`. An encrypted column is NOT NULL and an empty
+  string means none; an encoded empty collection is not an empty string. A
+  column that fails to decode is an internal error and wraps no sentinel.
+- **A view carries no secret.** `credentialRow.view` reads no encrypted column,
+  and `authSessionRow.view` leaves `State` and `URL` empty: the table keeps only
+  the digest of `state`, and no authorization address.
+- **The methods answer internal errors that wrap no sentinel unless the design
+  names one.** `tenantOf` answers an error wrapping `credential.ErrNotFound`
+  when the context carries no tenant.
+
+## Structure
+
+| File | Holds |
+|---|---|
+| `doc.go` | the package comment |
+| `manager.go` | `manager`, `deps`, `newManager`, the interface assertions and `background`, which pins the signatures of the loop bodies `renewRound`, `scanRound` and `reconcileMembers`, of `registerGauges` and of `subscribeMembers` |
+| `seams.go` | `tunables`, `config`, `provider`, `kindConfig`, the internal interfaces below, `renewTarget`, `renewMode`, `revokeSelector`, `deleteMode` |
+| `kinds.go` | `newKindRegistry`, `enabledKinds` and the `kinds` implementation |
+| `metrics.go` | `instruments`, `newInstruments`, `recordRenewal`, `recordRefresh`, `recordSignature`, the metric names |
+| `shared.go` | `tenantOf`; `transact`, through which every transaction of the package opens, with the collector behind `registerCommitAction` that runs the functions `changes.afterCommit` registered once the transaction commits and drops them on a rollback; `writeAudit`, which writes one audit row, after the commit when given a transaction and at once when not, with `recordAudit`, `auditEntry` and the constants of the audit actions; `validAgentName`, which says whether a name is a legal ssh-agent entry name |
+| `models.go` | the row types, their views, the column encoding, `migrations` |
+| `statements.go` | `statements`, `statementsFor` |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `subscribeMembers` answers nil and subscribes to nothing; `registerGauges` registers nothing and answers a nil registration and nil; the placeholder `changes.afterCommit` registers on the collector of `transact`, as the real seam does; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder signer's `Available` reports the credential unavailable; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+
+`newManager` builds the struct, builds the three built-in implementations
+(`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
+registry, then the seams `newRenewer`, `newRevoker`, `newChanges`,
+`newDirStore` and `newDeleter`. Each constructor takes the `*manager` and
+returns without an error; an implementation reaches other seams and
+dependencies through that pointer when it is called, not when it is built, so a
+test double swapped in after construction takes effect. An unknown dialect and
+two modules declaring the same kind answer an error.
+
+The internal interfaces, each declared in `seams.go`:
+
+- `tunables`: reads the runtime settings.
+- `renewer`: the only entry to renew, issue and refresh a value; it enters the
+  tenant through `tenant.Catalog` first.
+- `revoker`: revokes the rows of the revocation table marked as to be revoked
+  and selected by a `revokeSelector`.
+- `changes`: `bump` advances the change sequence of holders, `stage` stages an
+  event in the caller's transaction (or registers it for after the commit when
+  there is no outbox), and `afterCommit` runs a function once the transaction
+  committed. `afterCommit` answers an internal error on a transaction that
+  `manager.transact` did not open; the caller returns it from the transaction
+  function, which rolls the transaction back.
+- `dirStore`: creates, ensures, clears, removes and refreshes the directory of a
+  directory credential, and reports whether the root is mounted.
+- `deleter`: `deleteCredential` can be run again and continues what an earlier
+  run left unfinished.
+- `kinds`: `lookup`, `list`, `unavailable`, `support` and `providerClient`.
+
+The loop bodies `renewRound`, `scanRound` and `reconcileMembers` and the gauge
+callbacks `registerGauges` are methods and functions of the manager, not
+seams.
+
+## Kinds
+
+The registry holds the kinds the enabled modules declared as
+`core.Resource[credential.Kind]`. `enabledKinds` drops the kinds of a module
+reported as not enabled. `lookup` and `list` fill in the implementation of the
+three built-in names `oauth`, `ssh-key` and `ssh-agent` when they are called:
+the resources declare no implementation, and `lookup` replaces the `Renewer` or
+`Signer` with `m.oauth`, `m.sshKey` or `m.sshAgent`. A test that swaps one of
+those fields after construction is therefore seen.
+
+`support(ctx, kind, tenant, provider)` builds the `credential.Support` in one
+place so that no caller picks a client itself. `HTTP` is the default client,
+which reaches only public addresses, when `provider` is empty, and
+`providerClient(provider)` otherwise; a provider that is not configured gets a
+client that fails every request, never nil. `Config` and `ConfigList` walk
+`config.kinds[kind].tree` by the dot-separated segments of the key: `Config`
+accepts only a string leaf and `ConfigList` only a list of strings, and
+everything else, including a missing key, answers false.
+
+`unavailable` follows the order in the design: disabled, account disabled,
+membership suspended, kind missing, then provider missing. A signing kind also
+asks `Signer.Available` through `support`.
+
+## Tests
+
+A case that needs the seams builds its manager with
+`newTestManager(t, engine, ...option)` from `fakes_test.go`. It opens a real
+database for the engine, SQLite by default, builds the manager through
+`newManager` and swaps each seam for a double (`fakeRenewer`, `fakeRevoker`,
+`fakeChanges`, `fakeDirStore`, `fakeDeleter`); `oauth`, `ssh-key` and
+`ssh-agent` get scripted test implementations. `fakeTunables`, `fakeRunner` and
+`fakeListener` are the doubles of the other dependencies, and `auditSink` is the
+audit double: it records every entry it is given and answers its `err`, and a
+case asserts the audit rows a change wrote through `taken` and `forAction`.
+`fakeTunables` answers the values set on it. Every other double except
+`auditSink` has one function field and one call record per method and answers
+zero values and nil when not scripted, apart from `fakeChanges.afterCommit`,
+which then refuses a transaction `transact` did not open. All of them may be
+called concurrently. An option keeps a real constructor, chosen by the
+constructor's name, or sets `config`, `tunables`, the kinds, the clock
+(`clocktest.New`), the `Runner`, a `Listener`, the outbox and the audit.
+
+`testkinds_test.go` holds the test kinds: a renewer kind with a shared value, a
+renewer kind that issues per holder, a renewer kind whose result is scripted
+(success, `ErrRejected`, `ErrBadParams`, a transient failure), a `DirKind` and
+a `Signer`, each recording its calls. Tests and doubles go only through the
+seam interfaces and never name a placeholder type.
+
+`helpers_test.go` holds the list of engines the shared cases run against and
+the fixture that opens a migrated database with an encryption key and the
+tenant filter installed. Rows a case writes or reads directly go through a
+context from `tenant.CrossTenant` or one that entered a tenant;
+`helpers_integration_test.go` adds the PostgreSQL engine under the
+`integration` tag.
+
+Run the touched tests of this package, not the whole module:
+
+```sh
+go -C pkg test ./credential/manager/ -run '<TestName>' -count=1
+```
+
+The PostgreSQL cases take a database of their own on the server the compose
+stack at the repository root starts, through `pkg/internal/pgpool/pgtest`.
+`make deps-up` allocates free loopback ports for this checkout and records them
+in `.cache/test-backends.env`, so the server is usually not at
+`127.0.0.1:5432`. A direct `go test` therefore exports the addresses first:
+
+```sh
+make deps-up
+set -a; eval "$(python3 tools/backends.py env --state .cache/test-backends.env)"; set +a
+go -C pkg test -tags integration ./credential/manager/ -run '<TestName>' -count=1
+```
+
+`SPEED_TEST_PG_ADDR` from that output names the server; without it the cases
+look for `127.0.0.1:5432`. An integration run that cannot reach the server
+fails; it never skips.
+
+Waits in a test go through `coretest.Scale`, which reads `GATE_TIME_SCALE`.
