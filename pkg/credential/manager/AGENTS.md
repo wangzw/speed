@@ -17,12 +17,16 @@ status of each part is in the design's implementation status table.
 - **Everything is unexported except what the root package declares.** The
   `manager` type satisfies the five interfaces named above; callers hold the
   interfaces.
-- **The lease uses the database clock; value lifetimes use `m.clock`.** Taking a
-  lease and judging whether it has expired are done against the database's
-  current time, never against the process clock, so replicas with skewed clocks
-  agree. The lifetime of a value and `Support.Now` read `m.clock`. Every time
-  column is stored as integer milliseconds, and `statements.Now` yields the
-  expression for the current millisecond on each dialect.
+- **The lease uses the database clock; everything else uses `m.clock`.** Taking,
+  releasing and clearing a lease and judging whether it is still held are done
+  against the database's current time, never against the process clock, so
+  replicas with skewed clocks agree. The issue and expiry instants of a value,
+  the renew-before ratio, `next_attempt_at` and the backoff, idleness, the
+  expiry notice and deadline, the expiry of an authorization session and
+  `Support.Now` read `m.clock`: a renewer stamps a value through `Support.Now`,
+  so the instants it returns and the judgments made on them share one clock.
+  Every time column is stored as integer milliseconds, and `statements.Now`
+  yields the expression for the current millisecond on each dialect.
 - **Seven tables.** `credential_credentials`, `credential_holders`,
   `credential_uses`, `credential_revocations`, `credential_reclaims` and
   `credential_auth_sessions` are tenant-scoped and embed `tenant.Model`;
@@ -76,7 +80,13 @@ status of each part is in the design's implementation status table.
 | `withdraw.go` | `credentialWithdraw`, which takes back the values a credential issued to its holders and marks its revocation rows, with the holder list, the use-lease clearing, the withdrawn event and the after-commit call of the revoker |
 | `replace.go` | `Replace` |
 | `delete.go` | `Delete` and the `deleter` implementation, `newDeleter` |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; the constructors return the placeholders |
+| `renew.go` | `newRenewer` and the `renewer` implementation: the entry, the judgment whether a value is due (`renewDue`, `renewRatio`), the backoff check and the call to the renewer or `dirStore.refresh` under the timeout |
+| `renew_lease.go` | taking, rereading, waiting for and releasing the renewal lease, against `statements.Now` |
+| `renew_commit.go` | committing a renewal's result or failure, the backoff constants and `renewBackoff`, the invalidation shared with the round, the events, audit rows and metrics of a renewal |
+| `revoke.go` | `newRevoker` and the `revoker` implementation |
+| `round.go` | `renewRound`, one round of the renewal loop, and `renewRoundLimit` |
+| `gauges.go` | `registerGauges` and `gaugeReadTimeout` |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
@@ -156,6 +166,58 @@ round.
   `authn.Memberships`.** Its pairs and personal tenants are read a page at a
   time, keyed on the last row of the page. A state it cannot read is logged with
   the identifiers only and the pair is left as it is.
+
+## Renewal and revocation
+
+`renewer.renew` is called on every read of a value. It judges first, read-only:
+a value that is not due, or whose backoff runs while the last value has not
+expired, takes no lease and writes nothing. It answers nil when it did its work
+or found none to do, including a credential that became invalid because the
+renewer rejected it; the caller rereads the row. In the foreground it answers
+`credential.ErrUpstream` or `credential.ErrBadParams`, as the last failure
+was, only when the backoff runs or the call failed and there is no unexpired
+value, and `credential.ErrUpstream` when it waited `renew-timeout` for another
+replica's lease without getting an unexpired value; a directory credential
+answers nil there. In the background it
+answers internal errors only; a failure is left on the row's failure columns
+and in the log.
+
+`revoker.revokeMarked` takes a selector that names exactly one of a credential
+and a holder, and answers `errRevokeSelector` otherwise. A third party's failure
+is not an error it answers: the row counts the attempt and backs off, and is
+dropped with an Error line at `revoke-attempts`. It answers internal errors
+only, so a caller runs it after its commit and logs what it answers.
+
+The backoff of renewals and revocations is `renewBackoffFirst`, doubled by
+`renewBackoffFactor` up to `renewBackoffMax`, in `renew_commit.go`. These, the
+per-round cap `renewRoundLimit` and `gaugeReadTimeout` are constants, not
+settings.
+
+`renewRound` reads the rows of each sort across tenants with a coarse SQL cut
+that selects only the columns it judges, never the encrypted params or value,
+and judges the rest in Go with the same functions the entry uses. It reads page
+by page in key order until it has `renewRoundLimit` rows of the sort to handle
+or the rows run out; a row it skips does not count. It reads each tenant's
+status once per round: a deleted tenant, or one missing from the roster, is
+skipped whole; a disabled tenant gets no renewal and no expiry check, while
+revocations, deletions and the purge of authorization sessions go on. It then
+handles one tenant at a time. Within a
+tenant the round renews the due values in the background, then revokes the
+due rows marked must-revoke whether or not their value has expired, since such
+a row carries the old state, then deletes the unmarked rows whose value has
+expired; a marked row is deleted by the revoker once its revocation succeeds.
+It then carries on unfinished deletions with `deleteRequestedForce`, checks the
+deadlines of valid credentials not being deleted, and purges the expired
+authorization sessions. A row that fails is logged at Error and the round goes
+on; the round answers an error only when it cannot read its rows or `ctx` ends.
+
+`registerGauges` counts the rows of every tenant afresh at each collection and
+keeps nothing on the manager. The value and directory credentials are counted
+in groups, with the reason they cannot be handed out worked out from the
+group's columns through `kinds.unavailable`; the signing credentials go through
+`kinds.unavailable` one by one, since their `Signer` decides. Pending
+revocations are the rows marked must-revoke. A collection whose reads fail
+observes none of the three gauges and logs a Debug line.
 
 ## Kinds
 
@@ -274,13 +336,16 @@ nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
   listed here. A kind or provider going missing, a tenant being disabled,
   marking a value handed out and `Release` raise nothing.
 - **Write transactions lock in one order**: credential rows by ascending ID,
-  then holder rows, then use rows, then the rest. The ID order comes from the
-  locking statement's `ORDER BY id`, never from sorting in Go. That rule is
-  about credential rows. The holder rows a transaction bumps are locked by
-  `changes.bump` in the byte order of (kind, ID), which it sorts in Go after
-  dropping repeats. A holder row whose sequence rises is locked before its
-  use rows are written. `Release` locks the holder row and its use rows and
-  only reads the credential rows.
+  then holder rows, which carry the change sequence, then use rows, then the
+  rest. The ID order comes from the locking statement's `ORDER BY id`, never
+  from sorting in Go; on PostgreSQL the credential rows are locked with
+  `statements.Lock`, and another order can deadlock there. That rule is about
+  credential rows. A transaction that locks several holder rows does so only
+  through `changes.bump`, in the byte order of (kind, ID), which it sorts in Go
+  after dropping repeats; `Hold` and `Release` lock their own single holder row
+  by primary key. A holder row whose sequence rises is locked before its use
+  rows are written. `Release` then locks that holder's use rows and only reads
+  the credential rows. The renewal commit follows this order.
 - **`Value` and `Refresh` call `renewer.renew` every time** for a valid value
   credential, after committing `requested_at` from `m.clock`; whether a
   renewal is due is the renewer's judgment. A static credential's value is
@@ -552,6 +617,15 @@ renewer kind that issues per holder, a renewer kind whose result is scripted
 (success, `ErrRejected`, `ErrBadParams`, a transient failure), a `DirKind` and
 a `Signer`, each recording its calls. Tests and doubles go only through the
 seam interfaces and never name a placeholder type.
+
+A renewal case builds its manager with `newRenewRig` from
+`renew_helpers_test.go`, which keeps the real `newRenewer`, declares one test
+kind of each sort and registers a tenant; `newRevokeRig` in `revoke_test.go`
+also keeps the real `newRevoker`. The value issued per holder comes from the
+`PerHolder` test kind. Lifetimes, backoff, idleness and deadlines advance with
+the manual clock. A case about the lease writes `lease_until` relative to the
+database clock's present reading (`leaseCredential`, `leaseUse`) and never
+sleeps.
 
 `helpers_test.go` holds the list of engines the shared cases run against and
 the fixture that opens a migrated database with an encryption key and the
