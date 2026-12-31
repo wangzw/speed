@@ -10,18 +10,31 @@ own: it carries the factory a backend registers through.
 ## What the root package holds
 
 - **`Sandboxes`** is the lifecycle interface a caller takes up: sandboxes,
-  commands, command input and output, and files. The `sandbox.manager` module
-  delivers it; the tenant always comes from the context.
+  commands, command input and output, and files: `WriteFile` takes a
+  `WriteOptions` (the permission bits and whether to create missing parent
+  directories), `ReadFile` reads and `RemoveFile` deletes. The `sandbox.manager`
+  module delivers it; the tenant always comes from the context.
 - **`Runtime`** is the backend interface: `Ensure`, `Release`, `Remove`, `Exec`
   and `Observe` on a compute instance, with `Capabilities`, `Instance`,
-  `ExecRequest` and `Observed`.
+  `ExecRequest` and `Observed`. `Ensure` returns an `EnsureResult`: the
+  published ports and the instance's processor architecture in `GOARCH`
+  spelling.
+- **`CallHandler`** is what a business module implements to take the requests a
+  process in a sandbox sends out. One handler takes one service name
+  (`Service`) and answers a request in `HandleCall`; `sandbox.manager` collects
+  every handler at assembly. A sandbox declares `Declaration.Calls` to send
+  requests, and `Sandbox.Calls` and `Sandbox.Arch` report the declaration and
+  the architecture.
 - **The contract types** (`Declaration`, `Sandbox`, `Command`, `CommandSpec`,
   `Limits`, `Mount`, `Port`, `OutputReader` and the rest) and their value
   constants live in `sandbox.go`.
 - **The sentinels** live in `errors.go`. Callers match them with `errors.Is`.
-- **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath` and
-  `SupervisorPath` live in `paths.go`. `SupervisorPath` only concatenates the
-  digest of one supervisor program into its path.
+- **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath`,
+  `CallPath` and `ScratchDir` and the function `SupervisorPath` live in
+  `paths.go`. `SupervisorPath` only concatenates the digest of one supervisor
+  program into its path. `CallPath` is the program a process in the sandbox runs
+  to send a request out, and `ScratchDir` is the directory the sandbox's run
+  identity owns for its own executable files.
 - **`Spec` and `NewModule`** in `module.go` are the factory a backend module is
   built with. A backend subpackage fills a `Spec` (module name, configuration
   namespace and prototype, items, stance, secrets, `Open`) and registers what
@@ -31,6 +44,12 @@ own: it carries the factory a backend registers through.
 - **The audit event type names** `EventSandboxCreated` and
   `EventSandboxDestroyed` live in `events.go`. The capability does not publish
   them; the host does.
+- **The state event type names** `EventStateSuspended`, `EventStateResumed` and
+  `EventStateDestroyed` and their payload `StateChanged` live in `events.go`
+  too. `sandbox.manager` publishes these, only when the assembly has a
+  transactional outbox. A subscriber decodes the payload with
+  `event.DecodePayload`; the tenant is `event.Event.TenantID`, and `Reason` is
+  set only in a suspended event.
 
 The capability mounts no HTTP route, exports no MCP tool and declares no
 permission point.

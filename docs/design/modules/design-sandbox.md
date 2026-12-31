@@ -378,6 +378,12 @@ const (
     EventStateDestroyed = "sandbox.state.destroyed"
 )
 
+// StateChanged 是三个状态事件的载荷，以 event.DecodePayload 解码；租户在 event.Event.TenantID。
+type StateChanged struct {
+    SandboxID string        `json:"sandbox_id"`
+    Reason    SuspendReason `json:"reason,omitempty"` // 只在 EventStateSuspended 里有值
+}
+
 var (
     ErrSandboxNotFound     error // 本租户看不见的沙箱：未知 id、他人租户、已销毁，一律相同
     ErrCommandNotFound     error // 本租户看不见的命令，含所属沙箱已销毁的
@@ -428,7 +434,7 @@ var (
 
 | 包 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
-| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，后端工厂与哨兵 | — |
+| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，后端工厂与哨兵 | — |
 | `pkg/sandbox/supervisor` | 不登记 | 监督程序的源码，一个 `main` 包 | — |
 | `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | 排他 |
 | `pkg/sandbox/docker` | `sandbox.docker` | `Runtime`（Docker 后端，REQ-sandbox-073） | 排他 |

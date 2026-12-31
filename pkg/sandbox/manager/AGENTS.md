@@ -23,6 +23,10 @@ file records what a contributor to the package needs and does not restate it.
   and its one deployment-wide row carries the empty `scope`
   (`deploymentScope`). The migrations live in `migrations/sqlite` and
   `migrations/postgres`, one file per dialect, embedded as `migrations`.
+  Migration `0002_calls_events_arch.sql` adds five `NOT NULL` columns with
+  defaults to `sandboxes`: `calls` (false), `calls_holder` (empty),
+  `calls_lease_until` (0, epoch milliseconds on the database clock like
+  `lease_until`), `resume_pending` (false) and `arch` (empty).
 - **Sensitive columns are encrypted.** `sandboxes.env`,
   `sandbox_commands.argv` and `sandbox_commands.dir` use
   `gorm:"serializer:encrypted"`. A column that fails to decode is an internal
@@ -33,7 +37,7 @@ file records what a contributor to the package needs and does not restate it.
 | File | Holds |
 |---|---|
 | `manager.go` | `manager`, `deps`, `newManager` |
-| `seams.go` | the internal interfaces below, `config`, `sandboxRef`, `leaseMode`, `errIdempotencyTaken`, `frame`, `supervisorCall` |
+| `seams.go` | the internal interfaces below (`callsServer` included), `config`, `sandboxRef`, `leaseMode`, `errIdempotencyTaken`, `frame`, `supervisorCall` |
 | `metrics.go` | `instruments`, `newInstruments`, `outcomeOf`, `recordOperation`, `recordRuntime`, `recordCommandsFinished` |
 | `shared.go` | `tenantOf`, `cleanupContext`, `pageOf`, `runtimeErr` |
 | `models.go` | the row types, their views and the column encoding, `migrations` |
@@ -68,12 +72,12 @@ because of that is not its failure. Frame-level warnings (oversize, bad kind, no
 end frame) are logged by `call`; payload-level ones are logged on the `Recv`
 side.
 
-`newManager` builds the struct and wires the five seams through
-`newLeaser`, `newSlotKeeper`, `newDestroyer`, `newCommandRefresher` and
-`newSupervisorCaller`. Each constructor takes the `*manager` and returns an
-interface without an error; an implementation reaches other seams and
-dependencies through that pointer when it is called, not when it is built, so a
-test double swapped in after construction takes effect.
+`newManager` builds the struct and wires the six seams through
+`newLeaser`, `newSlotKeeper`, `newDestroyer`, `newCommandRefresher`,
+`newSupervisorCaller` and `newCallsServer`. Each constructor takes the
+`*manager` and returns an interface without an error; an implementation reaches
+other seams and dependencies through that pointer when it is called, not when it
+is built, so a test double swapped in after construction takes effect.
 
 The internal interfaces, each declared in `seams.go`:
 
@@ -86,6 +90,12 @@ The internal interfaces, each declared in `seams.go`:
   records the outcome.
 - `supervisorCaller`: makes one call to the supervisor in the compute
   instance, trying each architecture's copy in turn.
+- `callsServer`: the background part that takes the requests a sandbox sends
+  out. `start(tenant, sandboxID)` does not block; `stopAll` ends every
+  `serve-calls`, may be called when `start` never ran, and a `start` after it
+  does nothing. `Create` and `Resume` call `start` once the `Ensure` has
+  succeeded and the lease is handed back, and not when either fails; `stop`
+  calls `stopAll` after the reconciliation loop has stopped.
 
 `config` carries the decoded and validated configuration: the image policy,
 `AllowRoot`, `ReconcileInterval`, and the supervisor file contents and digests
@@ -100,11 +110,12 @@ it with `core.ProcessRegistry` in `init`. The module is named `ModuleName`
 which has the same value.
 
 - **Needs and gives.** It requires `sandbox.Runtime`, `db.Database` and
-  `tenant.Catalog`. `settings.Store`, `clock.Clock`, `observability.MeterProvider`
-  and `log.Logger` are optional: without a store each setting reads its
-  declared default, without a meter no gauges are registered. It provides
-  `sandbox.Sandboxes` exclusively and `quiesce.Quiescer`, which reports quiet
-  when reconciliation is off and otherwise follows the loop.
+  `tenant.Catalog`. `settings.Store`, `clock.Clock`,
+  `observability.MeterProvider`, `log.Logger` and `outbox.Outbox` are optional:
+  without a store each setting reads its declared default, without a meter no
+  gauges are registered, and without an outbox `manager.outbox` is nil. It
+  provides `sandbox.Sandboxes` exclusively and `quiesce.Quiescer`, which reports
+  quiet when reconciliation is off and otherwise follows the loop.
 - **Configuration.** The four items (`images`, `allow-root`,
   `reconcile-interval`, `supervisor`), their defaults and their domains are in
   `docs/design/modules/design-sandbox.md` under the host-visible interface.
@@ -116,10 +127,16 @@ which has the same value.
   but breaks its domain fails the assembly with `ErrInvalidConfig`. The
   supervisor files are read once, so a missing, unreadable or empty file fails
   there with `ErrInvalidConfig` as well.
-- **Settings.** The twelve items are declared in `settings.go` as in the same
+- **Settings.** The fourteen items are declared in `settings.go` as in the same
   design document; their texts are in `locales/en-US.json` and
   `locales/zh-CN.json`, which must carry the same keys. This file does not list
   them.
+- **Call handlers.** `Init` takes every `sandbox.CallHandler` through
+  `core.ResolveAll` and builds the table `manager.callHandlers` keyed by
+  `Service()`. It is written only there and read afterwards. A service name that
+  `wire.ValidService` rejects, or that two handlers report, fails the assembly
+  with an error wrapping `sandbox.ErrInvalidConfig` that names the service. The
+  module does not list `CallHandler` among its dependencies.
 - **Start.** `start` runs in this order and stops at the first error:
   1. the encryption self-check, a seal and open round trip through the
      database's field encryption, which fails a database assembled without a
@@ -129,8 +146,10 @@ which has the same value.
   3. the metric callbacks, when a meter is present;
   4. the reconciliation loop, unless `reconcile-interval` is not positive. It
      runs one round at once, and backs off after a failed round.
-- **Stop.** `stop` withdraws the metric callbacks and stops the loop. It does
-  nothing before `start` or after a stop.
+- **Stop.** `stop` withdraws the metric callbacks, stops the loop and then
+  calls `callsServer.stopAll`, in that order, so a round that is stopping cannot
+  start a `serve-calls` after they have ended. It withdraws and stops nothing
+  before `start` or after a stop, and it calls `stopAll` every time.
 
 ## Command input, output and files
 
