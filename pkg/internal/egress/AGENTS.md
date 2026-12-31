@@ -50,9 +50,12 @@ stage.
   host that the platform's own documentation names, with its source here; an
   address no documentation states is not listed. A metadata endpoint that is not
   in the table is outside what `AllowPrivate` guarantees, so a provider declared
-  to live on an internal network can reach it. A host is added to the table, to
-  the cases of `TestAllowPrivateStillRefusesKnownCloudMetadataHosts` and to this
-  list together.
+  to live on an internal network can reach it. The hosts are written in five
+  places that change together: the table, the cases of
+  `TestAllowPrivateStillRefusesKnownCloudMetadataHosts`, the list in `doc.go`,
+  this list, and the configuration section of
+  `docs/design/modules/credential/design-credential.md`, which names the
+  platforms.
   - `100.100.100.200`, Alibaba Cloud ECS:
     <https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata>
   - `fd00:ec2::254`, AWS EC2 (IPv6 endpoint):
@@ -73,8 +76,13 @@ stage.
 - **`Permitted` keeps its meaning: public unicast, plus loopback with the one
   boolean.** It does not know `AllowPrivate`; the judgement of a client with
   that option is the unexported `admit`, which `Permitted` calls with the
-  option off. An exported function that judges by `Options` is a new decision,
-  not an edit here.
+  option off.
+- **`PermittedBy` judges an address by a whole `Options`, exactly as a client
+  built with them judges it at connection time.** It is for a caller that
+  wants to refuse a configured address with a clear error before connecting,
+  such as the credential manager checking a provider's endpoints. It calls
+  `admit` as the connection-time judgement does, so the rule is written once,
+  and the connection-time judgement remains the defence.
 - **The options are a caller's declaration, not this unit's decision.** The
   authn configuration items (the `allow-loopback` items and
   `authn.sso.allow-private-egress`) feed `AllowLoopback` only and never
@@ -92,12 +100,13 @@ On this package alone, inside the `pkg` module:
 ```
 go -C pkg vet ./internal/egress/
 env -C pkg golangci-lint run ./internal/egress/...
-go -C pkg test ./internal/egress/ -run '^(TestAllowPrivatePermitsPrivateRanges|TestAllowPrivateStillRefusesLinkLocal|TestAllowPrivateStillRefusesTheRestOfTheSpecialBlocks|TestAllowPrivateOffByDefault|TestAllowPrivateReachesLoopbackThroughNew)$'
+go -C pkg test ./internal/egress/ -run '^(TestAllowPrivatePermitsPrivateRanges|TestAllowPrivateStillRefusesLinkLocal|TestAllowPrivateStillRefusesKnownCloudMetadataHosts|TestAllowPrivateStillRefusesTheRestOfTheSpecialBlocks|TestAllowPrivateOffByDefault|TestAllowPrivateReachesLoopbackThroughNew)$'
 go -C pkg test ./internal/egress/ -run '^(TestPermittedAgainstTheAddressTable|TestTheLoopbackSwitchAdmitsLoopbackAndNothingElse|TestTheLoopbackSwitchChangesNothingButLoopback|TestTheDevelopmentSwitchDoesNotOpenAnythingButLoopback|TestTheConnectionTimeJudgement)$'
+go -C pkg test ./internal/egress/ -run '^(TestPermittedByFollowsTheConnectionJudgement|TestPermittedByRefusesMetadataHosts)$'
 ```
 
 The first test command covers `AllowPrivate`, the second the loopback switch and
-`Permitted`. The package's own cases need nothing beyond the Go toolchain: the
+`Permitted`, the third `PermittedBy`. The package's own cases need nothing beyond the Go toolchain: the
 servers are `httptest` servers on the loopback interface, and an address that is
 not loopback is read through the connection-time hook without a connection
 being made.

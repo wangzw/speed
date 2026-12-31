@@ -101,6 +101,14 @@ func Permitted(addr netip.Addr, allowLoopback bool) bool {
 	return admit(addr, allowLoopback, false)
 }
 
+// PermittedBy reports whether a client built by [New] with o would connect to
+// addr: the same judgement the client makes at connection time, with
+// AllowLoopback and AllowPrivate as [Options] describes them. RootCAs plays no
+// part. The zero Addr is not permitted.
+func PermittedBy(addr netip.Addr, o Options) bool {
+	return admit(addr, o.AllowLoopback, o.AllowPrivate)
+}
+
 // admit is [Permitted] with the private blocks of [Options].AllowPrivate
 // optionally opened. Under allowPrivate a native address in privateBlocks is
 // admitted unless it is one of cloudMetadataHosts, and loopback is admitted,
