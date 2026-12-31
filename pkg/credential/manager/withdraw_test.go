@@ -68,8 +68,16 @@ func withdrawGoneRow(t *testing.T, tm *testManager, id, name string) {
 // holds a lease and, when value is not empty, the value issued to the holder.
 func withdrawUse(t *testing.T, tm *testManager, h credential.Holder, alias, credentialID, value string) {
 	t.Helper()
+	withdrawUseIn(t, tm, withdrawTenant.TenantID, h, alias, credentialID, value)
+}
+
+// withdrawUseIn stores such a use in the tenant.
+func withdrawUseIn(t *testing.T, tm *testManager, tenantID tenant.ID, h credential.Holder, alias, credentialID,
+	value string,
+) {
+	t.Helper()
 	row := useRow{
-		Model:      withdrawTenant,
+		TenantID:   tenantID,
 		HolderKind: h.Kind, HolderID: h.ID, Alias: alias, CredentialID: credentialID, Version: 1,
 		LeaseHolder: "lease-" + alias, LeaseUntil: new(tablesNow + 1000), Attempts: 2,
 		NextAttemptAt: new(tablesNow + 50), LastError: "transient",

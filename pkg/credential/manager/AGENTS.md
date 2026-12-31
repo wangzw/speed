@@ -64,6 +64,13 @@ status of each part is in the design's implementation status table.
 | `changes.go` | `newChanges` and the `changes` implementation |
 | `statements_uses.go` | the raw statements and conditions of `changes` and of `Uses` |
 | `uses_*.go` | the first eight methods of `credential.Uses`, one file or pair of methods each, with their helpers prefixed by the file's name; see Uses below |
+| `credentials.go` | what the `Credentials` methods share: reading a credential row with or without its lock, the checks of a name, a description, a given ID and an original, the sentinel pass-through and the view |
+| `create.go` | `Create` |
+| `query.go` | `Get`, `List`, `Kinds`, `Holders` |
+| `modify.go` | `Update`, `Disable`, `Enable`, `credentialLockLive` and `credentialFail` |
+| `withdraw.go` | `credentialWithdraw`, which takes back the values a credential issued to its holders and marks its revocation rows, with the holder list, the use-lease clearing, the withdrawn event and the after-commit call of the revoker |
+| `replace.go` | `Replace` |
+| `delete.go` | `Delete` and the `deleter` implementation, `newDeleter` |
 | `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
@@ -289,6 +296,53 @@ nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
   cross-tenant context reads every tenant, and a context that is neither
   answers `ErrNotFound`. A limit that is not positive and a cursor that does
   not decode answer `ErrInvalidUse`.
+
+## Credentials
+
+- **A credential being deleted is invisible to every method but `Delete`.**
+  `Get`, `List`, `Holders`, `Update`, `Disable`, `Enable` and `Replace` answer
+  `credential.ErrNotFound` for a row whose `deleting` is set; its name stays
+  taken until the row is gone.
+- **A kind without a renewer writes no revocation row.** Withdrawing such a
+  credential's values on `Disable`, `Replace` or a deletion moves nothing; the
+  rows already in the table are still marked to be revoked.
+- **Writes lock in one order.** A transaction that writes several kinds of row
+  locks the credential row first, then the holder rows (`changes.bump`), then
+  the use rows, then the rest.
+- **`deleteCredential` is re-entrant.** It runs four steps: mark the row
+  `deleting` (clearing the use leases, withdrawing the values, bumping the
+  holders, deleting the authorization sessions that target it and staging
+  `credential.EventCredentialWithdrawn` when a holder is affected) in one
+  transaction; revoke the marked values and hand the original and the shared
+  value to `Renewer.Discard`; record a directory credential for reclaim and
+  clear its directory; delete the rows in one transaction. A later call
+  repeats what is left. The first step runs only while `deleting` is still
+  false, so the sequences, the event and the removed audit row come once
+  per credential, and
+  only `deleteRequested` on a row not yet `deleting` answers
+  `credential.ErrInUse`; on a row already `deleting` every mode finishes the
+  deletion. A missing credential answers `credential.ErrNotFound` in the two
+  requested modes and nil in `deleteHook` and `deletePersonal`.
+- **`deleteCredential` takes the tenant from its argument.** Its statements
+  name `tenant_id` and run under `tenant.CrossTenant`; it does not read the
+  tenant of the context and does not `Enter` one, so the renewal loop and the
+  member hooks call it from any context.
+- **Revocation and discard are tried once per call.** A failure of either is
+  logged at `Warn` and does not stop the deletion; the revocation rows go
+  with the credential. A deletion resumed after the second step calls
+  `Discard` again, since no column records that it ran, so an implementation
+  of `Discard` must tolerate a repeated call.
+- **A directory is cleared, not removed, unless the mode is
+  `deletePersonal`.** Clearing failures are logged and left to the directory
+  scan, which reclaims the recorded directories; `deletePersonal` removes the
+  directory at once and drops the reclaim row when the removal succeeded.
+- **`deleteHook` and `deletePersonal` write the
+  `credential.manager.credential.removed` audit row**, after the transaction
+  that marks the row `deleting` commits and under the identity of the
+  caller's context. The mode that marks the row decides: a hook deletion
+  resumed in `deleteRequestedForce` keeps its row, and a hook or personal
+  deletion that finishes what `Delete` started writes none. A deletion
+  through `Delete` writes none.
 
 ## Tests
 

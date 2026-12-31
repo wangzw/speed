@@ -3,6 +3,7 @@
 package manager
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -175,6 +176,119 @@ func TestReplaceLastWriterWins(t *testing.T) {
 		}
 		if n := tm.changes.bumpCalls.count(); n != rounds*racers {
 			t.Errorf("bump was called %d times, want %d", n, rounds*racers)
+		}
+	})
+}
+
+// TestDeleteStepsAcrossDialects checks on each engine that the first and the
+// last step of a deletion are transactions: a deletion without force is
+// refused while the credential is used, and concurrent hook deletions all
+// succeed while the holders are bumped, the event staged and the removed audit
+// row written once, leaving the uses marked deleted and no credential,
+// revocation or session row behind.
+func TestDeleteStepsAcrossDialects(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		sink := &auditSink{}
+		tm, ctx, _ := deleteManager(t, e, withAudit(sink))
+		got := deleteUsed(t, tm, ctx, "raced-delete")
+		withdrawPriorRevocation(t, tm, "prior", got.ID, withdrawHolderA, "earlier")
+		deleteSession(t, tm, "reauth", got.ID)
+
+		createExpect(t, "Delete without force", tm.m.Delete(ctx, got.ID, credential.DeleteOptions{}), credential.ErrInUse)
+		if row := withdrawRow(t, tm, got.ID); row.Deleting {
+			t.Fatalf("the refused Delete marked the credential deleted")
+		}
+
+		const racers = 4
+		start := make(chan struct{})
+		errs := make([]error, racers)
+		var wg sync.WaitGroup
+		for i := range racers {
+			wg.Go(func() {
+				<-start
+				errs[i] = tm.m.deleter.deleteCredential(ctx, "acme", got.ID, deleteHook)
+			})
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Errorf("concurrent deletion %d answered %v", i, err)
+			}
+		}
+
+		deleteGone(t, tm, got.ID)
+		if n := tm.changes.bumpCalls.count(); n != 1 {
+			t.Errorf("bump was called %d times, want once", n)
+		}
+		if n := tm.changes.stageCalls.count(); n != 1 {
+			t.Errorf("%d events were staged, want one", n)
+		}
+		tm.changes.runPending()
+		if rows := sink.forAction(auditRemoved); len(rows) != 1 || rows[0].Detail[auditCredentialIDKey] != got.ID {
+			t.Errorf("the removed audit rows are %+v, want one for %s", rows, got.ID)
+		}
+		uses := withdrawUses(t, tm)
+		if len(uses) != 2 {
+			t.Fatalf("the use rows are %+v, want both kept", uses)
+		}
+		for _, use := range uses {
+			if !use.CredentialDeleted || use.Value != "" {
+				t.Errorf("the use row %s is %+v, want it marked deleted with no value", use.HolderID, use)
+			}
+		}
+		if rows := withdrawRevocations(t, tm); len(rows) != 0 {
+			t.Errorf("the revocation rows %+v are left", rows)
+		}
+		if ids := deleteSessions(t, tm); len(ids) != 0 {
+			t.Errorf("the authorization sessions %v are left", ids)
+		}
+	})
+}
+
+// TestDeleteResumesAcrossDialects checks on each engine that a deletion that
+// stopped after its first step is finished by the next call, with the rows
+// gone and the holders bumped and the event staged only once.
+func TestDeleteResumesAcrossDialects(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		tm, ctx, _ := deleteManager(t, e)
+		got := deleteUsed(t, tm, ctx, "resumed-delete")
+		first := true
+		tm.revoker.revokeMarkedFn = func(context.Context, string, revokeSelector) error {
+			if first {
+				first = false
+				panic(deleteCrash{})
+			}
+			return nil
+		}
+
+		if !deleteSurvive(func() { _ = tm.m.Delete(ctx, got.ID, credential.DeleteOptions{Force: true}) }) {
+			t.Fatal("the first deletion did not stop after its first step")
+		}
+		if row := withdrawRow(t, tm, got.ID); !row.Deleting {
+			t.Fatalf("the row is %+v, want it marked deleted", row)
+		}
+		if n := len(withdrawRevocations(t, tm)); n != 1 {
+			t.Fatalf("%d revocation rows were written, want the moved value", n)
+		}
+
+		if err := tm.m.deleter.deleteCredential(ctx, "acme", got.ID, deleteRequestedForce); err != nil {
+			t.Fatalf("resuming the deletion: %v", err)
+		}
+		deleteGone(t, tm, got.ID)
+		if rows := withdrawRevocations(t, tm); len(rows) != 0 {
+			t.Errorf("the revocation rows %+v are left", rows)
+		}
+		for _, use := range withdrawUses(t, tm) {
+			if !use.CredentialDeleted {
+				t.Errorf("the use row %s is %+v, want it marked deleted", use.HolderID, use)
+			}
+		}
+		if bumps, stages := tm.changes.bumpCalls.count(), tm.changes.stageCalls.count(); bumps != 1 || stages != 1 {
+			t.Errorf("bump was called %d times and %d events staged, want once each", bumps, stages)
+		}
+		if n := tm.revoker.revokeMarkedCalls.count(); n != 2 {
+			t.Errorf("revokeMarked was called %d times, want once per call", n)
 		}
 	})
 }
