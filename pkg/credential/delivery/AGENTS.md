@@ -60,6 +60,7 @@ records what a contributor to the package needs and does not restate it.
 | `protocols.go` | `valueProtocol`, `lookupValueProtocol`, `normalizeHost` and the `plain` convention |
 | `protocol_git.go`, `protocol_aws.go`, `protocol_docker.go` | the `git-credential`, `aws-credential-process` and `docker-credential` conventions |
 | `shared.go` | `tenantOf`, `readPlan` |
+| `protocol_sshagent.go` | `agentConvention`, `newAgentAnswerer`, `answerAgent` and `agentAliases`: the `ssh-agent` calling convention |
 | `module.go`, `config.go`, `settings.go`, `messages.go`, `start.go` | the module descriptor, the `helper` configuration, the settings, their texts and the start and stop sequence |
 | `locales/` | the zh-CN and en-US texts, which must carry the same keys |
 | `stub*.go` | the implementations a method or seam answers with until its own work exists, each with a test of the same name |
@@ -190,6 +191,54 @@ conventions and slots; a new convention goes into both.
   has expired is dropped, and the same git process does not ask the same helper
   again. To fetch again, start a new git process.
 
+## The ssh-agent convention
+
+`protocol_sshagent.go` answers the calls of a helper item whose convention is
+`ssh-agent`. It sits behind the `agentAnswerer` seam: the caller finds the
+helper item by `Path` and decides `withdrawn`, and `answerAgent` reads neither
+the plan nor the withdrawal marker. `HelperRequest.Stdin` is one agent message
+and `Stdout` the reply, both without the length prefix. `ExitCode` is always
+zero and `answerAgent` never returns an error: every failure is
+`SSH_AGENT_FAILURE`.
+
+- **Aliases.** They come from the `key` slot of every route of the helper
+  item, in route order, each once, whatever the route's `Host` (`agentAliases`).
+  A slot that does not parse, or is not a lone `${alias.key}`, names none.
+- **Listing** asks `Uses.Keys` of each alias in order, merges the keys by their
+  blob so that each is listed once with the comment it first came with, and
+  leaves out an alias whose `Keys` fails. It writes no answer row.
+- **Signing** asks `Keys` alias by alias and gives the request to the first
+  alias that holds the key, with the request's key, data and flags and the
+  `HostKey` of `HelperRequest`; the aliases after it are not asked. A request
+  that reaches `Uses.Sign` is audited by the core, so `answerAgent` writes no
+  answer row for it, whether `Sign` succeeds or fails. It writes one row when no
+  alias holds the key: `answerNone` with no aliases when every `Keys` call
+  succeeded, `answerUnavailable` with the aliases whose `Keys` failed when some
+  did. In both rows `Host` is empty and the row carries no key, data or
+  signature. A sign request that does not parse is not audited.
+- **Withdrawn environments** answer failure to every request, call `Uses` not
+  at all, and write an `answerNone` row without aliases for a sign request that
+  parses.
+- **The rest.** `session-bind@openssh.com` is answered with success; the host
+  key it carries reaches `Sign` through `HostKey`, not through this answer. The
+  add, remove, lock and unlock requests, the constrained add that `ssh-add -h`
+  sends, the old protocol's types, other extensions, an empty message and one
+  over `helperwire.MaxAgentMessage` are answered with failure.
+- **Metrics.** Each call counts once in `credential.helper.requests`, protocol
+  `ssh-agent`, outcome `success`, `no-credential` or `failed`
+  (`agentOutcomeSuccess`, `agentOutcomeNoCredential`, `agentOutcomeFailed`),
+  the same words as the results of an answer row.
+
+`TestAnswerAgentMatchesKeyring` checks the answers against
+`golang.org/x/crypto/ssh/agent`: the same keys go to `answerAgent` through
+`fakeUses` and into an `agent.NewKeyring`, which `agent.ServeAgent` serves over
+a `net.Pipe`, and the reply bytes must be equal. The bare keyring would accept
+what `answerAgent` refuses, so `agentKeyring` wraps it: it embeds the
+`agent.ExtendedAgent`, answers `session-bind@openssh.com` with success, reports
+other extensions as unsupported and refuses add, remove, lock and unlock.
+`agentServeKeyring` also sends what `ServeAgent` writes to the standard logger
+into the test log, so none of it reaches standard error.
+
 ## Tests
 
 A case that needs the seams builds its delivery with
@@ -281,6 +330,56 @@ tool fails the case and names the tool.
 mkdir -p <short directory>
 TMPDIR=<short directory> go -C pkg test -count=1 -tags=integration ./credential/delivery/ -run '^(TestGitConfigIsolated|TestGitCloneThroughHelper|TestGitHostsGetTheirOwnCredentials|TestGitPushLargeThroughHelper|TestGitFetchesAudited)$'
 ```
+
+`sshagent_integration_test.go`, under the `integration` tag, clones a
+repository over the signing entry with the host's own tools. The cases are
+`TestGitCloneThroughSigningEntry` (an ed25519 key),
+`TestGitCloneThroughSigningEntryRSA` (an RSA key, for which `ssh` asks for
+flag 4) and `TestSigningEntryAfterDisable` (the key becomes unavailable and then
+available again while the same `serve` keeps running). The repository is served
+by `pkg/credential/internal/sshtest`. The program the host's `ssh` talks to is
+the real `serve`, built by the case with `go build` from the helper package
+into its own directory; behind its channel, a unix socket the case listens on,
+the case calls `answerAgent` directly with `fakeUses` holding the only copy of
+the private key. These cases need no compose backend:
+
+```
+mkdir -p <short directory>
+TMPDIR=<short directory> go -C pkg test -tags integration ./credential/delivery/ -run '^(TestGitCloneThroughSigningEntry|TestGitCloneThroughSigningEntryRSA|TestSigningEntryAfterDisable)$' -count=1
+```
+
+- **What the host needs.** `go`, `git` and an OpenSSH `ssh` on `PATH`, the
+  module cache holding what `pkg` needs to build, and an entry for the running
+  user in `/etc/passwd`, because `ssh` finds the home directory there and
+  `HOME` does not change that. A case that lacks one fails with `t.Fatalf`
+  naming it (`the host has no <tool> on PATH, which this test runs` or `the
+  running user has no entry in /etc/passwd, which ssh needs`); it never skips.
+- **The environment is explicit.** `entryEnv` starts from the process
+  environment without `GIT_*`, `SSL_CERT*`, `*_proxy`, `*_PROXY`, `HOME`,
+  `SSH_AUTH_SOCK` and `SSH_AGENT_PID`, and adds `GIT_CONFIG_NOSYSTEM=1`,
+  `GIT_CONFIG_GLOBAL` naming an empty file in the case's directory, `HOME` set
+  to that directory, `GIT_CEILING_DIRECTORIES` set to the directory above it,
+  `SSH_AUTH_SOCK` set to the signing entry socket, `GIT_TERMINAL_PROMPT=0` and
+  a `GIT_SSH_COMMAND` that runs `ssh -F none` in batch mode with a
+  `known_hosts` of the case, strict host key checking, and an `IdentityFile`
+  naming a file that does not exist. The last keeps `ssh` away from the default
+  keys in the user's home; `IdentitiesOnly=yes` would also keep it from using
+  the agent's key. `GIT_CEILING_DIRECTORIES` matters when `TMPDIR` lies inside a
+  repository: without it `git` finds that repository from the case's directory
+  and reads its `.git/config`. `sshtest` sets the same variable for the git
+  processes it starts, and runs them in its own repository root.
+- **The case directory is short.** `entryNewDir` makes a directory named `se`
+  plus a random suffix directly under `TMPDIR`, because a unix socket path is
+  limited to 107 bytes on Linux and 103 on darwin and a plan's `Socket` is at
+  most 100 bytes. When a socket path in it would pass 100 bytes the
+  case fails, naming the length of `TMPDIR`; point `TMPDIR` at a shorter
+  directory. Outside the tests an over-long path does not announce itself:
+  `ssh-add` reports `No such file or directory`, a message that does not point
+  at the length.
+- **No private key on disk.** `expectNoPrivateKey` fails a case in which a file
+  in its directory other than the helper program contains `PRIVATE KEY`, an
+  environment variable of the clone does, or `SSH_AUTH_SOCK` is anything but
+  the signing entry. The key exists only in the memory of the test process.
 
 Lint and format run from inside `pkg`; handed an absolute path from outside the
 module, `golangci-lint` prints zero issues without loading the packages:
