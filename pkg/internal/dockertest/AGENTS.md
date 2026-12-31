@@ -3,8 +3,8 @@
 The Docker daemon of the host for tests to run containers against: a client
 connected to the daemon `DOCKER_HOST` names (the local unix socket when it is
 unset), a deployment name whose labelled objects are removed when the test ends,
-the architecture the daemon runs, and a statically linked Linux executable built
-for it.
+the architecture the daemon runs, a statically linked Linux executable built
+for it, and an image built from a pinned base with a test's files added.
 
 It registers no module and delivers no capability. It is a shared test fixture,
 neither a capability directory nor a program, and it exists because the Docker
@@ -37,6 +37,15 @@ shares the same arrangement.
   network that carries `DeploymentLabel` with that name is force-removed, and
   nothing else. Every name opens with `DeploymentPrefix`, so objects a killed run
   left behind can be found by it.
+- **An image a test builds is its own to remove.** `BuildImage` sends an
+  in-memory tar context to the daemon and builds with BuildKit only: the
+  classic builder is deprecated and leaves untagged intermediate images that no
+  name removes. The base must parse as an image reference (a tag, a digest,
+  both or neither) and is pulled first when the daemon does not hold it, because
+  BuildKit cannot resolve a remote base for a build that sends no session; a
+  base the daemon holds is not pulled, and a pulled base stays. The image is
+  named like a deployment and carries `DeploymentLabel` with that name; when the
+  test ends the name is removed, since the deployment cleanup removes no image.
 - **The test image is pinned by digest.** `Image` is a multi-architecture
   image named by the digest of its index, so a run does not depend on a tag that
   moves.
@@ -48,10 +57,13 @@ exercise it too; `grep -rl --include='*_test.go' pkg/internal/dockertest pkg`
 lists them. Run its own cases by name:
 
 ```
-go -C pkg test ./internal/dockertest/ -run '^(TestDeploymentNamesAreValidAndDistinct|TestBuildLinuxProducesALinuxExecutable|TestGoArchSpellings)$'
-go -C pkg test -count=1 -tags=integration ./internal/dockertest/ -run '^(TestArchIsAGOARCH|TestDeploymentCleanupRemovesLabelledObjects)$'
+go -C pkg test ./internal/dockertest/ -run '^(TestDeploymentNamesAreValidAndDistinct|TestBuildLinuxProducesALinuxExecutable|TestGoArchSpellings|TestBuildImageContext|TestBuildImageContextChecksTheBaseReference)$'
+go -C pkg test -count=1 -tags=integration ./internal/dockertest/ -run '^(TestArchIsAGOARCH|TestDeploymentCleanupRemovesLabelledObjects|TestBuildImage|TestBuildImagePullsAMissingBase)$'
 ```
 
 The first command needs nothing but the Go toolchain. The second carries the
 `integration` tag and connects to the host's daemon; it pulls the test image
-when the daemon does not hold it. Neither starts the repository's compose stack.
+when the daemon does not hold it. `TestBuildImagePullsAMissingBase` builds from
+a separate pinned `hello-world` and removes that one digest reference before and
+after, so it leaves the test image alone. Neither starts the repository's
+compose stack.
