@@ -86,7 +86,7 @@ status of each part is in the design's implementation status table.
 | `revoke.go` | `newRevoker` and the `revoker` implementation |
 | `round.go` | `renewRound`, one round of the renewal loop, and `renewRoundLimit` |
 | `gauges.go` | `registerGauges` and `gaugeReadTimeout` |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: the constructors return the placeholders |
+| `stub.go` | `errNotImplemented`, which wraps no sentinel |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
