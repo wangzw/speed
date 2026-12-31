@@ -91,6 +91,17 @@ func TestForgetReleasesThenDeletes(t *testing.T) {
 		if got := td.leases.acquireCalls.all(); !reflect.DeepEqual(got, wantAcquire) {
 			t.Errorf("acquire calls = %+v, want %+v", got, wantAcquire)
 		}
+
+		t.Run("a placeholder row", func(t *testing.T) {
+			td, ctx := applyDeliveries(t, e)
+			statusSeed(t, td, statusPlan(), false, nil,
+				statusRow(classFile, statusFilePath, ""), statusPlaceholderRow(classHelper, planHelperPath))
+			if err := td.d.Forget(ctx, applyEnv); err != nil {
+				t.Fatalf("Forget with a placeholder row: %v", err)
+			}
+			wantNoRows(t, td)
+			wantNoPlanRow(t, td)
+		})
 	})
 
 	t.Run("waits for the lease", func(t *testing.T) {
