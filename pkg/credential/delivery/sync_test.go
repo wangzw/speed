@@ -126,6 +126,7 @@ func TestSyncMidwayFailureContinuesByLoop(t *testing.T) {
 		f := newConvergeFixture(t, e)
 		f.seedSynced(t, nil, "/a", "/b")
 		f.failWrites(errDiskFull, "/b")
+		f.td.expectLogs(t, writeFailedLog("/b", errDiskFull, "WriteFile of /b answers disk full during the Sync"))
 		if err := f.sync(); !errors.Is(err, errDiskFull) {
 			t.Fatalf("Sync = %v, want the write failure", err)
 		}

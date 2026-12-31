@@ -412,6 +412,7 @@ func TestConvergeAbandonsOnLeaseLost(t *testing.T) {
 		f.seedPlan(t, plan, nil, nil)
 		before := f.seedRow(t, classFile, "/a", "old", "old", false)
 		gone := f.seedRow(t, classFile, "/gone", "x", "x", false)
+		f.td.expectLogs(t, leaseLostLog("the second Snapshot hands the plan row's lease to another holder"))
 
 		err := f.converge(true)
 		if !errors.Is(err, errLeaseLost) {

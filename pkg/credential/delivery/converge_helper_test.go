@@ -575,6 +575,12 @@ func TestDesiredHelperChannelErrors(t *testing.T) {
 				f = newHelperFixture(t, e)
 				f.stopAtWrites()
 				f.td.carrier.helperChannelFn = tc.fn
+				if tc.reason == reasonWriteFailed {
+					for _, path := range []string{helperPath, "/usr/local/bin/other"} {
+						f.td.expectLogs(t, writeFailedLog(path+confSuffix, errNoChannel,
+							"HelperChannel gives no usable channel, which defers the conf row"))
+					}
+				}
 				f.setStates(states)
 				f.seedPlan(t, plan, nil, nil)
 				f.seedRow(t, classConf, confPath, "old", "old", false)

@@ -182,8 +182,7 @@ func TestWriteCutByStopCountsCanceled(t *testing.T) {
 func TestWriteTimeoutCountsFailed(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		reader, meter := readerFor(t)
-		logger, _ := newLockedLogger()
-		f := newConvergeFixture(t, e, withMeter(meter), withLogger(logger))
+		f := newConvergeFixture(t, e, withMeter(meter))
 		f.tokenValue("t")
 		f.seedPlan(t, filesPlan("/f"), nil, nil)
 		entered := make(chan struct{}, 1)
@@ -192,6 +191,7 @@ func TestWriteTimeoutCountsFailed(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}
+		f.td.expectLogs(t, writeFailedLog("/f", context.DeadlineExceeded, "WriteFile of /f outlasts write-timeout"))
 		done := make(chan error, 1)
 		go func() { done <- f.converge(true) }()
 		queueReceive(t, entered, "the write")

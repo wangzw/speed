@@ -3,6 +3,7 @@ package delivery
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1387,6 +1388,8 @@ type testDeliveries struct {
 	leases    *fakeLeaser
 	queue     *fakeHolderQueue
 	agent     *fakeAgentAnswerer
+	// captured is nil when withLogger supplied the logger.
+	captured *capturedLog
 }
 
 // seeded returns a context that may read and write across tenants.
@@ -1435,7 +1438,9 @@ var seamSwaps = []seamSwap{
 // fakeCarrier. It supplies fake tunables, uses, credentials, authorizer and
 // audit and a manual clock that starts at testEpoch. The answers seam keeps its
 // real implementation. The options replace what is supplied or keep a real
-// constructor.
+// constructor. Without withLogger the delivery logs into a capturedLog, which
+// fails the case when it ends on a record at WARN or above the case did not
+// declare with expectLogs.
 func newTestDeliveries(t *testing.T, e engine, opts ...testOption) *testDeliveries {
 	t.Helper()
 	setup := testDeliveriesSetup{kept: map[string]bool{}}
@@ -1447,13 +1452,21 @@ func newTestDeliveries(t *testing.T, e engine, opts ...testOption) *testDeliveri
 			t.Fatalf("withRealConstructors: %q is not the name of a seam constructor", name)
 		}
 	}
+	var captured *capturedLog
+	if setup.logger == nil {
+		captured = &capturedLog{}
+		setup.logger = slog.New(slog.NewJSONHandler(&captured.out, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		// Registered before the database opens, so it runs after the cleanups
+		// that close the database and stop the loops a case starts.
+		t.Cleanup(func() { captured.check(t) })
+	}
 
 	database := openDeliveryDatabase(t, e)
 	txCatalog, ok := database.roster.(catalog.TxCatalog)
 	if !ok {
 		t.Fatalf("the roster %T does not implement catalog.TxCatalog", database.roster)
 	}
-	td := &testDeliveries{engine: e, database: database}
+	td := &testDeliveries{engine: e, database: database, captured: captured}
 	if setup.clock == nil {
 		setup.clock = clocktest.New(testEpoch)
 	}
@@ -1517,4 +1530,93 @@ func newTestDeliveries(t *testing.T, e engine, opts ...testOption) *testDeliveri
 	}
 	d.carriers = table
 	return td
+}
+
+// The messages of the delivery's warnings the cases provoke.
+const (
+	msgWriteFailed = "credential.delivery: a delivery could not be written into the environment"
+	msgLeaseLost   = "credential.delivery: the environment lease was lost"
+)
+
+// logExpect is a record at WARN or above that a case provokes: one whose
+// message is msg and that carries every field of fields with that value. why
+// says what the case does to provoke it.
+type logExpect struct {
+	msg    string
+	fields map[string]string
+	why    string
+}
+
+func (e logExpect) matches(record map[string]any) bool {
+	if record[slog.MessageKey] != e.msg {
+		return false
+	}
+	for key, value := range e.fields {
+		if record[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+// writeFailedLog expects the warning that the thing at path could not be
+// written into convergeEnv, for cause.
+func writeFailedLog(path string, cause error, why string) logExpect {
+	return logExpect{msg: msgWriteFailed, why: why, fields: map[string]string{
+		"kind": convergeEnv.Kind, "environment_id": convergeEnv.ID, "path": path, "cause": cause.Error(),
+	}}
+}
+
+// leaseLostLog expects the warning that the lease of convergeEnv was lost.
+func leaseLostLog(why string) logExpect {
+	return logExpect{msg: msgLeaseLost, why: why, fields: map[string]string{
+		"kind": convergeEnv.Kind, "environment_id": convergeEnv.ID,
+	}}
+}
+
+// capturedLog holds, as JSON lines, the records at WARN or above of a delivery
+// newTestDeliveries built without withLogger, and the records its case
+// declared.
+type capturedLog struct {
+	out      leaseLog
+	expected []logExpect
+}
+
+// check fails the case for each record that no declared record matches and for
+// each declared record that matches none.
+func (l *capturedLog) check(t *testing.T) {
+	t.Helper()
+	logged := make([]bool, len(l.expected))
+	for _, line := range l.out.lines() {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Errorf("the delivery's log line %q is not JSON: %v", line, err)
+			continue
+		}
+		matched := false
+		for i, e := range l.expected {
+			if e.matches(record) {
+				logged[i], matched = true, true
+			}
+		}
+		if !matched {
+			t.Errorf("the delivery logged a record the case did not declare with expectLogs: %s", line)
+		}
+	}
+	for i, e := range l.expected {
+		if !logged[i] {
+			t.Errorf("the delivery logged no record %q with %v, which the case provokes: %s", e.msg, e.fields, e.why)
+		}
+	}
+}
+
+// expectLogs declares records at WARN or above the case provokes; each must be
+// logged before the case ends. It fails the case at once when withLogger
+// supplied the logger, since nothing is captured then.
+func (td *testDeliveries) expectLogs(t *testing.T, expected ...logExpect) {
+	t.Helper()
+	if td.captured == nil {
+		t.Fatal("expectLogs: withLogger supplied the logger, so the delivery's log is not captured")
+	}
+	td.captured.expected = append(td.captured.expected, expected...)
 }

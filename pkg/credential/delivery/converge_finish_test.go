@@ -86,6 +86,7 @@ func TestFinishWritesConvergedOnlyWhenComplete(t *testing.T) {
 			f.tokenValue("t")
 			f.seedFinish(t, filesPlan("/f"), nil)
 			f.failWrites(errDiskFull, "/f")
+			f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the write failure", err)
 			}
@@ -100,6 +101,7 @@ func TestFinishWritesConvergedOnlyWhenComplete(t *testing.T) {
 				<-ctx.Done()
 				return ctx.Err()
 			}
+			f.td.expectLogs(t, writeFailedLog("/f", context.DeadlineExceeded, "WriteFile of /f outlasts write-timeout"))
 			if err := f.converge(true); err != nil {
 				t.Fatalf("converge = %v", err)
 			}
@@ -119,6 +121,7 @@ func TestFinishWritesConvergedOnlyWhenComplete(t *testing.T) {
 			f := newHelperFixture(t, e)
 			f.tokenValue("t")
 			f.td.carrier.helperChannelFn = func(context.Context, string) ([]byte, error) { return nil, errDiskFull }
+			f.td.expectLogs(t, writeFailedLog(confPath, errNoChannel, "HelperChannel answers disk full, which defers the conf row"))
 			f.seedFinish(t, helperPlan(helperTargetOf(protocolGit, helperPath, "gh")), nil)
 			if err := f.converge(true); !errors.Is(err, errNoChannel) {
 				t.Fatalf("converge = %v, want the channel failure", err)

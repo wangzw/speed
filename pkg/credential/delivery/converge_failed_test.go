@@ -118,6 +118,7 @@ func TestFailedEventOnce(t *testing.T) {
 		f.tokenValue("t")
 		f.seedPlan(t, filesPlan("/f"), nil, nil)
 		f.failWrites(errDiskFull, "/f")
+		f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 		for range 2 {
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the write failure", err)
@@ -149,6 +150,7 @@ func TestFailedEventAfterDeliveryReportsAgain(t *testing.T) {
 			f.tokenValue("t")
 			f.seedPlan(t, filesPlan("/f"), nil, nil)
 			f.failWrites(errDiskFull, "/f")
+			f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the write failure", err)
 			}
@@ -179,6 +181,7 @@ func TestFailedEventAfterDeliveryReportsAgain(t *testing.T) {
 			}
 			conf := func() deliveryRow { return f.rows(t, tablesTestTenant, convergeEnv)[rowKey{classConf, confPath}] }
 			channelDown := func(context.Context, string) ([]byte, error) { return nil, errDiskFull }
+			f.td.expectLogs(t, writeFailedLog(confPath, errNoChannel, "HelperChannel answers disk full, which defers the conf row"))
 
 			f.td.carrier.helperChannelFn = channelDown
 			if err := f.converge(true); !errors.Is(err, errNoChannel) {
@@ -222,6 +225,7 @@ func TestFailedEventStagedInTransaction(t *testing.T) {
 			f.tokenValue("t")
 			f.seedPlan(t, filesPlan("/f"), nil, nil)
 			f.failWrites(errDiskFull, "/f")
+			f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the write failure", err)
 			}
@@ -245,6 +249,7 @@ func TestFailedEventStagedInTransaction(t *testing.T) {
 			f.tokenValue("t")
 			f.seedPlan(t, filesPlan("/f"), nil, nil)
 			f.failWrites(errDiskFull, "/f")
+			f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 			if err := f.converge(true); !errors.Is(err, box.stageErr) {
 				t.Fatalf("converge = %v, want the staging failure", err)
 			}
@@ -276,6 +281,7 @@ func TestFailedEventPublishedWithoutOutbox(t *testing.T) {
 			f.tokenValue("t")
 			f.seedPlan(t, filesPlan("/f"), nil, nil)
 			f.failWrites(errDiskFull, "/f")
+			f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the write failure", err)
 			}
@@ -322,6 +328,7 @@ func TestFailedEventPublishedWithoutOutbox(t *testing.T) {
 			f.tokenValue("t")
 			f.seedPlan(t, helperPlan(helperTargetOf(protocolGit, helperPath, "gh")), nil, nil)
 			f.failWrites(errDiskFull, confPath)
+			f.td.expectLogs(t, writeFailedLog(confPath, errDiskFull, "WriteFile of the conf file answers disk full"))
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the write failure", err)
 			}
@@ -335,6 +342,7 @@ func TestFailedEventPublishedWithoutOutbox(t *testing.T) {
 			f.tokenValue("t")
 			f.seedPlan(t, helperPlan(helperTargetOf(protocolGit, helperPath, "gh")), nil, nil)
 			f.td.carrier.helperChannelFn = func(context.Context, string) ([]byte, error) { return nil, errDiskFull }
+			f.td.expectLogs(t, writeFailedLog(confPath, errNoChannel, "HelperChannel answers disk full, which defers the conf row"))
 			if err := f.converge(true); !errors.Is(err, errNoChannel) {
 				t.Fatalf("converge = %v, want the channel failure", err)
 			}
@@ -353,6 +361,7 @@ func TestFailedEventWithoutBusOrOutbox(t *testing.T) {
 		f.tokenValue("t")
 		f.seedPlan(t, filesPlan("/f"), nil, nil)
 		f.failWrites(errDiskFull, "/f")
+		f.td.expectLogs(t, writeFailedLog("/f", errDiskFull, "WriteFile of /f answers disk full"))
 		if err := f.converge(true); !errors.Is(err, errDiskFull) {
 			t.Fatalf("converge = %v, want the write failure", err)
 		}
@@ -374,6 +383,7 @@ func TestDeliveryMetricsRecorded(t *testing.T) {
 		f.seedPlan(t, plan, nil, nil)
 		f.seedRow(t, classFile, "/gone", "x", "x", false)
 		f.failWrites(errDiskFull, "/bad")
+		f.td.expectLogs(t, writeFailedLog("/bad", errDiskFull, "WriteFile of /bad answers disk full"))
 		if err := f.converge(true); !errors.Is(err, errDiskFull) {
 			t.Fatalf("converge = %v, want the write failure", err)
 		}

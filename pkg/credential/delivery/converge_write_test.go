@@ -259,14 +259,20 @@ func TestWriteSocketMoveRemovesOldFirst(t *testing.T) {
 				t.Errorf("socket row = %+v, want the new location placed and recorded", row)
 			}
 		})
-		for name, removeErr := range map[string]error{
-			"busy":        fmt.Errorf("%w: the socket directory is in use", ErrBusy),
-			"not running": fmt.Errorf("%w: stopped", ErrNotRunning),
-			"other":       errDiskFull,
+		for name, c := range map[string]struct {
+			removeErr error
+			logs      []logExpect
+		}{
+			"busy":        {removeErr: fmt.Errorf("%w: the socket directory is in use", ErrBusy)},
+			"not running": {removeErr: fmt.Errorf("%w: stopped", ErrNotRunning)},
+			"other": {removeErr: errDiskFull, logs: []logExpect{
+				writeFailedLog(helperPath, errDiskFull, "RemoveSocket of the old location answers disk full"),
+			}},
 		} {
 			t.Run("removing the old location fails: "+name, func(t *testing.T) {
 				f := seed(t, e)
-				order := trace(f, removeErr, nil)
+				f.td.expectLogs(t, c.logs...)
+				order := trace(f, c.removeErr, nil)
 				_ = f.converge(true)
 				if want := []string{removeOld}; !slices.Equal(*order, want) {
 					t.Errorf("socket calls = %q, want only %q", *order, want)
@@ -279,6 +285,7 @@ func TestWriteSocketMoveRemovesOldFirst(t *testing.T) {
 		t.Run("placing fails after the old location went", func(t *testing.T) {
 			f := seed(t, e)
 			order := trace(f, nil, errDiskFull)
+			f.td.expectLogs(t, writeFailedLog(helperPath, errDiskFull, "PlaceSocket of the new location answers disk full"))
 			if err := f.converge(true); !errors.Is(err, errDiskFull) {
 				t.Fatalf("converge = %v, want the placing failure", err)
 			}
@@ -317,6 +324,7 @@ func TestWriteTimeoutLeavesRowUncertain(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}
+		f.td.expectLogs(t, writeFailedLog("/a-slow", context.DeadlineExceeded, "WriteFile of /a-slow outlasts write-timeout"))
 		done := make(chan error, 1)
 		go func() { done <- f.converge(true) }()
 		queueReceive(t, entered, "the slow write")
@@ -349,6 +357,7 @@ func TestWriteTimeoutFollowsSetting(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}
+		f.td.expectLogs(t, writeFailedLog("/f", context.DeadlineExceeded, "each WriteFile of /f outlasts write-timeout"))
 		// Each convergence's call is cut short, so the next one writes again.
 		for _, limit := range []time.Duration{20 * time.Second, 3 * time.Second} {
 			f.td.tunables.WriteTimeout = limit
@@ -473,6 +482,7 @@ func TestWriteOtherErrorRecordedOthersContinue(t *testing.T) {
 		f.seedPlan(t, filesPlan("/a", "/b", "/c"), nil, nil)
 		diskFull := errors.New("disk full")
 		f.failWrites(diskFull, "/b")
+		f.td.expectLogs(t, writeFailedLog("/b", diskFull, "WriteFile of /b answers disk full"))
 		if err := f.converge(true); !errors.Is(err, diskFull) {
 			t.Fatalf("converge = %v, want the write failure", err)
 		}
@@ -513,6 +523,7 @@ func TestWriteLeaseLostAbandons(t *testing.T) {
 			}
 			return nil
 		}
+		f.td.expectLogs(t, leaseLostLog("WriteFile of /f hands the plan row's lease to another holder"))
 		if err := f.converge(true); !errors.Is(err, errLeaseLost) {
 			t.Fatalf("converge = %v, want errLeaseLost", err)
 		}
@@ -573,6 +584,7 @@ func TestWriteDirFailureReportedOnce(t *testing.T) {
 		f.seedPlan(t, Plan{}, []dirRecord{{Alias: "open", Credential: "c1", Target: "/home/a/open"}}, nil)
 		refused := errors.New("mount refused")
 		f.td.carrier.placeDirFn = func(context.Context, string, credential.DirRef, string) error { return refused }
+		f.td.expectLogs(t, writeFailedLog("/home/a/open", refused, "PlaceDir of /home/a/open answers mount refused"))
 		for range 2 {
 			if err := f.converge(true); !errors.Is(err, refused) {
 				t.Fatalf("converge = %v, want the placing failure", err)

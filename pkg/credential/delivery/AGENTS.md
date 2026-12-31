@@ -520,6 +520,12 @@ constructor: `newConverger`, `newLeaser`, `newHolderQueue` or
 `withBus` and `withOutbox`. `fakes_check_test.go` tests the doubles
 themselves.
 
+Without `withLogger` the delivery's log is captured and checked when the case
+ends: a record at `Warn` or above that the case did not declare with
+`td.expectLogs` fails it, and so does a declared record that was never logged.
+A case that provokes a warning declares it by message and fields
+(`writeFailedLog`, `leaseLostLog`), with what the case does to provoke it.
+
 The convergence cases build a `convergeFixture` with `newConvergeFixture`, or
 `newHelperFixture` for a carrier that reports an architecture and gives a helper
 channel; both live in `converge_helpers_test.go` and keep the real
