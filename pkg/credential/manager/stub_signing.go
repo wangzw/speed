@@ -6,11 +6,9 @@ import (
 	"github.com/vislake/speed/pkg/credential"
 )
 
-// stubSigner is the placeholder of both built-in signing kinds. It reports
-// itself unavailable, so a credential of either kind is never offered.
+// stubSigner is the placeholder of the built-in ssh-agent kind. It reports
+// itself unavailable, so a credential of that kind is never offered.
 type stubSigner struct{}
-
-func newSSHKeySigner(*manager) credential.Signer { return stubSigner{} }
 
 func newSSHAgentSigner(*manager) credential.Signer { return stubSigner{} }
 
