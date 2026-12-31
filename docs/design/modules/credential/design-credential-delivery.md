@@ -178,8 +178,18 @@ var (
 - `Sync` 要求把这个环境里的文件全部重写一遍，用于环境恢复之后。环境没有计划时返回 nil。
 - `Withdraw` 撤回一个环境里本模块写下的全部文件与助手程序，不动核心里的取用：在环境租约之内把计划行标为已撤回，把各投放行应有的摘要置空，再逐行撤掉并删行：签名套接字的行经 `RemoveSocket`，其余的经 `RemoveFile`。已撤回的环境，`Helpers.Answer` 对它的任何调用都按没有凭据作答，签名的请求答失败：仍在运行的 `serve` 进程此后签不了名。全部删净才返回 nil，还有没删掉的答包裹成因的错误，可以重试。已撤回的环境不再收敛，下一次 `Apply` 清掉这个标记。它不经 `Uses.Hold`，租户已停用或已删除时照样可用，经 `EnterRegistered` 进入。它在环境要被关闭、而文件留在环境之外也够得着的地方时调用。
 - `Forget` 在环境不再存在之后调用：经核心释放这个使用者，再删除它的计划与投放记录。环境没有计划时照样经核心释放：核心里可能留着一个登记了而计划没有写下的使用者。
-- `Status` 交回每一项与每一条目录的情况。
+- `Status` 交回每一项与每一条目录的情况。没有送达的项与没有放好的目录带归类原因，取值见下面的归类原因表。
 - `Answer` 回答一次助手程序的调用。
+
+`Status` 交回的归类原因取下列封闭集：
+
+| 原因 | 情形 |
+|---|---|
+| `credential.Reason` 的取值：`pending`、`upstream`、`bad-params`、`missing-field`、`invalid`、`deleted`、`disabled`、`account-disabled`、`membership-suspended`、`kind-missing`、`provider-missing`、`tenant-disabled` | 核心给不出取值，原因照核心交回的 |
+| `write-failed` | 写不进环境 |
+| `unsupported` | 环境没有这种架构的助手程序，助手项留待下一次 |
+| `place-failed` | 目录放不进环境 |
+| `withdrawn` | 环境已撤回，`Status` 的各项都取它；投放行上没有这个取值 |
 
 ### 投放项与模板
 
@@ -193,7 +203,7 @@ var (
 | `${socket(路径)}` | 计划里那个 `ssh-agent` 约定的助手项的签名入口，工具该连的地址；见“签名入口” |
 | `$$` | 一个 `$` |
 
-不引用任何字段的模板是纯文本，用于让工具找到凭据的那一条配置。渲染的结果可以是空串：环境变量项就是一个值为空的环境变量，文件项就是一个空文件。配置里要写环境里的一个路径时，在它前面写上 `${root}`：同一份计划在沙箱与主机上都得出工具找得到的路径。模板引用了计划里没有的别名、或引用了目录型凭据的字段，答 `ErrInvalidPlan`；种类声明了输出字段而模板引用了其中没有的字段，同样答 `ErrInvalidPlan`。字段任意的种类与不在启用的模块里的种类不校验字段：渲染时取值里没有所要的字段，这个别名按没有取值处理，原因是 `missing-field`。
+不引用任何字段的模板是纯文本，用于让工具找到凭据的那一条配置。渲染的结果可以是空串：环境变量项就是一个值为空的环境变量，文件项就是一个空文件。配置里要写环境里的一个路径时，在它前面写上 `${root}`：同一份计划在沙箱与主机上都得出工具找得到的路径。模板引用了计划里没有的别名、或引用了目录型凭据的字段，答 `ErrInvalidPlan`；种类声明了输出字段而模板引用了其中没有的字段，同样答 `ErrInvalidPlan`。字段任意的种类与不在启用的模块里的种类不校验字段：渲染时取值里没有所要的字段，这一项按没有取值处理，原因是 `missing-field`。
 
 各投放形态的规则：
 
@@ -251,7 +261,7 @@ var (
 
 **套接字由谁监听取决于载体。** 每个这样的助手项在投放表里另有一行签名套接字：收敛经 `Carrier.PlaceSocket` 放好它，`Withdraw` 与计划里去掉这个助手项之后的收敛经 `Carrier.RemoveSocket` 撤掉它。
 
-- 沙箱里，`SocketAddress` 交回 `Socket`，`PlaceSocket` 与 `RemoveSocket` 什么都不做。助手程序以 `serve` 参数启动时读一次说明文件，在其中给出的 `Socket` 上监听：缺少的上级目录由它建出；先以一个临时的名字监听，再改名到位，上一次留下的套接字文件由此被替换。它只解析 `session-bind@openssh.com` 这一种消息，其余的消息不解析，原样经通道转给 `Answer`；“助手程序不认识任何工具”在这里有这一处例外。它从不因一条请求的失败而退出：通道不通时在时限之内重试，到了时限、或遇到不能重试的失败，都只对那一条请求按协议答失败。计划里已没有这个助手项时 `Answer` 按没有凭据作答，它因此对每一条请求答失败。
+- 沙箱里，`SocketAddress` 交回 `Socket`，`PlaceSocket` 与 `RemoveSocket` 什么都不做。助手程序以 `serve` 参数启动时读一次说明文件，在其中给出的 `Socket` 上监听：缺少的上级目录由它建出；先以一个临时的名字监听，再改名到位，上一次留下的套接字文件由此被替换。环境里用 OpenSSH 的 ssh 时，镜像须带运行身份 uid 的 `/etc/passwd` 条目，否则 ssh 以 `No user exists for uid <uid>` 退出；本能力不代写这个条目。它只解析 `session-bind@openssh.com` 这一种消息，其余的消息不解析，原样经通道转给 `Answer`；“助手程序不认识任何工具”在这里有这一处例外。它从不因一条请求的失败而退出：通道不通时在时限之内重试，到了时限、或遇到不能重试的失败，都只对那一条请求按协议答失败。计划里已没有这个助手项时 `Answer` 按没有凭据作答，它因此对每一条请求答失败。
 - `serve` 是沙箱里一条常驻的命令，由调用方启动与停止：
   - `Apply` 答成功不表示助手程序已经写下，环境正被占用时它还没有。调用方在 `Status` 里看到这一项已送达之后再启动它。
   - 启动时不设超时，否则它到时被结束。
@@ -490,7 +500,7 @@ sequenceDiagram
 | `rewrite` | 要求把这个环境里的文件全部重写一遍 |
 | `config_digest` | 最近一次收敛时的配置摘要：启用的种类、核心配置里的提供方、各架构助手程序的内容摘要、`helper-retry` 的取值 |
 
-投放表 `credential_deliveries`，环境里本模块放下的一样东西一行，键是环境、类别与路径。类别是文件、助手程序、助手程序的说明文件或签名套接字。签名套接字的一行，路径记它所属助手项的 `Path`，另存 `Socket`，应有内容的摘要取这两项的摘要；其余各类的路径就是环境里的那个路径。各行另有：应有内容的摘要（内容与权限一并算在内，空表示这样东西应当不存在）、已写下内容的摘要（空表示没有写下）、是否正在写、已写下的内容是否确知、已写下的内容所依据的各凭据版本与其中最早的到期时刻、最近一次失败的归类原因、失败的事件是否已发。
+投放表 `credential_deliveries`，环境里本模块放下的一样东西一行，键是环境、类别与路径。类别是文件、助手程序、助手程序的说明文件或签名套接字。签名套接字的一行，路径记它所属助手项的 `Path`，另存 `Socket`，应有内容的摘要取这两项的摘要；其余各类的路径就是环境里的那个路径。各行另有：应有内容的摘要（内容与权限一并算在内，空表示这样东西应当不存在）、已写下内容的摘要（空表示没有写下）、是否正在写、已写下的内容是否确知、已写下的内容所依据的各凭据版本与其中最早的到期时刻、最近一次失败的归类原因（取值见“各方法的行为”之后的归类原因表）、失败的事件是否已发。
 
 ## 核心算法与流程
 
@@ -540,8 +550,8 @@ sequenceDiagram
 取得租约之后：
 
 1. 在一个事务里锁住计划行，记下 `plan_version`；`rewrite` 为真时把这个环境全部投放行标为不确知，把各目录的“已放好”清掉，清掉它，并把 `converged` 置空。
-2. 记下这一刻的时刻，再调 `Uses.Snapshot`，记下它交回的变更序号。取值型的别名，结果是下列之一：**有取值**（`OutcomeValue`），**没有取值**（`OutcomeNone`，计划里有而快照里没有的别名、取值里没有所要的字段的别名同此），**保持现状**（`OutcomeKeep`）。目录的别名原因是 `deleted` 的，在计划行里把这条目录标为已失去。
-3. 算出每一项应有的内容。文件项：它引用的别名里有一个没有取值，这个文件应当不存在；没有这样的别名而有一个保持现状，这一项保持现状，投放表里它的行确知时不动，不确知时以各别名现有的取值重新渲染并重写，还没有行时不写入、等情形解除；其余的渲染模板。助手项：`ssh-agent` 约定的始终是助手程序的字节与说明文件，另有一行签名套接字；其余约定的，它的各条路由所用的别名里有一个有取值，就是助手程序的字节与说明文件，取 `Carrier.Stat` 交回的架构对应的那一份；没有一个有取值而有一个保持现状，这一项保持现状；都没有取值时应当不存在。架构为空时这一项留待下一次。没有取值的路由在 `Answer` 时按没有凭据作答。
+2. 记下这一刻的时刻，再调 `Uses.Snapshot`，记下它交回的变更序号。取值型的别名，结果是下列之一：**有取值**（`OutcomeValue`），**没有取值**（`OutcomeNone`，计划里有而快照里没有的别名同此），**保持现状**（`OutcomeKeep`）。目录的别名原因是 `deleted` 的，在计划行里把这条目录标为已失去。
+3. 算出每一项应有的内容。文件项：它引用的别名里有一个没有取值，这个文件应当不存在；渲染时取值里没有所要的字段的，这一项按没有取值处理，原因是 `missing-field`；没有这样的别名而有一个保持现状，这一项保持现状，投放表里它的行确知时不动，不确知时以各别名现有的取值重新渲染并重写，还没有行时不写入、等情形解除；其余的渲染模板。助手项：`ssh-agent` 约定的始终是助手程序的字节与说明文件，另有一行签名套接字；其余约定的，它的各条路由所用的别名里有一个有取值，就是助手程序的字节与说明文件，取 `Carrier.Stat` 交回的架构对应的那一份；没有一个有取值而有一个保持现状，这一项保持现状；都没有取值时应当不存在。架构为空时这一项留待下一次。没有取值的路由在 `Answer` 时按没有凭据作答。
 4. 在一个事务里把投放表改成应有的样子：应有而没有行的插入一行；有行而已不应有的把应有的摘要置空；保持现状的不动。
 5. 对需要动的每一行调载体。需要动的行是：应有与已写下的摘要不同的，已写下的内容不确知的。调用之前先把这一行标为“正在写”并提交；文件、助手程序与说明文件的行，应有的摘要为空即 `RemoveFile`，否则 `WriteFile`；签名套接字的行，应有的摘要为空即 `RemoveSocket`，否则 `PlaceSocket`；成功即记下已写下的摘要、所依据的凭据版本与到期时刻，清除“正在写”与“不确知”。取到了位置的各目录调 `PlaceDir`，成功即标为已放好；失败的把原因记在计划行里这条目录上，由 `DirStatus.Reason` 交出，同一条目录在放好之前只发布一次 `credential.delivery.failed`。`ErrNotRunning` 即停下，留到 `Sync`；`ErrGone` 即停下，放租约之后转入 `Forget`；`ErrBusy` 即停下，不算失败；其余错误记在这一行上，同一项在送达之前只发布一次 `credential.delivery.failed`，其余各行照常进行。
 6. 把 `converged` 写成第 2 步记下的序号，把 `converge_at` 设为第 2 步判为有取值或保持现状的各份取值里最早的到期时刻，没有带到期时刻的即置空，并记下本副本的配置摘要；随后放租约。这三项只在下列条件都成立时才写：各行都已一致；没有一项留待下一次；每条未失去的目录都已放好，或这一次 `Directory` 对它答了 `ErrUnavailable`；没有一个别名的原因是 `pending`；计划行的 `plan_version` 仍是第 1 步记下的那个。任何一条不成立即都不写，这个环境仍算要收敛。
@@ -583,6 +593,8 @@ sequenceDiagram
 | `credential.deliveries` | 计数 | `carrier`、`form`（`file`、`helper`）、`outcome`（`written`、`removed`、`failed`，调用因 `ctx` 取消而被打断时的 `canceled`） |
 | `credential.deliveries.pending` | 当前值 | `carrier` |
 | `credential.helper.requests` | 计数 | `protocol`、`outcome` |
+
+`credential.deliveries.pending` 是最近一轮收敛循环里该载体种类下判定为要收敛的环境数，跨租户，不含已撤回的环境与已删除租户的环境。
 
 ## 错误与失败语义
 
@@ -631,10 +643,10 @@ sequenceDiagram
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 接口与公共类型、哨兵 | 已实现 | `pkg/credential/delivery/delivery.go` `Deliveries`、`Environment`、`Plan`、`Item`、`FileTarget`、`HelperTarget`、`Route`、`DirMount`、`Prepared`、`DirDeclaration`、`EnvResult`、`MissingEnv`、`PlanStatus`、`ItemStatus`、`DirStatus`；`pkg/credential/delivery/helpers.go` `Helpers`、`HelperRequest`、`HelperReply`；`pkg/credential/delivery/carrier.go` `Carrier`、`CarrierInfo`；`pkg/credential/delivery/events.go` `EventPlanApplied`、`EventDeliveryFailed`、`DeliveryFailed`；`pkg/credential/delivery/errors.go` `ErrInvalidPlan`、`ErrUnsupported`、`ErrNotFound`、`ErrNotRunning`、`ErrBusy`、`ErrGone`；`pkg/credential/delivery/template.go` 模板的语法 |
-| 投放计划、收敛与助手程序的应答 `credential.delivery` | 未实现 | — |
-| 助手程序 `pkg/credential/helper` | 未实现 | — |
-| 沙箱载体 `credential.sandbox` | 未实现 | — |
-| 本机载体 `credential.local` | 未实现 | — |
-| 签名入口（`ssh-agent` 约定） | 未实现 | — |
-| 助手程序应答的审计与连不上平台时的重试 | 未实现 | — |
-| 存活核对与经 `credential.Listener` 的告知 | 未实现 | — |
+| 投放计划、收敛与助手程序的应答 `credential.delivery` | 已实现 | `pkg/credential/delivery/module.go` `Module`、`ModuleName`；`pkg/credential/delivery/prepare.go` `Prepare`；`pkg/credential/delivery/apply.go` `Apply`；`pkg/credential/delivery/env.go` `Env`；`pkg/credential/delivery/sync.go` `Sync`；`pkg/credential/delivery/withdraw.go` `Withdraw`；`pkg/credential/delivery/forget.go` `Forget`；`pkg/credential/delivery/status.go` `Status`；`pkg/credential/delivery/answer.go` `Answer`；`pkg/credential/delivery/converge.go` `converge`；`pkg/credential/delivery/converge_desired.go` `desiredFiles`；`pkg/credential/delivery/rounds.go` `convergeRound` |
+| 助手程序 `pkg/credential/helper` | 已实现 | `pkg/credential/helper/main.go` `main`；`pkg/credential/helper/fetch.go` `fetchMain`；`pkg/credential/helper/channel.go` `exchange` |
+| 沙箱载体 `credential.sandbox` | 已实现 | `pkg/credential/sandbox/module.go` `Module`；`pkg/credential/sandbox/product.go` `ModuleName`、`Kind`；`pkg/credential/sandbox/carrier.go` `Stat`、`WriteFile`、`RemoveFile`、`DeclareDir`、`CheckDir`、`HelperChannel`；`pkg/credential/sandbox/handler.go` `HandleCall`；`pkg/credential/sandbox/runner.go` `Run`；`pkg/credential/sandbox/events.go` `eventsOnResumed`、`eventsOnDestroyed` |
+| 本机载体 `credential.local` | 已实现 | `pkg/credential/local/module.go` `Module`、`ModuleName`；`pkg/credential/local/local.go` `Kind`、`Locals`、`LocalSpec`；`pkg/credential/local/lifecycle.go` `Open`、`Close`；`pkg/credential/local/carrier.go` `Stat`；`pkg/credential/local/helper_socket.go` `HelperChannel` |
+| 签名入口（`ssh-agent` 约定） | 已实现 | `pkg/credential/delivery/protocol_sshagent.go` `answerAgent`；`pkg/credential/helper/serve.go` `serveMain`；`pkg/credential/sandbox/carrier.go` `SocketAddress`；`pkg/credential/local/signing_socket.go` `SocketAddress`、`PlaceSocket`、`RemoveSocket` |
+| 助手程序应答的审计与连不上平台时的重试 | 已实现 | `pkg/credential/delivery/audit.go` `vocabulary`、`answerAuditor`；`pkg/credential/helper/channel.go` `retryUnreachable`；`pkg/credential/helper/main.go` `exitUnreachable` |
+| 存活核对与经 `credential.Listener` 的告知 | 已实现 | `pkg/credential/delivery/liveness.go` `livenessRound`；`pkg/credential/delivery/queue.go` `HolderChanged` |

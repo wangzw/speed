@@ -59,4 +59,6 @@
 
 ## 端到端测试
 
-未实现
+`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`（步骤 1 至 9；第 4 步的“两小时”以短寿命的访问令牌与设置的下限压成两次续期）、`TestRepositoryWorkAlternatives`（第 1 步改用设备码流程；第 1 步由租户管理员为组织发起授权；第 4 步之前沙箱被挂起再恢复；第 8 步重新授权时以另一个账号同意；成员甲被移出组织）。用例直接调用凭据与沙箱能力，不经 HTTP。每个用例在 SQLite 与 PostgreSQL 两种数据库上各跑一遍。
+
+第 1 步与第 6 步经接口的部分由 `pkg/credential/admin` 的路由用例覆盖。

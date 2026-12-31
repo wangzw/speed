@@ -38,23 +38,23 @@
 业务模块必须能让一份凭据以它指定名字的环境变量出现在执行环境里此后启动的命令的环境里。
 
 - **验收**：声明以环境变量 V 投放凭据的一个字段之后，在环境里启动的命令读到 V 的取值是该字段。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`
 
 ### REQ-credential-delivery-002
 
 业务模块必须能让一份凭据以文件出现在执行环境里它指定的路径上，并指定文件的权限；文件必须归环境的运行身份，路径上缺少的目录由系统建出。
 
 - **验收**：声明以权限 `0600` 把凭据的一个字段写到 `/home/app/.config/tool/token`，环境里原先没有 `/home/app/.config`；此后环境里的命令读到这个文件，内容是该字段，权限是 `0600`，属主是运行身份。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`；`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`（沙箱里写进原先没有的目录的令牌文件权限是 `0600`，属主是运行身份）
 
 ### REQ-credential-delivery-003
 
 一个文件或一个环境变量的内容必须可以由业务模块给出的文本与多份凭据的字段拼成。
 
 - **验收**：声明一个文件，内容是两行文本，各含一份不同凭据的口令；环境里读到的文件含这两份凭据的口令，各在它的那一行。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-credential-delivery-004
@@ -62,7 +62,7 @@
 拼成内容时，业务模块必须能要求对其中的一段做 Base64 编码、JSON 字符串转义或 URL 编码。
 
 - **验收**：声明把“用户名、冒号、口令”做 Base64 编码后写入文件，环境里读到的内容解码后是用户名、冒号与口令；口令里带引号与反斜线时，声明做 JSON 字符串转义后写进一个 JSON 文件，环境里的命令解析该文件得到原来的口令；口令里带 `@` 时，声明做 URL 编码后写入，得到的是百分号编码。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-credential-delivery-005
@@ -70,63 +70,63 @@
 业务模块必须能让一份凭据经[助手程序](#术语表)交给执行环境里的工具；系统必须支持 git 的 credential helper（[REF-git-credentials](../../references.md)）、AWS 的 `credential_process` 与 docker 的 credential helper 各自的调用约定，以及把助手程序的标准输出当作凭据的工具。
 
 - **验收**：以 git 的约定声明一个助手程序并让 git 使用它，环境里的 git 访问一个需要认证的仓库成功，环境里没有含该口令的文件；其余各种约定各以对应的工具或一条读取助手程序输出的命令验证，得到的是声明的字段。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`（git 的约定：沙箱里的 git 经助手程序克隆并推送成功）；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`（git 的约定：git 经助手程序克隆成功，环境的根之下没有含访问令牌的文件）
 
 ### REQ-credential-delivery-006
 
 一个助手程序必须能按工具问到的主机交出不同的凭据。
 
 - **验收**：声明一个 git 的助手程序，主机甲对应凭据一、主机乙对应凭据二；环境里的 git 访问主机甲用的是凭据一，访问主机乙用的是凭据二，访问主机丙得不到凭据。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/helper_retry_integration_test.go` `TestHelperAnswersAreAudited`（git 访问声明了路由的主机取到凭据，访问没有声明的主机得不到凭据）
 
 ### REQ-credential-delivery-007
 
 业务模块必须能改变一个运行中的执行环境里环境变量、文件与助手程序的投放，改变之后环境里的内容与新的声明一致。
 
 - **验收**：对一个运行中的环境先声明文件甲，再改为只声明文件乙；此后环境里有文件乙而没有文件甲。给出空的声明之后，系统投放的文件与助手程序都不在。声明里的一项此刻写不进环境时，声明答出失败而已经生效，其余各项照常送达。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/local/alternatives_integration_test.go` `TestUnwritableItemReported`（声明里的一项写不进环境时声明答出失败而已经生效，另一项照常送达）
 
 ### REQ-credential-delivery-008
 
 执行环境恢复之后，包括它被重建的情形，系统必须使环境里的投放重新与声明一致，不需要业务模块重新声明。
 
 - **验收**：一份凭据以文件投放在沙箱里；在系统之外移除沙箱的计算实例，待沙箱被记为挂起后恢复它；此后沙箱里的命令读到这个文件，内容是凭据当前的取值。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestRepositoryWorkAlternatives`（经接口挂起再恢复，业务模块调 `Sync` 之后推送成功，没有重新声明投放；在系统之外移除计算实例的情形与恢复事件触发的自动重写都没有断言）
 
 ### REQ-credential-delivery-009
 
 业务模块必须能查询一个执行环境里各项投放的情况：是否已送达、送达的是凭据的哪个版本、取值何时到期、没有送达的原因。
 
 - **验收**：一项文件投放因路径不可写而失败，查询得到该项未送达与失败的原因，其余各项已送达并带版本。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/local/alternatives_integration_test.go` `TestUnwritableItemReported`
 
 ### REQ-credential-delivery-010
 
 以文件投放的取值被换新之后，系统必须把环境里的那个文件更新为新的取值。
 
 - **验收**：寿命一小时的令牌以文件投放，不指定续期比例；四十分钟之后、到期之前，环境里的文件已是一枚新的令牌。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`（访问令牌续期之后沙箱里的文件换成一枚没有过期的新令牌，令牌的寿命取几十秒而不是一小时）
 
 ### REQ-credential-delivery-011
 
 工具每一次经助手程序取凭据，得到的必须是没有过期的取值；续期失败期间的情形见 REQ-credential-027。
 
 - **验收**：寿命一小时的令牌以助手程序投放；环境里一条持续运行的命令每十分钟经助手程序取一次凭据，持续三小时，每一次取到的令牌都没有过期。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`（两次续期之后助手程序交出的令牌没有过期，沙箱里的 git 推送成功）；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`（两小时之后 git 经助手程序取到一枚没有过期的新令牌）
 
 ### REQ-credential-delivery-012
 
 执行环境里新启动的命令经环境变量得到的取值，剩余寿命不得低于续期比例；续期失败期间的情形见 REQ-credential-027。
 
 - **验收**：寿命一小时的令牌以环境变量投放；环境建立五十分钟之后启动的命令，读到的令牌离到期不少于二十分钟。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-credential-delivery-013
@@ -134,7 +134,7 @@
 凭据的原件被替换之后，系统必须更新各个运行中的执行环境里用到它的文件。
 
 - **验收**：一份凭据以文件投放在两个运行中的环境里；替换原件之后两个环境里的文件都是新的内容。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-credential-delivery-014
@@ -142,7 +142,7 @@
 一份授权得到的凭据投放到多个执行环境时，系统刷新之后必须随即更新所有运行中的环境里用到它的文件，至多不晚于部署者设置的检查间隔。
 
 - **验收**：一份授权得到的凭据以文件投放在三个运行中的环境里；系统刷新之后，在部署者设置的检查间隔之内，三个环境里的文件都是新的访问令牌。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-credential-delivery-015
@@ -150,31 +150,31 @@
 业务模块必须能把一份工具登录以目录的形态交到执行环境里它指定的位置上，工具可以读写它；同一份工具登录必须能同时交给同一台主机上任意多个环境。
 
 - **验收**：把一份工具登录挂到三个沙箱里工具的配置目录；三个沙箱里的工具都以这份登录访问第三方服务成功。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`（工具是测试构建的假工具）
 
 ### REQ-credential-delivery-016
 
 一项投放写不进运行中的执行环境时，系统必须通知业务模块并继续重试，直到送达或声明被撤回。
 
 - **验收**：使环境里一个文件的路径暂时不可写；业务模块收到带环境标识的投放失败的通知，只有一次；路径恢复可写之后，不经业务模块的任何调用，文件出现在环境里。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/local/alternatives_integration_test.go` `TestUnwritableItemReported`（路径写不进时业务模块只收到一次带环境标识的投放失败通知）
 
 ### REQ-credential-delivery-017
 
 凭据被停用期间，系统必须撤回它在各个执行环境里的文件与助手程序，不再把它交给新启动的命令；重新启用之后必须按已有的声明恢复，不需要业务模块重新声明。
 
 - **验收**：一份凭据以文件与环境变量投放在一个运行中的环境里；停用之后环境里那个文件不在，新启动的命令的环境里没有那个环境变量；启用之后文件重新出现，内容是凭据当前的取值，新启动的命令读到那个环境变量。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/signing_integration_test.go` `TestSigningEntryClone`（签名入口的部分：停用期间签不了名，启用之后不重启 `serve` 即恢复）
 
 ### REQ-credential-delivery-018
 
 凭据被删除之后，系统必须删除它在各个执行环境里的文件。
 
 - **验收**：一份凭据以文件投放在一个运行中的环境里，以强制的方式删除凭据之后环境里那个文件不在。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-credential-delivery-019
@@ -182,24 +182,24 @@
 执行环境不再存在之后，系统必须释放它对各份凭据的取用。
 
 - **验收**：一份由根凭据签发令牌的凭据投放在沙箱里；销毁沙箱之后，查询凭据的使用者得不到这个沙箱，以此前在沙箱里读到的令牌访问第三方服务被拒。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`（销毁沙箱之后查询凭据的使用者得不到这个沙箱）；`pkg/credential/internal/e2e/local/perholder_integration_test.go` `TestPerHolderLocalCloseRevokes`（本机环境关闭之后凭据的使用者里没有它，为它签发的令牌被撤销）
 
 ### REQ-credential-delivery-020
 
 沙箱必须能作执行环境：环境变量、文件、助手程序与目录各种形态在沙箱里都可用。
 
 - **验收**：以沙箱为执行环境通过[授权代码托管服务之后的沙箱工作](../journeys/journey-credential-authorized-repository-work.md)与[共用工具登录](../journeys/journey-credential-shared-tool-login.md)的旅程，并且一份凭据以环境变量投放时沙箱里新启动的命令读得到它。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`；`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`
 
 ### REQ-credential-delivery-021
 
 平台所在主机上直接运行的工具必须能作执行环境：业务模块为一次运行给出一个根目录，文件写在它之下，助手程序与目录同样可用，不需要沙箱。
 
 - **验收**：在没有装配沙箱的部署上，业务模块给出一个根目录并声明一个文件项与一个 git 的助手程序，再以这个根目录之下的目录为家目录启动 git；git 访问一个需要认证的仓库成功，主机上根目录与部署者为助手程序指定的目录之外的文件没有改动；这次运行结束并关闭环境之后，根目录之下系统写的文件都不在。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`
 
 ### REQ-credential-delivery-022
 
@@ -207,31 +207,31 @@
 
 - **验收**：业务进程分别运行在 macOS 与 Linux 上的部署，都通过 REQ-credential-delivery-020 与 REQ-credential-delivery-021 的验收。
 - **状态**：未实现
-- **端到端测试**：未实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`；`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`（这些用例只在 Linux 上验证，darwin 只经交叉 vet）
 
 ### REQ-credential-delivery-023
 
 业务模块必须能把一份只用来签名的 SSH 密钥以签名入口的形态交给执行环境：环境里的 ssh 与 git 经它完成认证，环境里读不到私钥。
 
 - **验收**：一份只用来签名的 SSH 密钥以签名入口投放在沙箱里；沙箱里的 git 经 SSH 克隆一个需要认证的仓库成功；在沙箱的文件系统与各进程的环境变量里找不到私钥；停用凭据之后同样的克隆失败。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/signing_integration_test.go` `TestSigningEntryClone`
 
 ### REQ-credential-delivery-024
 
 系统必须为助手程序每一次取凭据的应答留下记录，带执行环境、请求里的主机、结果与用到的凭据别名，不含取值；签名的记录见 REQ-credential-077。
 
 - **验收**：沙箱里的 git 经助手程序取了两次凭据，一次取到，一次访问的是没有为它声明凭据的主机而没有取到；审计里有两条记录，各带沙箱的标识、主机与各自的结果，取到的那一条另带别名，其中没有令牌。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/helper_retry_integration_test.go` `TestHelperAnswersAreAudited`
 
 ### REQ-credential-delivery-025
 
 助手程序暂时连不上系统时必须在部署者设置的时限之内重试；超过时限时，工具必须分得清连不上系统与没有凭据。
 
 - **验收**：沙箱里一条命令经助手程序取凭据时业务进程正在重启，重启并重新接上沙箱的通道在时限之内完成，这次取凭据成功；业务进程停止超过时限时，助手程序以不同于没有凭据的退出码结束，并在标准错误里说明连不上系统。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/helper_retry_integration_test.go` `TestHelperRetriesAcrossRestart`、`TestHelperGivesUpWithExit75`
 
 ## 约束
 
@@ -261,3 +261,4 @@
 - 部署者为主机上直接运行的工具指定了助手程序所用的目录；没有时 REQ-credential-delivery-021 里的助手程序不可用。
 - 部署者为要用的各种处理器架构提供助手程序；没有时 REQ-credential-delivery-005、REQ-credential-delivery-006 与 REQ-credential-delivery-011 不成立。
 - 业务进程与读写工具登录的工具以同一个用户编号运行。
+- 以 OpenSSH 的 ssh 经签名入口认证时，环境的镜像里有运行身份用户编号的用户条目；没有时 REQ-credential-delivery-023 不成立。

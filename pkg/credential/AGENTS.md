@@ -88,3 +88,29 @@ backend_env="$(python3 tools/backends.py env --state .cache/test-backends.env)" 
 TMPDIR=<short directory> go -C pkg test -count=1 -timeout=60m -tags=integration ./credential/internal/e2e/local/ -run '^TestLocalRunClone$'
 make deps-down
 ```
+
+The sandbox journey tests live in `internal/e2e/sandboxed`. The directory too
+holds only `integration`-tagged test files. The cases assemble
+`credential.manager`, `credential.delivery` and `credential.sandbox` with
+`sandbox.manager`, `sandbox.docker` and the real supervisor on the Docker
+daemon `DOCKER_HOST` names (the local unix socket when it is unset), and call
+the capability's interfaces directly, never over HTTP. Each case runs once on
+SQLite and once on the PostgreSQL that `make deps-up` brings up from
+`compose.yaml`. A daemon or database that cannot be reached fails the case; no
+case is ever skipped. The sandboxes run as the test process's uid and gid, so a
+process running as root fails the cases. Each case takes its own deployment
+name from `dockertest.Deployment` and builds its test image with
+`dockertest.BuildImage`; when the case ends, the containers, volumes and
+networks carrying the deployment's label are removed, and the image after them
+by its tag. The git and SSH services the sandboxes reach listen on the gateway
+address of the case's sandbox network, the only host listener a container
+reaches, so run the cases in the host's network namespace: a namespace holding
+only loopback cannot bind that address. Run them by name from the repository
+root, with the backends' environment exported:
+
+```
+make deps-up
+backend_env="$(python3 tools/backends.py env --state .cache/test-backends.env)" && set -a && eval "$backend_env" && set +a
+go -C pkg test -count=1 -timeout=60m -tags=integration ./credential/internal/e2e/sandboxed/ -run '^TestAuthorizedRepositoryWork$'
+make deps-down
+```

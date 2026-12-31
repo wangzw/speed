@@ -14,5 +14,5 @@
 
 | 子模块 | 状态 |
 |---|---|
-| [credential-delivery](design-credential-delivery.md) | 部分实现 |
+| [credential-delivery](design-credential-delivery.md) | 已实现 |
 | [credential-admin](design-credential-admin.md) | 已实现 |

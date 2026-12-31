@@ -48,4 +48,4 @@
 
 ## 端到端测试
 
-未实现
+`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`（步骤 1 至 9；工具是测试构建的假工具，凭据的种类是为它写的测试种类）、`TestSharedToolLoginAlternatives`（第 4 步改为挂给另一位成员发起的沙箱；第 7 步之前主机上保存这份登录的目录被删除；第 9 步改为以另一个账号登录；工具的登录有固定的截止时间并已到期）。用例直接调用凭据与沙箱能力，不经 HTTP。每个用例在 SQLite 与 PostgreSQL 两种数据库上各跑一遍。

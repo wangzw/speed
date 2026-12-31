@@ -491,7 +491,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [notification](modules/notification/design-notification.md) | 已实现 |
 | [objectstore](modules/design-objectstore.md) | 已实现 |
 | [sandbox](modules/design-sandbox.md) | 部分实现 |
-| [credential](modules/credential/design-credential.md) | 部分实现 |
+| [credential](modules/credential/design-credential.md) | 已实现 |
 | [feature](modules/design-feature.md) | 已实现 |
 | [ops](modules/design-ops.md) | 已实现 |
 | [mcp](modules/design-mcp.md) | 已实现 |

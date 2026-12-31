@@ -530,6 +530,7 @@ type RunSpec struct {
 | `pkg/observability` | 可选的 `observability.MeterProvider`，缺席时不报指标 |
 | `pkg/log` | 可选，记诊断；登记配置里客户端密钥的脱敏匹配器 |
 | `pkg/internal/egress` | 对提供方各地址的请求经它发出 |
+| x/oauth2 | 授权码流程、设备码流程与刷新令牌经它与提供方交互（[REF-golang-x-oauth2](../../../references.md)）；只被 `credential.manager` import，根包的签名里没有它的类型，与 [authn](../authn/design-authn.md) 的库只在叶子包里的规则一致 |
 | fsnotify | 监听目录的变化（[REF-fsnotify](../../../references.md)） |
 
 根包依赖 `pkg/core`，不 import `pkg/db`、`pkg/tenant`、`pkg/sandbox` 与 `pkg/http`。受限出站客户端是 `pkg/internal/` 下的共享单元 `egress`，与 [authn](../authn/design-authn.md) 共用：它只连 https，缺省只连公网地址，按提供方的 `allow-private` 声明放开内网。依赖方向自下而上。
@@ -1157,12 +1158,12 @@ type DirState struct {
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 接口与根包类型、种类的资源类型、哨兵 | 已实现 | `pkg/credential/credential.go` `Credentials`、`Spec`、`Owner`、`Patch`、`DeleteOptions`、`ListQuery`、`Credential`、`Form`、`State`、`Unavailable`、`KindInfo`；`pkg/credential/uses.go` `Uses`、`PublicKey`、`SignRequest`、`HolderSequence`、`Listener`、`Holder`、`HoldOptions`、`NeverIdle`、`User`、`Use`、`Value`、`Snapshot`、`UseState`、`Outcome`、`Reason`、`DirRef`、`Cursor`；`pkg/credential/authorizer.go` `Authorizer`、`AuthRequest`、`AuthSession`、`Flow`、`AuthStatus`；`pkg/credential/kind.go` `Kind`、`Support`、`Renewer`、`Renewed`、`Signer`、`DirKind`、`Dir`、`DirState`、`LoginState`；`pkg/credential/runner.go` `Runner`、`RunSpec`；`pkg/credential/events.go` `EventCredentialChanged`、`EventCredentialInvalidated`、`EventCredentialExpiring`、`EventCredentialWithdrawn`、`EventRenewalFailed`、`EventAccountChanged`、`CredentialChanged`、`CredentialInvalidated`、`CredentialExpiring`、`CredentialWithdrawn`、`RenewalFailed`、`AccountChanged`；`pkg/credential/errors.go` `ErrNotFound`、`ErrInvalidUse`、`ErrInvalidSpec`、`ErrNameTaken`、`ErrUnknownKind`、`ErrNotPermitted`、`ErrUnavailable`、`ErrInUse`、`ErrQuotaExceeded`、`ErrAccountChange`、`ErrUnsupported`、`ErrPending`、`ErrAuthFailed`、`ErrUpstream`、`ErrAddressNotAllowed`、`ErrUnknownKey`、`ErrRejected`、`ErrBadParams` |
-| 凭据的保管 | 未实现 | — |
-| 取用、变更序号与续期 | 未实现 | — |
-| 用户授权 | 未实现 | — |
-| 停用与启用、删除、数量上限、临期事件 | 未实现 | — |
-| 目录型凭据 | 未实现 | — |
-| 成员关系与账户的钩子、定期核对 | 未实现 | — |
-| 后台动作的审计、诊断与指标 | 未实现 | — |
-| 签名型凭据与内置的 `ssh-key`、`ssh-agent` 种类 | 未实现 | — |
+| 凭据的保管 | 已实现 | `pkg/credential/manager/module.go` `Module`；`pkg/credential/manager/config.go` `ModuleName`、`schema`；`pkg/credential/manager/create.go` `Create`；`pkg/credential/manager/replace.go` `Replace`；`pkg/credential/manager/modify.go` `Update`；`pkg/credential/manager/query.go` `Get`、`List`、`Kinds`、`Holders`；`pkg/credential/manager/models.go` `credentialRow`；`pkg/credential/manager/builtin_kinds.go` `builtinStaticKind` |
+| 取用、变更序号与续期 | 已实现 | `pkg/credential/manager/uses_directory.go` `Preview`；`pkg/credential/manager/uses_hold.go` `Hold`；`pkg/credential/manager/uses_value.go` `Value`、`Refresh`；`pkg/credential/manager/uses_snapshot.go` `Snapshot`；`pkg/credential/manager/uses_release.go` `Release`；`pkg/credential/manager/uses_sequences.go` `Sequences`；`pkg/credential/manager/changes.go` `bump`、`notifyListeners`；`pkg/credential/manager/renew.go` `renew`、`renewDue`；`pkg/credential/manager/renew_commit.go` `commitRenewal`；`pkg/credential/manager/round.go` `renewRound`；`pkg/credential/manager/revoke.go` `revokeMarked` |
+| 用户授权 | 已实现 | `pkg/credential/manager/auth.go` `Begin`、`Session`、`Cancel`、`Providers`；`pkg/credential/manager/auth_complete.go` `Complete`、`Poll`；`pkg/credential/manager/oauth.go` `oauthRenewer`；`pkg/credential/manager/builtin_kinds.go` `builtinOAuthKind`；`pkg/credential/manager/providers.go` `checkProviderAddresses` |
+| 停用与启用、删除、数量上限、临期事件 | 已实现 | `pkg/credential/manager/modify.go` `Disable`、`Enable`；`pkg/credential/manager/withdraw.go` `credentialWithdraw`；`pkg/credential/manager/delete.go` `Delete`；`pkg/credential/manager/reclaim.go` `reclaimRound`；`pkg/credential/manager/create.go` `createCheckQuota`；`pkg/credential/manager/auth.go` `authCheckQuota`；`pkg/credential/manager/round.go` `renewRoundExpire` |
+| 目录型凭据 | 已实现 | `pkg/credential/manager/builtin_kinds.go` `builtinDirectoryKind`；`pkg/credential/manager/uses_directory.go` `Directory`；`pkg/credential/manager/dirstore.go` `dirKeeper`、`ensure`、`rebuild`；`pkg/credential/manager/dir.go` `dirHandle`、`Flock`；`pkg/credential/manager/inspect.go` `inspectCredential`；`pkg/credential/manager/refresh.go` `refreshDirectory`；`pkg/credential/manager/snapshot.go` `snapshotCollect`；`pkg/credential/manager/scan.go` `scanRound`；`pkg/credential/manager/watch.go` `watchStart` |
+| 成员关系与账户的钩子、定期核对 | 已实现 | `pkg/credential/manager/members.go` `MembershipRemoved`、`AccountCreated`、`AccountDeleted`；`pkg/credential/manager/markers.go` `AccountDisabled`、`AccountEnabled`；`pkg/credential/manager/members_events.go` `subscribeMembers`、`onMembershipChanged`、`onAccountStatusChanged`、`onAccountDeleted`；`pkg/credential/manager/reconcile.go` `reconcileMembers` |
+| 后台动作的审计、诊断与指标 | 已实现 | `pkg/credential/manager/audit.go` `vocabulary`；`pkg/credential/manager/shared.go` `writeAudit`、`recordAudit`；`pkg/credential/manager/metrics.go` `newInstruments`、`recordRenewal`、`recordRefresh`、`recordSignature`；`pkg/credential/manager/gauges.go` `registerGauges` |
+| 签名型凭据与内置的 `ssh-key`、`ssh-agent` 种类 | 已实现 | `pkg/credential/manager/kind_sshkey.go` `sshKeySigner`；`pkg/credential/manager/kind_sshagent.go` `sshAgentSigner`；`pkg/credential/manager/builtin_kinds.go` `builtinSSHKeyKind`、`builtinSSHAgentKind`；`pkg/credential/manager/signing.go` `Keys`、`Sign`；`pkg/credential/manager/signing_audit.go` `signingRecord` |
 | 共享的受限出站客户端 `pkg/internal/egress` | 已实现 | `pkg/internal/egress/egress.go` `New`、`Options`；`pkg/internal/egress/address.go` `Permitted`、`admit` |
