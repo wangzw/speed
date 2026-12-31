@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { appBarClasses } from '@mui/material/AppBar'
 import { backdropClasses } from '@mui/material/Backdrop'
+import Dialog from '@mui/material/Dialog'
 import { drawerClasses } from '@mui/material/Drawer'
 import { listItemTextClasses } from '@mui/material/ListItemText'
 import { paperClasses } from '@mui/material/Paper'
@@ -1669,6 +1670,48 @@ describe('AppShell', () => {
       expect(layer.querySelector(`.${toolbarClasses.root}`)).toHaveStyle({
         minHeight: '56px',
       })
+    })
+
+    it.each([
+      ['the top bar at md and up', true, 'topbar'],
+      ['the top bar below md', false, 'topbar'],
+      ['the minimal top bar of a sidebar shell below md', false, 'sidebar'],
+    ] as const)('pads the app bar inside its own fill, and no fixed container, like the body while a modal locks the page scroll: %s', async (_label, desktop, shellLayout) => {
+      mockMatchMedia(desktop)
+      // jsdom lays nothing out; this width stands for a 15px classic scrollbar.
+      const clientWidth = vi
+        .spyOn(document.documentElement, 'clientWidth', 'get')
+        .mockReturnValue(window.innerWidth - 15)
+      try {
+        const { getByTestId, getByRole } = renderWithProviders(
+          <AppShell
+            shellLayout={shellLayout}
+            navItems={NAV_ITEMS}
+            banner={<p data-testid="notice">Impersonating</p>}
+          >
+            <Dialog open aria-label="Step-up">
+              <p>Step-up</p>
+            </Dialog>
+          </AppShell>,
+        )
+        await waitFor(() => {
+          expect(document.body.style.paddingRight).toBe('15px')
+        })
+        const fixedAround = (element: Element): HTMLElement | null => {
+          let node = element.parentElement
+          while (node !== null && getComputedStyle(node).position !== 'fixed') {
+            node = node.parentElement
+          }
+          return node
+        }
+        // A padded container would leave a strip of the page showing where the scrollbar was.
+        const appBar = getByRole('banner', { hidden: true })
+        expect(appBar.style.paddingRight).toBe('15px')
+        expect(fixedAround(appBar)?.style.paddingRight).toBe('')
+        expect(fixedAround(getByTestId('notice'))?.style.paddingRight).toBe('')
+      } finally {
+        clientWidth.mockRestore()
+      }
     })
 
     it('keeps the plain theme toolbar spacer where no ResizeObserver exists', () => {

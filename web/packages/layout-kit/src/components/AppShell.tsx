@@ -160,6 +160,9 @@ const RAIL_ROW_INSET_PX = 4
 /** The rail's floor: a touch target plus the ring's clearance on both sides plus the paper's divider. */
 const COLLAPSED_SIDEBAR_MIN_WIDTH = 44 + RAIL_ROW_INSET_PX * 2 + 1
 
+/** MUI's modal scroll lock pads elements carrying this class by the scrollbar width, as it pads the body; on the app bar the padding falls inside its own fill, so its controls stay put while the fill still spans the viewport. */
+const SCROLL_LOCK_PADDED_CLASS = 'mui-fixed'
+
 const railIconItemSx = { justifyContent: 'center', px: 1 } as const
 
 /**
@@ -966,6 +969,7 @@ export function AppShell({
               position="static"
               color="inherit"
               elevation={0}
+              className={SCROLL_LOCK_PADDED_CLASS}
               sx={{ color: 'text.primary' }}
             >
               <Toolbar
@@ -1035,6 +1039,7 @@ export function AppShell({
               position="static"
               color="inherit"
               elevation={0}
+              className={SCROLL_LOCK_PADDED_CLASS}
               sx={{ color: 'text.primary' }}
             >
               <Toolbar sx={{ flexWrap: 'wrap', rowGap: 1 }}>
