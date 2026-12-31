@@ -218,8 +218,8 @@ func TestFeatureDeclared(t *testing.T) {
 }
 
 // TestMessageCatalogsAlign checks that every locale file carries the same
-// keys, which are exactly the permission descriptions and the audit action
-// titles this module declares, each with text.
+// keys, which are exactly the permission descriptions, the audit action titles
+// and the notification texts this module declares, each with text.
 func TestMessageCatalogsAlign(t *testing.T) {
 	want := map[string]bool{}
 	for _, key := range permissionSpec().DescriptionKeys {
@@ -228,8 +228,12 @@ func TestMessageCatalogsAlign(t *testing.T) {
 	for _, term := range vocabulary().Actions {
 		want[term.TitleKey] = true
 	}
-	if len(want) != 11 {
-		t.Fatalf("the module declares %d message keys, want 2 permission descriptions and 9 action titles", len(want))
+	for _, key := range notificationMessageKeys() {
+		want[key] = true
+	}
+	if len(want) != 21 {
+		t.Fatalf("the module declares %d message keys, want 2 permission descriptions, 9 action titles "+
+			"and 10 notification texts", len(want))
 	}
 
 	var catalogs []i18n.Catalog
