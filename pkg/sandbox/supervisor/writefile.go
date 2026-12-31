@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -20,6 +21,9 @@ import (
 // writeFileFailed is the exit code of a write-file call that failed as a call: an unreadable
 // request, standard input closing before the end frame, a write that failed.
 const writeFileFailed = 1
+
+// writeFileDirMode is the mode of a directory that Parents creates.
+const writeFileDirMode = 0o700
 
 // writeFileTempPrefix starts the name of the temporary file, which sits in the target's
 // directory: ".speed-write-" and 32 lowercase hex digits. A SIGKILL leaves it behind.
@@ -34,10 +38,18 @@ var writeFileTempCreated func()
 // frames and an end frame in, then a WriteFileResponse and an end frame. It writes as the
 // sandbox's run identity.
 //
-// The bytes go to a new file in the target's directory, mode 0644 under the umask, and replace
-// the target by rename only after the end frame has arrived with exactly Size bytes. An existing
-// file is replaced by the new one with the new mode; a symbolic link is replaced itself. A
-// refusal known before any data arrives is answered at once, without reading the data frames.
+// The bytes go to a new file in the target's directory and replace the target by rename only
+// after the end frame has arrived with exactly Size bytes. The new file has mode 0644 under the
+// umask; when Mode is not zero it has exactly the Mode bits, set on its descriptor as soon as it
+// is created, before any data is read, and not reduced by the umask. An existing file is
+// replaced by the new one with the new mode; a symbolic link is replaced itself.
+//
+// With Parents, a path that is not in its cleaned form (a trailing slash, a "." or ".." element,
+// a repeated slash) is invalid before the file system is looked at. Otherwise the directories
+// missing on the path are created before any data is read, each with mode 0700 and owned by the
+// run identity, and they stay when the write fails later. An existing element of the path that
+// is not a directory, a symbolic link included, is refused.
+// A refusal known before any data arrives is answered at once, without reading the data frames.
 // The temporary file is removed on every failure and on a signal. Standard error never names
 // the path.
 func writeFileHandler(ctx context.Context, inv invocation) int {
@@ -46,7 +58,12 @@ func writeFileHandler(ctx context.Context, inv invocation) int {
 		complain(inv.Stderr, "supervisor: write-file: unreadable request\n")
 		return writeFileFailed
 	}
-	if code, refused := writeFilePrecheck(req); refused {
+	code, refused, err := writeFilePrecheck(req)
+	if err != nil {
+		complain(inv.Stderr, "supervisor: write-file: cannot create the missing directories\n")
+		return writeFileFailed
+	}
+	if refused {
 		return writeFileAnswer(inv, code)
 	}
 	ctx, stopSignals := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -60,6 +77,14 @@ func writeFileHandler(ctx context.Context, inv invocation) int {
 		}
 		complain(inv.Stderr, "supervisor: write-file: cannot create the temporary file\n")
 		return writeFileFailed
+	}
+	if req.Mode != 0 {
+		if err := f.Chmod(os.FileMode(req.Mode)); err != nil {
+			_ = f.Close()
+			_ = os.Remove(name)
+			complain(inv.Stderr, "supervisor: write-file: cannot set the mode of the temporary file\n")
+			return writeFileFailed
+		}
 	}
 	if writeFileTempCreated != nil {
 		writeFileTempCreated()
@@ -142,27 +167,92 @@ func writeFileReadRequest(r io.Reader) (wire.WriteFileRequest, bool) {
 	return req, true
 }
 
-// writeFilePrecheck returns the refusal that is known before any data arrives.
-func writeFilePrecheck(req wire.WriteFileRequest) (code wire.Code, refused bool) {
+// writeFilePrecheck returns the refusal that is known before any data arrives. With Parents it
+// first creates the missing directories on the path, once the refusals that need no look at the
+// file system have passed. err is set when creating them failed in a way that has no Code.
+func writeFilePrecheck(req wire.WriteFileRequest) (code wire.Code, refused bool, err error) {
 	if !filepath.IsAbs(req.Path) {
-		return wire.CodeInvalid, true
+		return wire.CodeInvalid, true, nil
+	}
+	// The levels are created along the cleaned path while the kernel resolves the path as given.
+	if req.Parents && filepath.Clean(req.Path) != req.Path {
+		return wire.CodeInvalid, true, nil
 	}
 	if req.Size > req.Limit {
-		return wire.CodeTooLarge, true
+		return wire.CodeTooLarge, true, nil
 	}
-	info, err := os.Lstat(req.Path)
+	if req.Parents {
+		if code, refused, err := writeFileMakeParents(filepath.Dir(req.Path)); refused || err != nil {
+			return code, refused, err
+		}
+	}
+	info, lerr := os.Lstat(req.Path)
 	switch {
-	case err == nil:
+	case lerr == nil:
 		if info.IsDir() {
-			return wire.CodeIsDirectory, true
+			return wire.CodeIsDirectory, true, nil
 		}
-	case errors.Is(err, syscall.ENOENT):
+	case errors.Is(lerr, syscall.ENOENT):
 	default:
-		if c, ok := writeFileCode(err); ok {
-			return c, true
+		if c, ok := writeFileCode(lerr); ok {
+			return c, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
+}
+
+// writeFileMakeParents walks dir, a clean absolute path, from the root down and creates each
+// level that does not exist. An existing level must be a directory, which is left as it is.
+func writeFileMakeParents(dir string) (code wire.Code, refused bool, err error) {
+	level := string(filepath.Separator)
+	for name := range strings.SplitSeq(dir, string(filepath.Separator)) {
+		if name == "" {
+			continue
+		}
+		level = filepath.Join(level, name)
+		if code, refused, err := writeFileEnsureDir(level); refused || err != nil {
+			return code, refused, err
+		}
+	}
+	return "", false, nil
+}
+
+// writeFileEnsureDir makes sure path is a directory, creating it with mode 0700 when it does not
+// exist. A symbolic link is not a directory here, whatever it points to.
+func writeFileEnsureDir(path string) (wire.Code, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, syscall.ENOENT) {
+		err = os.Mkdir(path, writeFileDirMode)
+		if err == nil {
+			// The mode the umask left may be narrower than 0700.
+			err = os.Chmod(path, writeFileDirMode)
+			return writeFileParentsResult(err)
+		}
+		if !errors.Is(err, syscall.EEXIST) {
+			return writeFileParentsResult(err)
+		}
+		info, err = os.Lstat(path)
+	}
+	if err != nil {
+		return writeFileParentsResult(err)
+	}
+	if !info.IsDir() {
+		return wire.CodeNotDirectory, true, nil
+	}
+	return "", false, nil
+}
+
+// writeFileParentsResult turns the error of looking up or creating a directory into the result
+// of writeFileEnsureDir: nil is a success, a refusal of permission is CodePermission, and any
+// other error is returned.
+func writeFileParentsResult(err error) (wire.Code, bool, error) {
+	if err == nil {
+		return "", false, nil
+	}
+	if code, ok := writeFileCode(err); ok && code == wire.CodePermission {
+		return code, true, nil
+	}
+	return "", false, err
 }
 
 // writeFileCreateTemp creates the temporary file in dir, exclusively and without following a
