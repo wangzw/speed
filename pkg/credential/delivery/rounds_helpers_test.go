@@ -145,10 +145,12 @@ func (f *roundFixture) seedPlans(t *testing.T, tenantID tenant.ID, kind string, 
 	tablesMustCreate(t, f.td.database, "the plan rows of "+kind, &rows)
 }
 
-// upToDate makes a plan row not need a convergence at sequence.
+// upToDate makes a plan row not need a convergence at sequence. The digest is
+// computed in the context of tablesTestTenant, as a round computes it for each
+// admitted tenant.
 func (f *roundFixture) upToDate(t *testing.T, sequence int64) func(*planRow) {
 	t.Helper()
-	digest, err := f.td.d.configDigest(t.Context())
+	digest, err := f.td.d.configDigest(f.td.enter(t, string(tablesTestTenant)))
 	if err != nil {
 		t.Fatalf("computing the configuration digest: %v", err)
 	}
