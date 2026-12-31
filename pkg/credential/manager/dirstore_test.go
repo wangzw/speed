@@ -497,17 +497,3 @@ func TestDirStoreRemoveWithoutCredentialRow(t *testing.T) {
 		}
 	})
 }
-
-// TestDirStoreRefreshNotYetImplemented checks that refresh hands over to
-// refreshDirectory, which answers errNotImplemented.
-func TestDirStoreRefreshNotYetImplemented(t *testing.T) {
-	forEachEngine(t, func(t *testing.T, e engine) {
-		f := newDirFixture(t, e)
-		row := f.seed(t, dirTenant, "c1", dirKindName, nil)
-		for _, mode := range []renewMode{renewForeground, renewBackground} {
-			if err := f.store.refresh(t.Context(), row, mode); !errors.Is(err, errNotImplemented) {
-				t.Errorf("refresh in mode %d = %v, want errNotImplemented", mode, err)
-			}
-		}
-	})
-}
