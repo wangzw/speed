@@ -98,21 +98,7 @@ func (m *manager) Holders(ctx context.Context, id string) ([]credential.Holder, 
 	if _, err = m.queryRow(ctx, tenantID, id); err != nil {
 		return nil, err
 	}
-	var rows []struct {
-		HolderKind string `gorm:"column:holder_kind"`
-		HolderID   string `gorm:"column:holder_id"`
-	}
-	err = m.db.WithContext(ctx).Raw(`SELECT DISTINCT holder_kind, holder_id FROM `+usesTable+
-		` WHERE tenant_id = ? AND credential_id = ? AND credential_deleted = ? ORDER BY holder_kind, holder_id`,
-		tenantID, id, false).Scan(&rows).Error
-	if err != nil {
-		return nil, fmt.Errorf("credential %s: reading its holders: %w", id, err)
-	}
-	out := make([]credential.Holder, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, credential.Holder{Kind: r.HolderKind, ID: r.HolderID})
-	}
-	return out, nil
+	return m.credentialHolders(m.db.WithContext(ctx), tenantID, id)
 }
 
 // queryRow reads the credential row of tenantID and id for a reader: a row
