@@ -453,4 +453,44 @@ describe('contrast', () => {
       }
     })
   }
+
+  describe('glass in light mode', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    const tiered: readonly (readonly [string, string])[] = [
+      ['secondary', secondaryText(tokens, 'light')],
+      ...SEMANTIC_ROLES.map((role) => [role, semanticText(tokens, 'light', role)] as const),
+    ]
+    const allText: readonly (readonly [string, string])[] = [
+      ['body', bodyText(tokens, 'light')],
+      ...tiered,
+    ]
+
+    it('keeps text and filled-control labels at 5:1, a margin over the 4.5:1 contract', () => {
+      for (const [label, color] of allText) {
+        expect(
+          worstOn(tokens, 'light', color),
+          `glass: light mode, ${label} text`,
+        ).toBeGreaterThanOrEqual(5)
+      }
+      for (const role of SEMANTIC_ROLES) {
+        expect(
+          contrastRatio(
+            parseHex(tokens.color.semantic[role].contrastText),
+            parseHex(semanticText(tokens, 'light', role)),
+          ),
+          `glass: light mode, ${role} filled label`,
+        ).toBeGreaterThanOrEqual(5)
+      }
+    })
+
+    it('sets secondary and semantic text apart from body text', () => {
+      const body = parseHex(bodyText(tokens, 'light'))
+      for (const [label, color] of tiered) {
+        expect(
+          contrastRatio(parseHex(color), body),
+          `glass: light mode, ${label} text against body text`,
+        ).toBeGreaterThanOrEqual(1.5)
+      }
+    })
+  })
 })
