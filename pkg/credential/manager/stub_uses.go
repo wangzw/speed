@@ -10,10 +10,6 @@ func (m *manager) Preview(context.Context, credential.HoldOptions, map[string]cr
 	return nil, errNotImplemented
 }
 
-func (m *manager) Snapshot(context.Context, credential.Holder) (credential.Snapshot, error) {
-	return credential.Snapshot{}, errNotImplemented
-}
-
 func (m *manager) Directory(context.Context, credential.Holder, string) (credential.DirRef, error) {
 	return credential.DirRef{}, errNotImplemented
 }
