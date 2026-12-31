@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { alertClasses } from '@mui/material/Alert'
+import Dialog from '@mui/material/Dialog'
 import { I18nextProvider, formatInstant } from '@speed/i18n'
 import {
   AppThemeProvider,
@@ -181,6 +182,35 @@ describe('ImpersonationBanner', () => {
       backgroundColor: palette.warning.main,
       color: palette.warning.contrastText,
     })
+  })
+
+  it('pads its own fill like the body while a modal locks the page scroll, so its row-end controls stay put', async () => {
+    // jsdom lays nothing out; this width stands for a 15px classic scrollbar.
+    const clientWidth = vi
+      .spyOn(document.documentElement, 'clientWidth', 'get')
+      .mockReturnValue(window.innerWidth - 15)
+    try {
+      const page = (open: boolean) => (
+        <>
+          <ImpersonationBanner impersonation={{ subject: SUBJECT }} onEnd={() => {}} />
+          <Dialog open={open} aria-label="Step-up">
+            <p>Step-up</p>
+          </Dialog>
+        </>
+      )
+      const { rerender } = renderWithProviders(page(false))
+      const notice = screen.getByRole('region', {
+        name: zhCN.impersonation.regionLabel,
+      })
+      const ownPadding = parseFloat(getComputedStyle(notice).paddingRight) || 0
+      rerender(page(true))
+      await waitFor(() => {
+        expect(document.body.style.paddingRight).toBe('15px')
+      })
+      expect(notice.style.paddingRight).toBe(`${ownPadding + 15}px`)
+    } finally {
+      clientWidth.mockRestore()
+    }
   })
 
   it('states the remaining minutes rounded up under a time element carrying the absolute instant', async () => {

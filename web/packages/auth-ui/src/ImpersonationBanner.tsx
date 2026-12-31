@@ -444,6 +444,8 @@ export function ImpersonationBanner({
           component="section"
           id={regionId}
           aria-label={t('impersonation.regionLabel')}
+          // MUI's modal scroll lock pads `mui-fixed` elements by the scrollbar width, as it pads the body; the padding falls inside this fill, so the row-end controls stay put.
+          className="mui-fixed"
           sx={collapsed ? collapsedBannerSx : bannerSx}
         >
           {collapsed ? (
