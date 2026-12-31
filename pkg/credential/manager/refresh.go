@@ -120,14 +120,18 @@ func (k *dirKeeper) refreshDirectory(ctx context.Context, given credentialRow, m
 
 // refreshSettle inspects the directory again after a refresh that answered
 // refreshErr, then records the outcome: the metric, and on success renewed_at
-// and the audit row. The inspection runs even when ctx has ended, bounded by
-// its own renew-timeout, because a failed or timed-out tool may have changed
-// the directory.
+// and the audit row. The inspection runs even when ctx has ended, because a
+// failed or timed-out tool may have changed the directory; it waits for any
+// other inspection of the credential first, and waiting and inspecting
+// together take at most renew-timeout.
 func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refreshErr error) error {
 	m := k.m
 	tenantID := string(row.TenantID)
 	after := context.WithoutCancel(ctx)
-	if err := k.inspectCredential(after, tenantID, row.ID); err != nil {
+	inspectCtx, cancel := context.WithTimeout(after, m.tunables.renewTimeout(after))
+	err := k.inspectSerial(inspectCtx, tenantID, row.ID)
+	cancel()
+	if err != nil {
 		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
 		k.refreshWarn(row.ID, refreshCauseRecord)
 		return fmt.Errorf("credential.manager: inspecting credential %s after its refresh: %w", row.ID, err)

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -385,4 +386,45 @@ func TestDirMkdirMode(t *testing.T) {
 	if err := d.Mkdir("no/such"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Mkdir without a parent = %v, want fs.ErrNotExist", err)
 	}
+}
+
+// TestWatchDoesNotFollowSymlinks checks that a subdirectory replaced by a
+// symbolic link to a directory outside, after the watcher listed it and as it
+// adds its watch, is not walked through: at most the link itself is watched,
+// nothing below its target.
+func TestWatchDoesNotFollowSymlinks(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		outside := t.TempDir()
+		if err := os.Mkdir(filepath.Join(outside, "deep"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var swapped atomic.Bool
+		var x string
+		f, path := newWatchFixture(t, e, map[string]string{"x/f": "x"}, func(k *dirKeeper) {
+			x = filepath.Join(watchC1Dir(k), "x")
+			k.watchAdd = func(name string) error {
+				if name == x && swapped.CompareAndSwap(false, true) {
+					if err := os.RemoveAll(x); err != nil {
+						t.Error(err)
+					}
+					if err := os.Symlink(outside, x); err != nil {
+						t.Error(err)
+					}
+				}
+				if w := k.watchRunning(); w != nil {
+					return w.fs.Add(name)
+				}
+				return nil
+			}
+		})
+
+		if !swapped.Load() {
+			t.Fatalf("the watcher never added %s", x)
+		}
+		for _, watched := range watchRunning(t, f).watched() {
+			if watched != path && watched != x {
+				t.Errorf("the watcher watches %s; want only %s and at most the link %s", watched, path, x)
+			}
+		}
+	})
 }

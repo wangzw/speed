@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/vislake/speed/pkg/credential"
@@ -51,6 +52,19 @@ type dirKeeper struct {
 	// unreadable holds the credentials whose directory the last inspection
 	// could not read.
 	unreadable inspectUnreadable
+	// gate lets one inspection of a credential run at a time.
+	gate inspectGate
+
+	watchMu     sync.Mutex
+	watch       *dirWatch
+	watchClosed bool
+	// watchAdd, when set, replaces the fsnotify watcher's Add. Only tests set
+	// it, before the first scan round.
+	watchAdd func(path string) error
+	// watchBeforeAdd, when set, runs when the watcher sees a directory appear,
+	// before it watches the directory. Only tests set it, before the first
+	// scan round.
+	watchBeforeAdd func(path string)
 }
 
 var _ dirStore = (*dirKeeper)(nil)
