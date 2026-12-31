@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -289,26 +288,6 @@ func TestTransactRollsBackWhenAfterCommitFails(t *testing.T) {
 			t.Errorf("a refused audit registration wrote %+v", got)
 		}
 	})
-}
-
-// auditSink records the audit entries it is given and answers err.
-type auditSink struct {
-	mu      sync.Mutex
-	entries []audit.Entry
-	err     error
-}
-
-func (s *auditSink) Record(_ context.Context, e audit.Entry) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.entries = append(s.entries, e)
-	return s.err
-}
-
-func (s *auditSink) taken() []audit.Entry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]audit.Entry(nil), s.entries...)
 }
 
 func TestAuditActionNames(t *testing.T) {
