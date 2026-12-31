@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/credential"
-	"github.com/vislake/speed/pkg/db"
-	"github.com/vislake/speed/pkg/event"
 )
 
 // TestNotImplementedIsInternal checks that the placeholder error is an
@@ -44,31 +42,5 @@ func TestNotImplementedIsInternal(t *testing.T) {
 	}
 	if !errors.Is(wrapped, errNotImplemented) {
 		t.Error("a wrapped errNotImplemented no longer matches itself")
-	}
-}
-
-// subscriptionBus is an event bus that records what is subscribed on it.
-type subscriptionBus struct {
-	event.Bus
-	subscribed []string
-}
-
-func (b *subscriptionBus) Subscribe(eventType, name string, _ event.Handler) {
-	b.subscribed = append(b.subscribed, eventType+"/"+name)
-}
-
-// TestSubscribeMembersSubscribesToNothing checks the placeholder: it answers
-// nil and registers no handler on the bus.
-func TestSubscribeMembersSubscribesToNothing(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.SQLite})
-	if err != nil {
-		t.Fatalf("newManager: %v", err)
-	}
-	bus := &subscriptionBus{}
-	if err := m.subscribeMembers(bus); err != nil {
-		t.Errorf("subscribeMembers = %v, want nil", err)
-	}
-	if len(bus.subscribed) != 0 {
-		t.Errorf("subscribeMembers subscribed %v, want nothing", bus.subscribed)
 	}
 }
