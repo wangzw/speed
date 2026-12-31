@@ -884,7 +884,7 @@ type Signer interface {
 内置的签名型种类：
 
 - `ssh-key` 的 `Check` 解析私钥，解不开、口令不对即答 `ErrInvalidSpec`。
-- `ssh-agent` 的 `Check` 核对 `agent` 是配置里声明的名字、凭据所在的租户在它的 `tenants` 里、`fingerprints` 各项合格式，并且只接受归租户的凭据：归用户的答 `ErrInvalidSpec`。主机上的密钥属于部署，登记它因此要有管理凭据的权限，不经给成员自己的途径。归租户的凭据不按成员限制使用：部署者把一个租户列进 `tenants`，这个租户里任何成员发起的工作都可以用这把密钥签名，哪些工作可以用它由业务模块判断。它的 `Available` 重查名字与 `tenants`，已不符合的原因是 `provider-missing`，`Keys` 与 `Sign` 随之答 `ErrUnavailable`：部署者收回许可之后，已登记的凭据随即不能再签，查询凭据也看得到。套接字连不上、agent 里没有所要的密钥时凭据的状态不变，`Keys` 与 `Sign` 答 `ErrUpstream` 或 `ErrUnknownKey`。
+- `ssh-agent` 的 `Check` 核对 `agent` 是配置里声明的名字、凭据所在的租户在它的 `tenants` 里、`fingerprints` 各项合格式，并且只接受归租户的凭据：归用户的答 `ErrInvalidSpec`。`fingerprints` 是各把密钥指纹的文本，以空白或逗号分隔，每项写作 `SHA256:` 加不带填充的 base64。主机上的密钥属于部署，登记它因此要有管理凭据的权限，不经给成员自己的途径。归租户的凭据不按成员限制使用：部署者把一个租户列进 `tenants`，这个租户里任何成员发起的工作都可以用这把密钥签名，哪些工作可以用它由业务模块判断。它的 `Available` 重查名字与 `tenants`，已不符合的原因是 `provider-missing`，`Keys` 与 `Sign` 随之答 `ErrUnavailable`：部署者收回许可之后，已登记的凭据随即不能再签，查询凭据也看得到。套接字连不上、agent 里没有所要的密钥时凭据的状态不变，`Keys` 与 `Sign` 答 `ErrUpstream` 或 `ErrUnknownKey`。
 - 以 `ssh-add -h` 限定了目标主机的密钥不在支持之列：那样的密钥要 agent 自己收到 `session-bind@openssh.com` 才肯签，本模块不向它转发这个扩展。
 
 ### 目录型凭据
