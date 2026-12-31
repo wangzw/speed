@@ -2,10 +2,6 @@ package delivery
 
 import "context"
 
-func (*deliverer) Prepare(context.Context, string, Plan) (Prepared, error) {
-	return Prepared{}, errNotImplemented
-}
-
 func (*deliverer) Apply(context.Context, Environment, Plan) error { return errNotImplemented }
 
 func (*deliverer) Env(context.Context, Environment) (EnvResult, error) {
