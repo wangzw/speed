@@ -74,7 +74,11 @@ so the request is never swallowed. `Send` gets the attempt's own context, which
 `call` ends before it waits for `Send` to return; an error `Send` returns
 because of that is not its failure. Frame-level warnings (oversize, bad kind, no
 end frame) are logged by `call`; payload-level ones are logged on the `Recv`
-side. When `Exec` returns an error and no frame was delivered, bytes that do not
+side. A reply without an end frame rereads the sandbox's row and is a warning
+only while the row is still `running`; a suspended row, a tombstone or no row
+logs it at Debug, because `Suspend` and `Destroy` commit the row before they
+stop the instance. A reread that fails keeps the warning.
+When `Exec` returns an error and no frame was delivered, bytes that do not
 read as a frame are the backend's text about that failure, such as the daemon's
 while the instance stops: the attempt answers the `Exec` error, wrapping
 `ErrRuntimeUnavailable`, and logs no warning.

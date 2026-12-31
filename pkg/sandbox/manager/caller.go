@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -135,7 +136,7 @@ func (c *supervisorExec) tryArchitectures(ctx context.Context, ref sandboxRef, s
 	sc supervisorCall, timeout time.Duration,
 ) error {
 	for _, digest := range c.order(ref) {
-		voided, err := c.attempt(ctx, ref.ID, sub, sc, digest, timeout)
+		voided, err := c.attempt(ctx, ref, sub, sc, digest, timeout)
 		if voided {
 			c.forget(ref, digest)
 			continue
@@ -188,10 +189,13 @@ func (c *supervisorExec) placeSupervisor(ctx context.Context, ref sandboxRef) er
 // supervisorFailure is the failure an attempt settled on first.
 type supervisorFailure struct {
 	err error
-	// cause is the cause attribute of the Warn to log; empty logs none.
+	// cause is the cause attribute of the line to log; empty logs none.
 	cause string
 	// timedOut marks an exec-timeout, which logs duration_ms instead.
 	timedOut bool
+	// notRunning logs the cause at Debug instead of Warn: the sandbox was no
+	// longer running when the reply ended.
+	notRunning bool
 }
 
 // supervisorAttempt is the state one Exec attempt shares between its
@@ -319,7 +323,7 @@ func (a *supervisorAttempt) readFailed(cause string, err error) {
 
 // attempt makes one Exec against the supervisor of digest. voided is true when
 // the path holds no supervisor and the reply, if any, is no answer.
-func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire.Subcommand, sc supervisorCall,
+func (c *supervisorExec) attempt(ctx context.Context, ref sandboxRef, sub wire.Subcommand, sc supervisorCall,
 	digest string, timeout time.Duration,
 ) (voided bool, err error) {
 	m := c.m
@@ -368,7 +372,7 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 		})
 	}
 
-	_, execErr := m.runtime.Exec(execCtx, sandboxID, sandbox.ExecRequest{
+	_, execErr := m.runtime.Exec(execCtx, ref.ID, sandbox.ExecRequest{
 		Argv:   append([]string{sandbox.SupervisorPath(digest)}, wire.Args(sub, sc.CommandID)...),
 		Stdin:  pr,
 		Stdout: ow,
@@ -392,7 +396,7 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 		// The bytes that failed to read are the backend's text about the failed Exec, not a reply.
 		return false, runtimeErr(ctx, execErr)
 	case fail != nil:
-		c.logFailure(ctx, sandboxID, sub, fail, m.clock.Now().Sub(start))
+		c.logFailure(ctx, ref.ID, sub, fail, m.clock.Now().Sub(start))
 		return false, fail.err
 	case endSeen:
 		return false, nil
@@ -407,15 +411,29 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 		return false, nil
 	}
 	fail = &supervisorFailure{
-		err:   fmt.Errorf("%w: supervisor %s reply ended without an end frame", sandbox.ErrRuntimeUnavailable, sub),
-		cause: "truncated",
+		err:        fmt.Errorf("%w: supervisor %s reply ended without an end frame", sandbox.ErrRuntimeUnavailable, sub),
+		cause:      "truncated",
+		notRunning: !c.stillRunning(ctx, ref),
 	}
-	c.logFailure(ctx, sandboxID, sub, fail, 0)
+	c.logFailure(ctx, ref.ID, sub, fail, 0)
 	return false, fail.err
 }
 
-// logFailure writes the Warn for a failure that has one. It carries identifiers
-// and a cause only, never request or reply content.
+// stillRunning rereads whether the sandbox's row is running; a failed read
+// answers true. Suspend and Destroy commit the row before they stop the compute
+// instance, so a reply they cut finds the row no longer running.
+func (c *supervisorExec) stillRunning(ctx context.Context, ref sandboxRef) bool {
+	readCtx, cancel := c.m.cleanupContext(ctx)
+	defer cancel()
+	var states []string
+	err := c.m.db.WithContext(readCtx).Model(&sandboxRow{}).
+		Where("tenant_id = ? AND id = ?", ref.TenantID, ref.ID).Pluck("state", &states).Error
+	return err != nil || (len(states) > 0 && states[0] == rowStateRunning)
+}
+
+// logFailure writes the line for a failure that has one, at Warn unless
+// notRunning. It carries identifiers and a cause only, never request or reply
+// content.
 func (c *supervisorExec) logFailure(ctx context.Context, sandboxID string, sub wire.Subcommand,
 	f *supervisorFailure, elapsed time.Duration,
 ) {
@@ -424,7 +442,11 @@ func (c *supervisorExec) logFailure(ctx context.Context, sandboxID string, sub w
 		c.m.logger.WarnContext(ctx, "sandbox supervisor call exceeded exec-timeout",
 			"sandbox_id", sandboxID, "subcommand", string(sub), "duration_ms", elapsed.Milliseconds())
 	case f.cause != "":
-		c.m.logger.WarnContext(ctx, "sandbox supervisor reply is invalid",
+		level := slog.LevelWarn
+		if f.notRunning {
+			level = slog.LevelDebug
+		}
+		c.m.logger.Log(ctx, level, "sandbox supervisor reply is invalid",
 			"sandbox_id", sandboxID, "subcommand", string(sub), "cause", f.cause)
 	}
 }
