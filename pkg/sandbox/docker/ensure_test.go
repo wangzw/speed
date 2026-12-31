@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"archive/tar"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -353,8 +354,8 @@ func TestEnsureOnARunningContainerOnlyPlacesTheSupervisor(t *testing.T) {
 			t.Errorf("%d %s calls on a running container", n, m)
 		}
 	}
-	if len(w.puts) != 1 || w.puts[0].Dest != sandbox.SupervisorDir && w.puts[0].Dest != "/" {
-		t.Errorf("archives put: %+v, want the supervisor only", w.puts)
+	if len(w.puts) != 2 || w.puts[0].Dest != "/" || w.puts[1].Dest != sandbox.SupervisorDir || w.puts[1].Entries[0].Name != "call" {
+		t.Errorf("archives put: %+v, want the supervisor and the call program only", w.puts)
 	}
 	for _, p := range w.puts {
 		for _, e := range p.Entries {
@@ -365,6 +366,205 @@ func TestEnsureOnARunningContainerOnlyPlacesTheSupervisor(t *testing.T) {
 	}
 	if len(ports) != 1 || ports[0].HostPort != 40000 {
 		t.Errorf("ports = %+v", ports)
+	}
+}
+
+const (
+	ensureKindNew     = "new"
+	ensureKindStopped = "stopped"
+	ensureKindRunning = "running"
+)
+
+var ensureKinds = []string{ensureKindNew, ensureKindStopped, ensureKindRunning}
+
+// ensureWithCallPath runs Ensure on a container of the given kind, a missing one, a stopped one that
+// was started before or a running one, with call as what the container holds at sandbox.CallPath
+// (nothing when nil). edit changes the world and the instance before anything runs. The world's
+// calls and puts are those of the final Ensure only.
+func ensureWithCallPath(t *testing.T, kind string, call []tarEntry, edit func(*ensureWorld, *sandbox.Instance)) (*ensureWorld, sandbox.EnsureResult, error) {
+	t.Helper()
+	w := newEnsureWorld(t, nil)
+	inst := w.instance()
+	if edit != nil {
+		edit(w, &inst)
+	}
+	if kind != ensureKindNew {
+		if _, err := w.ensure(inst); err != nil {
+			t.Fatal(err)
+		}
+		if kind == ensureKindStopped {
+			w.stop()
+			w.files[mountTargetRecordPath] = []tarEntry{{Name: "mount-targets", Body: "{}"}}
+		}
+		w.d.calls = nil
+		w.puts, w.getList = nil, nil
+	}
+	if call != nil {
+		w.files[sandbox.CallPath] = call
+	}
+	res, err := w.ensureResult(inst)
+	return w, res, err
+}
+
+// callPuts are the archives the world received that put a file named call.
+func (w *ensureWorld) callPuts() []prestartPut {
+	var out []prestartPut
+	for _, p := range w.puts {
+		if slices.ContainsFunc(p.Entries, func(e prestartPutEntry) bool { return e.Name == "call" }) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func wantCallPut(program []byte) prestartPut {
+	return prestartPut{Dest: sandbox.SupervisorDir, Entries: []prestartPutEntry{{Name: "call", Mode: 0o755, Body: string(program)}}}
+}
+
+// TestEnsurePlacesCallPath checks that Ensure on a new, a stopped and a running container puts the
+// supervisor program for the image's architecture at sandbox.CallPath, as a root-owned file of mode
+// 0755 into the supervisor directory, after the supervisor itself.
+func TestEnsurePlacesCallPath(t *testing.T) {
+	programs := map[string][]byte{"amd64": prestartProgram, "arm64": []byte("another program")}
+	for arch, program := range programs {
+		for _, kind := range ensureKinds {
+			t.Run(kind+" "+arch, func(t *testing.T) {
+				w, res, err := ensureWithCallPath(t, kind, nil, func(w *ensureWorld, _ *sandbox.Instance) { w.imageArch = arch })
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.Arch != arch {
+					t.Errorf("Arch = %q, want %q", res.Arch, arch)
+				}
+				calls := w.callPuts()
+				if len(calls) != 1 || !equalPut(calls[0], wantCallPut(program)) {
+					t.Fatalf("the archives that put the call program are %+v, want one: %+v", calls, wantCallPut(program))
+				}
+				supervisorAt := slices.IndexFunc(w.puts, func(p prestartPut) bool {
+					return slices.ContainsFunc(p.Entries, func(e prestartPutEntry) bool { return strings.HasSuffix(e.Name, "/supervisor") })
+				})
+				if callAt := slices.IndexFunc(w.puts, func(p prestartPut) bool { return equalPut(p, calls[0]) }); supervisorAt < 0 || callAt < supervisorAt {
+					t.Errorf("the supervisor is put at %d and the call program at %d, want the supervisor first", supervisorAt, callAt)
+				}
+			})
+		}
+	}
+}
+
+// TestEnsureLeavesCurrentCallPath checks that a call program that is already right, with the
+// program's content, owned by root, readable and executable by others and not writable by the run
+// identity (any identity for uid 0), is not put again by Ensure on any kind of container, and that
+// it is read once to be compared.
+func TestEnsureLeavesCurrentCallPath(t *testing.T) {
+	cases := map[string]struct {
+		call tarEntry
+		uid0 bool
+	}{
+		"mode 0755":                   {call: tarEntry{Mode: 0o755}},
+		"mode 0555":                   {call: tarEntry{Mode: 0o555}},
+		"another group can write it":  {call: tarEntry{GID: 5, Mode: 0o775}},
+		"a uid 0 identity, mode 0755": {call: tarEntry{Mode: 0o755}, uid0: true},
+		"a uid 0 identity, mode 0555": {call: tarEntry{Mode: 0o555}, uid0: true},
+	}
+	for name, c := range cases {
+		for _, kind := range ensureKinds {
+			t.Run(name+" "+kind, func(t *testing.T) {
+				c.call.Name, c.call.Body = "call", string(prestartProgram)
+				w, _, err := ensureWithCallPath(t, kind, []tarEntry{c.call}, func(_ *ensureWorld, inst *sandbox.Instance) {
+					if c.uid0 {
+						inst.User = sandbox.User{}
+					}
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if calls := w.callPuts(); len(calls) != 0 {
+					t.Errorf("a current call program was put again: %+v", calls)
+				}
+				reads := 0
+				for _, p := range w.getList {
+					if p == sandbox.CallPath {
+						reads++
+					}
+				}
+				if reads != 1 {
+					t.Errorf("the call program was read %d times, want once", reads)
+				}
+			})
+		}
+	}
+}
+
+// TestEnsureReplacesStaleCallPath checks that a regular file at sandbox.CallPath that holds other
+// content, belongs to someone else, can be written by the run identity or cannot be executed is
+// replaced by the current program with one archive put, on every kind of container.
+func TestEnsureReplacesStaleCallPath(t *testing.T) {
+	current := string(prestartProgram)
+	cases := map[string]struct {
+		call tarEntry
+		uid0 bool
+	}{
+		"other content":                   {call: tarEntry{Mode: 0o755, Body: "an older program"}},
+		"a longer file":                   {call: tarEntry{Mode: 0o755, Body: current + "x"}},
+		"a shorter file":                  {call: tarEntry{Mode: 0o755, Body: current[:5]}},
+		"an empty file":                   {call: tarEntry{Mode: 0o755}},
+		"another owner":                   {call: tarEntry{UID: 5, Mode: 0o755, Body: current}},
+		"the run identity as owner":       {call: tarEntry{UID: 1000, Mode: 0o755, Body: current}},
+		"the group of the run identity":   {call: tarEntry{GID: 1001, Mode: 0o775, Body: current}},
+		"everyone can write it":           {call: tarEntry{Mode: 0o777, Body: current}},
+		"others cannot execute it":        {call: tarEntry{Mode: 0o750, Body: current}},
+		"others cannot read it":           {call: tarEntry{Mode: 0o711, Body: current}},
+		"other content, a uid 0 identity": {call: tarEntry{Mode: 0o755, Body: "an older program"}, uid0: true},
+		"another owner, a uid 0 identity": {call: tarEntry{UID: 5, Mode: 0o755, Body: current}, uid0: true},
+	}
+	for name, c := range cases {
+		for _, kind := range ensureKinds {
+			t.Run(name+" "+kind, func(t *testing.T) {
+				c.call.Name = "call"
+				w, _, err := ensureWithCallPath(t, kind, []tarEntry{c.call}, func(_ *ensureWorld, inst *sandbox.Instance) {
+					if c.uid0 {
+						inst.User = sandbox.User{}
+					}
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if calls := w.callPuts(); len(calls) != 1 || !equalPut(calls[0], wantCallPut(prestartProgram)) {
+					t.Errorf("the archives that put the call program are %+v, want one: %+v", calls, wantCallPut(prestartProgram))
+				}
+			})
+		}
+	}
+}
+
+// TestEnsureRefusesACallPathThatIsNotARegularFile checks that a directory, a symbolic link or
+// another kind of entry at sandbox.CallPath fails Ensure with ErrImageUnusable, with the zero
+// result, without any archive put of the call program and without starting the container.
+func TestEnsureRefusesACallPathThatIsNotARegularFile(t *testing.T) {
+	cases := map[string]tarEntry{
+		"a directory":     {Name: "call", Dir: true, Mode: 0o755},
+		"a symbolic link": {Name: "call", Mode: 0o777, Linkname: "/bin/sh"},
+		"a named pipe":    {Name: "call", Mode: 0o644, Type: tar.TypeFifo},
+		"a hard link":     {Name: "call", Mode: 0o644, Linkname: ".speed-sandbox/generation", Type: tar.TypeLink},
+	}
+	for name, entry := range cases {
+		for _, kind := range ensureKinds {
+			t.Run(name+" "+kind, func(t *testing.T) {
+				w, res, err := ensureWithCallPath(t, kind, []tarEntry{entry}, nil)
+				if !errors.Is(err, sandbox.ErrImageUnusable) {
+					t.Fatalf("got %v, want ErrImageUnusable", err)
+				}
+				if res.Arch != "" || res.Ports != nil {
+					t.Errorf("a failed Ensure returned %+v", res)
+				}
+				if calls := w.callPuts(); len(calls) != 0 {
+					t.Errorf("the call program was put over a path that is not a regular file: %+v", calls)
+				}
+				if n := len(w.d.received("ContainerStart")); n != 0 {
+					t.Errorf("a container that was refused was started %d times", n)
+				}
+			})
+		}
 	}
 }
 

@@ -388,6 +388,7 @@ func TestSupervisorPlacementLeavesExistingCopies(t *testing.T) {
 		w.supervisorDirWith(tarEntry{Mode: 0o755}, tarEntry{Name: digest + "/", Dir: true, Mode: 0o755}, existingCopy,
 			tarEntry{Name: "other/", Dir: true, Mode: 0o755})
 		w.files[sandbox.SupervisorPath(digest)] = []tarEntry{{Name: "supervisor", Mode: 0o555, Body: string(prestartProgram)}}
+		w.files[sandbox.CallPath] = []tarEntry{{Name: "call", Mode: 0o755, Body: string(prestartProgram)}}
 		if err := w.prepare(w.instance()); err != nil {
 			t.Fatal(err)
 		}
@@ -501,7 +502,7 @@ func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
 		}
 		var found *prestartPut
 		for i := before; i < w.putCount(); i++ {
-			if w.puts[i].Dest == sandbox.SupervisorDir {
+			if w.puts[i].Dest == sandbox.SupervisorDir && w.puts[i].Entries[0].Name == "generation" {
 				found = &w.puts[i]
 			}
 		}
@@ -522,10 +523,11 @@ func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
 		}
 		names := make([]string, len(w.puts))
 		for i, p := range w.puts {
-			names[i] = p.Dest
+			names[i] = p.Dest + " " + p.Entries[0].Name
 		}
-		if !slices.Equal(names, []string{"/", sandbox.SupervisorDir, "/"}) {
-			t.Errorf("the archives were put to %v, want the supervisor, the generation and the record volume in that order", names)
+		want := []string{"/ .speed-sandbox/", sandbox.SupervisorDir + " call", sandbox.SupervisorDir + " generation", "/ .speed-sandbox-record/"}
+		if !slices.Equal(names, want) {
+			t.Errorf("the archives were put to %v, want the supervisor, the call program, the generation and the record volume in that order", names)
 		}
 	})
 
@@ -542,8 +544,8 @@ func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
 				}
 			}
 		}
-		if len(w.puts) != 1 {
-			t.Errorf("%d archives were put, want the supervisor only", len(w.puts))
+		if len(w.puts) != 2 {
+			t.Errorf("%d archives were put, want the supervisor and the call program only", len(w.puts))
 		}
 		if slices.Contains(w.getList, "/") || slices.Contains(w.getList, sandbox.RecordDir) {
 			t.Errorf("a running container was inspected: %v", w.getList)

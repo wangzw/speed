@@ -24,6 +24,9 @@ const (
 	prestartDirMode = 0o755
 	// prestartSupervisorMode lets every identity read and execute a supervisor but not rewrite it.
 	prestartSupervisorMode = 0o555
+	// prestartCallMode lets every identity read and execute the call program; being owned by root it
+	// can be rewritten by root alone.
+	prestartCallMode = 0o755
 	// prestartGenerationMode lets every identity read the generation file but not rewrite it.
 	prestartGenerationMode = 0o444
 )
@@ -32,9 +35,9 @@ const (
 // an existing stopped one alike. It inspects the container's file system, then runs mounts, which
 // is prepareMountTargets for a container that has never been started and compareMountTargets for
 // one started before (nil for none), then puts into the container, in this order: the supervisor
-// program for arch, inst.Generation at sandbox.GenerationPath and the ownership of the record
-// volume's root. Inspection comes first so nothing, the mount target record included, is written
-// into a container that turns out to be unusable.
+// program for arch, the same program at sandbox.CallPath, inst.Generation at sandbox.GenerationPath
+// and the ownership of the record volume's root. Inspection comes first so nothing, the mount
+// target record included, is written into a container that turns out to be unusable.
 //
 // The inspection's first call is the archive-get of "/", so it is the call that meets the
 // daemon's refusal to lay the mounts, with the refusal's text; a failure of the inspection is
@@ -48,7 +51,8 @@ const (
 // the same check, or when sandbox.RecordDir is a symbolic link. The supervisor directories belong
 // to root, which a uid 0 identity is, so for it only their ownership is checked.
 // sandbox.SupervisorDir is created by the placement when it is missing. Regular files directly
-// below sandbox.SupervisorDir, the generation file and others, are not inspected.
+// below sandbox.SupervisorDir, the generation file and others, are not inspected; the placement
+// of sandbox.CallPath looks at its own path.
 //
 // An instance without a supervisor for arch fails with sandbox.ErrSupervisorUnavailable. Every
 // other failure of the daemon is returned as the calls wrapper made it.
@@ -66,6 +70,9 @@ func (r *dockerRuntime) prepareContainerForStart(ctx context.Context, container 
 	if err := r.placeSupervisorCopy(ctx, container, inst, arch); err != nil {
 		return err
 	}
+	if err := r.placeCallCopy(ctx, container, inst, arch); err != nil {
+		return err
+	}
 	generation, err := prestartArchive(prestartEntry{
 		name: path.Base(sandbox.GenerationPath), mode: prestartGenerationMode,
 		body: []byte(strconv.FormatInt(inst.Generation, 10)),
@@ -81,11 +88,14 @@ func (r *dockerRuntime) prepareContainerForStart(ctx context.Context, container 
 	return r.giveRecordVolumeRootToIdentity(ctx, container, inst)
 }
 
-// placeSupervisorIntoRunningContainer puts the supervisor for arch into a container that is
-// running, by the rules of prepareContainerForStart's placement. It inspects nothing and writes
-// no generation: the container is not about to start.
+// placeSupervisorIntoRunningContainer puts the supervisor for arch, and then the same program at
+// sandbox.CallPath, into a container that is running, by the rules of prepareContainerForStart's
+// placement. It inspects nothing and writes no generation: the container is not about to start.
 func (r *dockerRuntime) placeSupervisorIntoRunningContainer(ctx context.Context, container string, inst sandbox.Instance, arch string) error {
-	return r.placeSupervisorCopy(ctx, container, inst, arch)
+	if err := r.placeSupervisorCopy(ctx, container, inst, arch); err != nil {
+		return err
+	}
+	return r.placeCallCopy(ctx, container, inst, arch)
 }
 
 // inspectContainerBeforeStart is the inspection prepareContainerForStart describes.
@@ -166,9 +176,9 @@ func prestartWritableBy(h *tar.Header, identity sandbox.User) bool {
 // Only the directories that are missing are put, so the ownership and mode of the ones that exist
 // stay as inspected.
 func (r *dockerRuntime) placeSupervisorCopy(ctx context.Context, container string, inst sandbox.Instance, arch string) error {
-	program := inst.Supervisor[arch]
-	if len(program) == 0 {
-		return fmt.Errorf("%w: the instance has no supervisor program for the architecture of the image", sandbox.ErrSupervisorUnavailable)
+	program, err := supervisorProgram(inst, arch)
+	if err != nil {
+		return err
 	}
 	sum := sha256.Sum256(program)
 	digest := hex.EncodeToString(sum[:])
@@ -184,9 +194,9 @@ func (r *dockerRuntime) placeSupervisorCopy(ctx context.Context, container strin
 		if inst.User.UID != 0 && prestartWritableBy(h, inst.User) {
 			return false, fmt.Errorf("%w: %s can be written by the run identity", sandbox.ErrImageUnusable, target)
 		}
-		existing, err := io.ReadAll(io.LimitReader(body, int64(len(program))+1))
-		if err != nil {
-			return false, fmt.Errorf("%w: reading %s: %w", sandbox.ErrRuntimeUnavailable, target, err)
+		existing, readErr := io.ReadAll(io.LimitReader(body, int64(len(program))+1))
+		if readErr != nil {
+			return false, fmt.Errorf("%w: reading %s: %w", sandbox.ErrRuntimeUnavailable, target, readErr)
 		}
 		if !bytes.Equal(existing, program) {
 			return false, fmt.Errorf("%w: %s holds other content than the supervisor program", sandbox.ErrImageUnusable, target)
@@ -230,6 +240,57 @@ func (r *dockerRuntime) placeSupervisorCopy(ctx context.Context, container strin
 		return fmt.Errorf("placing the supervisor program: %w", err)
 	}
 	return nil
+}
+
+// placeCallCopy puts the supervisor program for arch at sandbox.CallPath, in the directory
+// placeSupervisorCopy has made sure exists. A copy already there is left alone when it is a regular
+// file owned by root that others can read and execute, that the run identity cannot write (not
+// checked for uid 0) and whose content equals the program. Any other regular file is replaced by
+// the archive put, which deletes it and makes a new one, so the path is missing for a moment. What
+// is not a regular file is sandbox.ErrImageUnusable and is neither followed nor replaced.
+//
+// The content is compared here because the daemon rewrites a file put over one of equal content.
+func (r *dockerRuntime) placeCallCopy(ctx context.Context, container string, inst sandbox.Instance, arch string) error {
+	program, err := supervisorProgram(inst, arch)
+	if err != nil {
+		return err
+	}
+	var current bool
+	_, err = r.prestartWalk(ctx, inst.SandboxID, container, sandbox.CallPath, func(h *tar.Header, body io.Reader) (bool, error) {
+		if h.Typeflag != tar.TypeReg {
+			return false, fmt.Errorf("%w: %s is not a regular file", sandbox.ErrImageUnusable, sandbox.CallPath)
+		}
+		if h.Uid != 0 || h.FileInfo().Mode().Perm()&0o005 != 0o005 || (inst.User.UID != 0 && prestartWritableBy(h, inst.User)) {
+			return false, nil
+		}
+		existing, readErr := io.ReadAll(io.LimitReader(body, int64(len(program))+1))
+		if readErr != nil {
+			return false, fmt.Errorf("%w: reading %s: %w", sandbox.ErrRuntimeUnavailable, sandbox.CallPath, readErr)
+		}
+		current = bytes.Equal(existing, program)
+		return false, nil
+	})
+	if err != nil || current {
+		return err
+	}
+	content, err := prestartArchive(prestartEntry{name: path.Base(sandbox.CallPath), mode: prestartCallMode, body: program})
+	if err != nil {
+		return err
+	}
+	if err := r.calls.ArchivePut(ctx, inst.SandboxID, container, client.CopyToContainerOptions{DestinationPath: sandbox.SupervisorDir, Content: content}); err != nil {
+		return fmt.Errorf("placing the call program: %w", err)
+	}
+	return nil
+}
+
+// supervisorProgram is the instance's supervisor program for arch, or sandbox.ErrSupervisorUnavailable
+// when it has none.
+func supervisorProgram(inst sandbox.Instance, arch string) ([]byte, error) {
+	program := inst.Supervisor[arch]
+	if len(program) == 0 {
+		return nil, fmt.Errorf("%w: the instance has no supervisor program for the architecture of the image", sandbox.ErrSupervisorUnavailable)
+	}
+	return program, nil
 }
 
 // prestartExists reports whether the path exists in the container.

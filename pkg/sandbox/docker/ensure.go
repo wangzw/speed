@@ -43,6 +43,11 @@ const defaultRegistryHost = "docker.io"
 // configuration of containerSpec. An existing container is not made again when the configuration
 // changed.
 //
+// In all three cases, a container made, one started again and one that runs, the placement that
+// puts the supervisor program in also puts the same program at sandbox.CallPath, so when Ensure
+// returns the path holds the program for the image's architecture. A path that holds something
+// other than a regular file fails Ensure with sandbox.ErrImageUnusable.
+//
 // A refusal of the daemon that names a mount's sub-path comes back wrapping
 // sandbox.ErrMountNotAllowed, from the first archive-get before the start as well as from the
 // start, and so does its refusal to lay a mount below a level that is no longer a directory.
