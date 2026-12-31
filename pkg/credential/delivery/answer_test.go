@@ -303,7 +303,7 @@ func TestAnswerUsesSnapshotValues(t *testing.T) {
 		user.ExpiresAt = &answerExpiry
 		token := answerFields("token", "T")
 		answerSnapshotValue(r.td.uses, answerEnv, "a", user)
-		r.td.uses.setAlias(answerEnv, "b", fakeAlias{State: credential.UseState{Outcome: credential.OutcomeKeep, Value: token}})
+		r.td.uses.setAlias(string(tablesTestTenant), answerEnv, "b", fakeAlias{State: credential.UseState{Outcome: credential.OutcomeKeep, Value: token}})
 		r.plan(t, answerEnv, false, answerHelperItem("/git", protocolGit,
 			Route{Slots: map[string]string{"username": "${a.user}", "password": "${b.token}"}}))
 		reply, err := r.td.d.Answer(r.ctx, answerEnv, answerGitGet("/git", "github.com"))
