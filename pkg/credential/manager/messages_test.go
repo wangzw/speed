@@ -63,6 +63,34 @@ func TestSettingsDeclareTheirTexts(t *testing.T) {
 	}
 }
 
+// TestLocaleKeysAreAllDeclared checks that every key in the catalog is the text
+// of a setting or the title of a declared audit action, so no entry is left
+// without an owner.
+func TestLocaleKeysAreAllDeclared(t *testing.T) {
+	declared := map[string]bool{}
+	for name := range settingsSchema().Items {
+		key := settingsNamespace + "." + name
+		declared[key+".title"] = true
+		declared[key+".description"] = true
+	}
+	for _, term := range vocabulary().Actions {
+		declared[term.TitleKey] = true
+	}
+	for _, name := range []string{"locales/en-US.json", "locales/zh-CN.json"} {
+		keys := localeKeys(t, messageCatalog.FS, name)
+		for key := range keys {
+			if !declared[key] {
+				t.Errorf("%s holds %q, which no setting or audit action declares", name, key)
+			}
+		}
+		for key := range declared {
+			if _, ok := keys[key]; !ok {
+				t.Errorf("%s has no entry for the declared key %q", name, key)
+			}
+		}
+	}
+}
+
 func localeKeys(t *testing.T, fsys fs.FS, name string) map[string]string {
 	t.Helper()
 	raw, err := fs.ReadFile(fsys, name)
