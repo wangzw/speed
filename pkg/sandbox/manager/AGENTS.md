@@ -59,7 +59,7 @@ file records what a contributor to the package needs and does not restate it.
 | `control.go` | the `Cancel`, `Resize` and `DiscardOutput` methods |
 | `io_target.go` | the lookup of a command or sandbox row for the I/O methods |
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |
-| `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile` and `ReadFile` |
+| `io_input.go`, `io_output.go`, `io_file.go` | `WriteInput`; `Output` and its reader; `WriteFile`, `RemoveFile` and `ReadFile` |
 | `reconcile*.go` | the reconciliation round, one file per area (see Reconciliation) |
 
 The `supervisorCaller` implementation tries each architecture's supervisor in
@@ -153,14 +153,18 @@ which has the same value.
 
 ## Command input, output and files
 
-`WriteInput`, `Output`, `WriteFile` and `ReadFile` live in the `io_*.go`
-files. Every package-level unexported name there starts with `io`; the prefix
-marks the names as belonging to this area, so a new name for another area
-does not collide with it.
+`WriteInput`, `Output`, `WriteFile`, `RemoveFile` and `ReadFile` live in the
+`io_*.go` files. Every package-level unexported name there starts with `io`;
+the prefix marks the names as belonging to this area, so a new name for
+another area does not collide with it.
 
 - **They reach the supervisor only through `supervisorCaller`.** Each method
-  makes one streaming call with its own `Send` and `Recv`; none of them calls
-  `Runtime.Exec` itself. The frame encoding is `internal/wire`, and the
+  makes one call with its own `Send` and `Recv`; none of them calls
+  `Runtime.Exec` itself. `WriteInput`, `Output`, `WriteFile` and `ReadFile`
+  make streaming calls, which `exec-timeout` does not bound. `RemoveFile`
+  makes a short call: `exec-timeout` bounds it, so a supervisor that never
+  answers ends it with `ErrRuntimeUnavailable` even while the caller's
+  context is still valid. The frame encoding is `internal/wire`, and the
   methods never format a frame by hand.
 - **Lookup first, without encrypted columns.** Arguments that need no row
   (`Stream`, `Offset`, a path, a `size`) are checked before the lookup, so a
@@ -221,6 +225,29 @@ does not collide with it.
   after the first frame: a non-`ok` code is returned directly with no reader,
   and the reader counts the bytes it receives and fails with
   `ErrInvalidRequest` past the limit, whatever size the supervisor reported.
+- **`WriteFile` checks its options before the lookup.** A `Mode` with any bit
+  outside `fs.ModePerm` (a directory bit, `setuid`, `setgid`, `sticky`, a
+  symbolic link bit) answers `ErrInvalidRequest` together with the path and
+  `size` checks, ahead of the sandbox state. `Mode` and `Parents` travel in
+  the request header; zero options send `mode` 0 and `parents` false, which
+  the supervisor reads as the defaults. A `not-directory` code, which the
+  supervisor answers for a `Parents` path whose level is not a directory,
+  maps to `ErrInvalidRequest` like the other refusals.
+- **`RemoveFile` refuses a mount target on this side.** After the argument
+  checks and the sandbox lookup, a path equal to a declared mount's `Target`
+  once both are cleaned with `path.Clean` answers `ErrInvalidRequest` without
+  calling the supervisor. A path inside a `Target`, or one that reaches it
+  through a symbolic link, is left to the supervisor, which answers
+  `mount-target` for it. `WriteFile` has no such check and relies on the
+  supervisor alone for a mount's `Target`. The mounts column is decoded with
+  `decodeColumnList`, not `decodeDeclaration`, so `env` is never read.
+- **A first-frame error comes straight back from the method.** `WriteFile`
+  and `RemoveFile` map the response code through `ioCodeErr` and return it;
+  nothing is left for a later read. A `RemoveFile` call sends the header and
+  the end frame with no content to consume, so a repeated `Send` is harmless,
+  and the response is one header followed by the end frame. `remove-file`
+  does not answer `not-found`, so that code, like an unknown one, is
+  malformed.
 
 ## Reconciliation
 

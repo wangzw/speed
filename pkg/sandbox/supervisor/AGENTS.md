@@ -78,6 +78,44 @@ process that runs it:
 | 68 | no handler takes the service name |
 | 69 | nothing takes the request |
 
+## Writing and removing files
+
+`write-file` and `remove-file` act as the sandbox's run identity, the process
+itself, and never name the path or the content on standard error.
+
+- **`write-file` mode.** A request `Mode` of zero keeps the default: the new
+  file is created with `0644` under the process's umask. A non-zero `Mode`
+  gives the file exactly those bits, set on the temporary file's descriptor
+  as soon as it is created, before any data is read, so the content never
+  sits under wider bits; the umask does not reduce them. An existing file is
+  replaced by the new one and does not keep its old mode; a symbolic link
+  target is replaced itself.
+- **`write-file` parents.** With `Parents`, the missing directories on the path
+  are created from the top down before any data is read, each with `0700`
+  regardless of the umask and owned by the run identity. A level that exists
+  as a directory is left as it is. A level that is a symbolic link, whatever
+  it points at, or any other non-directory answers `not-directory`, and
+  nothing below it is created. A path that is not in its cleaned form (a
+  trailing slash, a `.` or `..` element, a repeated slash) answers `invalid`,
+  because the levels follow the cleaned path while the kernel resolves the
+  path as given. That refusal, like the others that need no look at the file
+  system (a relative path, a size over the limit), comes before any level is
+  created, and the levels already created stay when the data phase fails.
+  Without `Parents` a missing level, or one that is not a directory, answers
+  `not-found`.
+- **`remove-file` request.** It reads the header frame and the end frame
+  before it touches anything; a request cut short removes nothing and exits
+  with 1.
+- **`remove-file` behaviour.** A path that is not absolute, or not in its
+  cleaned form as above, answers `invalid` before the file system is looked
+  at. A path that does not exist, or whose parent does not exist or is not a
+  directory, answers `ok`, so the call is idempotent. A directory, empty or
+  not, is never removed and answers `is-directory`. Anything else is unlinked
+  itself and never followed, a symbolic link included, and a dangling one
+  too. An `unlink` that fails with `EACCES`, `EPERM` or `EROFS` answers
+  `permission`, and `EBUSY`, which a file that is a mount's `Target` gives,
+  answers `mount-target`.
+
 ## Adding a subcommand
 
 One subcommand is one file. The file defines the handler and registers it from
