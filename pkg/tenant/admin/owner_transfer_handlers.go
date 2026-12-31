@@ -57,7 +57,7 @@ func (p *product) handleTenantRequestTransfer(ctx context.Context, in requestTra
 
 func (p *product) handleTenantPendingTransfer(ctx context.Context, in pendingTransferInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
 	if !tenant.IsIdentifier(in.ID) {
-		return nil, badRequest()
+		return speedhttp.EmptyReply(http.StatusNotFound), nil
 	}
 	got, ok, err := p.catalog.Get(ctx, tenant.ID(in.ID))
 	if err != nil {
@@ -221,7 +221,7 @@ func (p *product) handleMyTransferRequests(ctx context.Context, _ struct{}, _ *s
 
 func (p *product) handleMyTransferRequest(ctx context.Context, in myTransferInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
 	if !validRequestID(in.Request) {
-		return nil, badRequest()
+		return speedhttp.EmptyReply(http.StatusNotFound), nil
 	}
 	id, ok := authn.FromContext(ctx)
 	if !ok {
@@ -240,7 +240,7 @@ func (p *product) handleMyTransferRequest(ctx context.Context, in myTransferInpu
 
 func (p *product) handleMyTransferConfirm(ctx context.Context, in myTransferInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
 	if !validRequestID(in.Request) {
-		return nil, badRequest()
+		return speedhttp.EmptyReply(http.StatusNotFound), nil
 	}
 	id, ok := authn.FromContext(ctx)
 	if !ok {
@@ -272,7 +272,7 @@ func (p *product) handleMyTransferConfirm(ctx context.Context, in myTransferInpu
 
 func (p *product) handleMyTransferDecline(ctx context.Context, in myTransferInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
 	if !validRequestID(in.Request) {
-		return nil, badRequest()
+		return speedhttp.EmptyReply(http.StatusNotFound), nil
 	}
 	id, ok := authn.FromContext(ctx)
 	if !ok {

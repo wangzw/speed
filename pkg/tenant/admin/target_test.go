@@ -326,6 +326,47 @@ func TestTheTargetReadsOneRequest(t *testing.T) {
 	}
 }
 
+// A path identifier the operation's declaration does not answer 400 for is
+// answered with the declared bare 404, as an absent one is, and writes no
+// ERROR record.
+func TestAMalformedIdentifierInATransferPathIsNotFound(t *testing.T) {
+	cases := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{"read one request", http.MethodGet, pathMyRequest[:len(pathMyRequest)-len(":request")] + "not-a-uuid"},
+		{"confirm", http.MethodPost, pathMyConfirm[:len(pathMyConfirm)-len(":request/confirm")] + "not-a-uuid/confirm"},
+		{"decline", http.MethodPost, pathMyDecline[:len(pathMyDecline)-len(":request/decline")] + "not-a-uuid/decline"},
+		{"pending request of a tenant", http.MethodGet, pathTenants + "/%20/owner/requests/pending"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.catalog.held = tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusActive}
+			r.catalog.found = true
+			r.target.answer(requestForTarget(), true, nil, nil)
+
+			w := r.do(tc.method, tc.path, nil)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 (body %s)", w.Code, w.Body.String())
+			}
+			if w.Body.Len() != 0 {
+				t.Errorf("body = %s, want the bare 404", w.Body.String())
+			}
+			if calls := r.target.recorded(); len(calls) != 0 {
+				t.Errorf("the target surface was called %+v, want no call", calls)
+			}
+			if rows := r.audit.entries(); len(rows) != 0 {
+				t.Errorf("audit rows = %+v, want none", rows)
+			}
+			if strings.Contains(r.logs.String(), "level=ERROR") {
+				t.Errorf("the log carries an ERROR record: %s", r.logs.String())
+			}
+		})
+	}
+}
+
 // Confirmation calls the target surface with the caller's identity, lands the
 // audit row naming the target surface, and answers 204.
 func TestTheTargetConfirmsThroughTheOwnershipTarget(t *testing.T) {
