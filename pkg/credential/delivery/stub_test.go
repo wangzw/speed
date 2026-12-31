@@ -8,21 +8,6 @@ import (
 	"github.com/vislake/speed/pkg/db"
 )
 
-// expectNotImplemented fails the case unless err is errNotImplemented, which
-// matches no sentinel of this package or of the root package.
-func expectNotImplemented(t *testing.T, call string, err error) {
-	t.Helper()
-	if !errors.Is(err, errNotImplemented) {
-		t.Errorf("%s = %v, want errNotImplemented", call, err)
-		return
-	}
-	for name, sentinel := range allSentinels() {
-		if errors.Is(err, sentinel) {
-			t.Errorf("%s matches %s", call, name)
-		}
-	}
-}
-
 // placeholderDelivery builds a delivery with nothing but a dialect, so every
 // seam and method is the placeholder.
 func placeholderDelivery(t *testing.T) *deliverer {
