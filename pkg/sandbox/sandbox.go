@@ -34,11 +34,15 @@ type Sandboxes interface {
 	WriteInput(ctx context.Context, commandID string, r io.Reader, closeAfter bool) (int64, error)
 	Resize(ctx context.Context, commandID string, size TerminalSize) error
 
-	// WriteFile writes the size bytes of r to path inside the sandbox.
+	// WriteFile writes the size bytes of r to path inside the sandbox. path
+	// must be a clean absolute path, with no trailing slash, "." or ".."
+	// element or repeated slash; any other path answers ErrInvalidRequest.
 	WriteFile(ctx context.Context, id, path string, r io.Reader, size int64, opts WriteOptions) error
 	ReadFile(ctx context.Context, id, path string) (io.ReadCloser, error)
 	// RemoveFile removes path inside the sandbox. It succeeds when the path
-	// or its parent does not exist.
+	// or its parent does not exist. path must be a clean absolute path, with
+	// no trailing slash, "." or ".." element or repeated slash; any other
+	// path answers ErrInvalidRequest.
 	RemoveFile(ctx context.Context, id, path string) error
 }
 

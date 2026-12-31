@@ -90,25 +90,36 @@ itself, and never name the path or the content on standard error.
   sits under wider bits; the umask does not reduce them. An existing file is
   replaced by the new one and does not keep its old mode; a symbolic link
   target is replaced itself.
+- **`write-file` path.** Whatever `Parents` says, a path that is not in its
+  cleaned form (a trailing slash, a `.` or `..` element, a repeated slash)
+  answers `invalid` before the file system is looked at, no temporary file is
+  created and no data frame is read: the temporary file is created in the
+  directory the path names lexically, while the rename resolves the path as
+  given, and a `..` after a symbolic link puts the two in different
+  directories. That refusal, like the others that need no look at the file
+  system (a relative path, a size over the limit), comes first.
 - **`write-file` parents.** With `Parents`, the missing directories on the path
   are created from the top down before any data is read, each with `0700`
   regardless of the umask and owned by the run identity. A level that exists
   as a directory is left as it is. A level that is a symbolic link, whatever
   it points at, or any other non-directory answers `not-directory`, and
-  nothing below it is created. A path that is not in its cleaned form (a
-  trailing slash, a `.` or `..` element, a repeated slash) answers `invalid`,
-  because the levels follow the cleaned path while the kernel resolves the
-  path as given. That refusal, like the others that need no look at the file
-  system (a relative path, a size over the limit), comes before any level is
-  created, and the levels already created stay when the data phase fails.
-  Without `Parents` a missing level, or one that is not a directory, answers
-  `not-found`.
+  nothing below it is created. The levels already created stay when a later
+  step fails, the data phase included. Without `Parents` a missing level, or
+  one that is not a directory, answers `not-found`.
+- **Names the file system refuses as too long.** When a system call of
+  `read-file`, `write-file` or `remove-file` fails with `ENAMETOOLONG` (the
+  whole path is over `PATH_MAX`, or one element is over `NAME_MAX`), the
+  answer is `invalid` with exit code 0, and standard error does not carry the
+  path. `write-file` answers it at whichever step meets it (the target's
+  `Lstat`, the temporary file, the rename, a level created for `Parents`) and
+  removes the temporary file as on any failure; the levels created before
+  that step stay, as in the item above.
 - **`remove-file` request.** It reads the header frame and the end frame
   before it touches anything; a request cut short removes nothing and exits
   with 1.
 - **`remove-file` behaviour.** A path that is not absolute, or not in its
-  cleaned form as above, answers `invalid` before the file system is looked
-  at. A path that does not exist, or whose parent does not exist or is not a
+  cleaned form (see `write-file` path), answers `invalid` before the file
+  system is looked at. A path that does not exist, or whose parent does not exist or is not a
   directory, answers `ok`, so the call is idempotent. A directory, empty or
   not, is never removed and answers `is-directory`. Anything else is unlinked
   itself and never followed, a symbolic link included, and a dangling one

@@ -422,8 +422,8 @@ var (
 - `DiscardOutput` 删除一条命令没有读走的输出（REQ-sandbox-049）；命令仍在运行时，它此后的输出也不再保存。所属沙箱须为 `running`。幂等。
 - `Cancel` 请求结束一条运行中的命令：先向它的会话里的全部进程发 `SIGTERM`，宽限期后向仍在的进程发 `SIGKILL`。它不等命令结束；对已结束的命令是空操作，所属沙箱处于什么状态都一样（REQ-sandbox-038）。命令还没有在沙箱里启动时，`Cancel` 使它不再启动，命令随即以 `cancelled` 结束。
 - 凭命令标识的 `WriteInput`、`Resize`、`Output` 与 `DiscardOutput`，以及对还没有结束的命令的 `Cancel`，都要求所属沙箱为 `running`，否则答 `ErrStateConflict`；`Command` 不要求。
-- `WriteFile` 把 `r` 的 `size` 字节写到沙箱内的 `path`，以沙箱的运行身份创建：先写同一目录下的临时文件再改名，读取方不会读到写了一半的内容；`opts.Parents` 为假时它不代建上级目录，为真时建出缺少的各级，归沙箱的运行身份、权限 `0700`（REQ-sandbox-082）；`opts.Mode` 非零时新文件的权限取它的权限位，不经掩码，含权限位之外的位答 `ErrInvalidRequest`（REQ-sandbox-081）；`path` 本身是一条挂载的 `Target`，或运行身份不能在它所在的目录里新建文件时，答 `ErrInvalidRequest`；`r` 给出的字节数与 `size` 不符或 `r` 中途出错时，目标不变。`ReadFile` 交回 `path` 的字节。两者要求沙箱为 `running`，`path` 是绝对路径。`ReadFile` 的 `path` 或 `WriteFile` 的上级目录不存在答 `ErrFileNotFound`；`ReadFile` 的 `path` 不是普通文件、`WriteFile` 的 `path` 是目录、沙箱的运行身份无权读写、`size` 为负，或文件大小超过设置 `file-limit`，答 `ErrInvalidRequest`。这些错误由 `WriteFile` 与 `ReadFile` 直接返回。`ReadFile` 不跟随符号链接，`path` 是符号链接即按不是普通文件处理；`WriteFile` 的 `path` 是符号链接时替换链接本身。
-- `RemoveFile` 以沙箱的运行身份删除沙箱内的 `path`（REQ-sandbox-083）：`path` 或它的上级不存在时成功返回；`path` 是符号链接时删除链接本身；`path` 是目录、是一条挂载的 `Target`，或运行身份无权删除时答 `ErrInvalidRequest`。它要求沙箱为 `running`，`path` 是绝对路径。
+- `WriteFile` 把 `r` 的 `size` 字节写到沙箱内的 `path`，以沙箱的运行身份创建：先写同一目录下的临时文件再改名，读取方不会读到写了一半的内容；`opts.Parents` 为假时它不代建上级目录，为真时建出缺少的各级，归沙箱的运行身份、权限 `0700`（REQ-sandbox-082）；`opts.Mode` 非零时新文件的权限取它的权限位，不经掩码，含权限位之外的位答 `ErrInvalidRequest`（REQ-sandbox-081）；`path` 本身是一条挂载的 `Target`，或运行身份不能在它所在的目录里新建文件时，答 `ErrInvalidRequest`；`r` 给出的字节数与 `size` 不符或 `r` 中途出错时，目标不变。`ReadFile` 交回 `path` 的字节。两者要求沙箱为 `running`，`path` 是绝对路径；`WriteFile` 的 `path` 还须是规整的写法，即与词法规整的结果相同，不带结尾的斜杠、`.` 或 `..` 段和重复的斜杠，否则不看文件系统即答 `ErrInvalidRequest`，因为临时文件建在 `path` 词法上的上级目录里，改名时却按原样解析 `path`，经符号链接的 `..` 会使两者不在同一目录；`ReadFile` 仍只要求绝对路径。`ReadFile` 的 `path` 或 `WriteFile` 的上级目录不存在答 `ErrFileNotFound`；`ReadFile` 的 `path` 不是普通文件、`WriteFile` 的 `path` 是目录、沙箱的运行身份无权读写、`size` 为负，或文件大小超过设置 `file-limit`，答 `ErrInvalidRequest`。这些错误由 `WriteFile` 与 `ReadFile` 直接返回。`ReadFile` 不跟随符号链接，`path` 是符号链接即按不是普通文件处理；`WriteFile` 的 `path` 是符号链接时替换链接本身。
+- `RemoveFile` 以沙箱的运行身份删除沙箱内的 `path`（REQ-sandbox-083）：`path` 或它的上级不存在时成功返回；`path` 是符号链接时删除链接本身；`path` 是目录、是一条挂载的 `Target`，或运行身份无权删除时答 `ErrInvalidRequest`。它要求沙箱为 `running`，`path` 是规整的绝对路径，不规整答 `ErrInvalidRequest`。
 - 声明了 `Calls` 的沙箱在 `running` 期间承接沙箱里发出的请求，见“沙箱向外的请求”。`Calls` 参与同键的声明是否相同的比较。
 - `Sandbox.Arch` 是后端在建立计算实例时得知的架构（REQ-sandbox-086），此后不变。
 - `ScratchDir` 在每个计算实例里都存在（REQ-sandbox-087）：后端在计算实例每次启动之前把它建出，归沙箱的运行身份，权限 `0700`；已存在的目录把属主与权限改正，那个路径上是别的类型即答 `ErrImageUnusable`。Docker 后端在“启动之前的查看”里经 archive 端点查看并放入这个目录项，与它把记录卷的根交给运行身份的做法相同。升级之前已在运行的计算实例要到下一次启动才有它。镜像里没有运行身份可写的目录时，业务模块要放进沙箱并执行的程序放在这里。它不是持久的：计算实例被重建之后其中的内容不在。
@@ -1049,9 +1049,9 @@ RowsAffected == 0 → 该范围到上限
 
 | 情形 | 表现 |
 |---|---|
-| 声明或请求的格式不合法，uid 或 gid 0 未放开，文件超过 `file-limit`，读写的路径是目录或沙箱的运行身份无权读写 | `ErrInvalidRequest`，不落行 |
+| 声明或请求的格式不合法，uid 或 gid 0 未放开，文件超过 `file-limit`，读写的路径是目录或沙箱的运行身份无权读写，路径超过沙箱里文件系统的长度上限（总长或其中一段） | `ErrInvalidRequest`，不落行 |
 | `ReadFile` 的路径或 `WriteFile` 的上级目录不存在 | `ErrFileNotFound` |
-| `RemoveFile` 的路径是目录、是一条挂载的 `Target`，或运行身份无权删除；`WriteFile` 的 `Mode` 含权限位之外的位，`Parents` 途中某一级不是目录 | `ErrInvalidRequest` |
+| `RemoveFile` 的路径是目录、是一条挂载的 `Target`，或运行身份无权删除；`WriteFile` 的 `Mode` 含权限位之外的位，`Parents` 途中某一级不是目录；`WriteFile` 或 `RemoveFile` 的 `path` 不规整 | `ErrInvalidRequest` |
 | 沙箱里发请求时沙箱没有声明 `Calls`，或没有副本在承接 | `call` 以退出码 69 结束 |
 | 沙箱里发请求的服务名没有处理方 | `call` 以退出码 68 结束 |
 | `HandleCall` 答错误或超过 `call-timeout`，请求或应答超过 `call-limit` | `call` 以退出码 1 结束，成因在标准错误里 |

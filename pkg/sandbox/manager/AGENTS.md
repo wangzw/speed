@@ -238,6 +238,14 @@ another area does not collide with it.
   then answers `ErrCommandNotFound` or `ErrSandboxNotFound` (a tombstone
   counts as missing) and `ErrStateConflict` when the sandbox is not
   `running`. It never reads `env`, `argv` or `dir` and takes no lease.
+- **Paths are judged for length here and for form by the supervisor.**
+  `ReadFile`, `WriteFile` and `RemoveFile` refuse a path whose encoded header
+  frame is over `wire.MaxHeaderPayload` before the lookup, with
+  `ErrInvalidRequest` and no call. They do not judge whether a path is in its
+  cleaned form. The supervisor answers `invalid` for a `WriteFile` or
+  `RemoveFile` path that is not, and for a path of any of the three that the
+  file system in the sandbox refuses as too long; `ioCodeErr` maps `invalid`
+  to `ErrInvalidRequest`.
 - **Input is acknowledged frame by frame.** `WriteInput` sends the header
   frame before it reads the caller's reader, then at most one data frame in
   flight, each of at most `wire.MaxDataPayload` bytes, and waits for its
