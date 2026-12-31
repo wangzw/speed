@@ -268,7 +268,7 @@ func TestSupervisorReplyCodes(t *testing.T) {
 	all := []wire.Code{
 		wire.CodeOK, wire.CodeNotFound, wire.CodeNotRegular, wire.CodeIsDirectory, wire.CodePermission,
 		wire.CodeTooLarge, wire.CodeMountTarget, wire.CodeStaleGeneration, wire.CodeNoInput, wire.CodeNoTTY,
-		wire.CodeFinished, wire.CodeInvalid,
+		wire.CodeFinished, wire.CodeInvalid, wire.CodeNotDirectory,
 	}
 	want := map[wire.Subcommand]map[wire.Code]error{
 		wire.SubRun:     {wire.CodeOK: nil, wire.CodeStaleGeneration: errRunStaleGeneration},
