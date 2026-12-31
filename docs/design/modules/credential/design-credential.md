@@ -917,7 +917,7 @@ type Signer interface {
 
 刷新失败不改变凭据的状态，`Directory` 照常交回位置；刷新之后 `Inspect` 报告登录已失效的，凭据变为 `StateInvalid`。`credential.manager` 在每一轮目录扫描时调 `Runner.Sweep`。
 
-**本模块写目录。** 按快照把目录建回来，以及删除时清空目录，先经种类的 `Lock` 拿工具的锁；通用种类没有锁。写入逐个文件以“写临时文件再改名”完成，不整个替换目录：整个目录改名之后，已经拿着它的使用者看到的仍是旧的那一个。
+**本模块写目录。** 按快照把目录建回来，以及删除时清空目录，先经种类的 `Lock` 拿工具的锁；通用种类没有锁。写入逐个文件以“写临时文件再改名”完成，不整个替换目录：整个目录改名之后，已经拿着它的使用者看到的仍是旧的那一个。目录被删除之后再建回，已经拿着它的使用者仍停在已删除的那一个上，写入失败，直到重新挂上它；在沙箱载体上，这要等沙箱下一次恢复。
 
 ### 租户与成员
 
@@ -1105,7 +1105,7 @@ type Dir interface {
     Mkdir(name string) error                                  // 建目录式的锁用它
     Rmdir(name string) error
     Touch(name string) error
-    Flock(ctx context.Context, name string) (unlock func(), err error) // 对目录里的一个普通文件加文件锁
+    Flock(ctx context.Context, name string) (unlock func(), err error) // 对目录里的一个普通文件加 flock(2) 文件锁，与 fcntl 记录锁互不可见
 }
 
 type DirState struct {
