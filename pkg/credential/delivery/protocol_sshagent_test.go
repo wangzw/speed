@@ -33,8 +33,8 @@ var agentEnv = credential.Holder{Kind: fakeCarrierKind, ID: "env-agent"}
 
 const agentPath = "/usr/local/bin/speed-agent"
 
-// agentHelper returns an ssh-agent helper item with routes.
-func agentHelper(routes ...Route) HelperTarget {
+// agentTarget returns an ssh-agent helper item with routes.
+func agentTarget(routes ...Route) HelperTarget {
 	return HelperTarget{Path: agentPath, Protocol: protocolSSHAgent, Socket: "/run/speed/agent.sock", Routes: routes}
 }
 
@@ -207,7 +207,7 @@ func TestAnswerAgentListMergesKeys(t *testing.T) {
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k1.pub, k2.pub}})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{Keys: []credential.PublicKey{k2b, k3.pub}})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "f", fakeAlias{Keys: []credential.PublicKey{kf.pub}})
-	helper := agentHelper(
+	helper := agentTarget(
 		agentRoute("github.com", "a"),
 		agentRoute("", "b"),
 		agentRoute("gitlab.com", "a"),
@@ -237,10 +237,10 @@ func TestAnswerAgentListMergesKeys(t *testing.T) {
 
 	empty := agentNewRig(t)
 	empty.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{})
-	if got := empty.ask(t, agentHelper(agentRoute("", "a")), false, agentListMsg, nil); !bytes.Equal(got, helperwire.IdentitiesAnswer(nil)) {
+	if got := empty.ask(t, agentTarget(agentRoute("", "a")), false, agentListMsg, nil); !bytes.Equal(got, helperwire.IdentitiesAnswer(nil)) {
 		t.Errorf("the listing without keys = %x, want zero keys", got)
 	}
-	if got := empty.ask(t, agentHelper(), false, agentListMsg, nil); !bytes.Equal(got, helperwire.IdentitiesAnswer(nil)) {
+	if got := empty.ask(t, agentTarget(), false, agentListMsg, nil); !bytes.Equal(got, helperwire.IdentitiesAnswer(nil)) {
 		t.Errorf("the listing without routes = %x, want zero keys", got)
 	}
 	empty.expectNoAudit(t)
@@ -253,7 +253,7 @@ func TestAnswerAgentListSkipsFailingAlias(t *testing.T) {
 	r := agentNewRig(t)
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{KeysErr: fmt.Errorf("disabled: %w", credential.ErrUnavailable)})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{Keys: []credential.PublicKey{k.pub}})
-	helper := agentHelper(agentRoute("", "a"), agentRoute("", "b"), agentRoute("", "missing"))
+	helper := agentTarget(agentRoute("", "a"), agentRoute("", "b"), agentRoute("", "missing"))
 
 	got := r.ask(t, helper, false, agentListMsg, nil)
 	if want := helperwire.IdentitiesAnswer([]helperwire.AgentIdentity{{Blob: k.pub.Blob, Comment: "b"}}); !bytes.Equal(got, want) {
@@ -274,7 +274,7 @@ func TestAnswerAgentSignFirstHolder(t *testing.T) {
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k1.pub}, Signature: []byte("sig-a")})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{Keys: []credential.PublicKey{k2.pub}, Signature: []byte("sig-b")})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "c", fakeAlias{Keys: []credential.PublicKey{k2.pub}, Signature: []byte("sig-c")})
-	helper := agentHelper(agentRoute("", "a"), agentRoute("", "b"), agentRoute("", "c"))
+	helper := agentTarget(agentRoute("", "a"), agentRoute("", "b"), agentRoute("", "c"))
 
 	got := r.ask(t, helper, false, agentSignMsg(k2.pub.Blob, []byte("data"), 0), nil)
 	if !bytes.Equal(got, helperwire.SignResponse([]byte("sig-b"))) {
@@ -312,7 +312,7 @@ func TestAnswerAgentSignPassesRequest(t *testing.T) {
 			r := agentNewRig(t)
 			r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, Signature: []byte("sig")})
 			data := []byte("data to sign")
-			got := r.ask(t, agentHelper(agentRoute("", "a")), false, agentSignMsg(k.pub.Blob, data, tc.flags), tc.hostKey)
+			got := r.ask(t, agentTarget(agentRoute("", "a")), false, agentSignMsg(k.pub.Blob, data, tc.flags), tc.hostKey)
 			if !bytes.Equal(got, helperwire.SignResponse([]byte("sig"))) {
 				t.Errorf("the reply is not the signature (%d bytes)", len(got))
 			}
@@ -340,7 +340,7 @@ func TestAnswerAgentSignCoreErrorFails(t *testing.T) {
 		t.Run(cause.Error(), func(t *testing.T) {
 			r := agentNewRig(t)
 			r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, SignErr: fmt.Errorf("signing: %w", cause)})
-			got := r.ask(t, agentHelper(agentRoute("", "a")), false, agentSignMsg(k.pub.Blob, []byte("data"), 0), nil)
+			got := r.ask(t, agentTarget(agentRoute("", "a")), false, agentSignMsg(k.pub.Blob, []byte("data"), 0), nil)
 			if !bytes.Equal(got, helperwire.Failure()) {
 				t.Errorf("the reply is %x, want the agent's failure", got)
 			}
@@ -360,7 +360,7 @@ func TestAnswerAgentSignNoHolderAudited(t *testing.T) {
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k1.pub}, Signature: []byte("sig")})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{Keys: []credential.PublicKey{k2.pub}, Signature: []byte("sig")})
 
-	got := r.ask(t, agentHelper(agentRoute("", "a"), agentRoute("", "b")), false, agentSignMsg(other.pub.Blob, []byte("data"), 0), nil)
+	got := r.ask(t, agentTarget(agentRoute("", "a"), agentRoute("", "b")), false, agentSignMsg(other.pub.Blob, []byte("data"), 0), nil)
 	if !bytes.Equal(got, helperwire.Failure()) {
 		t.Errorf("the reply is %x, want the agent's failure", got)
 	}
@@ -377,7 +377,7 @@ func TestAnswerAgentSignNoHolderAudited(t *testing.T) {
 func TestAnswerAgentSignKeysErrorAudited(t *testing.T) {
 	k, other := agentEd25519(t, 1, "b"), agentEd25519(t, 2, "x")
 	failing := fakeAlias{KeysErr: fmt.Errorf("disabled: %w", credential.ErrUnavailable)}
-	helper := agentHelper(agentRoute("", "c"), agentRoute("", "b"), agentRoute("", "a"))
+	helper := agentTarget(agentRoute("", "c"), agentRoute("", "b"), agentRoute("", "a"))
 
 	r := agentNewRig(t)
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", failing)
@@ -404,7 +404,7 @@ func TestAnswerAgentSessionBindSuccess(t *testing.T) {
 	r := agentNewRig(t)
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{})
 	hostKey := agentEd25519(t, 9, "host").pub.Blob
-	got := r.ask(t, agentHelper(agentRoute("", "a")), false, agentSessionBindMsg(hostKey), nil)
+	got := r.ask(t, agentTarget(agentRoute("", "a")), false, agentSessionBindMsg(hostKey), nil)
 	if !bytes.Equal(got, helperwire.Success()) {
 		t.Errorf("the reply is %x, want the agent's success", got)
 	}
@@ -442,7 +442,7 @@ func TestAnswerAgentOtherRequestsFail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := agentNewRig(t)
 			r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, Signature: []byte("sig")})
-			if got := r.ask(t, agentHelper(agentRoute("", "a")), false, tc.msg, nil); !bytes.Equal(got, helperwire.Failure()) {
+			if got := r.ask(t, agentTarget(agentRoute("", "a")), false, tc.msg, nil); !bytes.Equal(got, helperwire.Failure()) {
 				t.Errorf("the reply is %x, want the agent's failure", got)
 			}
 			if n := r.td.uses.keysCalls.count() + r.td.uses.signCalls.count(); n != 0 {
@@ -460,7 +460,7 @@ func TestAnswerAgentWithdrawnFails(t *testing.T) {
 	k := agentEd25519(t, 1, "a")
 	r := agentNewRig(t)
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, Signature: []byte("sig")})
-	helper := agentHelper(agentRoute("", "a"))
+	helper := agentTarget(agentRoute("", "a"))
 
 	for name, msg := range map[string][]byte{
 		"list":         agentListMsg,
@@ -488,9 +488,9 @@ func TestAnswerAgentAuditCarriesNoData(t *testing.T) {
 	r := agentNewRig(t)
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, Signature: signature})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{KeysErr: credential.ErrUnavailable})
-	r.ask(t, agentHelper(agentRoute("", "a")), false, agentSignMsg(other.pub.Blob, data, 0), hostKey)
-	r.ask(t, agentHelper(agentRoute("", "b")), false, agentSignMsg(other.pub.Blob, data, 0), hostKey)
-	r.ask(t, agentHelper(agentRoute("", "a")), true, agentSignMsg(k.pub.Blob, data, 0), hostKey)
+	r.ask(t, agentTarget(agentRoute("", "a")), false, agentSignMsg(other.pub.Blob, data, 0), hostKey)
+	r.ask(t, agentTarget(agentRoute("", "b")), false, agentSignMsg(other.pub.Blob, data, 0), hostKey)
+	r.ask(t, agentTarget(agentRoute("", "a")), true, agentSignMsg(k.pub.Blob, data, 0), hostKey)
 
 	entries := r.td.audit.taken()
 	if len(entries) != 3 {
@@ -618,7 +618,7 @@ func TestAnswerAgentMatchesKeyring(t *testing.T) {
 	r.td.uses.signFn = func(_ context.Context, _ credential.Holder, alias string, req credential.SignRequest) ([]byte, error) {
 		return agentSign(byAlias[alias].signer, req.Data, req.Flags)
 	}
-	helper := agentHelper(agentRoute("", "ed"), agentRoute("", "rsa"))
+	helper := agentTarget(agentRoute("", "ed"), agentRoute("", "rsa"))
 	data := []byte("session data to sign")
 
 	for _, tc := range []struct {
@@ -677,7 +677,7 @@ func TestAnswerAgentRecordsHelperRequests(t *testing.T) {
 			for alias, a := range tc.aliases {
 				r.td.uses.setAlias("tenant-agent", agentEnv, alias, a)
 			}
-			r.ask(t, agentHelper(agentRoute("", "a")), tc.withdrawn, tc.msg, nil)
+			r.ask(t, agentTarget(agentRoute("", "a")), tc.withdrawn, tc.msg, nil)
 			points := sumPoints(t, collected(t, r.reader, helperRequestsInstrument))
 			if len(points) != 1 {
 				t.Fatalf("%d data points were counted, want one", len(points))
