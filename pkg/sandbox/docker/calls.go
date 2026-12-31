@@ -163,9 +163,10 @@ var _ client.ResponseHook = recordStatus
 
 // calls is the daemon the backend talks to, wrapped so that every call writes one record through
 // the module's logger: Info on success, Error on failure, except that a not-found answer to a probe
-// (see operation.isProbe) is written at Info. Each method takes the sandbox the call belongs to
-// right after the context; "" leaves the sandbox_id field out, as for the networks and mount source
-// volumes made at start and for the listings.
+// (see operation.isProbe) is written at Info and a failure returned after the call's context was
+// canceled is written at Debug; a context past its deadline is not canceled. Each method takes the
+// sandbox the call belongs to right after the context; "" leaves the sandbox_id field out, as for
+// the networks and mount source volumes made at start and for the listings.
 //
 // A record carries operation, sandbox_id, duration_ms, outcome and, on failure, cause and
 // http_status; Exec adds subcommand and exit_code. It carries no environment value, command line,
@@ -188,7 +189,7 @@ func newCalls(d daemon, logger *slog.Logger) *calls {
 	return &calls{d: d, logger: logger}
 }
 
-func (c *calls) record(op operation, sandboxID string, started time.Time, st *callStatus, err error, extra ...any) {
+func (c *calls) record(op operation, sandboxID string, started time.Time, st *callStatus, canceled bool, err error, extra ...any) {
 	attrs := make([]any, 0, 16+len(extra))
 	attrs = append(attrs, "operation", string(op))
 	if sandboxID != "" {
@@ -207,7 +208,10 @@ func (c *calls) record(op operation, sandboxID string, started time.Time, st *ca
 		attrs = append(attrs, "http_status", code)
 	}
 	level := slog.LevelError
-	if cause == causeNotFound && op.isProbe() {
+	switch {
+	case canceled:
+		level = slog.LevelDebug
+	case cause == causeNotFound && op.isProbe():
 		level = slog.LevelInfo
 	}
 	c.logger.Log(context.Background(), level, logPrefix+"a daemon call failed", attrs...)
@@ -259,7 +263,7 @@ func call[T any](ctx context.Context, c *calls, op operation, sandboxID string, 
 	st := &callStatus{}
 	started := time.Now()
 	res, err := fn(context.WithValue(ctx, callStatusKey{}, st))
-	c.record(op, sandboxID, started, st, err)
+	c.record(op, sandboxID, started, st, errors.Is(ctx.Err(), context.Canceled), err)
 	if err != nil {
 		return zero, wrapDaemonError(op, err)
 	}
@@ -442,7 +446,7 @@ func (c *calls) Exec(ctx context.Context, sandboxID, name string, req sandbox.Ex
 	if err == nil {
 		extra = append(extra, "exit_code", res.ExitCode)
 	}
-	c.record(opExec, sandboxID, started, st, err, extra...)
+	c.record(opExec, sandboxID, started, st, errors.Is(ctx.Err(), context.Canceled), err, extra...)
 	if err != nil {
 		return execResult{}, wrapDaemonError(opExec, err)
 	}

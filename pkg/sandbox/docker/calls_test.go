@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -398,6 +399,130 @@ func TestACallTheContextEndedBeforeWritesNoRecord(t *testing.T) {
 			}
 			if n := d.total(); n != 0 {
 				t.Errorf("%d calls reached the daemon", n)
+			}
+		})
+	}
+}
+
+// TestAFailureAfterTheContextWasCanceledIsRecordedAtDebug checks that a call whose context is
+// canceled while the daemon holds it records its failure at debug level, judged by the context and
+// not by the error, while a failure under a live context or after its deadline passed stays at
+// error level, or at info for a probe's not-found answer.
+func TestAFailureAfterTheContextWasCanceledIsRecordedAtDebug(t *testing.T) {
+	notFound := func(context.Context) error { return fmt.Errorf("no such container: %w", errdefs.ErrNotFound) }
+	caseOf := func(op operation) opCase {
+		cases := operationCases()
+		return cases[slices.IndexFunc(cases, func(tc opCase) bool { return tc.op == op })]
+	}
+	inFlight := func(t *testing.T, tc opCase, answer func(ctx context.Context) error) map[string]any {
+		t.Helper()
+		c, d, logs := newTestCalls(t)
+		d.on(tc.method, func(call fakeCall) (any, error) {
+			<-call.Ctx.Done()
+			return nil, answer(call.Ctx)
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tc.run(ctx, c, tc.idFor()) }()
+		eventually(t, coretest.Scale(5*time.Second), "the call to reach the daemon", func() bool { return len(d.received(tc.method)) == 1 })
+		cancel()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("a call whose context ended succeeded")
+			}
+		case <-time.After(coretest.Scale(5 * time.Second)):
+			t.Fatal("the call did not return after its context ended")
+		}
+		recs := logs.records(t)
+		if len(recs) != 1 {
+			t.Fatalf("wrote %d records, want 1: %s", len(recs), logs.text())
+		}
+		return recs[0]
+	}
+
+	for _, tc := range operationCases() {
+		t.Run(string(tc.op)+"/canceled", func(t *testing.T) {
+			rec := inFlight(t, tc, func(ctx context.Context) error { return ctx.Err() })
+			if rec["level"] != "DEBUG" || rec["operation"] != string(tc.op) || rec["outcome"] != "failed" || rec["cause"] != "canceled" {
+				t.Errorf("the record is %v", rec)
+			}
+			if _, has := rec["duration_ms"]; !has {
+				t.Errorf("the record has no duration_ms: %v", rec)
+			}
+			checkSandboxID(t, tc, rec)
+		})
+	}
+
+	t.Run("a broken stream after the context was canceled", func(t *testing.T) {
+		rec := inFlight(t, caseOf(opContainerList), func(context.Context) error { return io.ErrUnexpectedEOF })
+		if rec["level"] != "DEBUG" || rec["outcome"] != "failed" || rec["cause"] != "connection" {
+			t.Errorf("the record is %v", rec)
+		}
+	})
+
+	t.Run("a probe's not-found answer after the context was canceled", func(t *testing.T) {
+		rec := inFlight(t, caseOf(opContainerInspect), notFound)
+		if rec["level"] != "DEBUG" || rec["outcome"] != "failed" || rec["cause"] != "not-found" {
+			t.Errorf("the record is %v", rec)
+		}
+	})
+
+	expired := []struct {
+		name   string
+		op     operation
+		answer func(ctx context.Context) error
+		level  string
+		cause  string
+	}{
+		{"a deadline that passes in flight", opContainerList, context.Context.Err, "ERROR", "deadline-exceeded"},
+		{"a probe's not-found answer after the deadline passed", opContainerInspect, notFound, "INFO", "not-found"},
+	}
+	for _, ec := range expired {
+		t.Run(ec.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tc := caseOf(ec.op)
+				c, d, logs := newTestCalls(t)
+				d.on(tc.method, func(call fakeCall) (any, error) {
+					<-call.Ctx.Done()
+					return nil, ec.answer(call.Ctx)
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				if err := tc.run(ctx, c, tc.idFor()); err == nil {
+					t.Fatal("a call whose deadline passed succeeded")
+				}
+				recs := logs.records(t)
+				if len(recs) != 1 || recs[0]["level"] != ec.level || recs[0]["outcome"] != "failed" || recs[0]["cause"] != ec.cause {
+					t.Errorf("records are %v", recs)
+				}
+			})
+		})
+	}
+
+	live := []struct {
+		name  string
+		op    operation
+		err   error
+		level string
+		cause string
+	}{
+		{"the context's error under a live context", opContainerList, context.Canceled, "ERROR", "canceled"},
+		{"an ordinary failure", opContainerList, fmt.Errorf("boom: %w", errdefs.ErrInternal), "ERROR", "internal"},
+		{"a probe's not-found answer", opContainerInspect, fmt.Errorf("no such container: %w", errdefs.ErrNotFound), "INFO", "not-found"},
+	}
+	for _, lc := range live {
+		t.Run(lc.name, func(t *testing.T) {
+			tc := caseOf(lc.op)
+			c, d, logs := newTestCalls(t)
+			d.fail(tc.method, lc.err)
+			if err := tc.run(t.Context(), c, tc.idFor()); err == nil {
+				t.Fatal("a failing call succeeded")
+			}
+			recs := logs.records(t)
+			if len(recs) != 1 || recs[0]["level"] != lc.level || recs[0]["outcome"] != "failed" || recs[0]["cause"] != lc.cause {
+				t.Errorf("records are %v", recs)
 			}
 		})
 	}

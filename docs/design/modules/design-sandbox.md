@@ -1030,6 +1030,8 @@ RowsAffected == 0 → 该范围到上限
 
 镜像名、挂载源的根目录与仓库凭据不进记录；`registries` 的口令经工厂的 `Secrets` 钩子登记为日志的字面量脱敏匹配器。上下文在调用发出之前已结束时不写记录。
 
+记录的级别：成功记 `Info`；失败返回时调用所用的上下文已因取消而结束的记 `Debug`，不论 `cause` 是哪一类；其余失败中，探测得到 `not-found` 的记 `Info`，别的记 `Error`，上下文因超过期限而结束的也归入其余失败。探测指调用方接受对象不存在的调用，分两类：询问对象是否存在的 `image-inspect`、`container-inspect`、`network-inspect`、`volume-inspect`、`archive-get`、`archive-stat`；以对象不存在为目标状态的 `container-stop`、`container-remove`、`volume-remove`。
+
 **指标。** `sandbox.manager` 取到 `observability.MeterProvider` 时在名为 `sandbox` 的 Meter 上报下列仪器，取不到时不报，行为不变：
 
 | 仪器 | 类型 | 单位 | 属性 | 含义 |
