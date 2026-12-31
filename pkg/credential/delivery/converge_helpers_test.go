@@ -2,11 +2,13 @@ package delivery
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/credential"
+	"github.com/vislake/speed/pkg/credential/internal/helperwire"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -160,4 +162,126 @@ func (f *convergeFixture) usesCalls() int {
 // filePlan is a plan of one file item at path with template value.
 func filePlan(path, value string, mode fs.FileMode) Plan {
 	return Plan{Items: []Item{{File: &FileTarget{Path: path, Mode: mode}, Value: value}}}
+}
+
+// helperPrograms are the helper programs the helper fixtures configure. Their
+// digests are not the programs' SHA-256, so a digest computed from the program
+// instead of taken from the configuration shows.
+var helperPrograms = map[string]string{"amd64": "program-amd64", "arm64": "program-arm64"}
+
+// helperProgramDigest is the configured digest of the helper program of arch.
+func helperProgramDigest(arch string) string { return "digest-" + arch }
+
+// helperConfig configures a helper program for each architecture of
+// helperPrograms.
+func helperConfig() config {
+	cfg := config{helpers: map[string][]byte{}, helperDigests: map[string]string{}}
+	for arch, program := range helperPrograms {
+		cfg.helpers[arch] = []byte(program)
+		cfg.helperDigests[arch] = helperProgramDigest(arch)
+	}
+	return cfg
+}
+
+// convergeChannel is the channel the helper fixtures' carrier gives.
+var convergeChannel = helperwire.Channel{Kind: "unix", Path: "/run/credential/channel.sock"}
+
+// encodedChannel is the form in which a carrier gives ch.
+func encodedChannel(t *testing.T, ch helperwire.Channel) []byte {
+	t.Helper()
+	b, err := helperwire.EncodeChannel(ch)
+	if err != nil {
+		t.Fatalf("encoding the channel %+v: %v", ch, err)
+	}
+	return b
+}
+
+// newHelperFixture is a convergence fixture configured with helperPrograms
+// whose carrier reports the amd64 architecture and gives convergeChannel.
+func newHelperFixture(t *testing.T, e engine, opts ...testOption) *convergeFixture {
+	t.Helper()
+	f := newConvergeFixture(t, e, append([]testOption{withConfig(helperConfig())}, opts...)...)
+	f.td.carrier.Info.Arch = "amd64"
+	f.td.carrier.Channel = encodedChannel(t, convergeChannel)
+	return f
+}
+
+// helperTargetOf is a helper item at path of the protocol whose routes, one per
+// alias, answer from that alias's token field; an ssh-agent item listens at
+// /run/agent.sock.
+func helperTargetOf(protocol, path string, aliases ...string) HelperTarget {
+	h := HelperTarget{Path: path, Protocol: protocol}
+	if protocol == protocolSSHAgent {
+		h.Socket = "/run/agent.sock"
+	}
+	for i, alias := range aliases {
+		h.Routes = append(h.Routes, Route{
+			Host:  fmt.Sprintf("host-%d", i),
+			Slots: map[string]string{protocols[protocol].slots[0]: "${" + alias + ".token}"},
+		})
+	}
+	return h
+}
+
+// helperPlan is a plan of the helper items.
+func helperPlan(helpers ...HelperTarget) Plan {
+	var p Plan
+	for _, h := range helpers {
+		p.Items = append(p.Items, Item{Helper: &h})
+	}
+	return p
+}
+
+// tokenState is a value outcome whose only field, token, is s.
+func tokenState(s string, version int64) credential.UseState {
+	return credential.UseState{Outcome: credential.OutcomeValue, Value: convergeValue(map[string]string{"token": s}, version, nil)}
+}
+
+// noValueState is an outcome without a value, for the reason.
+func noValueState(reason credential.Reason) credential.UseState {
+	return credential.UseState{Outcome: credential.OutcomeNone, Reason: reason}
+}
+
+// setStates makes the core report states for the aliases of convergeEnv.
+func (f *convergeFixture) setStates(states map[string]credential.UseState) {
+	for alias, state := range states {
+		f.setState(alias, state)
+	}
+}
+
+// helperRows runs desiredHelpers over p and states with the fixture's carrier,
+// as the convergence does under its lease.
+func (f *convergeFixture) helperRows(p Plan, states map[string]credential.UseState) (map[rowKey]desiredRow, error) {
+	c := &convergence{
+		env: convergeEnv, carrier: f.td.carrier, info: f.td.carrier.Info,
+		plan: p, snapshot: snapshotOf(states),
+	}
+	rows, err := f.engine.desiredHelpers(f.ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[rowKey]desiredRow, len(rows))
+	for _, r := range rows {
+		out[rowKey{r.class, r.path}] = r
+	}
+	return out, nil
+}
+
+// desiredHelperRows is helperRows for a case that expects no error.
+func (f *convergeFixture) desiredHelperRows(t *testing.T, p Plan, states map[string]credential.UseState) map[rowKey]desiredRow {
+	t.Helper()
+	rows, err := f.helperRows(p, states)
+	if err != nil {
+		t.Fatalf("desiredHelpers = %v", err)
+	}
+	return rows
+}
+
+// seedSocketRow inserts the signing socket row of the helper item at path.
+func (f *convergeFixture) seedSocketRow(t *testing.T, path, socket, desired, written string) deliveryRow {
+	t.Helper()
+	row := tablesBareDeliveryRow(tablesTestTenant, convergeEnv.Kind, convergeEnv.ID, classSocket, path)
+	row.Socket, row.DesiredDigest, row.WrittenDigest = socket, desired, written
+	tablesMustCreate(t, f.td.database, "the socket row "+path, &row)
+	return row
 }

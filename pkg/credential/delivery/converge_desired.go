@@ -19,15 +19,31 @@ import (
 // defaultFileMode is the mode of a file item whose FileTarget.Mode is zero.
 const defaultFileMode fs.FileMode = 0o600
 
+// The reasons a delivery row records beside the ones the credential layer
+// gives.
+const (
+	// reasonWriteFailed marks a thing the environment could not be given.
+	reasonWriteFailed = "write-failed"
+	// reasonUnsupported marks a helper item the configuration has no program
+	// for in the environment's architecture.
+	reasonUnsupported = "unsupported"
+)
+
 // desiredRow is what one delivery row should hold after a convergence.
 type desiredRow struct {
 	class string
 	path  string
+	// socket is where a signing socket listens; empty on every other class.
+	socket string
 	// digest is the SHA-256 of content and mode; empty means the thing should
 	// not exist.
 	digest  string
 	content []byte
 	mode    fs.FileMode
+	// deferred means the row cannot be worked out now: a row in the table stays
+	// as it is, except that a non-empty reason is recorded, and the convergence
+	// is not complete.
+	deferred bool
 	// keep means the current row stays as it is when its content is certain,
 	// and no row is inserted when there is none.
 	keep bool
@@ -96,6 +112,20 @@ func templateAliases(t *template) []string {
 	return out
 }
 
+// desiredRows returns the desired rows of c's plan: those of the file items,
+// then those of the helper items.
+func (e *convergeEngine) desiredRows(ctx context.Context, c *convergence, scope renderScope) ([]desiredRow, error) {
+	files, err := desiredFiles(c.plan, c.snapshot, scope)
+	if err != nil {
+		return nil, err
+	}
+	helpers, err := e.desiredHelpers(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return append(files, helpers...), nil
+}
+
 // desiredFiles returns the desired row of every file item of p, in plan order.
 // A file one of whose aliases has no value should not exist, with that
 // alias's reason; one that references a missing field likewise, with reason
@@ -152,8 +182,9 @@ func contentDigest(mode fs.FileMode, content []byte) string {
 // lost and makes the delivery table match c.desired. A desired row without a
 // table row is inserted unless it should not exist or keeps the current
 // state; a table row whose content is certain stays when its item keeps the
-// current state; every other row takes the desired digest, and a row no
-// desired row names takes the empty digest.
+// current state; a table row whose desired row is deferred takes at most its
+// reason; every other row takes the desired digest, and a row no desired row
+// names takes the empty digest.
 func (e *convergeEngine) record(ctx context.Context, c *convergence) error {
 	return e.inLease(ctx, c, func(tx *gorm.DB) error {
 		if c.dirsChanged {
@@ -180,24 +211,30 @@ func (e *convergeEngine) record(ctx context.Context, c *convergence) error {
 			named[key] = true
 			have, ok := existing[key]
 			switch {
+			case want.deferred:
+				if ok && want.reason != "" {
+					if err := e.updateRow(tx, c, have, map[string]any{"reason": want.reason}); err != nil {
+						return err
+					}
+				}
 			case !ok && (want.digest == "" || want.keep):
 			case !ok:
 				if err := tx.Create(&deliveryRow{
 					TenantID: tenant.ID(c.tenantID), Kind: c.env.Kind, ID: c.env.ID,
-					Class: want.class, Path: want.path, DesiredDigest: want.digest,
+					Class: want.class, Path: want.path, Socket: want.socket, DesiredDigest: want.digest,
 				}).Error; err != nil {
 					return fmt.Errorf("credential.delivery: recording %s %s of %s:%s: %w", want.class, want.path, c.env.Kind, c.env.ID, err)
 				}
 			case want.keep && !have.Uncertain:
 			default:
-				if err := e.setDesired(tx, c, have, want.digest, want.reason); err != nil {
+				if err := e.setDesired(tx, c, have, want.digest, want.reason, want.socket); err != nil {
 					return err
 				}
 			}
 		}
 		for key, have := range existing {
 			if !named[key] {
-				if err := e.setDesired(tx, c, have, "", have.Reason); err != nil {
+				if err := e.setDesired(tx, c, have, "", have.Reason, have.Socket); err != nil {
 					return err
 				}
 			}
@@ -206,19 +243,29 @@ func (e *convergeEngine) record(ctx context.Context, c *convergence) error {
 	})
 }
 
-// setDesired writes digest into have's desired digest and, when digest is
-// empty, reason into its reason. It writes nothing when both already hold.
-func (*convergeEngine) setDesired(tx *gorm.DB, c *convergence, have deliveryRow, digest, reason string) error {
+// setDesired writes digest into have's desired digest, socket into its socket
+// and reason into its reason. A thing that should exist has no reason, except
+// write-failed, which stays until the thing is delivered. It writes nothing
+// when all of it already holds.
+func (e *convergeEngine) setDesired(tx *gorm.DB, c *convergence, have deliveryRow, digest, reason, socket string) error {
 	if digest != "" {
-		reason = have.Reason
+		reason = ""
+		if have.Reason == reasonWriteFailed {
+			reason = have.Reason
+		}
 	}
-	if have.DesiredDigest == digest && have.Reason == reason {
+	if have.DesiredDigest == digest && have.Reason == reason && have.Socket == socket {
 		return nil
 	}
+	return e.updateRow(tx, c, have, map[string]any{"desired_digest": digest, "reason": reason, "socket": socket})
+}
+
+// updateRow applies values to the delivery row have.
+func (*convergeEngine) updateRow(tx *gorm.DB, c *convergence, have deliveryRow, values map[string]any) error {
 	if err := tx.Model(&deliveryRow{}).
 		Where("tenant_id = ? AND kind = ? AND id = ? AND class = ? AND path = ?",
 			c.tenantID, c.env.Kind, c.env.ID, have.Class, have.Path).
-		Updates(map[string]any{"desired_digest": digest, "reason": reason}).Error; err != nil {
+		Updates(values).Error; err != nil {
 		return fmt.Errorf("credential.delivery: recording %s %s of %s:%s: %w", have.Class, have.Path, c.env.Kind, c.env.ID, err)
 	}
 	return nil
