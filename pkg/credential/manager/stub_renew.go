@@ -1,12 +1,6 @@
 package manager
 
-import (
-	"context"
-
-	"go.opentelemetry.io/otel/metric"
-)
-
-func (m *manager) renewRound(context.Context) error { return errNotImplemented }
+import "go.opentelemetry.io/otel/metric"
 
 // registerGauges registers nothing and returns a nil registration, so the
 // module's Start does not wait for the renewal code.

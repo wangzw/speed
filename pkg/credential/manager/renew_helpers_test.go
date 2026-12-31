@@ -108,6 +108,16 @@ func renewHolderTarget(id, alias string) renewTarget {
 // is {"refresh": id} and which has no value, after change adjusts it.
 func (r *renewRig) seedCredential(t *testing.T, tenantID, id, kind string, change func(*credentialRow)) {
 	t.Helper()
+	row := renewCredentialRow(t, tenantID, id, kind)
+	if change != nil {
+		change(&row)
+	}
+	tablesMustCreate(t, r.database, "credential "+id, &row)
+}
+
+// renewCredentialRow builds the row seedCredential inserts before change.
+func renewCredentialRow(t *testing.T, tenantID, id, kind string) credentialRow {
+	t.Helper()
 	form := credential.FormValue
 	switch kind {
 	case renewDirKind:
@@ -116,15 +126,11 @@ func (r *renewRig) seedCredential(t *testing.T, tenantID, id, kind string, chang
 		form = credential.FormSigning
 	}
 	fields, err := encodeObject("fields", map[string][]byte{"refresh": []byte(id)})
-	row := credentialRow{
+	return credentialRow{
 		TenantID: tenant.ID(tenantID), ID: id, Name: id, Kind: kind, Form: string(form),
 		State: string(credential.StateValid), Version: 1, Fields: tablesMustEncode(t, fields, err),
 		CreatedAt: tablesNow, UpdatedAt: tablesNow,
 	}
-	if change != nil {
-		change(&row)
-	}
-	tablesMustCreate(t, r.database, "credential "+id, &row)
 }
 
 // seedUse inserts holder's use of alias pointing at id in tenantID, never
