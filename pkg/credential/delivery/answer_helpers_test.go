@@ -89,13 +89,13 @@ func answerFields(kv ...string) credential.Value {
 
 // answerSnapshotValue scripts u so that Snapshot reports v for env's alias.
 func answerSnapshotValue(u *fakeUses, env Environment, alias string, v credential.Value) {
-	u.setAlias(env, alias, fakeAlias{State: credential.UseState{Outcome: credential.OutcomeValue, Value: v}, Value: v})
+	u.setAlias(string(tablesTestTenant), env, alias, fakeAlias{State: credential.UseState{Outcome: credential.OutcomeValue, Value: v}, Value: v})
 }
 
 // answerFetchValue scripts u so that Snapshot reports state for env's alias
 // and Value answers v and err.
 func answerFetchValue(u *fakeUses, env Environment, alias string, state credential.UseState, v credential.Value, err error) {
-	u.setAlias(env, alias, fakeAlias{State: state, Value: v, ValueErr: err})
+	u.setAlias(string(tablesTestTenant), env, alias, fakeAlias{State: state, Value: v, ValueErr: err})
 }
 
 // answerExpectReply fails the case unless got has the standard output and the
