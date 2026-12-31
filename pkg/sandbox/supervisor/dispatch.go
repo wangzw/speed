@@ -16,7 +16,7 @@ import (
 const (
 	// exitVersionMismatch: the first argument is not wire.Version.
 	exitVersionMismatch = 64
-	// exitUnknownSubcommand: the subcommand is not one of the ten, or has no handler registered.
+	// exitUnknownSubcommand: the subcommand is not one of the twelve, or has no handler registered.
 	exitUnknownSubcommand = 65
 	// exitBadArguments: the arguments do not fit the subcommand.
 	exitBadArguments = 66
@@ -44,7 +44,7 @@ type handlerTable map[wire.Subcommand]handler
 var handlers = handlerTable{}
 
 // register adds h as the handler of sub in the global table. It panics when sub is not one of the
-// ten subcommands or already has a handler.
+// twelve subcommands or already has a handler.
 func register(sub wire.Subcommand, h handler) { handlers.add(sub, h) }
 
 // registered reports whether sub has a handler in the global table.
