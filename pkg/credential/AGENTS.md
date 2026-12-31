@@ -62,3 +62,29 @@ env -C pkg golangci-lint run ./credential/...
 
 Run `golangci-lint` from inside `pkg`: handed an absolute path from outside the
 module it prints zero issues without loading the packages.
+
+The journey tests live in `internal/e2e/local`. The directory holds only
+`integration`-tagged test files, so an untagged build or test finds no package
+there. The cases assemble `credential.manager`, `credential.delivery` and
+`credential.local` with the database, log, tenant catalog, in-memory event bus,
+outbox relay and settings modules, supply a `clocktest` manual clock as the
+`clock` module's instance so that they move time forward instead of waiting,
+and call the capability's interfaces directly, never over HTTP. The OAuth
+provider comes from `internal/oauthtest` and the code hosting service from
+`internal/gittest`. They need git on `PATH`, `git http-backend` included, and
+the Go toolchain: the first case that needs the helper program builds it for
+the host with `go build`. Each case runs once on SQLite and once on the
+PostgreSQL that `make deps-up` brings up from `compose.yaml`. A database that
+cannot be reached fails the case; no case is ever skipped. `credential.local`'s
+`socket-dir` is made directly under `TMPDIR`, and a case fails, naming the
+length of `TMPDIR`, when a socket path there would exceed the platform's limit;
+inside a worktree set `TMPDIR` to a short directory, for example
+`<repository root>/.workflow/tmp/cj`, created beforehand. Run them by name from
+the repository root, with the backends' environment exported:
+
+```
+make deps-up
+backend_env="$(python3 tools/backends.py env --state .cache/test-backends.env)" && set -a && eval "$backend_env" && set +a
+TMPDIR=<short directory> go -C pkg test -count=1 -timeout=60m -tags=integration ./credential/internal/e2e/local/ -run '^TestLocalRunClone$'
+make deps-down
+```

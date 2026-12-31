@@ -58,4 +58,6 @@
 
 ## 端到端测试
 
-未实现
+`pkg/credential/internal/e2e/local/direct_use_integration_test.go` `TestBackendDirectUse`（步骤 1 至 4、8、9）、`TestDirectUseWithoutDelivery`（没有装配凭据投放的部署里第 2 步的直接取用）；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`（步骤 5 至 7）；`pkg/credential/internal/e2e/local/alternatives_integration_test.go` `TestTenantCredentialAnyone`（第 2 步的凭据归组织）、`TestRevokedBecomesInvalid`（第 3 步之前成员甲在提供方那里撤销授权；以同一账号重新授权之后凭据恢复有效）、`TestUnwritableItemReported`（第 5 步声明的文件路径在根目录之下不可写）、`TestSecondMemberRefused`（第 2 步之后以成员乙为发起者对同一个使用者登记）；`pkg/credential/internal/e2e/local/perholder_integration_test.go` `TestPerHolderLocalCloseRevokes`（第 7 步的凭据由根凭据为每个使用者各签发一枚令牌时，关闭环境之后系统撤销为这个环境签发的令牌）。用例直接调用凭据能力，不经 HTTP。每个用例在 SQLite 与 PostgreSQL 两种数据库上各跑一遍；步骤之间经过的时间以推进替换后的时钟模拟。
+
+第 1 步与第 4 步经管理接口的部分由 `pkg/credential/admin` 的路由用例覆盖；在提供方那里撤销授权之后甲收到的凭据失效通知由 `pkg/credential/admin` 的用例覆盖。
