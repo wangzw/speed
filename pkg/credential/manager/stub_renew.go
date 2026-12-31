@@ -6,12 +6,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-type stubRenewer struct{}
-
-func newRenewer(*manager) renewer { return stubRenewer{} }
-
-func (stubRenewer) renew(context.Context, renewTarget, renewMode) error { return errNotImplemented }
-
 type stubRevoker struct{}
 
 func newRevoker(*manager) revoker { return stubRevoker{} }
