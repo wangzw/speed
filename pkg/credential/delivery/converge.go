@@ -156,7 +156,7 @@ func (e *convergeEngine) run(ctx context.Context, c *convergence) error {
 			return c.carrier.SocketAddress(leaseCtx, c.env.ID, helperAt(c.plan, helperPath))
 		},
 	}
-	if c.desired, err = desiredFiles(c.plan, c.snapshot, scope); err != nil {
+	if c.desired, err = e.desiredRows(leaseCtx, c, scope); err != nil {
 		return err
 	}
 	if err = e.record(ctx, c); err != nil {
