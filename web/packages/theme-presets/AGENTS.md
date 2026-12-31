@@ -69,7 +69,9 @@ two branches with `defaultTokens`), every preset merging into a complete
 token tree, the visible distinction among classic/modern/compact, the
 default family's light page at least 1.08:1 from the paper with its
 divider at least 1.35:1 on the paper, glass's
-translucent and blurred roles with a two-mode canvas, its dark fills
+translucent and blurred roles with a two-mode canvas, its canvas stops,
+primary role and light backdrop held in one teal hue band, its info and
+secondary tones at least 20 degrees of hue apart in both modes, its dark fills
 above the canvas, its light overlay more opaque than the container, its
 lower dark saturation boost, its tinted and blurred light backdrop beside
 an unblurred dark one and its inset highlight on the 8, 16 and 24

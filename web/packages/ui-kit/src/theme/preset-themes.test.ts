@@ -50,16 +50,16 @@ const SLATE_GREY = {
   A700: '#334155',
 }
 
-const GLASS_DIVIDER_DARK = 'rgba(248, 250, 252, 0.28)'
+const GLASS_DIVIDER_DARK = 'rgba(232, 248, 246, 0.28)'
 
 const GLASS_DARK = {
   roles: {
-    primary: tones('#A3CEFF', '#A3CEFF', '#B5D8FF', '#0F172A'),
-    secondary: tones('#DDD6FE', '#DDD6FE', '#E4DEFE', '#0F172A'),
-    error: tones('#FF9C9C', '#FF9C9C', '#FFB0B0', '#0F172A'),
-    warning: tones('#FCD34D', '#FCD34D', '#FDDC71', '#0F172A'),
-    info: tones('#7DD3FC', '#7DD3FC', '#97DCFD', '#0F172A'),
-    success: tones('#86EFAC', '#86EFAC', '#9EF2BD', '#0F172A'),
+    primary: tones('#84D0CC', '#84D0CC', '#9DD9D6', '#0F172A'),
+    secondary: tones('#B6C3EC', '#B6C3EC', '#C5CFF0', '#0F172A'),
+    error: tones('#FFA8A6', '#FFA8A6', '#FFB9B8', '#0F172A'),
+    warning: tones('#F5D06E', '#F5D06E', '#F7D98B', '#0F172A'),
+    info: tones('#8DD0F0', '#8DD0F0', '#A4D9F3', '#0F172A'),
+    success: tones('#A8E3A0', '#A8E3A0', '#B9E9B3', '#0F172A'),
   },
   text: { primary: '#F8FAFC', secondary: '#CBD5E1', disabled: '#64748B' },
   background: { default: '#0F172A', paper: '#1E293B' },
@@ -69,7 +69,7 @@ const GLASS_DARK = {
     page: { fill: '#0F172A', borderColor: GLASS_DIVIDER_DARK, borderWidth: 0 },
     container: {
       fill: 'rgba(255, 255, 255, 0.07)',
-      borderColor: 'rgba(255, 255, 255, 0.55)',
+      borderColor: 'rgba(228, 250, 247, 0.55)',
       borderWidth: 1,
       elevation: 2,
       backdropFilter: 'blur(22px) saturate(120%)',
@@ -77,7 +77,7 @@ const GLASS_DARK = {
     },
     overlay: {
       fill: 'rgba(255, 255, 255, 0.1)',
-      borderColor: 'rgba(255, 255, 255, 0.62)',
+      borderColor: 'rgba(228, 250, 247, 0.62)',
       borderWidth: 1,
       elevation: 8,
       backdropFilter: 'blur(32px) saturate(120%)',
@@ -85,11 +85,11 @@ const GLASS_DARK = {
     },
     header: {
       fill: 'transparent',
-      borderColor: 'rgba(255, 255, 255, 0.5)',
+      borderColor: 'rgba(228, 250, 247, 0.5)',
       borderWidth: 1,
       elevationOverlay: false,
     },
-    backdrop: { color: 'rgba(2, 6, 23, 0.6)', backdropFilter: 'none' },
+    backdrop: { color: 'rgba(2, 12, 12, 0.6)', backdropFilter: 'none' },
   },
 }
 

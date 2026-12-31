@@ -102,6 +102,17 @@ function contrastRatio(first: Rgb, second: Rgb): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
+/** The HSL hue in degrees, from 0 up to 360; NaN for a gray, which has no hue. */
+function hue(color: Rgb): number {
+  const { r, g, b } = color
+  const max = Math.max(r, g, b)
+  const chroma = max - Math.min(r, g, b)
+  if (chroma === 0) return Number.NaN
+  if (max === r) return (((g - b) / chroma + 6) % 6) * 60
+  if (max === g) return ((b - r) / chroma + 2) * 60
+  return ((r - g) / chroma + 4) * 60
+}
+
 /** The ramp dark mode reads: `neutralDark`, else the neutral ramp. */
 function darkNeutral(tokens: SpeedTokens): SpeedTokens['color']['neutral'] {
   return tokens.color.neutralDark ?? tokens.color.neutral
@@ -441,6 +452,39 @@ describe('glass', () => {
     for (const mode of ['light', 'dark'] as const) {
       expect(canvas?.[mode]?.from, mode).toMatch(/^#[0-9a-fA-F]{6}$/)
       expect(canvas?.[mode]?.to, mode).toMatch(/^#[0-9a-fA-F]{6}$/)
+    }
+  })
+
+  it('keeps the canvas, the primary role and the light backdrop in one teal hue band', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    const canvas = tokens.color.background.canvas
+    const primary = tokens.color.semantic.primary
+    const colors = [
+      ['light canvas from', canvas?.light.from],
+      ['light canvas to', canvas?.light.to],
+      ['dark canvas from', canvas?.dark.from],
+      ['dark canvas to', canvas?.dark.to],
+      ['primary main', primary.main],
+      ['primary dark', primary.dark],
+      ['primary light', primary.light],
+      ['primary lightDark', primary.lightDark],
+      ['light backdrop', tokens.surface.backdrop?.color],
+    ] as const
+    for (const [label, color] of colors) {
+      const angle = hue(parseColor(color ?? ''))
+      expect(angle, label).toBeGreaterThanOrEqual(160)
+      expect(angle, label).toBeLessThanOrEqual(200)
+    }
+  })
+
+  it('sets info apart from secondary by at least 20 degrees of hue in both modes', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    for (const mode of ['light', 'dark'] as const) {
+      const apart = Math.abs(
+        hue(parseHex(semanticText(tokens, mode, 'info'))) -
+          hue(parseHex(semanticText(tokens, mode, 'secondary'))),
+      )
+      expect(Math.min(apart, 360 - apart), mode).toBeGreaterThanOrEqual(20)
     }
   })
 
