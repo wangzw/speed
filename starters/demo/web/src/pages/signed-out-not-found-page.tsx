@@ -7,6 +7,7 @@ import type { ReactElement } from 'react'
 import { DEMO_NAMESPACE } from '../resources.js'
 import { AuthCard } from './auth-card.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
+import { StandaloneFrame } from './standalone-frame.js'
 
 /** The not-found page an anonymous visitor sees, laid out like the sign-in card and linking to the home sign-in page. */
 export function SignedOutNotFoundPage(): ReactElement {
@@ -14,17 +15,7 @@ export function SignedOutNotFoundPage(): ReactElement {
   const { path, search } = useLocationPath()
   const homeLink = useRouteLinkProps(TENANT_HOME_PATH)
   return (
-    <Box
-      component="main"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        p: 2,
-      }}
-    >
+    <StandaloneFrame>
       <AuthCard title={t('notFound.heading')} subtitle={t('notFound.body')}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <Typography
@@ -44,6 +35,6 @@ export function SignedOutNotFoundPage(): ReactElement {
           </Button>
         </Box>
       </AuthCard>
-    </Box>
+    </StandaloneFrame>
   )
 }

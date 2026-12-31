@@ -23,6 +23,7 @@ import {
 import { clearCallbackFragment, readCallbackError } from '../sign-in-landing.js'
 import { navigateToAuthorizationUrl } from '../sign-in-navigation.js'
 import { SignInView } from './sign-in-view.js'
+import { StandaloneFrame } from './standalone-frame.js'
 
 const REQUEST_PARAM = 'request'
 
@@ -183,20 +184,10 @@ function CenteredConsent({
   readonly children: ReactElement
 }): ReactElement {
   return (
-    <Box
-      component="main"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        p: 2,
-      }}
-    >
+    <StandaloneFrame>
       <Card variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 4 }}>
         {children}
       </Card>
-    </Box>
+    </StandaloneFrame>
   )
 }

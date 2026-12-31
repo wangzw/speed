@@ -40,6 +40,7 @@ import {
 } from '../tenant-self.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
 import { SignInView } from './sign-in-view.js'
+import { StandaloneFrame } from './standalone-frame.js'
 
 export interface AcceptInvitationPageProps {
   readonly token: string
@@ -227,19 +228,7 @@ export function AcceptInvitationPage({
   }
 
   return (
-    <Box
-      ref={landing}
-      component="main"
-      tabIndex={-1}
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        p: 2,
-      }}
-    >
+    <StandaloneFrame ref={landing} tabIndex={-1}>
       <Card variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 4 }}>
         <AcceptInvitationScreen
           token={token}
@@ -260,7 +249,7 @@ export function AcceptInvitationPage({
           onHome={() => navigate(TENANT_HOME_PATH)}
         />
       </Card>
-    </Box>
+    </StandaloneFrame>
   )
 }
 

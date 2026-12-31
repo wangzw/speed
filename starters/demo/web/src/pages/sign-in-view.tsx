@@ -1,4 +1,3 @@
-import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import { SignInScreen } from '@speed/auth-ui'
 import type {
@@ -22,6 +21,7 @@ import { navigateToAuthorizationUrl } from '../sign-in-navigation.js'
 import { useCallbackLanding } from '../use-callback-landing.js'
 import { AuthCard } from './auth-card.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
+import { StandaloneFrame } from './standalone-frame.js'
 
 function socialSignIn(returnTo: string): SocialSignInOptions {
   return {
@@ -83,17 +83,7 @@ export function SignInView({
     navigate(ACCOUNT_PATH)
   }
   return (
-    <Box
-      component="main"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        p: 2,
-      }}
-    >
+    <StandaloneFrame>
       <AuthCard
         title={
           mode === 'register' ? t('signIn.registerHeading') : t('signIn.heading')
@@ -130,6 +120,6 @@ export function SignInView({
           defaultUsername={defaultUsername}
         />
       </AuthCard>
-    </Box>
+    </StandaloneFrame>
   )
 }

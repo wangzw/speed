@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
 import CircularProgress from '@mui/material/CircularProgress'
 import { AUTH_UI_NAMESPACE, PasswordResetScreen } from '@speed/auth-ui'
@@ -19,6 +18,7 @@ import {
   authnLoginPasswordResetVerify,
 } from '../app-api/index.js'
 import { useAppServices } from '../app-services.js'
+import { StandaloneFrame } from './standalone-frame.js'
 
 function publishedChannels(
   document: AuthnMethodList,
@@ -94,34 +94,14 @@ export function PasswordResetPage(): ReactElement {
 
   if (channels === null) {
     return (
-      <Box
-        component="main"
-        sx={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          bgcolor: 'background.default',
-          p: 2,
-        }}
-      >
+      <StandaloneFrame>
         <CircularProgress aria-label={t('passwordReset.loading')} />
-      </Box>
+      </StandaloneFrame>
     )
   }
 
   return (
-    <Box
-      component="main"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        p: 2,
-      }}
-    >
+    <StandaloneFrame>
       <Card variant="outlined" sx={{ width: '100%', maxWidth: 440, p: 4 }}>
         <PasswordResetScreen
           session={session}
@@ -130,6 +110,6 @@ export function PasswordResetPage(): ReactElement {
           onBackToSignIn={() => navigate('/')}
         />
       </Card>
-    </Box>
+    </StandaloneFrame>
   )
 }

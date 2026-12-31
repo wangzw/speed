@@ -1,5 +1,4 @@
 import type { ReactElement, ReactNode } from 'react'
-import Box from '@mui/material/Box'
 import { SocialCallbackHandler } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { useNavigate } from '@speed/route-kit'
@@ -8,6 +7,7 @@ import { forgetSignInReturn, pendingSignInReturn } from '../sign-in-return.js'
 import { DEMO_NAMESPACE } from '../resources.js'
 import { AuthCard } from './auth-card.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
+import { StandaloneFrame } from './standalone-frame.js'
 
 export function AuthCallbackPage({
   absent,
@@ -50,20 +50,10 @@ function AuthPageFrame({
   readonly children: ReactNode
 }): ReactElement {
   return (
-    <Box
-      component="main"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: 'background.default',
-        p: 2,
-      }}
-    >
+    <StandaloneFrame>
       <AuthCard title={title}>
         {children}
       </AuthCard>
-    </Box>
+    </StandaloneFrame>
   )
 }
