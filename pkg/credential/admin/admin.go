@@ -16,9 +16,12 @@ import (
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/credential"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/notification"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -47,6 +50,11 @@ func Module() core.Module {
 			{Token: (*audit.Audit)(nil)},
 			{Token: (*config.Reader)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*event.Bus)(nil), Optional: true},
+			{Token: (*notification.Dispatcher)(nil), Optional: true},
+			{Token: (*tenant.Catalog)(nil), Optional: true},
+			{Token: (*i18n.Resolver)(nil), Optional: true},
+			{Token: (*i18n.Localizer)(nil), Optional: true},
 		},
 		Resources: []any{
 			schema(),
@@ -54,6 +62,8 @@ func Module() core.Module {
 			translationSpec(),
 			vocabulary(),
 			messageCatalog,
+			invalidatedSpec(),
+			expiringSpec(),
 			tenantSpec,
 			selfSpec,
 			tenantOperations,

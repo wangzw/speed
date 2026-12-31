@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,10 +18,12 @@ import (
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/credential"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/notification"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -103,6 +106,16 @@ func TestEndpointsMustBeGuarded(t *testing.T) {
 	})
 }
 
+// tokenTypes names each token by its type: a token is a typed nil pointer,
+// which %v prints as <nil>.
+func tokenTypes(tokens []core.Token) []string {
+	names := make([]string, len(tokens))
+	for i, token := range tokens {
+		names[i] = reflect.TypeOf(token).String()
+	}
+	return names
+}
+
 // TestModuleDescriptor checks what the descriptor requires, resources and
 // delivers, how it prepares, and that every required capability is needed.
 func TestModuleDescriptor(t *testing.T) {
@@ -129,10 +142,16 @@ func TestModuleDescriptor(t *testing.T) {
 		}
 	}
 	if !slices.Equal(required, wantRequired) {
-		t.Errorf("required = %v, want %v", required, wantRequired)
+		t.Errorf("required = %v, want %v", tokenTypes(required), tokenTypes(wantRequired))
 	}
-	if !slices.Equal(optional, []core.Token{(*log.Logger)(nil)}) {
-		t.Errorf("optional = %v, want the logger alone", optional)
+	wantOptional := []core.Token{
+		(*log.Logger)(nil),
+		(*event.Bus)(nil), (*notification.Dispatcher)(nil), (*tenant.Catalog)(nil),
+		(*i18n.Resolver)(nil), (*i18n.Localizer)(nil),
+	}
+	if !slices.Equal(optional, wantOptional) {
+		t.Errorf("optional = %v, want the logger and the five notification seams %v",
+			tokenTypes(optional), tokenTypes(wantOptional))
 	}
 	for _, r := range m.Requires {
 		switch r.Token {
@@ -218,8 +237,8 @@ func TestFeatureDeclared(t *testing.T) {
 }
 
 // TestMessageCatalogsAlign checks that every locale file carries the same
-// keys, which are exactly the permission descriptions and the audit action
-// titles this module declares, each with text.
+// keys, which are exactly the permission descriptions, the audit action titles
+// and the notification texts this module declares, each with text.
 func TestMessageCatalogsAlign(t *testing.T) {
 	want := map[string]bool{}
 	for _, key := range permissionSpec().DescriptionKeys {
@@ -228,8 +247,12 @@ func TestMessageCatalogsAlign(t *testing.T) {
 	for _, term := range vocabulary().Actions {
 		want[term.TitleKey] = true
 	}
-	if len(want) != 11 {
-		t.Fatalf("the module declares %d message keys, want 2 permission descriptions and 9 action titles", len(want))
+	for _, key := range notificationMessageKeys() {
+		want[key] = true
+	}
+	if len(want) != 21 {
+		t.Fatalf("the module declares %d message keys, want 2 permission descriptions, 9 action titles "+
+			"and 10 notification texts", len(want))
 	}
 
 	var catalogs []i18n.Catalog
