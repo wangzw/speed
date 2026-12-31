@@ -401,6 +401,18 @@ type LocalSpec struct {
 
 事件 `credential.delivery.failed`：一个投放项写不进运行中的环境、或一条目录放不进去时发布，同一项在送达之前只发一次，载荷是环境与投放项的位置。装配里有事务发件箱时随记下失败的那个事务暂存。
 
+载荷是本包里的导出类型，订阅方以 `event.DecodePayload` 解码；租户在 `event.Event.TenantID` 里。
+
+```go
+const EventDeliveryFailed = "credential.delivery.failed"
+
+type DeliveryFailed struct {
+    Kind          string `json:"kind"`           // 载体的种类
+    EnvironmentID string `json:"environment_id"`
+    Path          string `json:"path"`           // 投放项的路径，或目录的 Target
+}
+```
+
 `pkg/credential/delivery` 声明一个由宿主发布的审计动作类型名，约定与 [sandbox](../design-sandbox.md) 的审计动作相同：
 
 ```go
@@ -468,7 +480,7 @@ sequenceDiagram
 | 列 | 含义 |
 |---|---|
 | `plan` | 计划全文，加密落库 |
-| `dirs` | 记下的目录：别名、凭据标识、目标位置、是否已放好、没有放成的原因、所指凭据是否已被删除 |
+| `dirs` | 记下的目录：别名、凭据标识、目标位置、是否已放好、没有放成的原因、所指凭据是否已被删除、失败的事件是否已发 |
 | `withdrawn` | 已经 `Withdraw`：不再收敛，下一次 `Apply` 清掉 |
 | `run_uid`、`run_gid` | 环境的运行身份 |
 | `lease_holder`、`lease_until` | 环境租约 |
@@ -614,7 +626,7 @@ sequenceDiagram
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与公共类型、哨兵 | 未实现 | — |
+| 接口与公共类型、哨兵 | 已实现 | `pkg/credential/delivery/delivery.go` `Deliveries`、`Environment`、`Plan`、`Item`、`FileTarget`、`HelperTarget`、`Route`、`DirMount`、`Prepared`、`DirDeclaration`、`EnvResult`、`MissingEnv`、`PlanStatus`、`ItemStatus`、`DirStatus`；`pkg/credential/delivery/helpers.go` `Helpers`、`HelperRequest`、`HelperReply`；`pkg/credential/delivery/carrier.go` `Carrier`、`CarrierInfo`；`pkg/credential/delivery/events.go` `EventPlanApplied`、`EventDeliveryFailed`、`DeliveryFailed`；`pkg/credential/delivery/errors.go` `ErrInvalidPlan`、`ErrUnsupported`、`ErrNotFound`、`ErrNotRunning`、`ErrBusy`、`ErrGone`；`pkg/credential/delivery/template.go` 模板的语法 |
 | 投放计划、收敛与助手程序的应答 `credential.delivery` | 未实现 | — |
 | 助手程序 `pkg/credential/helper` | 未实现 | — |
 | 沙箱载体 `credential.sandbox` | 未实现 | — |
