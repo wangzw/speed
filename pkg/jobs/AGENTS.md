@@ -85,9 +85,10 @@ import `db`, and `db` does not import `scheduler`.
   `Task.Payload` is stored and never interpreted. This capability does not
   dispatch on a payload or look anything up by it.
 - **Execution is at least once.** A job runs at least once; a duplicate arises
-  from a claim that expired and was taken over, or from a replica that died
-  holding a claim. A duplicate execution is not this capability's to prevent:
-  the consumer de-duplicates by `Task.IdempotencyKey`. The capability does not
+  from a claim that expired and was taken over, from a replica that died
+  holding a claim, or from an execution a stop cancelled and gave back. A
+  duplicate execution is not this capability's to prevent: the consumer
+  de-duplicates by `Task.IdempotencyKey`. The capability does not
   replay a result, and it does not deliver a result anywhere — a result is
   stored on the job row and read back through `Get`.
 - **Not a workflow engine, and never synchronous.** One job's result does not

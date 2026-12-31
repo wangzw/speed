@@ -26,6 +26,7 @@ type statements struct {
 	cancelled                string
 	cancelledByDeletedTenant string
 	release                  string
+	giveBack                 string
 	pendingPublish           string
 	markPublished            string
 }
@@ -48,6 +49,8 @@ func statementsFor(dialect db.Dialect) (statements, error) {
 
 func build(now, lock string) statements {
 	r := strings.NewReplacer("{table}", tableName, "{now}", now, "{lock}", lock)
+	givenBack := `claimed_by = NULL, claim_expires_at = NULL, available_at = {now}, updated_at = {now}, ` +
+		`status = CASE WHEN attempts > 0 THEN 'retrying' ELSE 'pending' END`
 	return statements{
 		now: now,
 		dueNext: r.Replace(`SELECT MIN(available_at) - {now} FROM {table} ` +
@@ -82,10 +85,8 @@ func build(now, lock string) statements {
 		cancelledByDeletedTenant: r.Replace(`UPDATE {table} SET status = 'cancelled', error = ?, ` +
 			`result = NULL, completed_at = {now}, available_at = {now}, claimed_by = NULL, ` +
 			`claim_expires_at = NULL, updated_at = {now} WHERE id = ? AND claimed_by = ?`),
-		release: r.Replace(`UPDATE {table} SET claimed_by = NULL, claim_expires_at = NULL, ` +
-			`available_at = {now}, updated_at = {now}, ` +
-			`status = CASE WHEN attempts > 0 THEN 'retrying' ELSE 'pending' END ` +
-			`WHERE claimed_by = ? AND status = 'running'`),
+		release:  r.Replace(`UPDATE {table} SET ` + givenBack + ` WHERE claimed_by = ? AND status = 'running'`),
+		giveBack: r.Replace(`UPDATE {table} SET ` + givenBack + ` WHERE id = ? AND claimed_by = ? AND status = 'running'`),
 		pendingPublish: r.Replace(`SELECT id, tenant_id, type, status FROM {table} ` +
 			`WHERE status IN ('succeeded', 'dead_letter', 'cancelled') AND terminal_published_at IS NULL ` +
 			`ORDER BY completed_at ASC LIMIT ?`),

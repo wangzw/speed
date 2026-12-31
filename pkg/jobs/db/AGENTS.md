@@ -175,9 +175,9 @@ from the database's clock, so the executors of several replicas judge due-ness
 and expiry against one clock.
 
 Backoff starts at `retry-base` and doubles with each failure, capped at
-`retry-max`. A job's `attempts` counts executions; when the count passes
-`max_retries` the next failure sends it to `dead_letter`, so a job with the
-default of 3 runs at most four times.
+`retry-max`. A job's `attempts` counts its settled executions; when the count
+passes `max_retries` the next failure sends it to `dead_letter`, so a job with
+the default of 3 fails at most four times.
 
 ### Cancellation
 
@@ -196,9 +196,18 @@ The stop stage claims nothing more. An execution under way is given
 `shutdown-grace` to finish and is then cancelled. Every row an executor still
 holds but has not settled is given back: `claimed_by` and `claim_expires_at` are
 cleared, `available_at` is set to now, and the status returns to the one it is
-claimed from again — `pending` for a job that never ran, `retrying` for one that
-has failed. Another executor, or the next start, may claim them at once without
+claimed from again — `pending` for a job that has not failed, `retrying` for one
+that has failed. Another executor, or the next start, may claim them at once without
 waiting out the lease.
+
+The execution the stop cancels is not a failure: its row is given back the same
+way, with its `attempts` unchanged, so it does not reach `dead_letter` and
+publishes no terminal event. The job runs again, and the consumer de-duplicates
+the repeat by `IdempotencyKey`. Only a context the stop cancelled counts: an
+execution past its own `timeout_ms` still fails, and so does a handler error
+wrapping `context.Canceled` returned while the context is live. Other work the
+stop cuts short, such as a read, a claim, a settle or a publish, logs at Debug
+and counts no failure.
 
 ## Terminal events
 
@@ -259,10 +268,11 @@ execution outlasts its claim may be taken over and run a second time.
 ## What this module does not do
 
 - **It does not guarantee exactly-once.** A job runs at least once; a duplicate
-  comes from a claim that expired and was taken over, or from a replica that
-  died holding a claim. De-duplicating a duplicate effect is the consumer's, by
-  the job's `IdempotencyKey`. A result is stored on the row and read back
-  through `Get`; it is not replayed and not delivered anywhere.
+  comes from a claim that expired and was taken over, from a replica that died
+  holding a claim, or from an execution the stop cancelled and gave back.
+  De-duplicating a duplicate effect is the consumer's, by the job's
+  `IdempotencyKey`. A result is stored on the row and read back through `Get`;
+  it is not replayed and not delivered anywhere.
 - **It does not schedule.** A periodic job is a `jobs.Schedule` a business
   module declares in its resources; `pkg/jobs/scheduler` reconciles those
   through the table's idempotency key. This module only runs what is submitted.

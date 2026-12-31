@@ -278,7 +278,7 @@ func (s *scheduler) tickOnce(ctx context.Context, startup bool) {
 	}
 	tenants, err := s.catalog.List(ctx)
 	if err != nil {
-		s.logger.Warn("jobs.scheduler: listing the tenant roster failed; no window is expanded this tick",
+		s.report(ctx, "jobs.scheduler: listing the tenant roster failed; no window is expanded this tick",
 			"error", err)
 		return
 	}
@@ -325,7 +325,7 @@ func (s *scheduler) enqueueSchedule(ctx context.Context, now time.Time, tenants 
 func (s *scheduler) enqueueOne(ctx context.Context, t tenant.Tenant, sched jobs.Schedule, window time.Time, key string) {
 	tctx, err := s.catalog.Enter(ctx, t.ID)
 	if err != nil {
-		s.logger.Warn("jobs.scheduler: entering a tenant failed; that tenant's window is skipped",
+		s.report(ctx, "jobs.scheduler: entering a tenant failed; that tenant's window is skipped",
 			"tenant", string(t.ID), "schedule", sched.Key, "window", window, "error", err)
 		return
 	}
@@ -334,9 +334,19 @@ func (s *scheduler) enqueueOne(ctx context.Context, t tenant.Tenant, sched jobs.
 		Payload:        sched.Payload,
 		IdempotencyKey: key,
 	}); err != nil {
-		s.logger.Warn("jobs.scheduler: enqueuing a periodic job failed; the next tick retries the same window",
+		s.report(tctx, "jobs.scheduler: enqueuing a periodic job failed; the next tick retries the same window",
 			"schedule", sched.Key, "type", sched.Type, "window", window, "error", err)
 	}
+}
+
+// report logs a failed step of a tick at Warn, or at Debug when the stop
+// cancelled the context the step ran under.
+func (s *scheduler) report(ctx context.Context, msg string, args ...any) {
+	level := slog.LevelWarn
+	if errors.Is(ctx.Err(), context.Canceled) {
+		level = slog.LevelDebug
+	}
+	s.logger.Log(ctx, level, msg, args...)
 }
 
 // windowStart is the start of the window now falls in: the largest multiple of

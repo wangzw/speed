@@ -141,7 +141,7 @@ sequenceDiagram
 | `Migrate` | 无：本模块没有表，不声明迁移集 |
 | `Init` | 无：本模块不读表，也没有别的启动期装载 |
 | `Start` | 经 `jobs.Handlers.Registered` 校验每一条启用声明的 `Type` 都已登记，缺一个即启动失败；再起 ticker：立即跑一次 tick（不等一个 `tick`），这一次额外覆盖启动时刻所在的那个窗口，此后每 `tick` 一次、每次只覆盖 `(now - tick, now]` 内的窗口。`tick` ≤0 时不起 ticker |
-| `Stop` | 停掉 ticker；正在跑的那一次 tick 等它返回后才入队结束，此后本模块不再入队 |
+| `Stop` | 停掉 ticker 并取消它的上下文；正在跑的那一次 tick 等它返回后才入队结束，此后本模块不再入队 |
 | `Close` | 未经 `Stop` 时先执行它；本模块不持需要释放的资源 |
 
 **ticker 的上下文取自这一阶段（`Start`）收到的上下文**，带着它的值，不随驱动的取消而结束；它运行到本模块自己的 `Stop`。
@@ -183,6 +183,7 @@ sequenceDiagram
 | 一次 `Enqueue` 失败（队列未运行 `ErrNotRunning`、租户拒绝、队列返回的其它错误） | 记一条警告日志，点名声明键、作业类型与窗口起点；本轮继续处理其余的对 |
 | `tenant.Catalog.List` 失败 | 本轮不展开，记一条警告；下一个 tick 重来 |
 | `tenant.Catalog.Enter` 失败 | 名册在 `List` 之后变了，那个租户刚停用（`ErrTenantDisabled`）或刚删除（`ErrTenantDeleted`）：本轮跳过它，记一条警告；`ErrInvalidTenant` 不该出现（名册刚列出的租户）；其余在册租户照常 |
+| `Stop` 取消了正在跑的 tick，`List`、`Enter` 或 `Enqueue` 因此失败 | 不算失败，只记调试日志，不记警告；判据是该步所用的上下文因取消而结束（`context.Canceled`），不看错误本身，上下文仍有效或期限已过时照旧记警告 |
 | `tick` ≤0，或进程停在 `Start` 之前 | 没有 ticker 在跑，不排任何入队；周期声明的效果不发生，本模块不报错也不降级 |
 | 缺少 `jobs.Queue` 或 `jobs.Handlers`（没有 `jobs.db`、也没有预置实例） | 构造期缺必需提供者，启动失败 |
 
@@ -211,4 +212,5 @@ sequenceDiagram
 | ticker 与窗口计算、幂等键 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `start`、`tickOnce`、`windowStart`、`windowKey` |
 | 按名册逐租户展开 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `enqueueSchedule`、`enqueueOne` |
 | 展开前只留在册租户，停用与已删除的租户不再逐个 `Enter` | 已实现 | `pkg/jobs/scheduler/scheduler.go` `tickOnce`、`activeTenants` |
+| `Stop` 取消的 tick 步骤只记调试日志 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `report` |
 | 启动期声明类型校验 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `checkHandlers` |

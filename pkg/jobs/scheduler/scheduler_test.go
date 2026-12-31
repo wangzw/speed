@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"testing"
@@ -371,6 +372,46 @@ func TestAnEnqueueFailureDoesNotStopTheRound(t *testing.T) {
 	}
 	if got := q.count(); got != 0 {
 		t.Errorf("a failing queue recorded %d jobs, want 0", got)
+	}
+}
+
+// TestAStepTheStopCancelsLogsNoWarning checks that a roster read, an Enter or an
+// Enqueue failing once the stop cancelled the tick's context is logged at Debug,
+// while the same failure under a live context or past a deadline is a warning.
+func TestAStepTheStopCancelsLogsNoWarning(t *testing.T) {
+	sched := jobs.Schedule{Key: "orders.reconcile", Type: "orders.reconcile", Interval: time.Minute}
+	steps := map[string]func(*fakeQueue, *fakeCatalog){
+		"the roster read":   func(_ *fakeQueue, c *fakeCatalog) { c.listErr = fmt.Errorf("listing: %w", context.Canceled) },
+		"entering a tenant": func(_ *fakeQueue, c *fakeCatalog) { c.failEnter("acme", fmt.Errorf("entering: %w", context.Canceled)) },
+		"the enqueue":       func(q *fakeQueue, _ *fakeCatalog) { q.fail = fmt.Errorf("writing: %w", context.Canceled) },
+	}
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	contexts := []struct {
+		name string
+		ctx  context.Context
+		want slog.Level
+	}{
+		{"cancelled by the stop", stopped, slog.LevelDebug},
+		{"live", context.Background(), slog.LevelWarn},
+		{"past its deadline", expired, slog.LevelWarn},
+	}
+	for step, fail := range steps {
+		for _, c := range contexts {
+			t.Run(step+"/"+c.name, func(t *testing.T) {
+				q, cat := newQueue(), newCatalog(active("acme"))
+				fail(q, cat)
+				s := newTestScheduler(q, handlersFor(sched.Type), cat, time.Minute, epochAligned, sched)
+				logger, captured := captureLogger()
+				s.logger = logger
+				s.tickOnce(c.ctx, false)
+				if records := captured.snapshot(); len(records) != 1 || records[0].Level != c.want {
+					t.Errorf("the tick wrote %v, want one record at %s", records, c.want)
+				}
+			})
+		}
 	}
 }
 
