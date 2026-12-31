@@ -3,10 +3,14 @@ package sms
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/sms/budget"
 )
@@ -55,15 +59,19 @@ func TestTheDeploymentBudgetCountsOnlyRealRowsOnEveryDialect(t *testing.T) {
 	})
 }
 
+const windowZoneChild = "SPEED_AUTHN_SMS_WINDOW_ZONE_CHILD"
+
 // TestTheWindowCountingHoldsInAnotherLocalZone checks that window counting holds in another local zone.
+// The zone comes from TZ in a child process that reruns the case: assigning time.Local here would race with
+// the timers still running in this process.
 func TestTheWindowCountingHoldsInAnotherLocalZone(t *testing.T) {
-	newYork, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		t.Fatalf("loading the zone: %v", err)
+	if os.Getenv(windowZoneChild) == "" {
+		rerunInAnotherLocalZone(t)
+		return
 	}
-	saved := time.Local
-	time.Local = newYork
-	t.Cleanup(func() { time.Local = saved })
+	if _, offset := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.Local).Zone(); offset != -5*60*60 {
+		t.Fatalf("the child's local zone is %d seconds from UTC in January, want -18000 (America/New_York)", offset)
+	}
 
 	r := newRig(t, openSQLite(t), newSender())
 	r.allow()
@@ -89,6 +97,25 @@ func TestTheWindowCountingHoldsInAnotherLocalZone(t *testing.T) {
 	r.clock.advance(2 * time.Hour)
 	if n := window(); n != 0 {
 		t.Errorf("a row two hours old counts as %d rows within the hour, want 0", n)
+	}
+}
+
+func rerunInAnotherLocalZone(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locating the test binary: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), coretest.Scale(time.Minute))
+	defer cancel()
+	child := exec.CommandContext(ctx, exe, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+	child.Env = append(os.Environ(), "TZ=America/New_York", windowZoneChild+"=1")
+	out, err := child.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the case failed in a process whose local zone is America/New_York: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+		t.Fatalf("the child process did not run the case:\n%s", out)
 	}
 }
 
