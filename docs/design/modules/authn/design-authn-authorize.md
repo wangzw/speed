@@ -138,7 +138,7 @@ authn:
 
 设置为真且 `client_id` 是带路径、不带查询与片段、没有点段（`.` 或 `..`）且不带片段标记（`#`）的 https URL 时，本模块按下列规则取文档：
 
-- 经受限出站客户端 `internal/egress` 取（规则见 [design-authn-sso](design-authn-sso.md) 的受限出站客户端；回环地址与额外信任根取自 `allow-loopback` 与 `root-ca-file`），期限 5 秒，文档上限 16 KiB，只接受 200 与 JSON。
+- 经受限出站客户端 `pkg/internal/egress` 取（规则见 [design-authn-sso](design-authn-sso.md) 的受限出站客户端；回环地址与额外信任根取自 `allow-loopback` 与 `root-ca-file`），期限 5 秒，文档上限 16 KiB，只接受 200 与 JSON。
 - 文档的 `client_id` 与 URL 逐字相等；`client_name` 非空，展示时截到 100 个字符；`redirect_uris` 非空，每一项满足登记客户端的同一条规则；`token_endpoint_auth_method` 缺省或为 `none`。其余字段忽略。
 - 合规的文档在进程内按 URL 缓存，时长取应答的 `max-age`，夹在 1 分钟到 1 小时之间，没有缓存头取 5 分钟；不合规与取不到的结果不缓存。同一 URL 的并发取用合并成一次，全进程同时进行的取用至多 8 个，满时按取不到处理。
 - 缓存至多保留 1024 个文档。一次写入先丢弃已到期的条目；写完仍然满时，这次取到的文档只用于当前请求，不写入缓存，后续请求重新取用，同样受 8 个并发上限约束。

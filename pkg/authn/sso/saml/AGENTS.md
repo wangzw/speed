@@ -50,7 +50,7 @@ The API is the package's godoc. Read the `LoginMethod` comments in
   subjects. The `idp.*` attributes are cut to the session payload's per-entry
   bound, and no secret, token or assertion value reaches a log, an error or a
   metric.
-- **Every outbound request goes through `internal/egress`.** The metadata
+- **Every outbound request goes through `pkg/internal/egress`.** The metadata
   refresher fetches through the restricted client, bounded by the configured
   timeout; its URL comes from a tenant administrator, so the client's destination
   check is the protection. A parse or validation failure leaves the stored config

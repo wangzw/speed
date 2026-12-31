@@ -49,7 +49,7 @@ The API is the package's godoc, and the `LoginMethod`, `Start`, `FlowState`,
   `Authorization` header, is never stored, never refreshed, and reaches no
   answer, no error text and no log. The client secret is registered as a literal
   redaction rule.
-- **Every outbound request goes through `internal/egress`.** The restricted
+- **Every outbound request goes through `pkg/internal/egress`.** The restricted
   client is injected into the exchange with `oauth2.HTTPClient` and used for the
   two reads besides, so no request reaches a non-public address (a loopback
   address only when the deployment turns the switch on). The module's `New`

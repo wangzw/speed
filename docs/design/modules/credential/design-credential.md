@@ -423,13 +423,13 @@ type RunSpec struct {
 | 键 | 含义 | 缺省 |
 |---|---|---|
 | `directory-root` | 目录型凭据的根，本进程文件系统上的一个绝对路径；各租户的目录在它之下各占一级 | 空，此时不接受目录型种类 |
-| `providers` | OAuth 提供方的清单，每项含名字、授权地址、令牌地址、设备码地址、撤销地址、取用户标识的地址、客户端标识与客户端密钥、重定向地址、缺省的权限范围、是否允许内网地址 | 空 |
+| `providers` | OAuth 提供方的清单，每项含名字、授权地址、令牌地址、设备码地址、撤销地址、取用户标识的地址、客户端标识与客户端密钥、重定向地址、缺省的权限范围、是否允许内网地址（`allow-private`） | 空 |
 | `kinds.<种类>.image` | 要运行官方工具的目录型种类刷新时所用的镜像 | 空，此时该种类不由本模块刷新 |
 | `kinds.ssh-agent.agents.<名字>.socket` | 主机上一个 SSH agent 的套接字路径 | 无；没有声明任何名字时 `ssh-agent` 种类不可用 |
 | `kinds.ssh-agent.agents.<名字>.tenants` | 可以引用这个 agent 的租户 | 空，即没有租户可以引用 |
 | `kinds.<种类>.idle-after` | 目录型种类的目录闲置多久刷新一次 | 种类给出的值 |
 
-`providers` 里的客户端密钥经日志的字面量匹配器脱敏（[ADR-log-secret-redaction](../../../adr/adr-log-secret-redaction.md)），登记在取具名 logger 之前。提供方决定谁的授权被本模块接受，是部署的信任根，只在配置里声明。提供方的各地址须是 https；缺省只连公网地址，“允许内网地址”为真的提供方可以连内网（REQ-credential-069）。
+`providers` 里的客户端密钥经日志的字面量匹配器脱敏（[ADR-log-secret-redaction](../../../adr/adr-log-secret-redaction.md)），登记在取具名 logger 之前。提供方决定谁的授权被本模块接受，是部署的信任根，只在配置里声明。提供方的各地址须是 https；缺省只连公网地址，“允许内网地址”为真的提供方可以连内网（REQ-credential-069）。放开的是 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`127.0.0.0/8`、`fc00::/7` 与 `::1/128`；链路本地整段（含云主机元数据地址 `169.254.169.254`）、未指定、组播、文档段与保留段仍拒；落在放开段里的已知云元数据主机（阿里云 `100.100.100.200`，AWS、GCP、OCI 的 IPv6 端点）也拒，未列出的元数据端点不在保证之内。
 
 `credential.manager` 以 `settings.Schema` 声明自己的运行期参数：
 
@@ -488,7 +488,7 @@ type RunSpec struct {
 | `pkg/internal/egress` | 对提供方各地址的请求经它发出 |
 | fsnotify | 监听目录的变化（[REF-fsnotify](../../../references.md)） |
 
-根包依赖 `pkg/core`，不 import `pkg/db`、`pkg/tenant`、`pkg/sandbox` 与 `pkg/http`。受限出站客户端是 `pkg/internal/` 下的共享单元 `egress`，与 [authn](../authn/design-authn.md) 共用：它只连 https，缺省只连公网地址，按调用方的声明对指定的主机放开内网。依赖方向自下而上。
+根包依赖 `pkg/core`，不 import `pkg/db`、`pkg/tenant`、`pkg/sandbox` 与 `pkg/http`。受限出站客户端是 `pkg/internal/` 下的共享单元 `egress`，与 [authn](../authn/design-authn.md) 共用：它只连 https，缺省只连公网地址，按提供方的 `allow-private` 声明放开内网。依赖方向自下而上。
 
 ## UML 图
 
@@ -1111,4 +1111,4 @@ type DirState struct {
 | 成员关系与账户的钩子、定期核对 | 未实现 | — |
 | 后台动作的审计、诊断与指标 | 未实现 | — |
 | 签名型凭据与内置的 `ssh-key`、`ssh-agent` 种类 | 未实现 | — |
-| 共享的受限出站客户端 `pkg/internal/egress` | 未实现 | — |
+| 共享的受限出站客户端 `pkg/internal/egress` | 已实现 | `pkg/internal/egress/egress.go` `New`、`Options`；`pkg/internal/egress/address.go` `Permitted`、`admit` |

@@ -16,7 +16,7 @@
 - **提供 SAML 登录方式。** `authn.sso.saml` 交付 `LoginMethod`（名 `saml`）：发起、SP 元数据、断言消费与逐项补充校验。断言标识的去重由 `authn.sso` 承担：`authn.sso` 经 `RememberAssertion` 把 `authn.sso.saml` 在断言消费时交来的断言标识写入 `authn_saml_assertions`，撞唯一约束即返回 `ErrAssertionReplay` 拒绝重放；清扫删除 `not_on_or_after` 已过的行。
 - **提供企业 OIDC 登录方式。** `authn.sso.oidc` 交付 `LoginMethod`（名 `oidc`），与社交登录的 Google 走同一条校验代码路径，差别只在配置来源。
 - **刷新元数据。** `authn.sso.saml` 交付 `SSOMetadataRefresher`，由管理员或宿主触发，不在后台自动运行。
-- **提供受限出站客户端。** `pkg/authn/internal/egress` 提供发现文档（[REF-openid-connect-discovery](../../../references.md)）、JWKS（[REF-rfc7517](../../../references.md)）、元数据与 userinfo 一类出站请求共用的 `http.Client`，因为这些 URL 来自租户管理员的输入。
+- **提供受限出站客户端。** `pkg/internal/egress` 提供发现文档（[REF-openid-connect-discovery](../../../references.md)）、JWKS（[REF-rfc7517](../../../references.md)）、元数据与 userinfo 一类出站请求共用的 `http.Client`，因为这些 URL 来自租户管理员的输入。
 - **清扫过期数据。** `authn.sso` 在 `Start` 起有界协程，清扫已过期的断言标识与久未验证的域声明。
 
 ### 非职责
@@ -193,7 +193,7 @@ type SSOMetadataRefresher interface {
 
 非模块的依赖（封闭集合）：
 
-- `pkg/authn/internal/egress`：受限出站客户端，`authn.sso`、协议模块与登录方式叶子包共用。
+- `pkg/internal/egress`：受限出站客户端，`authn.sso`、协议模块与登录方式叶子包共用。
 - `pkg/authn/internal/clock`：写入数据库与绑定为查询参数的时间的来源，一律 UTC。
 - 第三方库（版本写在 `pkg/go.mod`，import 边界由 `pkg/authn/deps_test.go` 的封边守卫守住）：`authn.sso.saml` 用 gosaml2 v0.12.0 与 goxmldsig 不低于 v1.6.1；`authn.sso.oidc` 用 go-oidc v3.22.0 与 x/oauth2 不低于 v0.37.0。goxmldsig 与 x/oauth2 是下限（对应签名绕过与畸形输入的历史缺陷，见 [design-authn-threats](design-authn-threats.md)），gosaml2 与 go-oidc 固定到精确版本。go-oidc 与 x/oauth2 另被社交登录方式 import，见“登记单元与名字”。
 
@@ -209,7 +209,7 @@ type SSOMetadataRefresher interface {
 
 ### 结构
 
-类图固定模块与能力的对应：`SsoEngine` 是 `authn.sso` 的产物，只实现 `SSOProviders`；`SamlMethod` 同时实现 `LoginMethod` 与 `SSOMetadataRefresher`；`OidcMethod` 只实现 `LoginMethod`；协议模块经构造期依赖取 `SSOProviders`，经 `internal/egress` 出站。
+类图固定模块与能力的对应：`SsoEngine` 是 `authn.sso` 的产物，只实现 `SSOProviders`；`SamlMethod` 同时实现 `LoginMethod` 与 `SSOMetadataRefresher`；`OidcMethod` 只实现 `LoginMethod`；协议模块经构造期依赖取 `SSOProviders`，经 `pkg/internal/egress` 出站。
 
 ```mermaid
 classDiagram
@@ -545,7 +545,7 @@ Google 与企业 OIDC 走同一条代码路径，差别在配置来源与启用�
 
 ### 受限出站客户端
 
-`internal/egress` 提供的 `http.Client` 用于全部由租户输入决定 URL 的出站请求，下表是它的规则：
+`pkg/internal/egress` 提供的 `http.Client` 用于全部由租户输入决定 URL 的出站请求，下表是它的规则：
 
 | 项 | 做法 |
 |---|---|
@@ -554,8 +554,8 @@ Google 与企业 OIDC 走同一条代码路径，差别在配置来源与启用�
 | 超时与大小 | 总期限取 `authn.sso.egress-timeout`，每次调用用 `context` 的期限，调用方必须带期限：不带期限的调用只受握手超时与对端约束。名称解析与每次连接尝试随调用的期限与取消而结束，每次尝试分得剩余期限的均分份额，第一个不可达的地址耗不尽后面的地址要用的时间；连接按地址逐个尝试，不做并行回退。响应体上限 1 MiB，超出的读失败，不静默截断；响应头上限 64 KiB |
 | TLS 与代理 | 信任根缺省是系统根证书；配置 `authn.sso.oidc-ca-file`、`authn.login.google.root-ca-file`、`authn.login.github.root-ca-file`、`authn.authorize.root-ca-file` 或 `authn.workload.root-ca-file` 时，文件里的证书追加到系统根证书，不替换系统根。从不关闭校验，TLS 1.2 为下限；`Proxy` 置空：经代理时 `Control` 看到的是代理地址，目的地判断失效，所以不支持经出站代理访问 IdP |
 | 额外信任根 | `authn.sso.oidc-ca-file`（仅主配置源，缺省空）给企业 OIDC 的出站客户端追加根证书；`authn.login.google.root-ca-file` 与 `authn.login.github.root-ca-file`（缺省空）给对应社交方法的出站客户端追加根证书；`authn.authorize.root-ca-file` 与 `authn.workload.root-ca-file`（仅主配置源，缺省空）给客户端元数据文档与工作负载签发方的出站客户端追加根证书。空值都只用系统根证书；文件读不到或没有证书时启动失败，不回退到系统根证书 |
-| 观测 | 追踪头由调用方在客户端的 `Transport` 外自行套 `observability.Transport` 注入，`internal/egress` 不提供这层包装；`authn.sso.oidc` 与 `authn.sso.saml` 的客户端在 `observability.Transport` 之内再套 `log.Transport`，每次出站请求写一条记录（方法、主机、不含 query 的路径、对端状态、`outcome`、耗时，无应答时带底层成因），不记 query、请求头与正文；微信（[REF-wechat-website-login](../../../references.md)、[REF-wechat-oa-web-auth](../../../references.md)）客户端同样套这两层，它 query 里的 `secret` 与授权码不进记录 |
-| 开发开关 | `authn.sso.allow-private-egress`（仅主配置源，缺省假）放开回环；`authn.login.google` 与 `authn.login.github` 的 `allow-loopback`（缺省假）同样只放开回环地址；`authn.authorize.allow-loopback` 与 `authn.workload.allow-loopback`（仅主配置源，缺省假）也只放开回环地址 |
+| 观测 | 追踪头由调用方在客户端的 `Transport` 外自行套 `observability.Transport` 注入，`pkg/internal/egress` 不提供这层包装；`authn.sso.oidc` 与 `authn.sso.saml` 的客户端在 `observability.Transport` 之内再套 `log.Transport`，每次出站请求写一条记录（方法、主机、不含 query 的路径、对端状态、`outcome`、耗时，无应答时带底层成因），不记 query、请求头与正文；微信（[REF-wechat-website-login](../../../references.md)、[REF-wechat-oa-web-auth](../../../references.md)）客户端同样套这两层，它 query 里的 `secret` 与授权码不进记录 |
+| 开发开关 | `authn.sso.allow-private-egress`（仅主配置源，缺省假）放开回环；`authn.login.google` 与 `authn.login.github` 的 `allow-loopback`（缺省假）同样只放开回环地址；`authn.authorize.allow-loopback` 与 `authn.workload.allow-loopback`（仅主配置源，缺省假）也只放开回环地址；包另有选项 `AllowPrivate`，只供凭据的提供方使用，authn 的配置项不接它，范围见 `pkg/internal/egress/AGENTS.md` |
 
 **每次出站调用都留下一条记录。** `authn.sso.oidc` 与 `authn.sso.saml` 建客户端时把 `log.Transport` 套在 `observability.Transport` 之内：发现文档、密钥集、令牌与 SAML 元数据的每一次请求，成功与失败各写一条记录，经操作上下文里的 logger 写出，上下文没有 logger 时落在 `Default()` 的引导链上。记录包含方法、主机、不含 query 的路径、对端状态、`outcome` 与耗时，无应答时记 `url.Error` 之下的底层成因；授权码、令牌、`state`、断言与正文都不进记录。
 
@@ -564,7 +564,7 @@ Google 与企业 OIDC 走同一条代码路径，差别在配置来源与启用�
 - IPv4：`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.88.99.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`。
 - IPv6：`::/128`、`::1/128`、`100::/64`、`2001::/23`、`2001:2::/48`、`2001:db8::/32`、`3fff::/20`、`fc00::/7`、`fe80::/10`、`ff00::/8`。`2001::/23` 是登记表里整块不可全局到达的 IETF 协议分配段，含 Teredo 与基准测试段，其中登记为可全局到达的任播与覆盖网前缀没有 IdP 在那里，随整块拒绝；`3fff::/20` 是文档段（RFC 9637，[REF-rfc9637](../../../references.md)）。`2000::/3` 之外的整块（`::/128`、`::1/128`、`100::/64`、`fc00::/7`、`fe80::/10`、`ff00::/8`）同时被 `2000::/3` 的要求拒绝，仍照登记表列出；登记表里的 `100:0:0:1::/64`（RFC 9780，[REF-rfc9780](../../../references.md)）与 `5f00::/16`（RFC 9602，[REF-rfc9602](../../../references.md)）也在 `2000::/3` 之外，只由这条要求拒绝，不在表里；`2001::/32`（Teredo）与 `64:ff9b:1::/48` 在查表之前即被拒绝。IPv4 的 `192.0.0.0/24` 里登记为可全局到达的 `192.0.0.9`、`192.0.0.10` 随父块一起拒绝，是保守的读法。
 
-表与 IANA 的 IPv4 与 IPv6 特殊用途地址登记表逐条核对，一致的版本是 2026-10-11 取得的那一份，含 RFC 9637、RFC 9780、RFC 9602 的新增项；表按登记表的整块列，登记表新增整块时表随之增补。`internal/egress` 不保留登记表的副本，向量测试是每一整块核对过什么的记录；复核的时机见 [design-authn-threats](design-authn-threats.md)。
+表与 IANA 的 IPv4 与 IPv6 特殊用途地址登记表逐条核对，一致的版本是 2026-10-11 取得的那一份，含 RFC 9637、RFC 9780、RFC 9602 的新增项；表按登记表的整块列，登记表新增整块时表随之增补。`pkg/internal/egress` 不保留登记表的副本，向量测试是每一整块核对过什么的记录；复核的时机见 [design-authn-threats](design-authn-threats.md)。
 
 只靠 `IsGlobalUnicast()` 不够：它对 `64:ff9b::a9fe:a9fe`（内嵌 `169.254.169.254`）、`2002:a9fe:a9fe::1`、Teredo 地址、`198.18.0.1`、`240.0.0.1`、`192.0.0.1`、`100.64.0.1` 都返回真，所以只拒私网、回环与链路本地不足以挡住服务端请求伪造。负向测试向量覆盖这些写法，以及十六进制、八进制与十进制写法的 IPv4 字面量。
 
@@ -684,7 +684,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 
 ## 实现状态
 
-`pkg/authn/sso` 交付提供方登记 `SSOProviders` 与它的迁移、域所有权与校验、发现与清扫；`pkg/authn/sso/saml` 交付 SAML 的 `LoginMethod`、SP 元数据路由与 `SSOMetadataRefresher`；`pkg/authn/sso/oidc` 交付企业 OIDC 的 `LoginMethod` 与提供方缓存。受限出站客户端 `internal/egress`，以及 `pkg/go.mod` 里的 gosaml2、goxmldsig、go-oidc 与 x/oauth2，俱在。
+`pkg/authn/sso` 交付提供方登记 `SSOProviders` 与它的迁移、域所有权与校验、发现与清扫；`pkg/authn/sso/saml` 交付 SAML 的 `LoginMethod`、SP 元数据路由与 `SSOMetadataRefresher`；`pkg/authn/sso/oidc` 交付企业 OIDC 的 `LoginMethod` 与提供方缓存。受限出站客户端 `pkg/internal/egress`，以及 `pkg/go.mod` 里的 gosaml2、goxmldsig、go-oidc 与 x/oauth2，俱在。
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
@@ -703,7 +703,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | 清扫：未验证的域声明与过期的断言标识 | 已实现 | `pkg/authn/sso/sweep.go` `startSweep`、`sweepClaims`、`sweepAssertions`；`pkg/authn/sso/register.go` `removeStaleClaims`、`removeExpiredAssertions` |
 | `Start` 的表存在性探测与加密列探针 | 已实现 | `pkg/authn/sso/start.go` `start`；`pkg/authn/sso/register.go` `probe`、`roundTrip` |
 | 租户准入层缺席时的 `Warn` | 已实现 | `pkg/authn/sso/start.go` `start`（`reg.Participating(admissionModule)`） |
-| `internal/egress` 受限出站客户端与特殊用途地址表 | 已实现 | `pkg/authn/internal/egress/egress.go` `New`、`Options`；`pkg/authn/internal/egress/address.go` `Permitted` |
+| `pkg/internal/egress` 受限出站客户端与特殊用途地址表 | 已实现 | `pkg/internal/egress/egress.go` `New`、`Options`；`pkg/internal/egress/address.go` `Permitted` |
 | `authn.sso.saml`：SP 元数据路由与 SP 构造 | 已实现 | `pkg/authn/sso/saml/metadata.go` `mountMetadata`、`serveMetadata`、`metadataEntity`；`pkg/authn/sso/saml/sp.go` `buildServiceProvider`、`spCache` |
 | `authn.sso.saml`：`LoginMethod` 的发起与断言消费（SHA-1 预检、单次解析验签、逐项补充校验、断言标识去重、主体与属性提取） | 已实现 | `pkg/authn/sso/saml/method.go` `Begin`、`Answer`、`serviceProvider`；`pkg/authn/sso/saml/assertion.go` `consume`、`checkResponseTo`、`checkConditions`、`checkConfirmation`、`extract`；`pkg/authn/sso/saml/sha1.go` `usesSHA1` |
 | `authn.sso.saml`：IdP 发起登录的方法侧校验 | 已实现 | `pkg/authn/sso/saml/assertion.go` `consume`、`checkResponseTo`（`idpInitiatedMaxAge` 与提供方的 `AllowIDPInitiated`） |

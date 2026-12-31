@@ -18,7 +18,7 @@ The API is the package's godoc.
   `cimd.go` holds the document source: with
   `authn.authorize.client-metadata` true, an https client id with a path, no
   dot segment and no fragment marker is fetched through the restricted
-  `internal/egress` client, held to the document rules, and cached on the
+  `pkg/internal/egress` client, held to the document rules, and cached on the
   module instance. A document that does not hold is an unknown client, not an
   outage. The redirect comparison is exact except for a loopback URI, which
   ignores the port; nothing is normalised, so case, a trailing slash and a

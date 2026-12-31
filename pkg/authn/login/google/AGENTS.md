@@ -38,7 +38,7 @@ The API is the package's godoc, and the `LoginMethod`, `Start`, `FlowState`,
   request is made. A check that the library is relied on to make is a defect:
   the negative vectors in `method_test.go` are the record of which side holds
   which.
-- **Every outbound request goes through `internal/egress`, injected through
+- **Every outbound request goes through `pkg/internal/egress`, injected through
   `oidc.ClientContext`.** Discovery, the key set and the token endpoint all use
   the same restricted client, so each is https-only, at a public address (a
   loopback address only when the deployment turns the switch on), and bounded by

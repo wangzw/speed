@@ -289,7 +289,7 @@ field comments before writing a backend.
   Calling `Public`, `Optional` or `Guarded` directly is for the tests of the
   mounting machinery, not for a module's routes: a module that did would be the
   one place where the contract and the gateway could disagree.
-- **A request to a URL an outside party chose goes through `internal/egress`.**
+- **A request to a URL an outside party chose goes through `pkg/internal/egress`.**
   The client it builds judges every connection attempt on the address actually
   connected to, speaks https only, follows no redirect, caps a response body,
   uses no proxy and never switches certificate verification off. A caller that

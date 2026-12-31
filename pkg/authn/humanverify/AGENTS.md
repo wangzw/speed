@@ -189,7 +189,7 @@ The failures answer as the seam's three cases:
 
 The whole call — connection, request and answer — is bounded by the provider's
 timeout. The call goes through the restricted egress client
-(`pkg/authn/internal/egress`), so it speaks https to a public address only. The
+(`pkg/internal/egress`), so it speaks https to a public address only. The
 secret is registered with the logging capability as a literal redaction rule in
 `New`; an assembly with no logging capability has nothing to register it with
 and still starts.

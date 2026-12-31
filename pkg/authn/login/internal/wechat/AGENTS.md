@@ -28,7 +28,7 @@ The API is the package's godoc.
   whole URL — is unwrapped rather than passed on. A new outbound path holds the
   same invariant and its tests assert it for every failure it can produce.
 - **The outbound client is the restricted one, wrapped for the trace and the
-  record.** [New] builds it from `internal/egress`, which refuses a destination
+  record.** [New] builds it from `pkg/internal/egress`, which refuses a destination
   that is not a public https address; a test names its own client to reach a
   loopback server. The client the default path builds then wraps its transport
   in `observability.Transport` and, inside it, `log.Transport`, so an exchange
