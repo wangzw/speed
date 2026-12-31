@@ -2,13 +2,18 @@
 
 /**
  * The fields a surface role may set; an omitted field inherits the theme's
- * slot. Each `…Dark` field replaces its shared field in dark mode only;
- * absent, the shared field serves both modes.
+ * slot. Each `…Dark` field replaces its shared field in dark mode only; where
+ * the merged tree has none, the shared field serves both modes. The default
+ * tree gives container, overlay and header a `fillDark`, so an override of
+ * their `fill` or `opacity` alone leaves dark mode on that solid fill.
  */
 export interface SurfaceRoleTokens {
   /** Surface fill color. */
   readonly fill?: string
-  /** Fill color in dark mode; absent, `fill` serves both modes. */
+  /**
+   * Fill color in dark mode; where the merged tree has none, `fill` serves
+   * both modes. The default tree gives one to container, overlay and header.
+   */
   readonly fillDark?: string
   /** Fill alpha, 0-1; 1 is opaque. Applies to a resolved `#RRGGBB` fill. */
   readonly opacity?: number
@@ -55,9 +60,11 @@ export interface SurfaceTokens {
   readonly backdrop?: SurfaceBackdropTokens
 }
 
+// Solid dark fills: a role that gives fillDark drops MUI's dark elevation
+// tint, which would lift light text on dialogs and menus below 4.5:1.
 export const surfaceTokens: SurfaceTokens = {
   page: {},
-  container: { borderWidth: 1 },
-  overlay: {},
-  header: {},
+  container: { borderWidth: 1, fillDark: '#2B3136' },
+  overlay: { fillDark: '#313840' },
+  header: { fillDark: '#313840' },
 }

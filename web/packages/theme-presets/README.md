@@ -72,9 +72,12 @@ Glass and ASCII are expressed through the surface system from
   applies the alpha to the already mode-resolved `#RRGGBB` fill. Non-hex
   fills are left untouched.
 - `fillDark`, `opacityDark`, `borderColorDark` and `backdropFilterDark`
-  replace their shared field in dark mode; absent, the shared field serves
-  both modes. A role that gives `fillDark` drops MUI's dark elevation tint
-  on its papers, so its own dark fill is what the page shows.
+  replace their shared field in dark mode; where the merged tree has none,
+  the shared field serves both modes. The default tree gives container,
+  overlay and header a solid `fillDark`, so a preset that sets only their
+  `fill` or `opacity` keeps that dark fill, with the alpha applied to it.
+  A role that gives `fillDark` drops MUI's dark elevation tint on its
+  papers, so its own dark fill is what the page shows.
 - `surface.<role>.backdropFilter`, `borderColor`, `borderWidth` and
   `elevation` are painted by the existing surface component mapping.
 - `surface.backdrop` colors and filters the visible modal backdrop behind

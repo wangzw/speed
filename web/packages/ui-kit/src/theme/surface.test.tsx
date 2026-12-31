@@ -15,14 +15,32 @@ import Popover, { popoverClasses } from '@mui/material/Popover'
 import Tooltip, { tooltipClasses } from '@mui/material/Tooltip'
 import { themePresets } from '@speed/theme-presets'
 import { deepMerge, defaultTokens } from '@speed/tokens'
-import type { TokensOverride } from '@speed/tokens'
+import type { SurfaceTokens, TokensOverride } from '@speed/tokens'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
 import { POINTER_COARSE_QUERY, TOUCH_TARGET_MIN_PX } from '../internal/pointer.js'
 import { touchFloorComponents } from './touch-floor.js'
-import { mergeThemeComponents, surfaceComponents } from './surface.js'
+import { mergeThemeComponents, resolveSurfaceTheme, surfaceComponents } from './surface.js'
 
 const UNIQUE_FILL = '#123456'
+
+/**
+ * A surface section without dark fills. The default tree gives container,
+ * overlay and header one, so only such a tree reaches a role that inherits
+ * its dark slot and keeps MUI's tint.
+ */
+const BARE_SURFACE: SurfaceTokens = {
+  page: {},
+  container: { borderWidth: 1 },
+  overlay: {},
+  header: {},
+}
+
+/** The default dark theme with its surface roles resolved from `surface` instead of the default tree's. */
+function darkThemeWithSurface(surface: SurfaceTokens): Theme {
+  const { tokens, theme } = createAppTheme(undefined, undefined, 'dark')
+  return { ...theme, surface: resolveSurfaceTheme({ ...tokens, surface }, theme.palette, 'dark') }
+}
 
 const MIN_BODY_CONTRAST = 4.5
 
@@ -101,22 +119,26 @@ describe('theme.surface resolution', () => {
     expect(theme.surface.header.fill).toBe(defaultTokens.color.neutral[50])
   })
 
-  it('resolves every dark surface from the dark end of the dark ramp', () => {
+  it('resolves the dark page from the dark ramp and the raised roles from their dark fills', () => {
     const { theme } = createAppTheme(undefined, undefined, 'dark')
+    const { container, overlay, header } = defaultTokens.surface
     expect(theme.surface.page.fill).toBe(theme.palette.background.default)
-    expect(theme.surface.container.fill).toBe(theme.palette.background.paper)
-    expect(theme.surface.overlay.fill).toBe(theme.palette.background.paper)
+    expect(theme.surface.container.fill).toBe(container.fillDark)
+    expect(theme.surface.overlay.fill).toBe(overlay.fillDark)
+    expect(theme.surface.header.fill).toBe(header.fillDark)
     expect(theme.surface.container.borderColor).toBe(theme.palette.divider)
-    expect(theme.surface.header.fill).toBe(
-      (defaultTokens.color.neutralDark ?? defaultTokens.color.neutral)[900],
-    )
   })
 
-  it('takes the dark header fill from an overridden dark ramp and the light one from the neutral ramp', () => {
+  it('inherits the dark ramp for a role without a dark fill, and the neutral ramp for the light header', () => {
     const ramp = { ...defaultTokens.color.neutral, 900: UNIQUE_FILL }
-    const override: TokensOverride = { color: { neutralDark: ramp } }
-    expect(createAppTheme(override, undefined, 'dark').theme.surface.header.fill).toBe(UNIQUE_FILL)
-    expect(createAppTheme(override).theme.surface.header.fill).toBe(
+    const tokens = { ...deepMerge(defaultTokens, { color: { neutralDark: ramp } }), surface: BARE_SURFACE }
+    const dark = createAppTheme({ color: { neutralDark: ramp } }, undefined, 'dark').theme
+    const resolvedDark = resolveSurfaceTheme(tokens, dark.palette, 'dark')
+    expect(resolvedDark.header.fill).toBe(UNIQUE_FILL)
+    expect(resolvedDark.container.fill).toBe(ramp[800])
+    expect(resolvedDark.overlay.fill).toBe(ramp[800])
+    const light = createAppTheme().theme
+    expect(resolveSurfaceTheme(tokens, light.palette, 'light').header.fill).toBe(
       defaultTokens.color.neutral[50],
     )
   })
@@ -186,7 +208,7 @@ describe('theme.surface resolution', () => {
 describe('surface fill opacity', () => {
   it('applies the token alpha to the resolved fill in both color modes', () => {
     const override: TokensOverride = {
-      surface: { container: { fill: '#123456', opacity: 0.5 } },
+      surface: { container: { fill: '#123456', fillDark: '#123456', opacity: 0.5 } },
     }
     expect(createAppTheme(override).theme.surface.container.fill).toBe(
       'rgba(18, 52, 86, 0.5)',
@@ -198,14 +220,14 @@ describe('surface fill opacity', () => {
 
   it('applies the alpha to an inherited fill as well', () => {
     const override: TokensOverride = {
-      surface: { container: { opacity: 0.5 } },
+      surface: { page: { opacity: 0.5 } },
     }
-    expect(createAppTheme(override).theme.surface.container.fill).toBe(
-      'rgba(255, 255, 255, 0.5)',
+    expect(createAppTheme(override).theme.surface.page.fill).toBe(
+      'rgba(242, 244, 240, 0.5)',
     )
     expect(
-      createAppTheme(override, undefined, 'dark').theme.surface.container.fill,
-    ).toBe('rgba(30, 41, 59, 0.5)')
+      createAppTheme(override, undefined, 'dark').theme.surface.page.fill,
+    ).toBe('rgba(34, 39, 43, 0.5)')
   })
 
   it('leaves an opaque alpha and non-hex fills untouched', () => {
@@ -495,12 +517,19 @@ describe('dark-mode surface fields', () => {
     ).theme
     expect(fillOnly.surface.container.fill).toBe('rgba(224, 231, 255, 0.5)')
 
-    const alphaOnly: TokensOverride = { surface: { container: { opacityDark: 0.2 } } }
-    expect(createAppTheme(alphaOnly, undefined, 'dark').theme.surface.container.fill).toBe(
-      'rgba(30, 41, 59, 0.2)',
+    const alphaOnly: TokensOverride = { surface: { page: { opacityDark: 0.2 } } }
+    expect(createAppTheme(alphaOnly, undefined, 'dark').theme.surface.page.fill).toBe(
+      'rgba(34, 39, 43, 0.2)',
     )
     const light = createAppTheme(alphaOnly).theme
-    expect(light.surface.container.fill).toBe(light.palette.background.paper)
+    expect(light.surface.page.fill).toBe(light.palette.background.default)
+
+    const sharedFill = createAppTheme(
+      { surface: { overlay: { fill: '#111111' } } },
+      undefined,
+      'dark',
+    ).theme
+    expect(sharedFill.surface.overlay.fill).toBe(defaultTokens.surface.overlay.fillDark)
 
     const filterShared = createAppTheme(
       { surface: { overlay: { backdropFilter: 'blur(8px)' } } },
@@ -510,16 +539,20 @@ describe('dark-mode surface fields', () => {
     expect(filterShared.surface.overlay.backdropFilter).toBe('blur(8px)')
   })
 
-  it('leaves every shipped preset other than glass without a backdrop or an overlay switch', () => {
-    for (const preset of themePresets.filter(({ id }) => id !== 'glass')) {
-      for (const mode of ['light', 'dark'] as const) {
-        const { theme } = createAppTheme(preset.tokens, undefined, mode)
-        expect(theme.surface.backdrop, `${preset.id} ${mode}`).toBeUndefined()
-        for (const role of ['page', 'container', 'overlay', 'header'] as const) {
-          expect('elevationOverlay' in theme.surface[role], `${preset.id} ${mode} ${role}`).toBe(
-            false,
-          )
-        }
+  it('drops MUI’s dark tint on every shipped preset’s raised roles and leaves the backdrop to glass alone', () => {
+    for (const preset of themePresets) {
+      const light = createAppTheme(preset.tokens).theme
+      const dark = createAppTheme(preset.tokens, undefined, 'dark').theme
+      for (const role of ['page', 'container', 'overlay', 'header'] as const) {
+        expect('elevationOverlay' in light.surface[role], `${preset.id} light ${role}`).toBe(false)
+      }
+      expect('elevationOverlay' in dark.surface.page, `${preset.id} dark page`).toBe(false)
+      for (const role of ['container', 'overlay'] as const) {
+        expect(dark.surface[role].elevationOverlay, `${preset.id} dark ${role}`).toBe(false)
+      }
+      if (preset.id !== 'glass') {
+        expect(light.surface.backdrop, `${preset.id} light`).toBeUndefined()
+        expect(dark.surface.backdrop, `${preset.id} dark`).toBeUndefined()
       }
     }
   })
@@ -724,8 +757,10 @@ describe('MUI dark elevation overlay', () => {
   })
 
   it('decides per role: the overlay papers drop the tint while a container without a dark fill keeps it', () => {
-    const tokens: TokensOverride = { surface: { overlay: { fillDark: '#FFFFFF', opacityDark: 0.1 } } }
-    const { theme } = createAppTheme(tokens, undefined, 'dark')
+    const theme = darkThemeWithSurface({
+      ...BARE_SURFACE,
+      overlay: { fillDark: '#FFFFFF', opacityDark: 0.1 },
+    })
     expect('elevationOverlay' in theme.surface.container).toBe(false)
     const papers = renderOverlays(theme)
     for (const label of OVERLAY_PAPERS) {
@@ -742,8 +777,8 @@ describe('MUI dark elevation overlay', () => {
   })
 
   it('keeps MUI’s overlay where the role gives no dark fill', () => {
-    for (const tokens of [undefined, { surface: { overlay: { opacity: 0.44 } } }]) {
-      const { theme } = createAppTheme(tokens, undefined, 'dark')
+    for (const surface of [BARE_SURFACE, { ...BARE_SURFACE, overlay: { opacity: 0.44 } }]) {
+      const theme = darkThemeWithSurface(surface)
       expect('elevationOverlay' in theme.surface.overlay).toBe(false)
       const papers = renderOverlays(theme)
       for (const label of OVERLAY_PAPERS) {

@@ -40,14 +40,14 @@ export const classicThemePreset: ThemePreset = createPreset('classic', {
       primary: {
         main: '#163A73',
         light: '#4F88D0',
-        lightDark: '#60A5FA',
+        lightDark: '#8DB0E0',
         dark: '#0F2950',
         contrastText: '#FFFFFF',
       },
       secondary: {
         main: '#58616C',
         light: '#A7AFA5',
-        lightDark: '#94A3B8',
+        lightDark: '#A3AAB1',
         dark: '#3E4752',
         contrastText: '#FFFFFF',
       },
@@ -83,14 +83,14 @@ export const modernThemePreset: ThemePreset = createPreset('modern', {
       primary: {
         main: '#6A45C2',
         light: '#A68FE0',
-        lightDark: '#A78BFA',
+        lightDark: '#B4A0EC',
         dark: '#4E2F96',
         contrastText: '#FFFFFF',
       },
       secondary: {
         main: '#A8335F',
         light: '#E29AB4',
-        lightDark: '#F472B6',
+        lightDark: '#EE95B5',
         dark: '#7E2246',
         contrastText: '#FFFFFF',
       },
@@ -149,7 +149,8 @@ export const compactThemePreset: ThemePreset = createPreset('compact', {
  * gradient, blur and saturation. Light raised surfaces declare opacity but no
  * fill and inherit the white paper; dark ones declare a translucent light fill
  * that sits above the darker canvas, so the inherited dark paper never merges
- * into it.
+ * into it. Dark mode keeps a slate ramp of its own: over the default dark page
+ * the translucent tiers would drop secondary and error text below 4.5:1.
  */
 export const glassThemePreset: ThemePreset = createPreset('glass', {
   color: {
@@ -161,6 +162,19 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
     },
     text: {
       secondary: '#475569',
+    },
+    neutralDark: {
+      50: '#F8FAFC',
+      100: '#F1F5F9',
+      200: '#E2E8F0',
+      300: '#CBD5E1',
+      400: '#94A3B8',
+      500: '#64748B',
+      600: '#475569',
+      700: '#334155',
+      800: '#1E293B',
+      900: '#0F172A',
+      950: '#020617',
     },
     divider: 'rgba(15, 23, 42, 0.28)',
     dividerDark: 'rgba(248, 250, 252, 0.28)',
@@ -239,6 +253,7 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       // The table header is the panel's own glass: a fill or backdrop filter
       // here would stack a second layer inside the panel's blur.
       fill: 'transparent',
+      fillDark: 'transparent',
       borderColor: 'rgba(15, 23, 42, 0.22)',
       borderColorDark: 'rgba(255, 255, 255, 0.5)',
       borderWidth: 1,
@@ -352,14 +367,17 @@ export const asciiThemePreset: ThemePreset = createPreset('ascii', {
       borderWidth: 1,
     },
     container: {
+      fillDark: ASCII_NEUTRAL[800],
       borderColor: '#16A34A',
       borderWidth: 1,
     },
     overlay: {
+      fillDark: ASCII_NEUTRAL[800],
       borderColor: '#16A34A',
       borderWidth: 1,
     },
     header: {
+      fillDark: ASCII_NEUTRAL[900],
       borderColor: '#16A34A',
       borderWidth: 1,
     },

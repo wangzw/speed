@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Theme } from '@mui/material/styles'
-import { themePresets } from '@speed/theme-presets'
+import { asciiThemePreset, glassThemePreset } from '@speed/theme-presets'
+import type { ThemePreset } from '@speed/theme-presets'
 import { createAppTheme } from './createAppTheme.js'
 import type { AppThemeMode } from './createAppTheme.js'
 
@@ -49,44 +50,6 @@ const SLATE_GREY = {
   A700: '#334155',
 }
 
-const DEFAULT_DARK = {
-  roles: {
-    primary: tones('#60A5FA', '#60A5FA', '#80B7FB', '#0F172A'),
-    secondary: tones('#A78BFA', '#A78BFA', '#B9A2FB', '#0F172A'),
-    error: tones('#F87171', '#F87171', '#F98D8D', '#0F172A'),
-    warning: tones('#FBBF24', '#FBBF24', '#FCCC50', '#0F172A'),
-    info: tones('#38BDF8', '#38BDF8', '#60CAF9', '#0F172A'),
-    success: tones('#4ADE80', '#4ADE80', '#6EE599', '#0F172A'),
-  },
-  text: { primary: '#F8FAFC', secondary: '#CBD5E1', disabled: '#64748B' },
-  background: { default: '#0F172A', paper: '#1E293B' },
-  divider: '#334155',
-  grey: SLATE_GREY,
-  surface: {
-    page: { fill: '#0F172A', borderColor: '#334155', borderWidth: 0 },
-    container: { fill: '#1E293B', borderColor: '#334155', borderWidth: 1 },
-    overlay: { fill: '#1E293B', borderColor: '#334155', borderWidth: 0 },
-    header: { fill: '#0F172A', borderColor: '#334155', borderWidth: 0 },
-  },
-}
-
-const CLASSIC_DARK = {
-  ...DEFAULT_DARK,
-  roles: {
-    ...DEFAULT_DARK.roles,
-    secondary: tones('#94A3B8', '#94A3B8', '#A9B5C6', '#0F172A'),
-  },
-}
-
-const MODERN_DARK = {
-  ...DEFAULT_DARK,
-  roles: {
-    ...DEFAULT_DARK.roles,
-    primary: tones('#A78BFA', '#A78BFA', '#B9A2FB', '#0F172A'),
-    secondary: tones('#F472B6', '#F472B6', '#F68EC5', '#0F172A'),
-  },
-}
-
 const GLASS_DIVIDER_DARK = 'rgba(248, 250, 252, 0.28)'
 
 const GLASS_DARK = {
@@ -98,8 +61,8 @@ const GLASS_DARK = {
     info: tones('#7DD3FC', '#7DD3FC', '#97DCFD', '#0F172A'),
     success: tones('#86EFAC', '#86EFAC', '#9EF2BD', '#0F172A'),
   },
-  text: DEFAULT_DARK.text,
-  background: DEFAULT_DARK.background,
+  text: { primary: '#F8FAFC', secondary: '#CBD5E1', disabled: '#64748B' },
+  background: { default: '#0F172A', paper: '#1E293B' },
   divider: GLASS_DIVIDER_DARK,
   grey: SLATE_GREY,
   surface: {
@@ -120,7 +83,12 @@ const GLASS_DARK = {
       backdropFilter: 'blur(32px) saturate(120%)',
       elevationOverlay: false,
     },
-    header: { fill: 'transparent', borderColor: 'rgba(255, 255, 255, 0.5)', borderWidth: 1 },
+    header: {
+      fill: 'transparent',
+      borderColor: 'rgba(255, 255, 255, 0.5)',
+      borderWidth: 1,
+      elevationOverlay: false,
+    },
     backdrop: { color: 'rgba(2, 6, 23, 0.6)', backdropFilter: 'none' },
   },
 }
@@ -180,28 +148,22 @@ const ASCII_DARK = {
   grey: ASCII_GREY,
   surface: {
     page: { fill: '#050A06', borderColor: ASCII_RULE, borderWidth: 1 },
-    container: { fill: '#08120B', borderColor: ASCII_RULE, borderWidth: 1 },
-    overlay: { fill: '#08120B', borderColor: ASCII_RULE, borderWidth: 1 },
-    header: { fill: '#050A06', borderColor: ASCII_RULE, borderWidth: 1 },
+    container: { fill: '#08120B', borderColor: ASCII_RULE, borderWidth: 1, elevationOverlay: false },
+    overlay: { fill: '#08120B', borderColor: ASCII_RULE, borderWidth: 1, elevationOverlay: false },
+    header: { fill: '#050A06', borderColor: ASCII_RULE, borderWidth: 1, elevationOverlay: false },
   },
 }
 
-const PINNED: ReadonlyArray<readonly [string, AppThemeMode, unknown]> = [
-  ['default', 'dark', DEFAULT_DARK],
-  ['classic', 'dark', CLASSIC_DARK],
-  ['modern', 'dark', MODERN_DARK],
-  ['compact', 'dark', DEFAULT_DARK],
-  ['glass', 'dark', GLASS_DARK],
-  ['ascii', 'light', ASCII_LIGHT],
-  ['ascii', 'dark', ASCII_DARK],
+const PINNED: ReadonlyArray<readonly [ThemePreset, AppThemeMode, unknown]> = [
+  [glassThemePreset, 'dark', GLASS_DARK],
+  [asciiThemePreset, 'light', ASCII_LIGHT],
+  [asciiThemePreset, 'dark', ASCII_DARK],
 ]
 
-describe('shipped preset themes', () => {
-  for (const [id, mode, expected] of PINNED) {
-    it(`keeps the ${id} ${mode} palette and surfaces as pinned`, () => {
-      const preset = themePresets.find((candidate) => candidate.id === id)
-      expect(preset, id).toBeDefined()
-      const { theme } = createAppTheme(preset?.tokens, undefined, mode)
+describe('presets that keep their own colors', () => {
+  for (const [preset, mode, expected] of PINNED) {
+    it(`keeps the ${preset.id} ${mode} palette and surfaces whatever the default tree carries`, () => {
+      const { theme } = createAppTheme(preset.tokens, undefined, mode)
       expect(colorProjection(theme)).toStrictEqual(expected)
     })
   }
