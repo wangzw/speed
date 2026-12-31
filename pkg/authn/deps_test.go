@@ -972,6 +972,8 @@ const (
 	githubPackagePath   = rootPath + "/login/github"
 	ssoOIDCPackagePath  = rootPath + "/sso/oidc"
 	workloadPackagePath = rootPath + "/workload"
+
+	credentialManagerPackagePath = moduleImportPath + "/credential/manager"
 )
 
 // multiLeafBridge is one third-party library bound to a set of leaf packages:
@@ -985,7 +987,7 @@ type multiLeafBridge struct {
 // to the leaves that bridge it.
 var multiLeafLibraries = []multiLeafBridge{
 	{path: goOIDCPath, leaves: []string{googlePackagePath, ssoOIDCPackagePath, workloadPackagePath}},
-	{path: xOAuth2Path, leaves: []string{googlePackagePath, githubPackagePath, ssoOIDCPackagePath}},
+	{path: xOAuth2Path, leaves: []string{googlePackagePath, githubPackagePath, ssoOIDCPackagePath, credentialManagerPackagePath}},
 }
 
 // libraryConfinementViolations reports the packages that import libPath in a
@@ -1201,6 +1203,37 @@ func TestTheMultiLeafConfinementFailsOnAViolatingTree(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("violations are %q, want %q: an import from any allowed leaf is allowed, and an import from "+
 			"another package is reported", got, want)
+	}
+}
+
+// TestTheOAuth2BridgeUnderCredentialIsTheManagerAlone holds that the credential
+// manager and its subpackages may import x/oauth2 and the rest of the credential
+// module may not.
+func TestTheOAuth2BridgeUnderCredentialIsTheManagerAlone(t *testing.T) {
+	tree := writeTree(t, map[string]string{
+		"go.mod":                            "module " + moduleImportPath + "\n\ngo 1.26\n",
+		"credential/credential.go":          "package credential\n\nimport _ \"" + xOAuth2Path + "\"\n",
+		"credential/manager/manager.go":     "package manager\n\nimport _ \"" + xOAuth2Path + "\"\n",
+		"credential/manager/token/token.go": "package token\n\nimport _ \"" + xOAuth2Path + "\"\n",
+		"credential/store/store.go":         "package store\n\nimport _ \"" + xOAuth2Path + "\"\n",
+	})
+	pkgs := listModule(t, tree, isolated)
+
+	var leaves []string
+	for _, lib := range multiLeafLibraries {
+		if lib.path == xOAuth2Path {
+			leaves = lib.leaves
+		}
+	}
+	got := libraryConfinementViolations(pkgs, xOAuth2Path, leaves...)
+	outside := " imports " + xOAuth2Path + " outside " + strings.Join(leaves, ", ")
+	want := []string{
+		moduleImportPath + "/credential" + outside,
+		moduleImportPath + "/credential/store" + outside,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("violations are %q, want %q: the manager and its subpackages are leaves of x/oauth2, and the "+
+			"credential root package and its other subpackages are not", got, want)
 	}
 }
 
