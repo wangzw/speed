@@ -37,6 +37,15 @@ func statusRow(class, rowPath, socket string) deliveryRow {
 	}
 }
 
+// statusPlaceholderRow returns the row that remembers a failure event was
+// published for an item that has nothing written: both digests are empty.
+func statusPlaceholderRow(class, rowPath string) deliveryRow {
+	return deliveryRow{
+		TenantID: applyTenant, Kind: applyEnv.Kind, ID: applyEnv.ID,
+		Class: class, Path: rowPath, Reason: "write-failed", FailureNotified: true,
+	}
+}
+
 // statusDeliveredRows lists the six delivery rows of statusPlan.
 func statusDeliveredRows() []deliveryRow {
 	return []deliveryRow{
@@ -323,6 +332,24 @@ func TestStatusReasons(t *testing.T) {
 			got := statusOf(t, td, ctx)
 			for i := range got.Items {
 				wantItem(t, "no rows and no use in the core", got, i, false, "pending")
+			}
+		})
+
+		t.Run("a placeholder row of a deferred helper", func(t *testing.T) {
+			td, ctx := applyDeliveries(t, e)
+			statusSeed(t, td, statusPlan(), false, nil,
+				statusRow(classFile, statusFilePath, ""), statusPlaceholderRow(classHelper, planHelperPath),
+				statusRow(classHelper, planAgentPath, ""), statusRow(classConf, planAgentPath+".conf", ""),
+				statusRow(classSocket, planAgentPath, planSocket))
+			td.uses.setAlias(applyTenant, applyEnv, "tok", fakeAlias{State: credential.UseState{
+				Outcome: credential.OutcomeNone, Reason: credential.ReasonUpstream,
+			}})
+			got := statusOf(t, td, ctx)
+			wantItem(t, "the file", got, 0, true, "")
+			wantItem(t, "the deferred helper", got, 1, false, "write-failed")
+			wantItem(t, "the agent", got, 2, true, "")
+			if n := td.uses.snapshotCalls.count(); n != 0 {
+				t.Errorf("Snapshot was called %d times for a failure the placeholder row explains, want never", n)
 			}
 		})
 

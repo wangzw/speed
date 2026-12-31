@@ -195,6 +195,23 @@ func TestWithdrawMarksAndRemoves(t *testing.T) {
 				t.Errorf("RemoveSocket was called %d times for an uncertain socket row, want once", n)
 			}
 		})
+
+		t.Run("a placeholder row", func(t *testing.T) {
+			td, ctx := applyDeliveries(t, e)
+			statusSeed(t, td, statusPlan(), false, nil,
+				statusRow(classFile, statusFilePath, ""), statusPlaceholderRow(classHelper, planHelperPath))
+			if err := td.d.Withdraw(ctx, applyEnv); err != nil {
+				t.Fatalf("Withdraw with a placeholder row: %v", err)
+			}
+			wantNoRows(t, td)
+			var removed []string
+			for _, c := range td.carrier.removeFileCalls.all() {
+				removed = append(removed, c.Path)
+			}
+			if want := []string{statusFilePath}; !reflect.DeepEqual(removed, want) {
+				t.Errorf("RemoveFile paths = %v, want only %v: the placeholder row has nothing written", removed, want)
+			}
+		})
 	})
 }
 
