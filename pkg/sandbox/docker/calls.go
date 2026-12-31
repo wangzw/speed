@@ -50,6 +50,18 @@ const (
 	opExec             operation = "exec"
 )
 
+// isProbe reports whether the callers of op accept a not-found answer: op asks whether an object
+// exists, or removes one whose absence is the wanted end state. Such an answer is written below
+// error level.
+func (op operation) isProbe() bool {
+	switch op {
+	case opImageInspect, opContainerInspect, opNetworkInspect, opVolumeInspect,
+		opArchiveGet, opArchiveStat, opContainerStop, opContainerRemove, opVolumeRemove:
+		return true
+	}
+	return false
+}
+
 // The values of the "cause" field of a failed call's record. The set is closed. The first group is
 // the category the daemon's answer carries, taken from the error's github.com/containerd/errdefs
 // category and never from the error text; a record with one of these also carries "http_status"
@@ -150,9 +162,10 @@ func recordStatus(resp *http.Response) {
 var _ client.ResponseHook = recordStatus
 
 // calls is the daemon the backend talks to, wrapped so that every call writes one record through
-// the module's logger: Info on success, Error on failure. Each method takes the sandbox the call
-// belongs to right after the context; "" leaves the sandbox_id field out, as for the networks and
-// mount source volumes made at start and for the listings.
+// the module's logger: Info on success, Error on failure, except that a not-found answer to a probe
+// (see operation.isProbe) is written at Info. Each method takes the sandbox the call belongs to
+// right after the context; "" leaves the sandbox_id field out, as for the networks and mount source
+// volumes made at start and for the listings.
 //
 // A record carries operation, sandbox_id, duration_ms, outcome and, on failure, cause and
 // http_status; Exec adds subcommand and exit_code. It carries no environment value, command line,
@@ -193,7 +206,11 @@ func (c *calls) record(op operation, sandboxID string, started time.Time, st *ca
 	if code := int(st.code.Load()); answered && code >= http.StatusBadRequest {
 		attrs = append(attrs, "http_status", code)
 	}
-	c.logger.Error(logPrefix+"a daemon call failed", attrs...)
+	level := slog.LevelError
+	if cause == causeNotFound && op.isProbe() {
+		level = slog.LevelInfo
+	}
+	c.logger.Log(context.Background(), level, logPrefix+"a daemon call failed", attrs...)
 }
 
 // The three texts of the daemon's answers that refuse the sub-path of a mount source volume, which

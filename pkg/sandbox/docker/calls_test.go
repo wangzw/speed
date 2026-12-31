@@ -120,6 +120,21 @@ var designOperations = []string{
 	"volume-remove", "volume-list", "network-create", "exec",
 }
 
+// probeOperations are the operations whose callers accept a not-found answer, listed here by hand
+// so that the tests do not read the set from the code they check.
+var probeOperations = []operation{
+	opImageInspect, opContainerInspect, opNetworkInspect, opVolumeInspect, opArchiveGet,
+	opArchiveStat, opContainerStop, opContainerRemove, opVolumeRemove,
+}
+
+// notFoundLevel is the level the record of a not-found answer to op is written at.
+func notFoundLevel(op operation) string {
+	if slices.Contains(probeOperations, op) {
+		return "INFO"
+	}
+	return "ERROR"
+}
+
 func (tc opCase) idFor() string {
 	if tc.sandboxed {
 		return testSandbox
@@ -135,8 +150,8 @@ func newTestCalls(t *testing.T) (*calls, *fakeDaemon, *logCapture) {
 }
 
 // TestEachOperationWritesOneRecord covers every operation the design lists and checks that each
-// call logs one record, at info level on success and at error level with its cause and HTTP status
-// on failure.
+// call logs one record, at info level on success and, on a not-found failure, with its cause and
+// HTTP status at the level notFoundLevel gives.
 func TestEachOperationWritesOneRecord(t *testing.T) {
 	cases := operationCases()
 	var covered []string
@@ -188,7 +203,7 @@ func TestEachOperationWritesOneRecord(t *testing.T) {
 				t.Fatalf("a failed call wrote %d more records, want 1: %s", len(recs)-1, logs.text())
 			}
 			failed := recs[1]
-			if failed["level"] != "ERROR" || failed["operation"] != string(tc.op) || failed["outcome"] != "failed" ||
+			if failed["level"] != notFoundLevel(tc.op) || failed["operation"] != string(tc.op) || failed["outcome"] != "failed" ||
 				failed["cause"] != "not-found" || failed["http_status"] != float64(404) {
 				t.Errorf("the failure record is %v", failed)
 			}
@@ -197,6 +212,72 @@ func TestEachOperationWritesOneRecord(t *testing.T) {
 			}
 			checkSandboxID(t, tc, failed)
 		})
+	}
+}
+
+// TestOnlyAProbeMayAnswerNotFoundBelowError checks that a not-found answer to an operation whose
+// callers expect it is logged below error level with the failure's fields, and that the same answer
+// to any other operation, and any other cause of a probe, is still an error.
+func TestOnlyAProbeMayAnswerNotFoundBelowError(t *testing.T) {
+	cases := operationCases()
+	for _, tc := range cases {
+		t.Run(string(tc.op)+"/not found", func(t *testing.T) {
+			c, d, logs := newTestCalls(t)
+			d.fail(tc.method, fmt.Errorf("no such object: %w", errdefs.ErrNotFound))
+			d.answerStatus(tc.method, 404)
+			if err := tc.run(t.Context(), c, tc.idFor()); err == nil {
+				t.Fatal("a failing call succeeded")
+			}
+			recs := logs.records(t)
+			if len(recs) != 1 {
+				t.Fatalf("wrote %d records, want 1: %s", len(recs), logs.text())
+			}
+			rec := recs[0]
+			if want := notFoundLevel(tc.op); rec["level"] != want {
+				t.Errorf("a not-found answer to %s is logged at %v, want %s: %v", tc.op, rec["level"], want, rec)
+			}
+			if rec["operation"] != string(tc.op) || rec["outcome"] != "failed" || rec["cause"] != "not-found" ||
+				rec["http_status"] != float64(404) {
+				t.Errorf("the record is %v", rec)
+			}
+			if _, has := rec["duration_ms"]; !has {
+				t.Errorf("the record has no duration_ms: %v", rec)
+			}
+			checkSandboxID(t, tc, rec)
+		})
+	}
+
+	others := []struct {
+		name   string
+		err    error
+		status int
+		cause  string
+	}{
+		{"conflict", fmt.Errorf("busy: %w", errdefs.ErrConflict), 409, "conflict"},
+		{"internal", fmt.Errorf("boom: %w", errdefs.ErrInternal), 500, "internal"},
+		{"no answer", io.ErrUnexpectedEOF, 0, "connection"},
+	}
+	for _, tc := range cases {
+		if !slices.Contains(probeOperations, tc.op) {
+			continue
+		}
+		for _, other := range others {
+			t.Run(string(tc.op)+"/"+other.name, func(t *testing.T) {
+				c, d, logs := newTestCalls(t)
+				d.fail(tc.method, other.err)
+				d.answerStatus(tc.method, other.status)
+				if err := tc.run(t.Context(), c, tc.idFor()); err == nil {
+					t.Fatal("a failing call succeeded")
+				}
+				recs := logs.records(t)
+				if len(recs) != 1 {
+					t.Fatalf("wrote %d records, want 1: %s", len(recs), logs.text())
+				}
+				if recs[0]["level"] != "ERROR" || recs[0]["cause"] != other.cause {
+					t.Errorf("a %s failure of %s is %v", other.name, tc.op, recs[0])
+				}
+			})
+		}
 	}
 }
 

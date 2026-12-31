@@ -116,7 +116,7 @@ func (b *ensureBed) run(t *testing.T, id string, argv ...string) (string, int) {
 }
 
 // background starts argv in the sandbox without waiting for it; the cleanup kills processes named
-// name and waits for the exec to return.
+// name while the sandbox still exists and waits for the exec to return.
 func (b *ensureBed) background(t *testing.T, id, name string, argv ...string) {
 	t.Helper()
 	var wg sync.WaitGroup
@@ -130,7 +130,9 @@ func (b *ensureBed) background(t *testing.T, id, name string, argv ...string) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), coretest.Scale(time.Minute))
 		defer cancel()
-		_, _ = b.rt.Exec(ctx, id, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "killall " + name}})
+		if seen, err := b.rt.Observe(ctx); err == nil && slices.ContainsFunc(seen, func(o sandbox.Observed) bool { return o.SandboxID == id }) {
+			_, _ = b.rt.Exec(ctx, id, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "killall " + name}})
+		}
 		wg.Wait()
 	})
 }
