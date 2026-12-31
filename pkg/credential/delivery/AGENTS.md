@@ -63,6 +63,9 @@ records what a contributor to the package needs and does not restate it.
 | `protocol_sshagent.go` | `agentConvention`, `newAgentAnswerer`, `answerAgent` and `agentAliases`: the `ssh-agent` calling convention |
 | `module.go`, `config.go`, `settings.go`, `messages.go`, `start.go` | the module descriptor, the `helper` configuration, the settings, their texts and the start and stop sequence |
 | `locales/` | the zh-CN and en-US texts, which must carry the same keys |
+| `validate.go`, `aliases.go` | the plan checks and the alias information they read |
+| `prepare.go`, `dirs.go`, `apply.go`, `env.go` | `Prepare`; the recorded directories and the hold set; `Apply`; `Env` |
+| `status.go`, `withdraw.go`, `forget.go` | `Status`, `Withdraw`, `Forget` |
 | `stub*.go` | the implementations a method or seam answers with until its own work exists, each with a test of the same name |
 
 `newDelivery` fills the defaults, picks `statements` for the dialect, builds the
@@ -99,6 +102,37 @@ spelling. The shared helpers are `tenantOf`, which answers an error wrapping
 by tenant explicitly. `wakeQueue`, a method of `deliverer`, wakes the holder
 queue loop through the wake target that `Start` stores and `Stop` clears; it
 does nothing before `Start` and after `Stop`.
+
+## Plans
+
+- **One set of plan checks.** `validate.go` holds the rules that need neither
+  the environment nor the core: item shapes, paths, templates and the signing
+  entry. `Prepare` and `Apply` both run it, and the overlap of paths with
+  directories is a separate function because `Prepare` checks the plan's
+  directories and `Apply` the effective ones. Its data comes from
+  `Credentials.Get` and `Credentials.Kinds`, read by `aliasInfo` in
+  `aliases.go`. A credential `Get` does not know is not judged: `Preview` and
+  `Hold` answer `ErrInvalidUse` for it.
+- **`Apply`.** It checks the plan and the environment, then takes the
+  environment lease. `Uses.Hold` and the plan row write run inside the lease
+  and every write checks the lease first; `Uses.Refresh` and the convergence
+  run after it is released. A convergence that answers `ErrBusy` or
+  `ErrNotRunning` is a success.
+- **What is stored.** The stored plan has no `Dirs` and no `User`: the `dirs`,
+  `run_uid` and `run_gid` columns are the only source of the directories and
+  the run identity. `Env` classifies a variable it cannot give by the error of
+  `Uses.Value`, reading a snapshot only for `ErrUnavailable`; `Status` takes
+  the reason of an item that is not delivered from the failure on its rows,
+  then from the snapshot, then `pending`, and reports `withdrawn` for every
+  item of a withdrawn environment.
+- **Removal.** `Withdraw` enters the tenant with `EnterRegistered`, marks the
+  plan and empties the desired digest of every row in one transaction, removes
+  the signing sockets before the files and deletes a row only once its thing is
+  gone; a row the carrier cannot remove stays and the error wraps the cause. A
+  row under which nothing was ever written, none being under way or uncertain,
+  is deleted without reaching the carrier.
+  `Forget` releases the environment from the core before it deletes any row,
+  and never reaches the carrier.
 
 ## Assembly
 
