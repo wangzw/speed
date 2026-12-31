@@ -40,16 +40,17 @@ file records what a contributor to the package needs and does not restate it.
 | `seams.go` | the internal interfaces below (`callsServer` included), `config`, `sandboxRef`, `leaseMode`, `errIdempotencyTaken`, `frame`, `supervisorCall` |
 | `metrics.go` | `instruments`, `newInstruments`, `outcomeOf`, `recordOperation`, `recordRuntime`, `recordCommandsFinished` |
 | `shared.go` | `tenantOf`, `cleanupContext`, `pageOf`, `runtimeErr` |
-| `models.go` | the row types, their views and the column encoding, `migrations` |
+| `models.go` | the row types, their views (`Calls` and `Arch` included) and the column encoding, `migrations` |
+| `events.go` | `stageStateEvent`, the one place a state event is staged |
 | `statements.go` | `statements`, `statementsFor`, `finishCommands` |
 | `lease.go` | `newLeaser`, the `leaser` and `heldLease` implementation |
 | `slots.go` | `newSlotKeeper`, the `slotKeeper` implementation |
-| `destroy.go` | `newDestroyer`, the `destroyer` implementation, the `Destroy` method |
+| `destroy.go` | `newDestroyer`, the `destroyer` implementation, which stages the destroyed event where a row becomes a tombstone, and the `Destroy` method |
 | `images.go` | `normalizeImage`, `imagePolicy`, `parseImagePolicy` |
-| `declaration.go` | the validation and completion of a declaration, the same-key comparison and the re-validation of a stored row before it resumes |
+| `declaration.go` | the validation and completion of a declaration (a mount target may not overlap the record, supervisor or scratch directory), the same-key comparison, which includes `Calls`, and the re-validation of a stored row before it resumes |
 | `query.go` | the `Get` and `List` methods, the read of one live sandbox and the grouped read of label rows |
-| `suspend.go` | the `Suspend` method |
-| `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, and the steps `Create` shares under a held lease: the `Ensure` call, the write of the published addresses and the row update |
+| `suspend.go` | the `Suspend` method, which stages the suspended event |
+| `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, the pending mark of a resume, and the steps `Create` shares under a held lease: the `Ensure` call, `writeEnsured` (the published addresses, the architecture and the resumed event) and the row update |
 | `create.go` | the `Create` method, its limit defaults, idempotency-key handling and the undo of a failed start |
 | `commands.go` | the helpers the command files share: `visibleCommand`, `headerOnlySend`, `simpleReplyRecv`, `replyCodeErr` |
 | `caller.go` | `newSupervisorCaller` |
@@ -113,7 +114,8 @@ which has the same value.
   `tenant.Catalog`. `settings.Store`, `clock.Clock`,
   `observability.MeterProvider`, `log.Logger` and `outbox.Outbox` are optional:
   without a store each setting reads its declared default, without a meter no
-  gauges are registered, and without an outbox `manager.outbox` is nil. It
+  gauges are registered, and without an outbox `manager.outbox` is nil and no
+  state event is published (see State events). It
   provides `sandbox.Sandboxes` exclusively and `quiesce.Quiescer`, which reports
   quiet when reconciliation is off and otherwise follows the loop.
 - **Configuration.** The four items (`images`, `allow-root`,
@@ -142,7 +144,9 @@ which has the same value.
      database's field encryption, which fails a database assembled without a
      root key;
   2. the startup diagnostics, one `Info` line for each setting that changes what
-     the module does without being wrong, and nothing when all is as designed;
+     the module does without being wrong, and nothing when all is as designed.
+     An assembly without an outbox gets one such line, with `setting` `outbox`
+     and `value` `false`;
   3. the metric callbacks, when a meter is present;
   4. the reconciliation loop, unless `reconcile-interval` is not positive. It
      runs one round at once, and backs off after a failed round.
@@ -150,6 +154,65 @@ which has the same value.
   calls `callsServer.stopAll`, in that order, so a round that is stopping cannot
   start a `serve-calls` after they have ended. It withdraws and stops nothing
   before `start` or after a stop, and it calls `stopAll` every time.
+
+## State events
+
+When the assembly has an outbox, the manager stages one event of type
+`sandbox.EventStateSuspended`, `EventStateResumed` or `EventStateDestroyed`,
+with a `sandbox.StateChanged` payload, in the transaction that changes the row.
+The event is published when that transaction commits and never when it rolls
+back. Without an outbox nothing is staged and the operation is otherwise the
+same.
+
+- **One place stages.** `stageStateEvent` in `events.go` does nothing when
+  `manager.outbox` is nil. A failed `Stage` fails the transaction and with it
+  the operation. The error wraps no sentinel, so `outcomeOf` counts it as
+  `internal`.
+- **Suspended.** Staged by `Suspend` in the transaction that marks the row
+  suspended, with reason `SuspendRequested` or `SuspendForced`, and by
+  reconciliation step 4 with `SuspendInstanceLost`. Suspending a suspended
+  sandbox and a `Suspend` refused with `ErrCommandsRunning` stage nothing. A
+  `Runtime.Release` that fails afterwards does not take the event back: the row
+  is already suspended.
+- **Resumed.** Staged by `writeEnsured` in the transaction that hands the lease
+  back after a successful `Ensure`: a `Resume` of a suspended sandbox, a
+  `Resume` of a running one (it refreshes the addresses), and a `Create` that
+  hits an existing sandbox through `resumeStored`. A new `Create` stages none,
+  and neither does a failed `Ensure` or a hand-back that finds the lease taken
+  over.
+- **Destroyed.** Staged by the destroyer in the transaction that turns a live
+  row into a tombstone, so once per sandbox. A row that already is a tombstone
+  stages none: a second `Destroy`, a retried removal (step 8), the removal of the
+  rows after `Remove` succeeds, and the undo of a failed `Create`, which writes
+  its own tombstone before it calls the destroyer. Step 7 destroys through the
+  destroyer and so stages one.
+- **`resume_pending` marks a resume that has not finished.** `resumeInTx` sets
+  it when it takes the lease, on a running row too. `writeEnsured` clears it in
+  the transaction that stages the resumed event, and `undoResume` clears it when
+  a failed `Ensure` puts the row back to suspended. A failed `Ensure` on a row
+  that was already running keeps it for reconciliation. Only a `running` row
+  carries it: `Suspend` and step 4 clear it when the row leaves `running`, and
+  stage no resumed event, since such a sandbox ends suspended. It is set and
+  cleared whether or not there is an outbox, so a deployment that assembles an
+  outbox later finds no stale mark.
+- **Reconciliation completes the resume.** Step 10 handles a running row whose
+  instance runs and whose `resume_pending` is true as it handles a missing
+  published address: it takes the lease, calls `Ensure` and writes the result
+  through `writeEnsured`, which stages the resumed event and clears the mark. A
+  failed `Ensure` leaves the mark for the next round. `placeSupervisor` writes
+  through the same function, so its first successful `Ensure` completes a
+  pending resume too.
+- **`arch` is written once.** `writeEnsured` stores `EnsureResult.Arch` only
+  while the row's `arch` is empty and the backend named one, and never changes
+  it afterwards. `createRunning`, `resumeStored`, `placeSupervisor` and step 10
+  all write through it. Reconciliation does not call `Ensure` only to fill an
+  empty `arch`, so a row from before the column stays empty until a later
+  write. `Sandbox.Arch` reads it back.
+- **An event says what changed, not what is true now.** How often and in what
+  order events are delivered depends on the event bus backend, and a suspended
+  event can be published before the compute instance is released. A subscriber
+  asks `Sandboxes.Get` for the sandbox by its ID and does not infer the state
+  from the sequence of events.
 
 ## Command input, output and files
 
@@ -262,9 +325,16 @@ second, and it works under `tenant.CrossTenant`.
 | `reconcile.go` | `reconcileOnce`, `reconcileState`, `classifyForReconcile`, steps 1 to 3 and 9, the dispatch of dispositions and the round summary |
 | `reconcile_lost.go` | steps 4, 5 and 6: instances that are lost, released or left with unfinished commands |
 | `reconcile_destroy.go` | steps 7 and 8: sandboxes of deleted tenants and tombstones |
-| `reconcile_running.go` | step 10: command states and the missing published address |
+| `reconcile_running.go` | step 10: command states, the missing published address and a pending resume |
 | `reconcile_slots.go` | step 11: the slot count check |
 | `reconcile_gauges.go` | `registerGauges`, the `sandbox.sandboxes` gauge |
+
+Step 4 stages the suspended event, with reason `SuspendInstanceLost`, in the
+transaction that suspends the row, and clears `resume_pending` there. Step 10
+applies to a running row whose instance runs when a command is running, the
+published address is NULL or `resume_pending` is true; the last two go through
+`ensurePublished`, which calls `Ensure` and writes through `writeEnsured`. See
+State events.
 
 Each sandbox gets at most one disposition per round, and a sandbox whose lease
 is held is left to the next round. At most 16 dispositions run at the same
@@ -287,7 +357,7 @@ warning "对账的一次处置失败" (`sandbox_id`, `operation`, `cause`):
 | 7 | `destroy-tenant-deleted` |
 | 8 | `remove-tombstone` |
 | 9 | `remove-orphan` |
-| 10, publishing the address | `ensure-published` |
+| 10, publishing the address or completing a resume | `ensure-published` |
 | 11 | `slots-corrected` |
 
 The `operation` is `refresh-commands` when step 10 fails to ask for the state of
@@ -319,6 +389,16 @@ there for each seam (`fakeRuntime`, `fakeTunables`, `fakeLeaser`, `fakeSlots`,
 implementation back. A case that checks rows, statements or codecs opens the
 database itself with `openSandboxDatabase`, and a pure case such as the image
 policy or the metrics opens none.
+
+The manager has no outbox unless the case passes `withOutbox()`, which assembles
+a `fakeTxOutbox`. It writes each staged event to the table `fake_outbox_events`
+in the test database through the session `Stage` is handed, and keeps two
+promises of the real outbox. An event is visible only inside the transaction
+that staged it until that transaction commits, and a rollback removes it with
+the row change. A session that is not in a transaction gets
+`outbox.ErrNoTransaction`. `staged(t)` returns the committed events,
+`stagedIn(t, session)` those a session sees, `failWith(err)` makes every later
+`Stage` fail, and `attempts` records each `Stage` made inside a transaction.
 
 `helpers_test.go` holds the list of engines the shared cases run against,
 `forEachEngine` and `openSandboxDatabase`. The database it delivers registers
