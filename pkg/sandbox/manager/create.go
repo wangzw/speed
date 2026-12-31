@@ -154,8 +154,8 @@ func (m *manager) createFromExisting(ctx context.Context, existing createKeyHold
 }
 
 // createRunning starts the instance of a row that was just inserted under
-// lease and hands the lease back with the published addresses, or revokes the
-// row when the backend fails.
+// lease and hands the lease back with the published addresses and the
+// architecture, or revokes the row when the backend fails.
 func (m *manager) createRunning(ctx context.Context, tenantID string, lease heldLease,
 	labels []labelRow,
 ) (sandbox.Sandbox, error) {
@@ -169,7 +169,7 @@ func (m *manager) createRunning(ctx context.Context, tenantID string, lease held
 	}
 
 	releaseErr := lease.Release(cleanup, func(tx *gorm.DB, held *sandboxRow) error {
-		return m.writePublished(tx, held, ensured.Ports)
+		return m.writeEnsured(tx, held, ensured)
 	})
 	if releaseErr == nil {
 		m.calls.start(tenantID, row.ID)
@@ -179,6 +179,9 @@ func (m *manager) createRunning(ctx context.Context, tenantID string, lease held
 		return sandbox.Sandbox{}, errors.Join(err, releaseErr)
 	}
 	row.Published = &text
+	if row.Arch == "" {
+		row.Arch = ensured.Arch
+	}
 	out, err := row.view(labels)
 	if err != nil {
 		return sandbox.Sandbox{}, errors.Join(err, releaseErr)

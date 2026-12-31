@@ -47,7 +47,7 @@ func (m *manager) resumeStored(ctx context.Context, id string) error {
 			}
 			return m.undoResume(tx, tenantID, row)
 		}
-		return m.writePublished(tx, row, ensured.Ports)
+		return m.writeEnsured(tx, row, ensured)
 	})
 	switch {
 	case errors.Is(releaseErr, sandbox.ErrSandboxBusy):
@@ -63,12 +63,12 @@ func (m *manager) resumeStored(ctx context.Context, id string) error {
 	return ensureErr
 }
 
-// resumeInTx runs on the locked row. It reports whether this call moved the row
-// from suspended to running.
+// resumeInTx runs on the locked row and marks the resume pending. It reports
+// whether this call moved the row from suspended to running.
 func (m *manager) resumeInTx(ctx context.Context, tx *gorm.DB, tenantID string, row *sandboxRow) (bool, error) {
 	switch row.State {
 	case rowStateRunning:
-		return false, nil
+		return false, m.updateSandbox(tx, tenantID, row.ID, map[string]any{"resume_pending": true})
 	case rowStateSuspended:
 	default:
 		return false, fmt.Errorf("%w: %s", sandbox.ErrSandboxNotFound, row.ID)
@@ -80,8 +80,9 @@ func (m *manager) resumeInTx(ctx context.Context, tx *gorm.DB, tenantID string, 
 		return false, err
 	}
 	err := m.updateSandbox(tx, tenantID, row.ID, map[string]any{
-		"state":      rowStateRunning,
-		"updated_at": m.clock.Now().UnixMilli(),
+		"state":          rowStateRunning,
+		"resume_pending": true,
+		"updated_at":     m.clock.Now().UnixMilli(),
 	})
 	return err == nil, err
 }
@@ -100,13 +101,14 @@ func (m *manager) ensureResumed(ctx context.Context, lease heldLease) (sandbox.E
 	return ensured, err
 }
 
-// undoResume puts a row this call resumed back to suspended and returns its
-// slot; the suspend reason and time stay as they were.
+// undoResume puts a row this call resumed back to suspended, clears its pending
+// resume and returns its slot; the suspend reason and time stay as they were.
 func (m *manager) undoResume(tx *gorm.DB, tenantID string, row *sandboxRow) error {
 	err := m.updateSandbox(tx, tenantID, row.ID, map[string]any{
-		"state":      rowStateSuspended,
-		"published":  nil,
-		"updated_at": m.clock.Now().UnixMilli(),
+		"state":          rowStateSuspended,
+		"published":      nil,
+		"resume_pending": false,
+		"updated_at":     m.clock.Now().UnixMilli(),
 	})
 	if err != nil {
 		return err
@@ -114,17 +116,34 @@ func (m *manager) undoResume(tx *gorm.DB, tenantID string, row *sandboxRow) erro
 	return m.slots.vacate(tx, tenantID)
 }
 
-// writePublished stores the addresses the backend gave; an empty list is
-// written as an empty list, not left NULL.
-func (m *manager) writePublished(tx *gorm.DB, row *sandboxRow, published []sandbox.PublishedPort) error {
-	text, err := encodeColumnList("published", published)
+// writeEnsured stores what a successful Ensure reported on row, the row as the
+// hand-back transaction read it. The addresses are written as given, an empty
+// list as an empty list, not left NULL. The architecture is written only while
+// the row has none and the backend named one. A row with a pending resume has
+// the resumed event staged in the same transaction and the mark cleared.
+func (m *manager) writeEnsured(tx *gorm.DB, row *sandboxRow, ensured sandbox.EnsureResult) error {
+	text, err := encodeColumnList("published", ensured.Ports)
 	if err != nil {
 		return err
 	}
-	return m.updateSandbox(tx, string(row.TenantID), row.ID, map[string]any{
+	columns := map[string]any{
 		"published":  text,
 		"updated_at": m.clock.Now().UnixMilli(),
-	})
+	}
+	if row.Arch == "" && ensured.Arch != "" {
+		columns["arch"] = ensured.Arch
+	}
+	if row.ResumePending {
+		columns["resume_pending"] = false
+	}
+	tenantID := string(row.TenantID)
+	if err = m.updateSandbox(tx, tenantID, row.ID, columns); err != nil {
+		return err
+	}
+	if !row.ResumePending {
+		return nil
+	}
+	return m.stageStateEvent(tx, tenantID, sandbox.EventStateResumed, row.ID, "")
 }
 
 // updateSandbox writes columns of one sandbox row inside a lease transaction,

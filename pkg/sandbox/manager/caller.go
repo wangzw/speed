@@ -147,8 +147,8 @@ func (c *supervisorExec) tryArchitectures(ctx context.Context, ref sandboxRef, s
 }
 
 // placeSupervisor takes the lease, places the supervisor programs with
-// Runtime.Ensure and writes the published addresses back when it hands the
-// lease in.
+// Runtime.Ensure and writes what Ensure reported back when it hands the lease
+// in. An Ensure that succeeds on a row with a pending resume completes it.
 func (c *supervisorExec) placeSupervisor(ctx context.Context, ref sandboxRef) error {
 	m := c.m
 	held, err := m.leases.acquire(ctx, ref, leaseExclusive, "place-supervisor",
@@ -161,28 +161,23 @@ func (c *supervisorExec) placeSupervisor(ctx context.Context, ref sandboxRef) er
 	if err != nil {
 		return err
 	}
-	var published string
+	var ensured sandbox.EnsureResult
 	ensureErr := func() error {
 		inst, instErr := held.Row().instance(held.Generation(), m.cfg.Supervisors)
 		if instErr != nil {
 			return instErr
 		}
 		start := m.clock.Now()
-		ensured, ensureErr := m.runtime.Ensure(held.Context(), inst)
-		m.recordRuntime(held.Context(), "ensure", start, ensureErr)
-		if ensureErr != nil {
-			return runtimeErr(held.Context(), ensureErr)
-		}
-		published, instErr = encodeColumnList("published", ensured.Ports)
-		return instErr
+		var runErr error
+		ensured, runErr = m.runtime.Ensure(held.Context(), inst)
+		m.recordRuntime(held.Context(), "ensure", start, runErr)
+		return runtimeErr(held.Context(), runErr)
 	}()
-	releaseErr := held.Release(ctx, func(tx *gorm.DB, _ *sandboxRow) error {
+	releaseErr := held.Release(ctx, func(tx *gorm.DB, locked *sandboxRow) error {
 		if ensureErr != nil {
 			return nil
 		}
-		return tx.Table(sandboxesTable).
-			Where("tenant_id = ? AND id = ?", ref.TenantID, ref.ID).
-			Updates(map[string]any{"published": published, "updated_at": m.clock.Now().UnixMilli()}).Error
+		return m.writeEnsured(tx, locked, ensured)
 	})
 	if ensureErr != nil {
 		return ensureErr

@@ -13,29 +13,33 @@ import (
 const reconcileStepRefreshCommands = "refresh-commands"
 
 // refreshAndPublish is step 10: a running row whose compute instance runs has
-// its running commands refreshed and, when published is NULL, its addresses
-// written. cmds are the running commands the round read. The two parts run in
-// turn and the write does not wait on the refresh succeeding.
+// its running commands refreshed and, when published is NULL or a resume is
+// pending, its addresses written. cmds are the running commands the round
+// read. The two parts run in turn and the write does not wait on the refresh
+// succeeding.
 func (r *reconcileRound) refreshAndPublish(ctx context.Context, row reconcileRow, cmds []commandRow) error {
 	if len(cmds) > 0 {
 		if _, err := r.m.refresher.refresh(ctx, row.sandbox(), cmds); err != nil {
 			r.failed(ctx, row.ID, reconcileStepRefreshCommands, err)
 		}
 	}
-	if row.Published != nil {
+	if row.Published != nil && !row.ResumePending {
 		return nil
 	}
 	return r.ensurePublished(ctx, row)
 }
 
 // ensurePublished leases the row exclusively, asks the backend for the
-// instance's addresses and writes them. A row that is no longer the one the
-// round read is left alone.
+// instance's addresses and writes what it reported, completing a pending
+// resume. A row that is no longer the one the round read is left alone; a
+// failed Ensure hands the lease back as it was and leaves the pending mark
+// for the next round.
 func (r *reconcileRound) ensurePublished(ctx context.Context, row reconcileRow) error {
 	m := r.m
 	held, err := m.leases.acquire(ctx, row.ref(), leaseExclusive, reconcileStepEnsurePublished,
 		func(_ *gorm.DB, locked *sandboxRow) error {
-			if locked.Generation != row.Generation || locked.State != rowStateRunning || locked.Published != nil {
+			unchanged := locked.Published == nil || locked.ResumePending
+			if locked.Generation != row.Generation || locked.State != rowStateRunning || !unchanged {
 				return errReconcileRowChanged
 			}
 			return nil
@@ -53,16 +57,11 @@ func (r *reconcileRound) ensurePublished(ctx context.Context, row reconcileRow) 
 	if err != nil {
 		return errors.Join(runtimeErr(ctx, err), held.Release(ctx, nil))
 	}
-	text, err := encodeColumnList("published", ensured.Ports)
-	if err != nil {
-		return errors.Join(err, held.Release(ctx, nil))
-	}
 	err = held.Release(ctx, func(tx *gorm.DB, locked *sandboxRow) error {
-		return tx.Exec(`UPDATE `+sandboxesTable+` SET published = ?, updated_at = `+m.stmts.Now+
-			` WHERE tenant_id = ? AND id = ?`, text, string(locked.TenantID), locked.ID).Error
+		return m.writeEnsured(tx, locked, ensured)
 	})
 	if err != nil {
-		return fmt.Errorf("writing the published addresses: %w", err)
+		return fmt.Errorf("writing what Ensure reported: %w", err)
 	}
 	r.did(ctx, reconcileStepEnsurePublished, 1)
 	return nil

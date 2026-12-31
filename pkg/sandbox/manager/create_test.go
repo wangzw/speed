@@ -28,6 +28,7 @@ type createFixture struct {
 	slots     *fakeSlots
 	destroyer *fakeDestroyer
 	calls     *fakeCallsServer
+	outbox    *fakeTxOutbox
 	reader    *metric.ManualReader
 	ctx       context.Context
 }
@@ -1130,5 +1131,156 @@ func TestCreateHitStartsCalls(t *testing.T) {
 				}
 			})
 		}
+	})
+}
+
+// assembleOutbox gives the fixture's manager a fake outbox.
+func (f *createFixture) assembleOutbox(t *testing.T) *fakeTxOutbox {
+	t.Helper()
+	f.outbox = newFakeTxOutbox(t, f.m.db)
+	f.m.outbox = f.outbox
+	return f.outbox
+}
+
+// TestCreateHitStagesResumed checks that a Create that meets the sandbox of its
+// idempotency key and resumes it stages one resumed event for that sandbox,
+// whether it was running or suspended.
+func TestCreateHitStagesResumed(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, suspended := range []bool{false, true} {
+			name := "running"
+			if suspended {
+				name = "suspended"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				fake := f.assembleOutbox(t)
+				first := createExisting(t, f, "k1")
+				wantResumedEvents(t, fake, string(tablesTestTenant))
+				if suspended {
+					f.suspendRow(t, first.ID)
+				}
+
+				d := createDeclaration()
+				d.IdempotencyKey = "k1"
+				got, err := f.m.Create(f.ctx, d)
+				if err != nil {
+					t.Fatalf("Create failed: %v", err)
+				}
+				if got.ID != first.ID {
+					t.Fatalf("Create returned %s, want the existing %s", got.ID, first.ID)
+				}
+				wantResumedEvents(t, fake, string(tablesTestTenant), first.ID)
+				if f.stored(t, first.ID).ResumePending {
+					t.Error("the pending mark was not cleared")
+				}
+			})
+		}
+	})
+}
+
+// TestNewCreateNoResumedEvent checks that a Create that makes a new sandbox
+// stages no event and never marks the row as resuming.
+func TestNewCreateNoResumedEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newCreateFixture(t, e)
+		fake := f.assembleOutbox(t)
+		var pending []bool
+		f.runtime.ensureFn = func(_ context.Context, inst sandbox.Instance) (sandbox.EnsureResult, error) {
+			pending = append(pending, f.stored(t, inst.SandboxID).ResumePending)
+			return sandbox.EnsureResult{}, nil
+		}
+
+		got, err := f.m.Create(f.ctx, createDeclaration())
+		if err != nil {
+			t.Fatalf("Create failed: %v", err)
+		}
+		if !reflect.DeepEqual(pending, []bool{false}) {
+			t.Errorf("resume_pending during Ensure = %v, want one reading of false", pending)
+		}
+		wantResumedEvents(t, fake, string(tablesTestTenant))
+		if f.stored(t, got.ID).ResumePending {
+			t.Error("the new row is marked as resuming")
+		}
+	})
+}
+
+// TestArchWrittenOnFirstEnsure checks that the architecture the first
+// successful Ensure reports is stored on the row and returned by Create and by
+// Get.
+func TestArchWrittenOnFirstEnsure(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newCreateFixture(t, e)
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: "arm64"}, nil
+		}
+
+		got, err := f.m.Create(f.ctx, createDeclaration())
+		if err != nil {
+			t.Fatalf("Create failed: %v", err)
+		}
+		if got.Arch != "arm64" {
+			t.Errorf("Create returned Arch %q, want arm64", got.Arch)
+		}
+		if row := f.stored(t, got.ID); row.Arch != "arm64" {
+			t.Errorf("stored arch = %q, want arm64", row.Arch)
+		}
+		read, err := f.m.Get(f.ctx, got.ID)
+		if err != nil {
+			t.Fatalf("Get failed: %v", err)
+		}
+		if read.Arch != "arm64" {
+			t.Errorf("Get returned Arch %q, want arm64", read.Arch)
+		}
+	})
+}
+
+// TestArchKeptOnLaterEnsure checks that a stored architecture is never
+// overwritten by a later Ensure, that an Ensure that reports none writes
+// nothing, and that the first one reported afterwards is stored.
+func TestArchKeptOnLaterEnsure(t *testing.T) {
+	ensuring := func(f *createFixture, arch string) {
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: arch}, nil
+		}
+	}
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("later Ensure reports another", func(t *testing.T) {
+			f := newCreateFixture(t, e)
+			ensuring(f, "arm64")
+			got, err := f.m.Create(f.ctx, createDeclaration())
+			if err != nil {
+				t.Fatalf("Create failed: %v", err)
+			}
+			ensuring(f, "amd64")
+			if err = f.m.Resume(f.ctx, got.ID); err != nil {
+				t.Fatalf("Resume of the running sandbox failed: %v", err)
+			}
+			f.suspendRow(t, got.ID)
+			if err = f.m.Resume(f.ctx, got.ID); err != nil {
+				t.Fatalf("Resume of the suspended sandbox failed: %v", err)
+			}
+			if row := f.stored(t, got.ID); row.Arch != "arm64" {
+				t.Errorf("stored arch = %q, want arm64 kept", row.Arch)
+			}
+		})
+		t.Run("empty report writes nothing", func(t *testing.T) {
+			f := newCreateFixture(t, e)
+			ensuring(f, "")
+			got, err := f.m.Create(f.ctx, createDeclaration())
+			if err != nil {
+				t.Fatalf("Create failed: %v", err)
+			}
+			if got.Arch != "" || f.stored(t, got.ID).Arch != "" {
+				t.Errorf("arch after an empty report: returned %q stored %q, want both empty", got.Arch, f.stored(t, got.ID).Arch)
+			}
+			ensuring(f, "amd64")
+			if err = f.m.Resume(f.ctx, got.ID); err != nil {
+				t.Fatalf("Resume failed: %v", err)
+			}
+			if row := f.stored(t, got.ID); row.Arch != "amd64" {
+				t.Errorf("stored arch = %q, want amd64 written by the first non-empty report", row.Arch)
+			}
+		})
 	})
 }

@@ -409,6 +409,32 @@ func TestClassifyForReconcile(t *testing.T) {
 	}
 }
 
+// TestClassifyResumePending checks that a running row with its instance and a
+// pending resume is ensured, that the mark changes nothing else, and that a
+// row without its instance is still suspended as lost.
+func TestClassifyResumePending(t *testing.T) {
+	cases := []struct {
+		name  string
+		facts reconcileFacts
+		want  reconcileDisposition
+	}{
+		{"running with its instance and a pending resume", reconcileFacts{State: rowStateRunning, InstanceRunning: true, ResumePending: true}, reconcileRunning},
+		{"running with its instance and no mark", reconcileFacts{State: rowStateRunning, InstanceRunning: true}, reconcileNothing},
+		{"running without its instance and a pending resume", reconcileFacts{State: rowStateRunning, ResumePending: true}, reconcileSuspendLost},
+		{"running with a pending resume and a held lease", reconcileFacts{State: rowStateRunning, InstanceRunning: true, ResumePending: true, Held: true}, reconcileNothing},
+		{"running with a pending resume of a deleted tenant", reconcileFacts{State: rowStateRunning, InstanceRunning: true, ResumePending: true, TenantDeleted: true}, reconcileDestroyTenantDeleted},
+		{"suspended with its instance and a mark", reconcileFacts{State: rowStateSuspended, InstanceRunning: true, ResumePending: true}, reconcileRelease},
+		{"suspended without its instance and a mark", reconcileFacts{State: rowStateSuspended, ResumePending: true}, reconcileNothing},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := classifyForReconcile(c.facts); got != c.want {
+				t.Errorf("classifyForReconcile(%+v) = %d, want %d", c.facts, got, c.want)
+			}
+		})
+	}
+}
+
 // TestReconcileOnceObserveFailureFailsRound checks that a failed observation
 // fails the round with a runtime-unavailable error before any other backend
 // call, and the round's duration is still recorded.

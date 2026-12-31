@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -31,6 +33,7 @@ type resumeFixture struct {
 	leaser   *fakeLeaser
 	slots    *fakeSlots
 	calls    *fakeCallsServer
+	outbox   *fakeTxOutbox
 	reader   *metric.ManualReader
 	ctx      context.Context
 	other    context.Context
@@ -706,5 +709,253 @@ func TestResumeEnsureFailureStartsNoCalls(t *testing.T) {
 				t.Errorf("start calls = %+v for a missing sandbox, want none", started)
 			}
 		})
+	})
+}
+
+// assembleOutbox gives the fixture's manager a fake outbox.
+func (f *resumeFixture) assembleOutbox(t *testing.T) *fakeTxOutbox {
+	t.Helper()
+	f.outbox = newFakeTxOutbox(t, f.m.db)
+	f.m.outbox = f.outbox
+	return f.outbox
+}
+
+// seedRunning edits a seeded row into a running one whose addresses are written.
+func seedRunning(r *sandboxRow) {
+	published := "[]"
+	r.State = rowStateRunning
+	r.SuspendReason = ""
+	r.SuspendedAt = nil
+	r.Published = &published
+}
+
+// wantResumedEvents fails the case unless the committed events of fake are
+// exactly one resumed event per sandbox ID, in any order, each of the tenant and
+// without a reason.
+func wantResumedEvents(t *testing.T, fake *fakeTxOutbox, tenantID string, ids ...string) {
+	t.Helper()
+	var got []string
+	for i, evt := range fake.staged(t) {
+		if evt.Type != sandbox.EventStateResumed || evt.TenantID != tenantID {
+			t.Errorf("event %d = type %q tenant %q, want %q of %q", i, evt.Type, evt.TenantID, sandbox.EventStateResumed, tenantID)
+		}
+		var payload sandbox.StateChanged
+		if err := event.DecodePayload(evt.Payload, &payload); err != nil {
+			t.Fatalf("decoding the payload of event %d: %v", i, err)
+		}
+		if payload.Reason != "" {
+			t.Errorf("payload of event %d = %+v, want no reason", i, payload)
+		}
+		if fields, _ := event.PayloadFields(evt.Payload); len(fields) != 1 {
+			t.Errorf("payload of event %d has fields %v, want only sandbox_id", i, fields)
+		}
+		got = append(got, payload.SandboxID)
+	}
+	want := slices.Clone(ids)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("resumed events are for sandboxes %v, want %v", got, want)
+	}
+}
+
+// TestResumeStagesResumedEvent checks that a successful Resume of a suspended
+// sandbox stages one resumed event with the row's published addresses in the
+// same transaction, not before Ensure succeeded, and clears the pending mark.
+func TestResumeStagesResumedEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		fake := f.assembleOutbox(t)
+		id := f.seed(t, tablesTestTenant, nil)
+		ports := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "10.0.0.1", HostPort: 40000}}
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			if n := len(fake.staged(t)); n != 0 {
+				t.Errorf("%d events were staged before Ensure returned, want none", n)
+			}
+			return sandbox.EnsureResult{Ports: ports}, nil
+		}
+
+		if err := f.m.Resume(f.ctx, id); err != nil {
+			t.Fatalf("Resume failed: %v", err)
+		}
+
+		wantResumedEvents(t, fake, string(tablesTestTenant), id)
+		after := f.stored(t, id)
+		if after.ResumePending || after.State != rowStateRunning || after.Published == nil {
+			t.Errorf("row after Resume: pending %v, state %q, published %v; want cleared, running, written",
+				after.ResumePending, after.State, after.Published)
+		}
+	})
+}
+
+// TestResumeStageFailureFailsResume checks that a resumed event that cannot be
+// staged fails the hand-back as a whole: the addresses are not written and the
+// pending mark stays, so reconciliation can finish the resume.
+func TestResumeStageFailureFailsResume(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		fake := f.assembleOutbox(t)
+		boom := errors.New("the outbox is down")
+		fake.failWith(boom)
+		id := f.seed(t, tablesTestTenant, seedRunning)
+		published := "[]"
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Ports: []sandbox.PublishedPort{{Port: 1}}, Arch: "arm64"}, nil
+		}
+
+		err := f.m.Resume(f.ctx, id)
+		if !errors.Is(err, boom) {
+			t.Fatalf("Resume error = %v, want it to wrap the outbox error", err)
+		}
+		after := f.stored(t, id)
+		if after.Published == nil || *after.Published != published || after.Arch != "" || !after.ResumePending {
+			t.Errorf("row after the failed hand-back: published %v, arch %q, pending %v; want it as before with the mark",
+				after.Published, after.Arch, after.ResumePending)
+		}
+		if n := len(fake.staged(t)); n != 0 {
+			t.Errorf("%d events committed, want none", n)
+		}
+	})
+}
+
+// TestResumePendingSetBeforeEnsure checks that the pending mark is on the row
+// while Ensure runs, for a suspended and for an already running sandbox.
+func TestResumePendingSetBeforeEnsure(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for name, edit := range map[string]func(*sandboxRow){"suspended": nil, "running": seedRunning} {
+			t.Run(name, func(t *testing.T) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, edit)
+				if f.stored(t, id).ResumePending {
+					t.Fatal("the seeded row is already pending")
+				}
+				var during []bool
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+					during = append(during, f.stored(t, id).ResumePending)
+					return sandbox.EnsureResult{}, nil
+				}
+				if err := f.m.Resume(f.ctx, id); err != nil {
+					t.Fatalf("Resume failed: %v", err)
+				}
+				if !reflect.DeepEqual(during, []bool{true}) {
+					t.Errorf("resume_pending during Ensure = %v, want one reading of true", during)
+				}
+			})
+		}
+	})
+}
+
+// TestResumeRunningStagesResumedEvent checks that Resume of a sandbox that is
+// already running stages the resumed event too.
+func TestResumeRunningStagesResumedEvent(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		fake := f.assembleOutbox(t)
+		id := f.seed(t, tablesTestTenant, seedRunning)
+
+		if err := f.m.Resume(f.ctx, id); err != nil {
+			t.Fatalf("Resume failed: %v", err)
+		}
+		wantResumedEvents(t, fake, string(tablesTestTenant), id)
+		if f.stored(t, id).ResumePending {
+			t.Error("the pending mark was not cleared")
+		}
+		if err := f.m.Resume(f.ctx, id); err != nil {
+			t.Fatalf("second Resume failed: %v", err)
+		}
+		wantResumedEvents(t, fake, string(tablesTestTenant), id, id)
+	})
+}
+
+// TestResumeUndoClearsPending checks that a failed Ensure after this call moved
+// the row to running puts it back to suspended with no pending mark and stages
+// nothing.
+func TestResumeUndoClearsPending(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		fake := f.assembleOutbox(t)
+		id := f.seed(t, tablesTestTenant, nil)
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: "arm64"}, errors.New("the backend is down")
+		}
+
+		if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Resume error = %v, want ErrRuntimeUnavailable", err)
+		}
+		after := f.stored(t, id)
+		if after.State != rowStateSuspended || after.ResumePending || after.Arch != "" {
+			t.Errorf("row after the undo: state %q pending %v arch %q; want suspended, not pending, no arch",
+				after.State, after.ResumePending, after.Arch)
+		}
+		wantResumedEvents(t, fake, string(tablesTestTenant))
+	})
+}
+
+// TestResumeFailureOnRunningKeepsPending checks that a failed Ensure on a row
+// that was already running leaves its state alone and the pending mark set, and
+// stages nothing.
+func TestResumeFailureOnRunningKeepsPending(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		fake := f.assembleOutbox(t)
+		id := f.seed(t, tablesTestTenant, seedRunning)
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: "arm64"}, errors.New("the backend is down")
+		}
+
+		if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("Resume error = %v, want ErrRuntimeUnavailable", err)
+		}
+		after := f.stored(t, id)
+		if after.State != rowStateRunning || !after.ResumePending || after.Arch != "" {
+			t.Errorf("row after the failure: state %q pending %v arch %q; want running, pending, no arch",
+				after.State, after.ResumePending, after.Arch)
+		}
+		wantResumedEvents(t, fake, string(tablesTestTenant))
+	})
+}
+
+// TestResumeLeaseLostStagesNothing checks that a hand-back that finds the lease
+// taken over rolls back whole: no event, no architecture.
+func TestResumeLeaseLostStagesNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		fake := f.assembleOutbox(t)
+		id := f.seed(t, tablesTestTenant, nil)
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			err := f.database.session(t).Exec(`UPDATE `+sandboxesTable+` SET generation = generation + 7 WHERE id = ?`, id).Error
+			if err != nil {
+				t.Errorf("taking the lease over: %v", err)
+			}
+			return sandbox.EnsureResult{Arch: "arm64"}, nil
+		}
+
+		if err := f.m.Resume(f.ctx, id); !errors.Is(err, sandbox.ErrSandboxBusy) {
+			t.Fatalf("Resume error = %v, want ErrSandboxBusy", err)
+		}
+		wantResumedEvents(t, fake, string(tablesTestTenant))
+		if after := f.stored(t, id); after.Arch != "" || after.Published != nil {
+			t.Errorf("row after the lost hand-back: arch %q published %v; want neither written", after.Arch, after.Published)
+		}
+	})
+}
+
+// TestResumeWithoutOutbox checks that a manager with no outbox resumes as
+// before and still clears the pending mark.
+func TestResumeWithoutOutbox(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newResumeFixture(t, e)
+		if f.m.outbox != nil {
+			t.Fatal("the fixture has an outbox")
+		}
+		for name, edit := range map[string]func(*sandboxRow){"suspended": nil, "running": seedRunning} {
+			id := f.seed(t, tablesTestTenant, edit)
+			if err := f.m.Resume(f.ctx, id); err != nil {
+				t.Fatalf("Resume of the %s sandbox failed: %v", name, err)
+			}
+			if after := f.stored(t, id); after.ResumePending || after.State != rowStateRunning {
+				t.Errorf("%s sandbox after Resume: pending %v state %q; want cleared and running", name, after.ResumePending, after.State)
+			}
+		}
 	})
 }

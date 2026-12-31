@@ -577,6 +577,79 @@ func TestSupervisorCallPlacesSupervisorAgain(t *testing.T) {
 	})
 }
 
+// TestPlaceSupervisorWritesArch checks that placing the supervisor stores the
+// architecture its Ensure reports on a row that has none, and keeps one that
+// is there.
+func TestPlaceSupervisorWritesArch(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := newCallerEnv(t, e)
+		reported := "arm64"
+		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			env.sup.setPresent(callerAmd64, true)
+			return sandbox.EnsureResult{Arch: reported}, nil
+		}
+		if err := env.callWithin(t, t.Context(), cancelCall(&collector{})); err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		stored, err := storedSandbox(t, env.tm, "sbx-call")
+		if err != nil || stored.Arch != "arm64" {
+			t.Fatalf("stored arch = %q (%v), want arm64", stored.Arch, err)
+		}
+
+		env.sup.setPresent(callerAmd64, false)
+		reported = "amd64"
+		if err = env.callWithin(t, t.Context(), cancelCall(&collector{})); err != nil {
+			t.Fatalf("second call: %v", err)
+		}
+		if n := len(env.tm.runtime.ensureCalls.all()); n != 2 {
+			t.Fatalf("Ensure called %d times, want 2, or the case proves nothing", n)
+		}
+		if stored, err = storedSandbox(t, env.tm, "sbx-call"); err != nil || stored.Arch != "arm64" {
+			t.Errorf("stored arch = %q (%v) after another Ensure, want arm64 kept", stored.Arch, err)
+		}
+	})
+}
+
+// TestPlaceSupervisorCompletesPendingResume checks that an Ensure that places
+// the supervisor on a row with a pending resume stages the resumed event and
+// clears the mark, and that a row without the mark gets no event.
+func TestPlaceSupervisorCompletesPendingResume(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, pending := range []bool{true, false} {
+			name := "pending"
+			if !pending {
+				name = "not pending"
+			}
+			t.Run(name, func(t *testing.T) {
+				env := newCallerEnv(t, e)
+				env.tm.outbox = newFakeTxOutbox(t, env.tm.m.db)
+				env.tm.m.outbox = env.tm.outbox
+				err := env.tm.seeded(t).Exec(`UPDATE `+sandboxesTable+` SET resume_pending = ? WHERE tenant_id = ? AND id = ?`,
+					pending, string(tablesTestTenant), "sbx-call").Error
+				if err != nil {
+					t.Fatalf("marking the row: %v", err)
+				}
+				env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+					env.sup.setPresent(callerAmd64, true)
+					return sandbox.EnsureResult{}, nil
+				}
+
+				if err = env.callWithin(t, t.Context(), cancelCall(&collector{})); err != nil {
+					t.Fatalf("call: %v", err)
+				}
+				var want []string
+				if pending {
+					want = []string{"sbx-call"}
+				}
+				wantResumedEvents(t, env.tm.outbox, string(tablesTestTenant), want...)
+				if stored, readErr := storedSandbox(t, env.tm, "sbx-call"); readErr != nil || stored.ResumePending {
+					t.Errorf("row after the call: pending %v (%v), want cleared", stored.ResumePending, readErr)
+				}
+			})
+		}
+	})
+}
+
 // TestSupervisorCallPlacementFailures checks that a call answers busy, state
 // conflict or runtime unavailable when placing the supervisor cannot
 // proceed, and that a failed Ensure leaves the sandbox row untouched.

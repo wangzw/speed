@@ -114,6 +114,9 @@ type reconcileRow struct {
 	State      string  `gorm:"column:state"`
 	Generation int64   `gorm:"column:generation"`
 	Published  *string `gorm:"column:published"`
+	// ResumePending is true while a resume has not completed: it took the lease
+	// and never handed it back with the resumed event staged.
+	ResumePending bool `gorm:"column:resume_pending"`
 	// Held is true when the database clock has not yet reached lease_until.
 	Held bool `gorm:"column:held"`
 }
@@ -124,11 +127,12 @@ func (r reconcileRow) ref() sandboxRef { return sandboxRef{TenantID: r.TenantID,
 // columns expect it.
 func (r reconcileRow) sandbox() sandboxRow {
 	return sandboxRow{
-		TenantID:   tenant.ID(r.TenantID),
-		ID:         r.ID,
-		State:      r.State,
-		Generation: r.Generation,
-		Published:  r.Published,
+		TenantID:      tenant.ID(r.TenantID),
+		ID:            r.ID,
+		State:         r.State,
+		Generation:    r.Generation,
+		Published:     r.Published,
+		ResumePending: r.ResumePending,
 	}
 }
 
@@ -178,6 +182,9 @@ type reconcileFacts struct {
 	HasRunningCommands bool
 	// PublishedUnwritten is true when published is NULL.
 	PublishedUnwritten bool
+	// ResumePending is true when a resume took the lease and never handed it
+	// back with the resumed event staged.
+	ResumePending bool
 	// TenantDeleted is true when the owning tenant has been deleted.
 	TenantDeleted bool
 }
@@ -200,7 +207,7 @@ func classifyForReconcile(f reconcileFacts) reconcileDisposition {
 		switch {
 		case !f.InstanceRunning:
 			return reconcileSuspendLost
-		case f.HasRunningCommands || f.PublishedUnwritten:
+		case f.HasRunningCommands || f.PublishedUnwritten || f.ResumePending:
 			return reconcileRunning
 		}
 	case rowStateSuspended:
@@ -295,6 +302,7 @@ func (r *reconcileRound) run(ctx context.Context) error {
 			InstanceRunning:    observed.running[row.ID],
 			HasRunningCommands: len(cmds) > 0,
 			PublishedUnwritten: row.Published == nil,
+			ResumePending:      row.ResumePending,
 			TenantDeleted:      deleted[row.TenantID],
 		})
 		if disposition == reconcileNothing {
@@ -351,7 +359,7 @@ func (r *reconcileRound) readRows(ctx context.Context) ([]reconcileRow, map[sand
 	m := r.m
 	session := m.db.WithContext(ctx)
 	var rows []reconcileRow
-	query := `SELECT tenant_id, id, state, generation, published, ` +
+	query := `SELECT tenant_id, id, state, generation, published, resume_pending, ` +
 		`CASE WHEN lease_until > ` + m.stmts.Now + ` THEN 1 ELSE 0 END AS held FROM ` + sandboxesTable +
 		` ORDER BY tenant_id, id`
 	if err := session.Raw(query).Scan(&rows).Error; err != nil {

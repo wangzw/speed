@@ -13,6 +13,16 @@ import (
 
 var reconcileRunningSupervisors = map[string][]byte{"amd64": []byte("supervisor-program")}
 
+// reconcileMarkPending sets resume_pending of a seeded row.
+func reconcileMarkPending(t *testing.T, tm *testManager, tenantID tenant.ID, id string) {
+	t.Helper()
+	err := tm.seeded(t).Exec(`UPDATE `+sandboxesTable+` SET resume_pending = ? WHERE tenant_id = ? AND id = ?`,
+		true, string(tenantID), id).Error
+	if err != nil {
+		t.Fatalf("marking %s as resuming: %v", id, err)
+	}
+}
+
 func newReconcileRunningHarness(t *testing.T, e engine) *reconcileHarness {
 	t.Helper()
 	return newReconcileHarness(t, e, withConfig(config{Supervisors: reconcileRunningSupervisors}))
@@ -287,6 +297,123 @@ func TestReconcileOnceLeavesWrittenPublishedAlone(t *testing.T) {
 		}
 		if got := len(h.runtime.ensureCalls.all()); got != 0 {
 			t.Errorf("Ensure was called %d times, want none", got)
+		}
+	})
+}
+
+// TestReconcileEnsureWritesArch checks that the Ensure a round runs for a
+// running row whose addresses were never written stores the architecture it
+// reports when the row has none, and keeps one that is there.
+func TestReconcileEnsureWritesArch(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileRunningHarness(t, e)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "no-arch", rowStateRunning)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "has-arch", rowStateRunning)
+		err := h.seeded(t).Exec(`UPDATE `+sandboxesTable+` SET arch = ? WHERE tenant_id = ? AND id = ?`,
+			"arm64", string(tablesTestTenant), "has-arch").Error
+		if err != nil {
+			t.Fatalf("setting the architecture: %v", err)
+		}
+		reconcileObserving(h.testManager, []string{"no-arch", "has-arch"})
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: "amd64"}, nil
+		}
+
+		if err = h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if got := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "no-arch").Arch; got != "amd64" {
+			t.Errorf("arch of the row without one = %q, want amd64", got)
+		}
+		if got := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "has-arch").Arch; got != "arm64" {
+			t.Errorf("arch of the row that had one = %q, want arm64 kept", got)
+		}
+	})
+}
+
+// TestResumePendingReplayedByReconcile checks that a round finishes a resume
+// that died between taking and handing back the lease: it runs Ensure, stages
+// the resumed event and clears the mark, whether the addresses were written or
+// not, and leaves a running row without the mark alone.
+func TestResumePendingReplayedByReconcile(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileHarness(t, e, withConfig(config{Supervisors: reconcileRunningSupervisors}), withOutbox())
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "unwritten", rowStateRunning)
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "written", rowStateRunning)
+		seedReconcileSandbox(t, h.testManager, reconcileOtherTenant, "settled", rowStateRunning)
+		reconcileWritePublished(t, h.testManager, tablesTestTenant, "written", "[]")
+		reconcileWritePublished(t, h.testManager, reconcileOtherTenant, "settled", "[]")
+		reconcileMarkPending(t, h.testManager, tablesTestTenant, "unwritten")
+		reconcileMarkPending(t, h.testManager, tablesTestTenant, "written")
+		reconcileObserving(h.testManager, []string{"unwritten", "written", "settled"})
+		ports := []sandbox.PublishedPort{{Port: 8080, Protocol: "tcp", Host: "127.0.0.1", HostPort: 40001}}
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Ports: ports, Arch: "amd64"}, nil
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce: %v", err)
+		}
+		if n := len(h.runtime.ensureCalls.all()); n != 2 {
+			t.Errorf("Ensure was called %d times, want 2 (the settled row is left alone)", n)
+		}
+		wantResumedEvents(t, h.outbox, string(tablesTestTenant), "unwritten", "written")
+		for _, id := range []string{"unwritten", "written"} {
+			row := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, id)
+			if row.ResumePending || row.Arch != "amd64" || row.Published == nil || *row.Published == "[]" {
+				t.Errorf("%s after the round: pending %v arch %q published %v; want cleared, amd64, the new addresses",
+					id, row.ResumePending, row.Arch, row.Published)
+			}
+		}
+		if got := h.actionCount(t, reconcileStepEnsurePublished); got != 2 {
+			t.Errorf("ensure-published actions = %d, want 2", got)
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("second reconcileOnce: %v", err)
+		}
+		wantResumedEvents(t, h.outbox, string(tablesTestTenant), "unwritten", "written")
+	})
+}
+
+// TestResumePendingReplayFailureKeepsMarker checks that a failed Ensure while
+// finishing a resume leaves the mark and stages nothing, logs the failure, and
+// that the next round that succeeds stages the event once.
+func TestResumePendingReplayFailureKeepsMarker(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newReconcileHarness(t, e, withConfig(config{Supervisors: reconcileRunningSupervisors}), withOutbox())
+		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "stuck", rowStateRunning)
+		reconcileWritePublished(t, h.testManager, tablesTestTenant, "stuck", "[]")
+		reconcileMarkPending(t, h.testManager, tablesTestTenant, "stuck")
+		reconcileObserving(h.testManager, []string{"stuck"})
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: "amd64"}, errors.New("boom")
+		}
+
+		if err := h.round(t); err != nil {
+			t.Fatalf("reconcileOnce = %v, want nil", err)
+		}
+		row := reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "stuck")
+		if !row.ResumePending || row.Arch != "" || row.State != rowStateRunning {
+			t.Errorf("row after the failed round: pending %v arch %q state %q; want pending, no arch, running",
+				row.ResumePending, row.Arch, row.State)
+		}
+		wantResumedEvents(t, h.outbox, string(tablesTestTenant))
+		failures := h.logs.withMessage(t, reconcileFailureMessage)
+		if len(failures) != 1 || failures[0].Level != "WARN" || failures[0].Fields["sandbox_id"] != "stuck" ||
+			failures[0].Fields["operation"] != reconcileStepEnsurePublished {
+			t.Errorf("failure lines = %+v, want one Warn for stuck, operation ensure-published", failures)
+		}
+
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Arch: "amd64"}, nil
+		}
+		if err := h.round(t); err != nil {
+			t.Fatalf("second reconcileOnce: %v", err)
+		}
+		wantResumedEvents(t, h.outbox, string(tablesTestTenant), "stuck")
+		if row = reconcileReloadSandbox(t, h.testManager, tablesTestTenant, "stuck"); row.ResumePending || row.Arch != "amd64" {
+			t.Errorf("row after the second round: pending %v arch %q; want cleared and amd64", row.ResumePending, row.Arch)
 		}
 	})
 }
