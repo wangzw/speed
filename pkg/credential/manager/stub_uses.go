@@ -6,14 +6,6 @@ import (
 	"github.com/vislake/speed/pkg/credential"
 )
 
-func (m *manager) Preview(context.Context, credential.HoldOptions, map[string]credential.Use) (map[string]credential.DirRef, error) {
-	return nil, errNotImplemented
-}
-
-func (m *manager) Directory(context.Context, credential.Holder, string) (credential.DirRef, error) {
-	return credential.DirRef{}, errNotImplemented
-}
-
 func (m *manager) Release(context.Context, credential.Holder) error { return errNotImplemented }
 
 func (m *manager) Sequences(context.Context, string, credential.Cursor, int) ([]credential.HolderSequence, credential.Cursor, error) {
