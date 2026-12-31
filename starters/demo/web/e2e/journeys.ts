@@ -775,9 +775,9 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-credential-backend-direct-use.md',
-    status: 'unimplemented',
+    status: 'unreachable',
     reason:
-      'the credential capability is designed and not built: pkg/credential does not exist yet, so no tier can exercise this journey',
+      'the credential capability has no rendered surface and the demo does not assemble it, so the browser end-to-end tier has nothing to assert on; the journey is covered by the Go integration tests in pkg/credential/internal/e2e/local',
     covers: [
       'REQ-credential-008',
       'REQ-credential-024',
