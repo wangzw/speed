@@ -74,7 +74,10 @@ so the request is never swallowed. `Send` gets the attempt's own context, which
 `call` ends before it waits for `Send` to return; an error `Send` returns
 because of that is not its failure. Frame-level warnings (oversize, bad kind, no
 end frame) are logged by `call`; payload-level ones are logged on the `Recv`
-side.
+side. When `Exec` returns an error and no frame was delivered, bytes that do not
+read as a frame are the backend's text about that failure, such as the daemon's
+while the instance stops: the attempt answers the `Exec` error, wrapping
+`ErrRuntimeUnavailable`, and logs no warning.
 
 `newManager` builds the struct and wires the six seams through
 `newLeaser`, `newSlotKeeper`, `newDestroyer`, `newCommandRefresher`,
@@ -467,7 +470,9 @@ a command. Commands that step 4 marks `lost` along with the sandbox are not
 counted again as `commands-lost`. A sandbox whose tenant is deleted takes
 step 7 only among the dispositions. A busy or missing sandbox, a row whose `generation` or state
 changed since it was read, and a command refresh that finds the row no longer
-running (`ErrStateConflict`) are skipped without a log line. A round whose context
+running (`ErrStateConflict`) are skipped without a log line. A failed refresh
+rereads the row for this: a row that is gone or no longer `running` counts as
+no longer running, and one that still runs logs the warning. A round whose context
 has ended logs at Debug instead of Warn.
 
 A tombstone that cannot be removed logs "墓碑的计算实例连续删不掉" on every

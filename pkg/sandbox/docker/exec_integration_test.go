@@ -90,6 +90,27 @@ func TestExecAgainstTheHostDaemon(t *testing.T) {
 	}
 }
 
+// TestExecThatDoesNotStartLeavesDaemonText checks against the host daemon that a process that does
+// not start for a cause other than a missing file returns an error that does not wrap
+// ErrSupervisorUnavailable, while the daemon's error text reaches Stdout.
+func TestExecThatDoesNotStartLeavesDaemonText(t *testing.T) {
+	t.Parallel()
+	h := newLifecycleHost(t)
+	id := h.start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(2*time.Minute))
+	defer cancel()
+
+	var out bytes.Buffer
+	code, err := h.runtime.Exec(ctx, id, sandbox.ExecRequest{Argv: []string{"/etc/passwd", "status"}, Stdout: &out})
+	t.Logf("Exec returned %d, %v with %q on Stdout", code, err, out.String())
+	if err == nil || errors.Is(err, sandbox.ErrSupervisorUnavailable) {
+		t.Errorf("a file that cannot be executed gave %d, %v, want an error without ErrSupervisorUnavailable", code, err)
+	}
+	if out.Len() == 0 {
+		t.Error("the daemon wrote nothing to Stdout for a process that did not start")
+	}
+}
+
 // TestExecReturnsAfterCancelWithTheExitCode checks against the host daemon that cancelling the
 // context of a running exec makes it return the exit code of the process without an error, with the
 // output produced so far kept.

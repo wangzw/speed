@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+
+	"github.com/vislake/speed/pkg/sandbox"
 )
 
 // reconcileStepRefreshCommands is the operation field of a failed command
@@ -20,13 +22,28 @@ const reconcileStepRefreshCommands = "refresh-commands"
 func (r *reconcileRound) refreshAndPublish(ctx context.Context, row reconcileRow, cmds []commandRow) error {
 	if len(cmds) > 0 {
 		if _, err := r.m.refresher.refresh(ctx, row.sandbox(), cmds); err != nil {
-			r.failed(ctx, row.ID, reconcileStepRefreshCommands, err)
+			r.failed(ctx, row.ID, reconcileStepRefreshCommands, r.refreshFailure(ctx, row, err))
 		}
 	}
 	if row.Published != nil && !row.ResumePending {
 		return nil
 	}
 	return r.ensurePublished(ctx, row)
+}
+
+// refreshFailure rereads the row of a failed command refresh. It answers
+// ErrStateConflict when the row is gone or no longer running, and err
+// otherwise, joined with the error of a reread that failed.
+func (r *reconcileRound) refreshFailure(ctx context.Context, row reconcileRow, err error) error {
+	var states []string
+	if readErr := r.m.db.WithContext(ctx).Model(&sandboxRow{}).
+		Where("tenant_id = ? AND id = ?", row.TenantID, row.ID).Pluck("state", &states).Error; readErr != nil {
+		return errors.Join(err, fmt.Errorf("rereading the row: %w", readErr))
+	}
+	if len(states) == 0 || states[0] != rowStateRunning {
+		return fmt.Errorf("%w: sandbox %s is no longer running: %w", sandbox.ErrStateConflict, row.ID, err)
+	}
+	return err
 }
 
 // ensurePublished leases the row exclusively, asks the backend for the

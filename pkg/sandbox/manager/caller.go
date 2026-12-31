@@ -388,6 +388,9 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 	switch {
 	case execErr != nil && errors.Is(execErr, sandbox.ErrSupervisorUnavailable) && delivered == 0:
 		return true, execErr
+	case execErr != nil && delivered == 0 && fail != nil && fail.cause != "":
+		// The bytes that failed to read are the backend's text about the failed Exec, not a reply.
+		return false, runtimeErr(ctx, execErr)
 	case fail != nil:
 		c.logFailure(ctx, sandboxID, sub, fail, m.clock.Now().Sub(start))
 		return false, fail.err

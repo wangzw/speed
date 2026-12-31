@@ -860,6 +860,59 @@ func TestSupervisorCallIgnoresGarbageOfUnstartedExec(t *testing.T) {
 	})
 }
 
+// TestSupervisorCallTakesTextOfFailedExecAsUnavailable checks that the text a
+// backend writes to the reply stream of an Exec that fails, as the daemon does
+// while the instance stops, fails the call as runtime unavailable without a
+// log line, while the same bytes from a supervisor that ran are malformed.
+func TestSupervisorCallTakesTextOfFailedExecAsUnavailable(t *testing.T) {
+	const stopped = "OCI runtime exec failed: exec failed: cannot exec in a stopped container\r\n"
+	cases := map[string]struct {
+		text      string
+		execErr   error
+		malformed bool
+	}{
+		"process did not start": {text: stopped, execErr: errors.New("exec: the process did not start, exit code 128")},
+		"exec instance gone": {
+			text:    "container 4d8d218a329d is not running\r\n",
+			execErr: fmt.Errorf("%w: exec: no such exec instance", sandbox.ErrRuntimeUnavailable),
+		},
+		// Begins with the kind of a call frame, so it reads as an oversize frame.
+		"text read as an oversize frame": {
+			text:    "Container 4d8d218a329d is not running\r\n",
+			execErr: errors.New("exec: the process did not start, exit code 128"),
+		},
+		"supervisor ran": {text: stopped, malformed: true},
+	}
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) {
+				env := newCallerEnv(t, e, callerAmd64)
+				env.sup.handle = func(_ context.Context, s *supervisorSession) error {
+					if _, err := io.WriteString(s.Out, tc.text); err != nil {
+						return err
+					}
+					return tc.execErr
+				}
+				err := env.callWithin(t, t.Context(), cancelCall(&collector{}))
+				if !errors.Is(err, sandbox.ErrRuntimeUnavailable) || errors.Is(err, wire.ErrMalformed) != tc.malformed ||
+					errors.Is(err, wire.ErrOversize) {
+					t.Errorf("call = %v, want ErrRuntimeUnavailable, not oversize, with malformed %v", err, tc.malformed)
+				}
+				lines := env.warnLines(t)
+				if !tc.malformed {
+					if len(lines) != 0 {
+						t.Errorf("the text of a failed Exec was logged: %s", env.logs.String())
+					}
+					return
+				}
+				if len(lines) != 1 || lines[0]["cause"] != "malformed" {
+					t.Errorf("logs = %s, want one line with cause malformed", env.logs.String())
+				}
+			})
+		}
+	})
+}
+
 // hang reads the request and then waits for the context to end.
 func hang(started chan<- struct{}) func(context.Context, *supervisorSession) error {
 	return func(ctx context.Context, s *supervisorSession) error {

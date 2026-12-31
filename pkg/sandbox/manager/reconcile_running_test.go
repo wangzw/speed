@@ -154,6 +154,57 @@ func TestReconcileOnceSkipsRefreshStateConflict(t *testing.T) {
 	})
 }
 
+// TestReconcileOnceSkipsFailedRefreshOfRowThatLeftRunning checks that a command
+// refresh that fails while its row is destroyed, removed or suspended is
+// skipped without a log line, while one whose row still runs logs a Warn.
+func TestReconcileOnceSkipsFailedRefreshOfRowThatLeftRunning(t *testing.T) {
+	cases := map[string]struct {
+		change string
+		warn   bool
+	}{
+		"destroyed": {change: `UPDATE ` + sandboxesTable + ` SET state = '` + rowStateDestroyed + `' WHERE tenant_id = ? AND id = ?`},
+		"removed":   {change: `DELETE FROM ` + sandboxesTable + ` WHERE tenant_id = ? AND id = ?`},
+		"suspended": {change: `UPDATE ` + sandboxesTable + ` SET state = '` + rowStateSuspended + `' WHERE tenant_id = ? AND id = ?`},
+		"running":   {warn: true},
+	}
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) {
+				h := newReconcileRunningHarness(t, e)
+				seedReconcileSandbox(t, h.testManager, tablesTestTenant, "going", rowStateRunning)
+				reconcileWritePublished(t, h.testManager, tablesTestTenant, "going", "[]")
+				seedReconcileCommand(t, h.testManager, tablesTestTenant, "going", "cmd-going")
+				reconcileObserving(h.testManager, []string{"going"})
+				h.refresher.refreshFn = func(context.Context, sandboxRow, []commandRow) ([]commandRow, error) {
+					if tc.change != "" {
+						if err := h.testManager.seeded(t).Exec(tc.change, string(tablesTestTenant), "going").Error; err != nil {
+							return nil, err
+						}
+					}
+					return nil, fmt.Errorf("asking: %w", sandbox.ErrRuntimeUnavailable)
+				}
+
+				if err := h.round(t); err != nil {
+					t.Fatalf("reconcileOnce: %v", err)
+				}
+				if n := len(h.refresher.refreshCalls.all()); n != 1 {
+					t.Fatalf("refresh was called %d times, want once, or the case proves nothing", n)
+				}
+				failures := h.logs.withMessage(t, reconcileFailureMessage)
+				if !tc.warn {
+					if len(failures) != 0 {
+						t.Errorf("failure lines = %+v, want none for a row that is no longer running", failures)
+					}
+					return
+				}
+				if len(failures) != 1 || failures[0].Level != "WARN" || failures[0].Fields["operation"] != "refresh-commands" {
+					t.Errorf("failure lines = %+v, want one Warn with operation refresh-commands", failures)
+				}
+			})
+		}
+	})
+}
+
 // TestReconcileOnceEnsuresUnwrittenPublished checks that a round re-runs Ensure
 // under an exclusive lease for a running sandbox whose published addresses were
 // never written, and stores the ports it returns.
