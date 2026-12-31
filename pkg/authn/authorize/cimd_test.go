@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/internal/egress"
 )
 
 // clientDocumentServer serves one document and counts the requests it got.

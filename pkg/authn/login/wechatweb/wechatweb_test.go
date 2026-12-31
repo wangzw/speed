@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/step"
 	wechat "github.com/vislake/speed/pkg/authn/login/internal/wechat"
+	"github.com/vislake/speed/pkg/internal/egress"
 )
 
 const (

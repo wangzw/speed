@@ -9,10 +9,10 @@ import (
 	"sync"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
 	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/internal/egress"
 	"github.com/vislake/speed/pkg/settings"
 )
 

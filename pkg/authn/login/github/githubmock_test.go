@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/vislake/speed/pkg/authn/internal/egress"
+	"github.com/vislake/speed/pkg/internal/egress"
 )
 
 const (

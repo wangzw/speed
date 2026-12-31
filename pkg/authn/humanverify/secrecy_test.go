@@ -12,7 +12,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/humanverify/turnstile"
-	"github.com/vislake/speed/pkg/authn/internal/egress"
+	"github.com/vislake/speed/pkg/internal/egress"
 )
 
 const secretSentinel = "turnstile-secret-sentinel-9f8e7d6c"

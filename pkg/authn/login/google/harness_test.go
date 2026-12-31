@@ -22,8 +22,8 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/step"
+	"github.com/vislake/speed/pkg/internal/egress"
 )
 
 const (
