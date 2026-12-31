@@ -321,7 +321,7 @@ func (m *manager) renewRoundCollect(ctx context.Context, now time.Time) (*renewR
 		return nil, err
 	}
 	if w.sessions, err = renewRoundKeys("the expired authorization sessions", "id", present, func() *gorm.DB {
-		return db.Model(&authSessionRow{}).Select("tenant_id", "id").Where("expires_at <= ?", at)
+		return db.Model(&authSessionRow{}).Select("tenant_id", "id").Where("expires_at <= " + m.stmts.Now)
 	}); err != nil {
 		return nil, err
 	}
@@ -475,7 +475,7 @@ func (m *manager) renewRoundTenant(ctx context.Context, tenantID string, w *rene
 	}
 	if ids := w.sessions[tenantID]; len(ids) > 0 {
 		err = m.renewRoundSession(entered).
-			Where("tenant_id = ? AND id IN ? AND expires_at <= ?", tenantID, ids, w.now.UnixMilli()).
+			Where("tenant_id = ? AND id IN ? AND expires_at <= "+m.stmts.Now, tenantID, ids).
 			Delete(&authSessionRow{}).Error
 		if err != nil {
 			m.renewRoundFailed("purge the expired authorization sessions", tenantID, "", err)

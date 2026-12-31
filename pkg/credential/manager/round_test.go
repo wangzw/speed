@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/credential"
+	"github.com/vislake/speed/pkg/credential/internal/oauthtest"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -558,7 +560,7 @@ func TestRenewRoundPurgesExpiredAuthSessions(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		r := newRevokeRig(t, e)
 		roundTenants(t, r)
-		at := testEpoch.UnixMilli()
+		at := r.databaseNow(t)
 		for _, s := range []struct {
 			tenantID, id string
 			expires      int64
@@ -582,6 +584,31 @@ func TestRenewRoundPurgesExpiredAuthSessions(t *testing.T) {
 		}
 		if want := []string{"s-gone", "s-new"}; !slices.Equal(left, want) {
 			t.Errorf("the sessions left are %v, want %v", left, want)
+		}
+	})
+}
+
+// TestRenewRoundKeepsLiveAuthSessionsAheadOfTheDatabaseClock checks that a
+// round judges an authorization session's expiry on the database clock, so a
+// manager clock running more than auth-session-ttl ahead of it purges no live
+// session and Complete still finds it.
+func TestRenewRoundKeepsLiveAuthSessionsAheadOfTheDatabaseClock(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newAuthFixture(t, e, oauthtest.Options{AccessTTL: 30 * time.Minute}, nil, withClock(clocktest.New(time.Now())))
+		round := func() {
+			t.Helper()
+			if err := f.tm.m.renewRound(t.Context()); err != nil {
+				t.Fatalf("renewRound = %v, want nil", err)
+			}
+		}
+		f.tm.manual.Advance(2 * time.Hour)
+		round()
+		r := authRequest(credential.FlowCode, "alice")
+		s, code := f.consent(t, r, "octocat")
+		f.tm.manual.Advance(time.Minute)
+		round()
+		if _, err := f.tm.m.Complete(f.ctx, r.Owner, s.State, code); err != nil {
+			t.Errorf("Complete after a round on a clock two hours ahead = %v, want the credential", err)
 		}
 	})
 }

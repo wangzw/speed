@@ -17,14 +17,17 @@ status of each part is in the design's implementation status table.
 - **Everything is unexported except what the root package declares.** The
   `manager` type satisfies the five interfaces named above; callers hold the
   interfaces.
-- **The lease uses the database clock; everything else uses `m.clock`.** Taking,
-  releasing and clearing a lease and judging whether it is still held are done
-  against the database's current time, never against the process clock, so
-  replicas with skewed clocks agree. The issue and expiry instants of a value,
-  the renew-before ratio, `next_attempt_at` and the backoff, idleness, the
-  expiry notice and deadline, the expiry of an authorization session and
-  `Support.Now` read `m.clock`: a renewer stamps a value through `Support.Now`,
-  so the instants it returns and the judgments made on them share one clock.
+- **The lease and the authorization session use the database clock; everything
+  else uses `m.clock`.** Taking, releasing and clearing a lease and judging
+  whether it is still held, and writing, claiming, reading and purging an
+  authorization session by its expiry, are done against the database's current
+  time, never against the process clock, so replicas with skewed clocks agree.
+  A foreground renewal waiting for another holder's lease pauses in real time
+  between rereads and gives up after renew-timeout on `m.clock`. The issue and
+  expiry instants of a value, the renew-before ratio, `next_attempt_at` and the
+  backoff, idleness, the expiry notice and deadline, and `Support.Now` read
+  `m.clock`: a renewer stamps a value through `Support.Now`, so the instants it
+  returns and the judgments made on them share one clock.
   Every time column is stored as integer milliseconds, and `statements.Now`
   yields the expression for the current millisecond on each dialect.
 - **Seven tables.** `credential_credentials`, `credential_holders`,

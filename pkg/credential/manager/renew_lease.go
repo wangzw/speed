@@ -120,9 +120,9 @@ func (r renewEntry) releaseLease(db *gorm.DB, a *renewAttempt) error {
 
 // acquire takes the lease of a due attempt. A background attempt that finds
 // it taken gives up. A foreground one reads the rows again every
-// renewLeasePoll, at most renew-timeout by the manager's clock, and answers
-// what the reread decides, which is nothing to do once another holder has
-// renewed. A nil attempt with a nil error is nothing to do.
+// renewLeasePoll of real time, at most renew-timeout by the manager's clock,
+// and answers what the reread decides, which is nothing to do once another
+// holder has renewed. A nil attempt with a nil error is nothing to do.
 func (r renewEntry) acquire(ctx context.Context, a *renewAttempt) (*renewAttempt, error) {
 	deadline := r.m.clock.Now().Add(r.m.tunables.renewTimeout(ctx))
 	for {
@@ -164,14 +164,16 @@ func (r renewEntry) leaseNotWaited(a *renewAttempt) error {
 		a.cred.ID, credential.ErrUpstream)
 }
 
-// pause waits d on the manager's clock, or until ctx ends.
+// pause waits d of real time, or until ctx ends. It does not wait on the
+// manager's clock: the lease it waits out expires by the database clock,
+// which that clock does not move.
 func (r renewEntry) pause(ctx context.Context, d time.Duration) error {
-	timer := r.m.clock.NewTimer(d)
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return fmt.Errorf("credential.manager: waiting for the renewal lease: %w", context.Cause(ctx))
-	case <-timer.C():
+	case <-timer.C:
 		return nil
 	}
 }
