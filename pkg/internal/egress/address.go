@@ -39,6 +39,30 @@ var specialV6 = prefixes(
 	"ff00::/8",
 )
 
+// privateBlocks holds the blocks [Options].AllowPrivate opens beyond public
+// unicast: the private ranges, the shared address space of carrier-grade NAT,
+// and loopback. Every other block of specialV4 and specialV6 stays refused.
+var privateBlocks = prefixes(
+	"10.0.0.0/8",
+	"100.64.0.0/10",
+	"127.0.0.0/8",
+	"172.16.0.0/12",
+	"192.168.0.0/16",
+	"::1/128",
+	"fc00::/7",
+)
+
+// cloudMetadataHosts holds the metadata endpoints of cloud platforms that lie
+// inside privateBlocks, so that AllowPrivate does not open them. Each entry is
+// one host the platform's own documentation names; an endpoint no entry names is
+// not covered.
+var cloudMetadataHosts = prefixes(
+	"100.100.100.200/32",
+	"fd00:ec2::254/128",
+	"fd20:ce::254/128",
+	"fd00:c1::a9fe:a9fe/128",
+)
+
 var (
 	// globalUnicastV6 is the only block of IPv6 space allocated for global
 	// unicast use.
@@ -74,15 +98,26 @@ func within(addr netip.Addr, blocks []netip.Prefix) bool {
 // address, and with allowLoopback 127.0.0.0/8 and ::1 too; a loopback address
 // inside NAT64 or 6to4 stays refused. The zero Addr is not permitted.
 func Permitted(addr netip.Addr, allowLoopback bool) bool {
+	return admit(addr, allowLoopback, false)
+}
+
+// admit is [Permitted] with the private blocks of [Options].AllowPrivate
+// optionally opened. Under allowPrivate a native address in privateBlocks is
+// admitted unless it is one of cloudMetadataHosts, and loopback is admitted,
+// which allowPrivate contains. An address wrapped in an IPv6 form is judged by
+// what it wraps and, apart from the IPv4-mapped form that is unmapped first, is
+// never admitted as private: the private blocks are only opened for addresses
+// the host can connect to directly.
+func admit(addr netip.Addr, allowLoopback, allowPrivate bool) bool {
 	if !addr.IsValid() {
 		return false
 	}
 	addr = addr.WithZone("").Unmap()
 	if addr.IsLoopback() {
-		return allowLoopback
+		return allowLoopback || allowPrivate
 	}
 	if addr.Is4() {
-		return publicV4(addr)
+		return publicV4(addr) || allowPrivate && privateOpened(addr)
 	}
 
 	switch {
@@ -95,7 +130,16 @@ func Permitted(addr netip.Addr, allowLoopback bool) bool {
 		b := addr.As16()
 		return publicV4(netip.AddrFrom4([4]byte(b[2:6])))
 	}
+	if allowPrivate && privateOpened(addr) {
+		return true
+	}
 	return addr.IsGlobalUnicast() && globalUnicastV6.Contains(addr) && !within(addr, specialV6)
+}
+
+// privateOpened reports whether addr is in a block [Options].AllowPrivate opens
+// and is not a known cloud metadata host.
+func privateOpened(addr netip.Addr) bool {
+	return within(addr, privateBlocks) && !within(addr, cloudMetadataHosts)
 }
 
 // publicV4 judges an IPv4 address; the caller has already settled loopback.

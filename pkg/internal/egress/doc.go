@@ -41,8 +41,28 @@
 //     call's context across itself. [http.Client.CloseIdleConnections] releases
 //     the idle connections.
 //
-// The development switch [Options].AllowLoopback admits loopback addresses and
-// nothing else.
+// # The two switches
+//
+// The development switch [Options].AllowLoopback admits loopback addresses
+// (127.0.0.0/8 and ::1) and nothing else.
+//
+// [Options].AllowPrivate is for a caller whose peer is declared to live on an
+// internal network. It admits 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+// 100.64.0.0/10, 127.0.0.0/8, fc00::/7 and ::1/128, so it contains the effect of
+// AllowLoopback; with both set the client admits the union of the two, which
+// is the set AllowPrivate alone admits. Every other special-purpose block stays
+// refused: the whole link-local range (169.254.0.0/16 and fe80::/10, which holds
+// the common cloud metadata address 169.254.169.254), unspecified, multicast,
+// documentation, reserved and the rest. Cloud metadata hosts that lie inside the
+// opened ranges (100.100.100.200, fd00:ec2::254, fd20:ce::254 and
+// fd00:c1::a9fe:a9fe) are refused as hosts, their neighbours in the same range
+// are not; a metadata endpoint that is not listed is not covered by the option.
+// An IPv4-mapped address is unmapped first, so ::ffff:10.0.0.1 is judged as
+// 10.0.0.1. A private or loopback address written inside NAT64 or 6to4 stays
+// refused, because the switch opens addresses the host connects to directly,
+// not the translator's view of them; a public address inside either is judged
+// as public, with or without the switch. [Permitted] states the rule without
+// AllowPrivate.
 //
 // # Propagating the trace
 //

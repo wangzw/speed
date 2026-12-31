@@ -654,9 +654,9 @@ func TestTheConnectionTimeJudgement(t *testing.T) {
 		{"unix", "/var/run/docker.sock", false, true},
 	}
 	for _, c := range cases {
-		err := judge(c.allowLoopback)(c.network, c.address, nil)
+		err := judgeFor(Options{AllowLoopback: c.allowLoopback})(c.network, c.address, nil)
 		if denied := errors.Is(err, ErrDestinationDenied); denied != c.wantDenied || (err != nil) != c.wantDenied {
-			t.Errorf("judge(%q, %q, loopback=%v) = %v, want denied=%v", c.network, c.address, c.allowLoopback, err, c.wantDenied)
+			t.Errorf("judgeFor(%q, %q, loopback=%v) = %v, want denied=%v", c.network, c.address, c.allowLoopback, err, c.wantDenied)
 		}
 	}
 }

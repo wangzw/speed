@@ -38,9 +38,21 @@ var (
 // Options configures [New]. The zero value is the production client.
 type Options struct {
 	// AllowLoopback admits connections to loopback addresses, for development
-	// against an identity provider running on the same machine. Every other
-	// non-public address stays refused.
+	// against an identity provider running on the same machine. Set alone, it
+	// leaves every other non-public address refused.
 	AllowLoopback bool
+
+	// AllowPrivate admits connections to private addresses as well, for a
+	// caller whose peer is declared to live on an internal network: 10.0.0.0/8,
+	// 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 127.0.0.0/8, fc00::/7 and
+	// ::1/128. It contains AllowLoopback; with both set the client admits the
+	// union, which is the same set. The whole link-local range (169.254.0.0/16
+	// and fe80::/10), unspecified, multicast, documentation and the other
+	// reserved blocks stay refused, and so do private addresses written inside
+	// NAT64 or 6to4. A few cloud metadata hosts inside the opened ranges are
+	// refused too, those the platforms' documentation names and the package
+	// lists; any other metadata endpoint is outside what the option guarantees.
+	AllowPrivate bool
 
 	// RootCAs is the pool the peer's certificate is verified against, replacing
 	// the transport's default of the system roots; nil means the system roots,
@@ -72,7 +84,7 @@ func build(o Options, h hooks) *http.Client {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		}
 	}
-	control := controlFunc(judge(o.AllowLoopback))
+	control := judgeFor(o)
 	if h.control != nil {
 		control = h.control(control)
 	}
@@ -101,10 +113,10 @@ func build(o Options, h hooks) *http.Client {
 	}
 }
 
-// judge is the connection-time check. The address it receives is the one the
-// socket is about to connect to, so it cannot be told one thing and connect to
-// another. An address that does not parse is refused.
-func judge(allowLoopback bool) controlFunc {
+// judgeFor is the connection-time check for the switches of o. The address it
+// receives is the one the socket is about to connect to, so it cannot be told
+// one thing and connect to another. An address that does not parse is refused.
+func judgeFor(o Options) controlFunc {
 	return func(network, address string, _ syscall.RawConn) error {
 		switch network {
 		case "tcp", "tcp4", "tcp6":
@@ -112,7 +124,7 @@ func judge(allowLoopback bool) controlFunc {
 			return fmt.Errorf("%w: network %q", ErrDestinationDenied, network)
 		}
 		ap, err := netip.ParseAddrPort(address)
-		if err != nil || !Permitted(ap.Addr(), allowLoopback) {
+		if err != nil || !admit(ap.Addr(), o.AllowLoopback, o.AllowPrivate) {
 			return ErrDestinationDenied
 		}
 		return nil
