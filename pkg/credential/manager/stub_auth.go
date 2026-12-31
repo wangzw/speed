@@ -2,7 +2,6 @@ package manager
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/vislake/speed/pkg/credential"
 )
@@ -24,12 +23,6 @@ func (stubOAuthRenewer) Discard(context.Context, credential.Support, map[string]
 }
 
 func (stubOAuthRenewer) PerHolder() bool { return false }
-
-// newProviderClients builds no client: every provider's client and the public
-// one answer errNotImplemented.
-func newProviderClients(config) (map[string]*http.Client, *http.Client) {
-	return map[string]*http.Client{}, failingClient(errNotImplemented)
-}
 
 func (m *manager) Begin(context.Context, credential.AuthRequest) (credential.AuthSession, error) {
 	return credential.AuthSession{}, errNotImplemented

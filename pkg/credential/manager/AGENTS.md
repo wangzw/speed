@@ -50,6 +50,7 @@ status of each part is in the design's implementation status table.
 | `manager.go` | `manager`, `deps`, `newManager`, the interface assertions and `background`, which pins the signatures of the loop bodies `renewRound`, `scanRound` and `reconcileMembers`, of `registerGauges` and of `subscribeMembers` |
 | `seams.go` | `tunables`, `config`, `provider`, `kindConfig`, the internal interfaces below, `renewTarget`, `renewMode`, `revokeSelector`, `deleteMode` |
 | `kinds.go` | `newKindRegistry`, `enabledKinds` and the `kinds` implementation |
+| `providers.go` | `newProviderClients`, which builds one restricted outbound client per configured provider and the public-only client, each verifying against `config.rootCAs` (set only by tests; nil means the system roots) and wrapped in `observability.Transport`; `checkProviderAddresses`, which judges a provider's configured addresses with `egress.PermittedBy` before any connection |
 | `metrics.go` | `instruments`, `newInstruments`, `recordRenewal`, `recordRefresh`, `recordSignature`, the metric names |
 | `shared.go` | `tenantOf`; `transact`, through which every transaction of the package opens, with the collector behind `registerCommitAction` that runs the functions `changes.afterCommit` registered once the transaction commits and drops them on a rollback; `writeAudit`, which writes one audit row, after the commit when given a transaction and at once when not, with `recordAudit`, `auditEntry` and the constants of the audit actions; `validAgentName`, which says whether a name is a legal ssh-agent entry name |
 | `models.go` | the row types, their views, the column encoding, `migrations` |
@@ -71,7 +72,7 @@ status of each part is in the design's implementation status table.
 | `withdraw.go` | `credentialWithdraw`, which takes back the values a credential issued to its holders and marks its revocation rows, with the holder list, the use-lease clearing, the withdrawn event and the after-commit call of the revoker |
 | `replace.go` | `Replace` |
 | `delete.go` | `Delete` and the `deleter` implementation, `newDeleter` |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; `newProviderClients` builds an empty provider table and a public client whose every request fails with `errNotImplemented`; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
