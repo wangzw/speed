@@ -750,9 +750,9 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-credential-authorized-repository-work.md',
-    status: 'unimplemented',
+    status: 'unreachable',
     reason:
-      'the credential capability is designed and not built: pkg/credential does not exist yet, so no tier can exercise this journey',
+      'the credential capability has no rendered surface and the demo does not assemble it, and this journey needs a Docker daemon the demo deployment does not have, so the browser end-to-end tier has nothing to assert on; the journey is covered by the Go integration tests in pkg/credential/internal/e2e/sandboxed/repository_integration_test.go',
     covers: [
       'REQ-credential-008',
       'REQ-credential-009',
@@ -800,9 +800,9 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-credential-shared-tool-login.md',
-    status: 'unimplemented',
+    status: 'unreachable',
     reason:
-      'the credential capability is designed and not built: pkg/credential does not exist yet, so no tier can exercise this journey',
+      'the credential capability has no rendered surface and the demo does not assemble it, and this journey needs a Docker daemon the demo deployment does not have, so the browser end-to-end tier has nothing to assert on; the journey is covered by the Go integration tests in pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go',
     covers: [
       'REQ-credential-008',
       'REQ-credential-037',
