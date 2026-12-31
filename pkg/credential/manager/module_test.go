@@ -766,6 +766,17 @@ func (r *subscribeRecorder) buses() []event.Bus {
 	return slices.Clone(r.got)
 }
 
+// subscriptionBus is an event bus stand-in that records what is subscribed on
+// it.
+type subscriptionBus struct {
+	event.Bus
+	subscribed []string
+}
+
+func (b *subscriptionBus) Subscribe(eventType, name string, _ event.Handler) {
+	b.subscribed = append(b.subscribed, eventType+"/"+name)
+}
+
 // TestModuleInitSubscribesMembers checks that Init subscribes to the membership
 // events exactly once, on the assembled event bus.
 func TestModuleInitSubscribesMembers(t *testing.T) {
