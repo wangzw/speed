@@ -13,7 +13,7 @@ import (
 
 const (
 	reconcileSuspendLostMessage   = "sandbox.manager: the compute instance is gone, the sandbox is now suspended"
-	reconcileCommandLostMessage   = "sandbox.manager: a command was judged lost"
+	commandLostMessage            = "sandbox.manager: a command was judged lost"
 	reconcileCauseInstanceLost    = string(sandbox.SuspendInstanceLost)
 	reconcileCauseForcedSuspended = "forced-suspend"
 )
@@ -169,7 +169,7 @@ func (r *reconcileRound) logLostCommands(ctx context.Context, sandboxID string, 
 		return
 	}
 	for _, id := range ids {
-		r.m.logger.WarnContext(ctx, reconcileCommandLostMessage,
+		r.m.logger.WarnContext(ctx, commandLostMessage,
 			slog.String("sandbox_id", sandboxID),
 			slog.String("command_id", id),
 			slog.String("cause", cause))

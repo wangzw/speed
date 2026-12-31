@@ -999,7 +999,7 @@ RowsAffected == 0 → 该范围到上限
 
 | 事件 | 级别 | 字段 |
 |---|---|---|
-| 启动诊断：对账已关闭、`allow-root` 已放开、后端不兑现磁盘上限或隔离、装配里没有事务发件箱 | `Info` | `setting`、`value` |
+| 启动诊断：对账已关闭、`allow-root` 已放开、后端不兑现磁盘上限或隔离、装配里没有事务发件箱；按设置项各一条消息，写明该项的后果 | `Info` | `setting`、`value` |
 | 命令被判为 `lost` | `Warn` | `sandbox_id`、`command_id`、`cause`（`not-started`、`supervisor-gone`、`instance-lost`、`forced-suspend`，沙箱内先行写下而分不出成因的记 `unknown`） |
 | 计算实例丢失，沙箱转为挂起 | `Warn` | `sandbox_id`、`tenant_id` |
 | 占有被接管，或续期时发现占有已失 | `Warn` | `sandbox_id`、`operation` |
@@ -1010,10 +1010,10 @@ RowsAffected == 0 → 该范围到上限
 | 名额计数与行数不符而改正 | `Warn` | `scope`、`recorded`、`actual` |
 | 监督程序的应答超限、不合格式或没有结束帧 | `Warn` | `sandbox_id`、`subcommand`、`cause`（`oversize`、`malformed`、`truncated`） |
 | 监督程序调用超过 `exec-timeout` | `Warn` | `sandbox_id`、`subcommand`、`duration_ms` |
-| 读取设置失败或取值越域 | `Error` | `key`、`cause` |
+| 读取设置失败或取值越域；读不出与越域各一条消息 | `Error` | `key`、`cause` |
 | 对账的一轮结束 | `Debug` | `duration_ms`、`sandboxes`、`actions` |
 
-接口各方法返回给调用方的错误不另写日志，调用方持有它；模块正在停止时对账的失败只记 `Debug`。监督程序的应答没有结束帧时，沙箱若已挂起或销毁，截断出自本模块自己的挂起或销毁，这时只记 `Debug`。
+接口各方法返回给调用方的错误不另写日志，调用方持有它；模块正在停止时对账的失败只记 `Debug`。监督程序的应答没有结束帧时，沙箱已挂起或销毁的，只记 `Debug`。
 
 **后端的出站调用记录。** `sandbox.docker` 每一次向守护进程发出的调用写一条记录，成功与失败各一条：
 

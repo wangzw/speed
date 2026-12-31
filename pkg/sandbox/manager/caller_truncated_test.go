@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -66,10 +68,108 @@ func truncatedAwait[T any](t *testing.T, what string, ch <-chan T) T {
 
 func truncatedWantLevel(t *testing.T, logs *reconcileLogs, level string) {
 	t.Helper()
-	lines := logs.withMessage(t, "sandbox supervisor reply is invalid")
-	if len(lines) != 1 || lines[0].Level != level || lines[0].Fields["cause"] != "truncated" {
-		t.Errorf("reply lines = %+v, want one at %s with cause truncated", lines, level)
+	var cut []reconcileLine
+	for _, line := range logs.lines(t) {
+		if line.Fields["cause"] == "truncated" {
+			cut = append(cut, line)
+		}
 	}
+	if len(cut) != 1 || cut[0].Level != level {
+		t.Errorf("truncated reply lines = %+v, want one at %s", cut, level)
+	}
+}
+
+func truncatedStatusCall() supervisorCall {
+	return supervisorCall{
+		Sub:  string(wire.SubStatus),
+		Send: headerOnlySend(wire.StatusRequest{Commands: []wire.StatusQuery{{ID: "cmd-cut"}}}),
+		Recv: func(frame) error { return nil },
+	}
+}
+
+// TestRejectedReplyLinesShareOneMessage checks that an oversize, a malformed
+// and a truncated supervisor reply, whether the call or the decoding of the
+// payload rejects it, log one message with the cause naming the defect.
+func TestRejectedReplyLinesShareOneMessage(t *testing.T) {
+	drained := func(reply []byte) func(*supervisorSession) error {
+		return func(s *supervisorSession) error {
+			if _, err := s.Out.Write(reply); err != nil {
+				return err
+			}
+			_, err := io.Copy(io.Discard, s.In)
+			return err
+		}
+	}
+	frameCases := []struct {
+		name, cause string
+		reply       func(*supervisorSession) error
+	}{
+		{"oversize frame", "oversize", drained(rawFrame('H', wire.MaxHeaderPayload+1, nil))},
+		{"malformed frame", "malformed", drained(rawFrame('X', 3, []byte("abc")))},
+		{"no end frame", "truncated", func(*supervisorSession) error { return nil }},
+	}
+	wantRejected := func(t *testing.T, env *callerEnv, sub, cause string) {
+		t.Helper()
+		lines := env.warnLines(t)
+		if len(lines) != 1 {
+			t.Fatalf("log lines = %v, want one", lines)
+		}
+		got := maps.Clone(lines[0])
+		delete(got, "time")
+		want := map[string]any{
+			"level": "WARN", "msg": "sandbox.manager: a supervisor reply was rejected",
+			"sandbox_id": env.sb.ID, "subcommand": sub, "cause": cause,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("log line = %v, want %v", got, want)
+		}
+	}
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, tc := range frameCases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := newCallerEnv(t, e, callerAmd64)
+				env.sup.handle = func(_ context.Context, s *supervisorSession) error {
+					if _, err := readRequest(s); err != nil {
+						return err
+					}
+					return tc.reply(s)
+				}
+				err := env.callWithin(t, enteredContext(t, string(tablesTestTenant)), truncatedStatusCall())
+				if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+					t.Fatalf("call = %v, want ErrRuntimeUnavailable", err)
+				}
+				wantRejected(t, env, "status", tc.cause)
+			})
+		}
+		t.Run("malformed simple reply", func(t *testing.T) {
+			env := newCallerEnv(t, e, callerAmd64)
+			_ = env.tm.m.malformedReply(t.Context(), env.sb.ID, wire.SubStatus, errors.New("a frame follows the end frame"))
+			wantRejected(t, env, "status", "malformed")
+		})
+		t.Run("malformed stream response", func(t *testing.T) {
+			env := newCallerEnv(t, e, callerAmd64)
+			_ = env.tm.m.ioMalformed(t.Context(), env.sb.ID, wire.SubReadFile)
+			wantRejected(t, env, "read-file", "malformed")
+		})
+	})
+}
+
+// TestTruncatedReplyWithoutTenantReadsTheRow checks that a reply cut on a call
+// whose context carries no tenant still finds the sandbox no longer running
+// and logs the cut at Debug.
+func TestTruncatedReplyWithoutTenantReadsTheRow(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h, started, stop := newTruncatedHarness(t, e, nil)
+		sb := seedReconcileSandbox(t, h.testManager, tablesTestTenant, truncatedSandboxID, rowStateSuspended)
+		done := make(chan error, 1)
+		go func() { done <- h.m.caller.call(t.Context(), sb, truncatedStatusCall()) }()
+		truncatedAwait(t, "the status call", started)
+		stop()
+		if err := truncatedAwait(t, "the call", done); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Fatalf("call = %v, want ErrRuntimeUnavailable", err)
+		}
+		truncatedWantLevel(t, h.logs, "DEBUG")
+	})
 }
 
 // TestTruncatedStatusReplyWarnsOnlyWhileRunning checks that a reconciliation

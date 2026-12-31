@@ -76,7 +76,7 @@ func headerOnlySend(header wire.Message) func(ctx context.Context, w io.Writer) 
 // protocol and returns the error that wraps ErrRuntimeUnavailable. The log
 // carries no part of the reply.
 func (m *manager) malformedReply(ctx context.Context, sandboxID string, sub wire.Subcommand, detail error) error {
-	m.logger.WarnContext(ctx, "sandbox supervisor reply is malformed",
+	m.logger.WarnContext(ctx, replyRejectedMessage,
 		"sandbox_id", sandboxID, "subcommand", string(sub), "cause", "malformed")
 	return fmt.Errorf("%w: malformed %s reply: %w", sandbox.ErrRuntimeUnavailable, sub, detail)
 }

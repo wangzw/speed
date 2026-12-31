@@ -71,7 +71,7 @@ func (m *manager) suspend(ctx context.Context, id string, opts sandbox.SuspendOp
 		return err
 	}
 	for _, commandID := range lost {
-		m.logger.WarnContext(ctx, "sandbox command lost",
+		m.logger.WarnContext(ctx, commandLostMessage,
 			"sandbox_id", id, "command_id", commandID, "cause", forcedSuspendCause)
 	}
 	m.recordCommandsFinished(ctx, sandbox.ReasonLost, changed)

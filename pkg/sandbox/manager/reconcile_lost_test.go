@@ -1,11 +1,15 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/sandbox"
+	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -84,11 +89,83 @@ func reconcileFinishedCount(t *testing.T, h *reconcileHarness, reason sandbox.Re
 func reconcileLostLinesByCommand(t *testing.T, h *reconcileHarness) map[string]reconcileLine {
 	t.Helper()
 	out := map[string]reconcileLine{}
-	for _, line := range h.logs.withMessage(t, reconcileCommandLostMessage) {
+	for _, line := range h.logs.withMessage(t, commandLostMessage) {
 		id, _ := line.Fields["command_id"].(string)
 		out[id] = line
 	}
 	return out
+}
+
+// wantLostLine checks that exactly one of records names a command and that it
+// is the lost-command Warn with the design's fields and nothing else.
+func wantLostLine(t *testing.T, records []map[string]any, sandboxID, commandID, cause string) {
+	t.Helper()
+	var named []map[string]any
+	for _, record := range records {
+		if _, ok := record["command_id"]; ok {
+			named = append(named, record)
+		}
+	}
+	if len(named) != 1 {
+		t.Fatalf("log lines naming a command = %v, want one", named)
+	}
+	got := maps.Clone(named[0])
+	delete(got, "time")
+	want := map[string]any{
+		"level": "WARN", "msg": "sandbox.manager: a command was judged lost",
+		"sandbox_id": sandboxID, "command_id": commandID, "cause": cause,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lost line = %v, want %v", got, want)
+	}
+}
+
+// TestCommandLostLinesShareOneMessage checks that a forced suspend, a refresh
+// and a reconciliation round log a command they judge lost with one message
+// and the fields sandbox_id, command_id and cause.
+func TestCommandLostLinesShareOneMessage(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		t.Run("forced suspend", func(t *testing.T) {
+			f := newSuspendFixture(t, e)
+			logs := &bytes.Buffer{}
+			f.m.logger = slog.New(slog.NewJSONHandler(logs, nil))
+			id := f.seedSandbox(t, tablesTestTenant, nil)
+			f.seedCommand(t, "cmd-forced", id, nil)
+			if err := f.m.Suspend(f.ctx, id, sandbox.SuspendOptions{Force: true}); err != nil {
+				t.Fatalf("Suspend: %v", err)
+			}
+			wantLostLine(t, logLines(t, logs), id, "cmd-forced", "forced-suspend")
+		})
+		t.Run("refresh", func(t *testing.T) {
+			h := newRefreshHarness(t, e)
+			sb := h.seedSandbox(t, "acme", refreshSandboxID, rowStateRunning)
+			rows := h.seedCommands(t, sb, refreshCmdA)
+			h.answering(t, func(req wire.StatusRequest) []wire.CommandStatus {
+				lost := endedStatus(refreshCmdA, "lost", 0, time.Now())
+				lost.LostCause = wire.LostCauseNotStarted
+				return answerAll(req, map[string]wire.CommandStatus{refreshCmdA: lost})
+			})
+			if _, err := h.refresher.refresh(h.database.enter(t, "acme"), sb, rows); err != nil {
+				t.Fatalf("refresh: %v", err)
+			}
+			wantLostLine(t, logLines(t, h.logs), refreshSandboxID, refreshCmdA, "not-started")
+		})
+		t.Run("reconciliation", func(t *testing.T) {
+			h := newReconcileHarness(t, e)
+			seedReconcileSandbox(t, h.testManager, tablesTestTenant, "gone", rowStateRunning)
+			reconcileWritePublished(t, h.testManager, tablesTestTenant, "gone", "[]")
+			seedReconcileCommand(t, h.testManager, tablesTestTenant, "gone", "cmd-gone")
+			reconcileObserving(h.testManager, nil)
+			if err := h.round(t); err != nil {
+				t.Fatalf("reconcileOnce: %v", err)
+			}
+			var records []map[string]any
+			for _, line := range h.logs.lines(t) {
+				records = append(records, line.Fields)
+			}
+			wantLostLine(t, records, "gone", "cmd-gone", "instance-lost")
+		})
+	})
 }
 
 // TestReconcileOnceSuspendsRowWhoseInstanceIsGone checks that a round suspends
@@ -200,7 +277,7 @@ func TestReconcileOnceSuspendRollsBackWhenVacateFails(t *testing.T) {
 		if got := reconcileFinishedCount(t, h, sandbox.ReasonLost); got != 0 {
 			t.Errorf("sandbox.commands.finished for lost = %d, want 0", got)
 		}
-		for _, msg := range []string{reconcileSuspendLostMessage, reconcileCommandLostMessage} {
+		for _, msg := range []string{reconcileSuspendLostMessage, commandLostMessage} {
 			if lines := h.logs.withMessage(t, msg); len(lines) != 0 {
 				t.Errorf("lines %q = %+v, want none", msg, lines)
 			}
@@ -239,7 +316,7 @@ func TestReconcileOnceSuspendYieldsToNewerGeneration(t *testing.T) {
 		if n := len(h.slots.vacateCalls.all()); n != 0 {
 			t.Errorf("vacate was called %d times, want none", n)
 		}
-		for _, msg := range []string{reconcileSuspendLostMessage, reconcileCommandLostMessage, reconcileFailureMessage} {
+		for _, msg := range []string{reconcileSuspendLostMessage, commandLostMessage, reconcileFailureMessage} {
 			if lines := h.logs.withMessage(t, msg); len(lines) != 0 {
 				t.Errorf("lines %q = %+v, want none", msg, lines)
 			}

@@ -546,6 +546,14 @@ func TestJourneyLongRunningWorkInstanceLost(t *testing.T) {
 			Message:  "sandbox.docker: a daemon call failed",
 			Fields:   map[string]any{"sandbox_id": sbx.ID, "operation": "exec"},
 			Optional: true,
+		}, {
+			// The status call of that refresh can see its reply cut without an end frame while the row
+			// is still running, a rejected supervisor reply the log table of
+			// docs/design/modules/design-sandbox.md logs at Warn; it depends on the same timing as the
+			// two entries above.
+			Message:  "sandbox.manager: a supervisor reply was rejected",
+			Fields:   map[string]any{"sandbox_id": sbx.ID, "subcommand": "status", "cause": "truncated"},
+			Optional: true,
 		}}
 		counter := filepath.Join(project, journeyLongProgress)
 		progressed := journeyLongAwaitHostCounter(t, counter, 0, 2*time.Minute)

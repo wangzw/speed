@@ -99,7 +99,7 @@ func (s *ioStream) Close() error {
 // ioMalformed logs a response the supervisor sent in a form the protocol does
 // not allow and returns the error that fails the call.
 func (m *manager) ioMalformed(ctx context.Context, sandboxID string, sub wire.Subcommand) error {
-	m.logger.WarnContext(ctx, "supervisor response is malformed",
+	m.logger.WarnContext(ctx, replyRejectedMessage,
 		"sandbox_id", sandboxID, "subcommand", string(sub), "cause", "malformed")
 	return fmt.Errorf("%w: malformed %s response", sandbox.ErrRuntimeUnavailable, sub)
 }

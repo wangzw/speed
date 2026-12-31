@@ -177,7 +177,7 @@ func (r supervisorRefresher) land(ctx context.Context, sb sandboxRow, statuses [
 		reason := sandbox.Reason(ended.Reason)
 		landed[reason]++
 		if reason == sandbox.ReasonLost {
-			r.m.logger.WarnContext(ctx, "sandbox command lost",
+			r.m.logger.WarnContext(ctx, commandLostMessage,
 				"sandbox_id", sb.ID, "command_id", status.ID, "cause", lostCauseOf(status))
 		}
 	}

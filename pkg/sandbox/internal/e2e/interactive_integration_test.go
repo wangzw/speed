@@ -530,7 +530,7 @@ func TestJourneyInteractiveProgramSessions(t *testing.T) {
 		// The forced suspension judges the running shell lost, a Warn in the log table of
 		// docs/design/modules/design-sandbox.md.
 		bed.ExpectedLogs = []journeyLogExpect{{
-			Message: "sandbox command lost",
+			Message: "sandbox.manager: a command was judged lost",
 			Fields:  map[string]any{"sandbox_id": forced.ID, "command_id": shell.ID, "cause": "forced-suspend"},
 		}}
 		term.waitFor(t, 0, journeyInteractivePrompt, time.Minute)

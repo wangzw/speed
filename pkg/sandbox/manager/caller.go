@@ -15,12 +15,15 @@ import (
 	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 // supervisorMemoryLimit bounds how many sandboxes the caller remembers a
 // working architecture for; past it some entries are dropped, which only costs
 // extra attempts.
 const supervisorMemoryLimit = 4096
+
+const replyRejectedMessage = "sandbox.manager: a supervisor reply was rejected"
 
 var (
 	// errSupervisorsAbsent means every architecture's supervisor path was
@@ -426,7 +429,7 @@ func (c *supervisorExec) stillRunning(ctx context.Context, ref sandboxRef) bool 
 	readCtx, cancel := c.m.cleanupContext(ctx)
 	defer cancel()
 	var states []string
-	err := c.m.db.WithContext(readCtx).Model(&sandboxRow{}).
+	err := c.m.db.WithContext(tenant.CrossTenant(readCtx)).Model(&sandboxRow{}).
 		Where("tenant_id = ? AND id = ?", ref.TenantID, ref.ID).Pluck("state", &states).Error
 	return err != nil || (len(states) > 0 && states[0] == rowStateRunning)
 }
@@ -446,7 +449,7 @@ func (c *supervisorExec) logFailure(ctx context.Context, sandboxID string, sub w
 		if f.notRunning {
 			level = slog.LevelDebug
 		}
-		c.m.logger.Log(ctx, level, "sandbox supervisor reply is invalid",
+		c.m.logger.Log(ctx, level, replyRejectedMessage,
 			"sandbox_id", sandboxID, "subcommand", string(sub), "cause", f.cause)
 	}
 }
