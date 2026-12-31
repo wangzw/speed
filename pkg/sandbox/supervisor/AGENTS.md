@@ -60,6 +60,69 @@ watching a running command. Two groups of formats follow from that.
   version still in use, so that commands an older supervisor started can still
   be queried, read, written and cancelled.
 
+## The serve-calls subcommand
+
+`serve-calls` takes the requests that processes in the sandbox make, hands them
+to `sandbox.manager` as request frames on standard output, and returns the
+reply frames it reads from standard input. `sandbox.manager` starts it once and
+it stays until standard input closes. It is resident, so it counts against the
+sandbox's process limit, and it limits itself to one thread with
+`runtime.GOMAXPROCS(1)` as `idle` does. Connections go through the `net`
+poller, so one connection does not hold a blocked thread.
+
+- The initial frame comes before everything else: a header frame that decodes
+  to `wire.ServeCallsRequest`. Its `CallLimit` bounds every request body, and
+  `wire.CallFrameLimit` of it bounds every frame read from standard input.
+- The socket is bound under a name of its own (`calls.tmp-` and a random
+  suffix) in the root of the record directory and then renamed over `calls`
+  with `renameat`. A `serve-calls` that started earlier stops getting new
+  connections, and the connections it already has end by themselves. A name
+  that a rename cannot replace, such as a directory at `calls`, fails the
+  start. The paths go through the open directory descriptor, so a record
+  directory path beyond the socket path limit still works. The socket mode is
+  not changed from what the running user creates by default.
+- The record directory belongs to the sandbox's user, and any process there may
+  rewrite it. On the way out `serve-calls` closes the listener and every
+  connection, and removes `calls` only when its device and inode are still
+  those of the socket it bound, so it never removes the socket of the
+  `serve-calls` that replaced it. Do not assume that `calls` holds anything
+  this process made.
+- A connection carries one request and gets one reply. Request frames take IDs
+  from 1, never reused within a run, and writes to standard output are
+  serialized. A keepalive frame goes out every `wire.KeepaliveInterval`
+  whatever else is written.
+- A request is answered with code 1 and not forwarded when its service name is
+  not valid, its body is over `CallLimit`, or `serveCallsMaxConns` connections
+  are in flight already. Such an answer is followed by `CloseWrite` and by
+  reading and discarding what the client still sends, until the client closes
+  or the timeout passes. Without that, the client's writes of the rest of its
+  request fail with `EPIPE` or `ECONNRESET`, and a client that gives up at a
+  write error never reads the answer.
+- A reply whose ID no connection waits for is dropped. So is the reply for a
+  client that closed its write side after the request: `serve-calls` reads the
+  connection until it ends, and takes the end for a client that left. `call`
+  does not half-close, and any other client must not.
+- Two internal limits keep a process in the sandbox from wearing `serve-calls`
+  out. `serveCallsMaxConns` is 64 connections in flight, and
+  `serveCallsRequestTimeout` is 30 seconds, for reading a request and for each
+  step of writing its answer: the answer goes out in chunks of
+  `serveCallsWriteChunk` bytes, each with its own deadline, so a client that
+  keeps reading gets all of it however long that takes, and one that stops
+  reading for 30 seconds is dropped. They are not part of any format, and
+  tests pass smaller values through `serveCallsPumpConfig`.
+- When standard input ends, the connections still waiting for a reply are
+  closed, which is what `call` reports as 69.
+
+`serve-calls` exits with 0 when standard input ends on a frame boundary, which
+includes before the initial frame, and with 1 and one line on standard error
+for anything else: an initial frame that is not a header frame or does not
+decode, a socket that cannot be bound or renamed, a failed write to standard
+output, a read error or an oversize frame on standard input, a frame that is
+not a reply or a reply that does not decode, and an accept error that waiting
+does not cure. `serve-calls` ignores `SIGPIPE`, so a closed pipe on standard
+output is exit 1 and not death by a signal. `sandbox.manager` only watches
+whether the connection ends, so the two codes are for people reading logs.
+
 ## The call program
 
 `call` is not a subcommand and is not in the table `register` fills. `main`
@@ -77,6 +140,42 @@ process that runs it:
 | 1 | the handler answered with an error, timed out, or the request or the answer was over the call limit; the cause is on standard error |
 | 68 | no handler takes the service name |
 | 69 | nothing takes the request |
+
+`call` reads standard input to its end before it connects, so that no
+connection sits idle on the socket waiting for input and `serve-calls` can bound
+the time a request takes to arrive. Then it writes the request in one go and
+reads the answer.
+
+- It connects to `calls` in the record directory, through the open directory
+  descriptor as `serve-calls` does. A connection that fails with `ENOENT`,
+  `ECONNREFUSED` or `EAGAIN` is tried again every 50 milliseconds
+  (`callRetryInterval`) for at most 10 seconds (`callConnectWait`). The
+  sandbox's settings do not reach a `call` process, so the 10 seconds is a
+  constant of this package and not read from them. When nothing ever listens,
+  every `call` waits the full 10 seconds before it exits with 69. Any other
+  connection error is 69 at once.
+- Exit 1 also covers what never reaches the socket: a number of arguments other
+  than one, a service name that `wire.ValidService` rejects, a failed read of
+  standard input, a request body over `wire.MaxCallLimit`, and a failed write
+  to standard output. `call` ignores `SIGPIPE`, so a closed pipe on standard
+  output is exit 1 and not death by a signal. `call` does not know
+  `call-limit` and does not check it; the answer to an oversize request is
+  `serve-calls`'s code 1.
+- Code 0 copies the payload to standard output as it arrives. Codes 1 and 68
+  copy it to standard error, with a newline added when it lacks one.
+- Exit 69 covers a connection that ends before the answer is whole, including
+  one that ends in the middle of the payload, and an answer head that does not
+  decode, which includes a code other than 0, 1 and 68. The request may have
+  been handled by then, so the process that sees 69 must not assume it was not.
+- When writing the request fails, `call` still reads the answer, because
+  `serve-calls` answers an oversize request before its body is in and then
+  closes the connection. It exits with the code of an answer it can read, and
+  with 69 when there is none.
+
+The messages on the socket between `call` and `serve-calls` are frozen in
+`wire`, and these two programs may come from different versions of the
+supervisor. A change to what crosses the socket is a change to the frozen part
+of `wire`, so it is a design decision and not a local change.
 
 ## Writing and removing files
 
