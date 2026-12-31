@@ -15,9 +15,10 @@ import (
 
 // The outcomes of a refresh, the outcome attribute of credential.refreshes.
 const (
-	refreshOutcomeOK      = "ok"
-	refreshOutcomeFailed  = "failed"
-	refreshOutcomeInvalid = "invalid"
+	refreshOutcomeOK       = "ok"
+	refreshOutcomeFailed   = "failed"
+	refreshOutcomeInvalid  = "invalid"
+	refreshOutcomeCanceled = "canceled"
 )
 
 // The causes of a failed refresh: the cause field of its log line and the text
@@ -115,7 +116,7 @@ func (k *dirKeeper) refreshDirectory(ctx context.Context, given credentialRow, m
 	}
 	support := m.kinds.support(ctx, row.Kind, tenantID, row.Provider)
 	refreshErr := kind.Dir.Refresh(ctx, support, handle, m.runner, spec)
-	return k.refreshSettle(ctx, row, refreshErr)
+	return k.refreshSettle(ctx, row, mode, refreshErr)
 }
 
 // refreshSettle inspects the directory again after a refresh that answered
@@ -124,29 +125,35 @@ func (k *dirKeeper) refreshDirectory(ctx context.Context, given credentialRow, m
 // failed or timed-out tool may have changed the directory; it waits for any
 // other inspection of the credential first, and waiting and inspecting
 // together take at most renew-timeout. An outcome that cannot be written down
-// answers an error wrapping errRefreshRecord, and the renewal entry logs it.
-func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refreshErr error) error {
+// answers an error wrapping errRefreshRecord, and the renewal entry logs it. A
+// background refresh that fails once ctx is canceled counts as canceled, not
+// failed.
+func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, mode renewMode, refreshErr error) error {
 	m := k.m
 	tenantID := string(row.TenantID)
+	failed := refreshOutcomeFailed
+	if mode == renewBackground && errors.Is(ctx.Err(), context.Canceled) {
+		failed = refreshOutcomeCanceled
+	}
 	after := context.WithoutCancel(ctx)
 	inspectCtx, cancel := context.WithTimeout(after, m.tunables.renewTimeout(after))
 	err := k.inspectSerial(inspectCtx, tenantID, row.ID)
 	cancel()
 	if err != nil {
-		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
+		m.recordRefresh(after, row.Kind, failed)
 		k.refreshDebug(row.ID, refreshCauseRecord)
 		return fmt.Errorf("credential.manager: inspecting credential %s after its refresh: %w: %w", row.ID, errRefreshRecord, err)
 	}
 	now, found, err := k.row(after, tenantID, row.ID, "id", "state")
 	if err != nil {
-		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
+		m.recordRefresh(after, row.Kind, failed)
 		k.refreshDebug(row.ID, refreshCauseRecord)
 		return fmt.Errorf("credential.manager: reading credential %s after its refresh: %w: %w", row.ID, errRefreshRecord, err)
 	}
 	invalid := found && now.State == string(credential.StateInvalid)
 
 	if refreshErr != nil {
-		outcome := refreshOutcomeFailed
+		outcome := failed
 		if invalid {
 			outcome = refreshOutcomeInvalid
 		}
@@ -166,7 +173,7 @@ func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refres
 		Where("tenant_id = ? AND id = ? AND deleting = ?", tenantID, row.ID, false).
 		Update("renewed_at", gorm.Expr(m.stmts.Now)).Error
 	if err != nil {
-		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
+		m.recordRefresh(after, row.Kind, failed)
 		k.refreshDebug(row.ID, refreshCauseRecord)
 		return fmt.Errorf("credential.manager: recording the refresh of credential %s: %w: %w", row.ID, errRefreshRecord, err)
 	}

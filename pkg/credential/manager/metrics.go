@@ -35,6 +35,7 @@ const (
 	renewalRetry     = "retry"
 	renewalRejected  = "rejected"
 	renewalBadParams = "bad-params"
+	renewalCanceled  = "canceled"
 )
 
 // instruments are the synchronous instruments of the credential meter.

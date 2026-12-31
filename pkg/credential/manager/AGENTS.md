@@ -182,12 +182,19 @@ value, and `credential.ErrUpstream` when it waited `renew-timeout` for another
 replica's lease without getting an unexpired value; a directory credential
 answers nil there. In the background it
 answers internal errors only; a failure is left on the row's failure columns
-and in the log.
+and in the log, except one that comes once the round's context is canceled,
+which `commitStopped` takes: it releases the lease, counts the renewal as
+`canceled` and writes nothing else. `refreshSettle` makes the same judgment
+for the outcome of a background directory refresh. The judgment reads
+`ctx.Err()`, never the error the renewer answered, and a passed deadline is
+not a stop.
 
 `revoker.revokeMarked` takes a selector that names exactly one of a credential
 and a holder, and answers `errRevokeSelector` otherwise. A third party's failure
 is not an error it answers: the row counts the attempt and backs off, and is
-dropped with an Error line at `revoke-attempts`. It answers internal errors
+dropped with an Error line at `revoke-attempts`. A failure once its context is
+canceled, by the stop or by a caller of `Hold` or `Release`, leaves the row as
+it is and logs at Debug. It answers internal errors
 only, so a caller runs it after its commit and logs what it answers.
 
 The backoff of renewals and revocations is `renewBackoffFirst`, doubled by

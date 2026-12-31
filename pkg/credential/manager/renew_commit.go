@@ -214,9 +214,14 @@ func (m *manager) renewInvalidate(ctx context.Context, tx *gorm.DB, tenantID, id
 
 // commitRenewal commits the result of a leased attempt and releases its lease.
 // It runs to its end even when the caller's context has ended, so that a new
-// original the third party handed back is not lost.
+// original the third party handed back is not lost. A background attempt that
+// failed once ctx was canceled goes to commitStopped instead.
 func (r renewEntry) commitRenewal(ctx context.Context, a *renewAttempt, res renewResult) error {
+	stopped := res.err != nil && a.mode == renewBackground && errors.Is(ctx.Err(), context.Canceled)
 	ctx = context.WithoutCancel(ctx)
+	if stopped {
+		return r.commitStopped(ctx, a, res)
+	}
 	var err error
 	switch {
 	case a.kind.Renewer == nil:
@@ -230,6 +235,18 @@ func (r renewEntry) commitRenewal(ctx context.Context, a *renewAttempt, res rene
 		return errors.Join(err, r.releaseLease(r.session(ctx), a))
 	}
 	return nil
+}
+
+// commitStopped releases the lease of a background attempt interrupted by the
+// module stopping and writes nothing else: the attempt is not counted, backs
+// nothing off and notifies no one. A renewal counts under renewalCanceled.
+func (r renewEntry) commitStopped(ctx context.Context, a *renewAttempt, res renewResult) error {
+	if a.kind.Renewer != nil {
+		r.m.recordRenewal(ctx, a.cred.Kind, renewalCanceled, res.started)
+	}
+	r.m.logger.Debug("credential.manager: a renewal was interrupted by the stop and is not counted",
+		slog.String("credential_id", a.cred.ID))
+	return r.releaseLease(r.session(ctx), a)
 }
 
 // renewDisposition is which of the commit's cases held.

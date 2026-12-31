@@ -36,9 +36,10 @@ func (r revokeEntry) session(ctx context.Context) *gorm.DB {
 
 // revokeMarked enters the tenant whatever its status and revokes each due row
 // marked must-revoke that sel selects, one row after another. A row whose
-// revocation fails is counted and backed off; a row the failures exhaust, or
-// whose credential is gone, is deleted. It answers the internal errors of the
-// rows joined, after it has gone through all of them.
+// revocation fails is counted and backed off unless ctx was canceled by then;
+// a row the failures exhaust, or whose credential is gone, is deleted. It
+// answers the internal errors of the rows joined, after it has gone through
+// all of them.
 func (r revokeEntry) revokeMarked(ctx context.Context, tenantID string, sel revokeSelector) error {
 	byCredential, byHolder := sel.credentialID != "", sel.holder != (credential.Holder{})
 	if byCredential == byHolder {
@@ -123,8 +124,14 @@ func (r revokeEntry) deleteRow(db *gorm.DB, tenantID string, row revocationRow) 
 // recordFailure counts a failed revocation on the row and backs it off, or
 // deletes the row once the count reaches revoke-attempts. Both are conditioned
 // on the attempts read with the row: when another replica has counted since,
-// nothing is written or logged.
+// nothing is written or logged. A failure once ctx is canceled, the module
+// stopping or the caller giving up, leaves the row as it is.
 func (r revokeEntry) recordFailure(ctx context.Context, db *gorm.DB, tenantID string, row revocationRow, cause string) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		r.m.logger.Debug("credential.manager: a revocation was interrupted and is not counted",
+			slog.String("credential_id", row.CredentialID), slog.String("cause", cause))
+		return nil
+	}
 	attempts := row.Attempts + 1
 	where := db.Model(&revocationRow{}).Where("tenant_id = ? AND id = ? AND attempts = ?", tenantID, row.ID, row.Attempts)
 	exhausted := attempts >= int64(r.m.tunables.revokeAttempts(ctx))
