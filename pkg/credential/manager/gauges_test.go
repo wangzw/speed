@@ -70,7 +70,7 @@ func gaugePoints(t *testing.T, reader *sdkmetric.ManualReader) map[string]map[st
 
 // TestRegisterGaugesWithoutMeter checks that a nil meter registers nothing.
 func TestRegisterGaugesWithoutMeter(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.SQLite})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}
