@@ -101,7 +101,7 @@
 
 发起授权的请求体带 `provider`、`flow`（`code` 或 `device`）、`name`、`description`、`scopes`，以及重新授权时的 `credential`；应答带授权会话的标识、到期时刻，以及授权码流程的 `url` 与 `state`，或设备码流程的 `user_code`、`verification_url` 与轮询的间隔。完成的请求体带 `state` 与 `code`。查看与轮询的应答带 `status`（`pending`、`completed`、`failed`）与完成后的凭据视图；已完成的授权在会话到期之前再查仍交回同样的结果。
 
-`GET /kinds` 交回启用的种类（名字、存放形态、登记时要给的字段、可否经建立的路由登记）与配置里声明的提供方的名字。
+`GET /kinds` 交回启用的种类与配置里声明的提供方的名字 `providers`。每个种类带 `name`、存放形态 `form`、可否经建立的路由登记 `creatable`、字段是否不限 `free_form`、登记时要给的字段 `inputs`，以及登记时可以另给的字段 `optional_inputs`，后者让前端知道一个种类还能带哪些可选字段，例如 `ssh-key` 的 `passphrase`。
 
 ### 审计动作
 
@@ -151,7 +151,7 @@
 | 依赖 | 用途 |
 |---|---|
 | `pkg/credential` | 必需的 `Credentials` 与 `Authorizer` |
-| `pkg/http` | 在 `Init` 取用路由器挂载路由；声明 `Spec` 与 `Operations` |
+| `pkg/http` | 在 `Init` 取用路由器挂载路由；声明 `Spec` 与 `Operations`；取用 `TenantAdminRouteGuard`，租户组的每条路由经它包一层，使路径里的租户与解析出的租户一致并拒绝平台域，装配里没有它时拒绝挂载 |
 | `pkg/authz` | 声明权限与翻译行；必需的 `guard.Guard`；在 `Init` 取用 `authz.Gate` 把路由登记为开放 |
 | `pkg/authn` | 读调用者的身份；必需的 `authn.SignupVerification` 与 `authn.ScopeGuard`；必需的 `authn.Memberships`，自助组核对调用者是成员，发通知之前核对登记者仍是成员 |
 | `pkg/tenant` | 读请求上下文里的租户；必需的 `tenant.EndpointTenancy`，使租户解析模块的 `Init` 在先并据它核对各端；`tenant.Catalog`，订阅的处理经它进入租户 |
