@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -97,7 +99,9 @@ func (r *relay) run() {
 
 		wait, err := r.pass()
 		delay := r.timing.poll
-		if err != nil {
+		if err != nil && r.failureLevel() == slog.LevelDebug {
+			r.logger.Debug("outbox: reading the staged events failed; they stay staged", "err", err, "retry_in", delay)
+		} else if err != nil {
 			failures++
 			// A table that cannot be read is read less often, so a database
 			// that is down is not asked every poll and the record of it is
@@ -206,8 +210,9 @@ func (r *relay) relayOne(row staged) {
 	err := r.publish(row)
 	if err == nil {
 		if rerr := r.exec(r.sql.remove, row.id); rerr != nil {
-			r.logger.Error("outbox: a published event's row could not be removed; it will be published "+
-				"again once its claim runs out", "event_id", row.eventID, "type", row.typ, "err", rerr)
+			r.logger.Log(context.Background(), r.failureLevel(), "outbox: a published event's row could not be "+
+				"removed; it will be published again once its claim runs out",
+				"event_id", row.eventID, "type", row.typ, "err", rerr)
 		} else if row.attempts > 0 {
 			r.logger.Info("outbox: a staged event the bus had refused was published",
 				"event_id", row.eventID, "type", row.typ, "attempts", row.attempts+1)
@@ -262,6 +267,13 @@ func (r *relay) releaseAll() {
 		r.logger.Error("outbox: the rows this relay held could not be given back; another relay takes "+
 			"them once their claim runs out", "err", err)
 	}
+}
+
+func (r *relay) failureLevel() slog.Level {
+	if errors.Is(r.work.Err(), context.Canceled) {
+		return slog.LevelDebug
+	}
+	return slog.LevelError
 }
 
 func (r *relay) isStopping() bool {

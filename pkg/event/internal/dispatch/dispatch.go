@@ -233,7 +233,8 @@ const (
 )
 
 // Deliver runs every handler subscribed to evt's type, in subscription order,
-// on ctx.
+// on ctx. A handler's failure is logged at Error, or at Debug once ctx has been
+// cancelled.
 func (t *Table) Deliver(ctx context.Context, evt event.Event) {
 	t.mu.Lock()
 	handlers := slices.Clone(t.handlers[evt.Type])
@@ -243,7 +244,11 @@ func (t *Table) Deliver(ctx context.Context, evt event.Event) {
 		err := run(spanCtx, sub.handler, evt)
 		span.End(err)
 		if err != nil {
-			t.logger.Error(t.name+": a subscriber failed; the publisher is not told",
+			level := slog.LevelError
+			if errors.Is(ctx.Err(), context.Canceled) {
+				level = slog.LevelDebug
+			}
+			t.logger.Log(context.Background(), level, t.name+": a subscriber failed; the publisher is not told",
 				"event", evt.Type, "handler", i, "name", sub.name, "err", err)
 		}
 	}
@@ -279,11 +284,7 @@ func (t *Table) Go(read func(reading, handling context.Context)) {
 		return
 	}
 	reading, handling := t.reading, t.handling
-	t.readers.Add(1)
-	go func() {
-		defer t.readers.Done()
-		read(reading, handling)
-	}()
+	t.readers.Go(func() { read(reading, handling) })
 }
 
 // Stop is the bus's stop stage: publishing is refused from here on, the

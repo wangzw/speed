@@ -2,15 +2,158 @@ package relay
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 )
+
+const readFailed = "outbox: reading the staged events failed; they stay staged"
+
+func within(cond func() bool) bool {
+	deadline := time.Now().Add(coretest.Scale(settle))
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+func (r *records) delays(message string) []time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []time.Duration
+	for _, rec := range r.kept {
+		rec.Attrs(func(a slog.Attr) bool {
+			if rec.Message == message && a.Key == "retry_in" {
+				out = append(out, a.Value.Duration())
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func failing(t *testing.T, database db.Database, picks func(tx *gorm.DB) bool, err error) {
+	t.Helper()
+	hook := func(tx *gorm.DB) {
+		if picks(tx) {
+			_ = tx.AddError(err)
+		}
+	}
+	cb := database.DB().Callback()
+	if rerr := errors.Join(cb.Raw().Before("gorm:raw").Register("case:failing", hook),
+		cb.Row().Before("gorm:row").Register("case:failing", hook)); rerr != nil {
+		t.Fatalf("registering the failing statement: %v", rerr)
+	}
+}
+
+// TestAReadCutShortByTheCancelledWorkIsNotAFailure checks that a read failing
+// because the relay's work was cancelled is recorded at Debug and does not put
+// the next read off.
+func TestAReadCutShortByTheCancelledWorkIsNotAFailure(t *testing.T) {
+	onEachEngine(t, func(t *testing.T, e engine, dsn string) {
+		written := &records{}
+		r := newLogged(t, migrated(t, e, dsn), newRecordingBus("idle", &ledger{}), quick, slog.New(written))
+		r.start(t.Context())
+		// Cancelled without the stop, which would end the loop at its next turn.
+		r.cancelWork()
+		var delays []time.Duration
+		if !within(func() bool { delays = written.delays(readFailed); return len(delays) >= 2 }) {
+			t.Fatalf("the relay recorded %d failed reads after its work was cancelled, want at least 2", len(delays))
+		}
+		if got := written.atLeast(slog.LevelInfo); len(got) != 0 {
+			t.Errorf("the relay recorded %q for reads its cancelled work cut short", got)
+		}
+		for _, d := range delays {
+			if d != quick.poll {
+				t.Errorf("a read the cancelled work cut short put the next off by %v, want the poll, %v", d, quick.poll)
+			}
+		}
+	})
+}
+
+// TestARemovalCutShortByTheStopStageIsNotAFailure checks that a published
+// event's row whose removal the stop stage's cancellation cut short leaves no
+// record above Debug.
+func TestARemovalCutShortByTheStopStageIsNotAFailure(t *testing.T) {
+	onEachEngine(t, func(t *testing.T, e engine, dsn string) {
+		database := migrated(t, e, dsn)
+		held := make(chan struct{})
+		// It accepts once its context ends, as the in-process bus does with a late subscriber.
+		bus := funcBus{publish: func(ctx context.Context, _ event.Event) error {
+			close(held)
+			<-ctx.Done()
+			return nil
+		}}
+		short := quick
+		short.grace, short.cutoff = 50*time.Millisecond, coretest.Scale(settle)
+		written := &records{}
+		r := newLogged(t, database, bus, short, slog.New(written))
+		r.start(t.Context())
+		stageBacklog(t, database, r, 1)
+		select {
+		case <-held:
+		case <-time.After(coretest.Scale(settle)):
+			t.Fatal("the relay never began publishing")
+		}
+		if err := r.stop(context.Background()); err == nil {
+			t.Error("the stop stage cut a publish short and reported nothing")
+		}
+		if got := written.atLeast(slog.LevelInfo); len(got) != 0 {
+			t.Errorf("the relay recorded %q for a removal the stop stage cut short", got)
+		}
+	})
+}
+
+// TestARelayFailureWhileItsWorkIsLiveIsAnError checks that a claim or a removal
+// failing while the relay's work is live is recorded as an error, whether its
+// error carries a cancellation or a deadline.
+func TestARelayFailureWhileItsWorkIsLiveIsAnError(t *testing.T) {
+	claims := func(tx *gorm.DB) bool { rows, _ := tx.Get("rows"); return rows == true }
+	removes := func(tx *gorm.DB) bool { return strings.HasPrefix(tx.Statement.SQL.String(), "DELETE ") }
+	statements := []struct {
+		name  string
+		picks func(tx *gorm.DB) bool
+		want  string
+	}{
+		{"claim", claims, readFailed},
+		{"removal", removes, "outbox: a published event's row could not be removed"},
+	}
+	for _, s := range statements {
+		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+			t.Run(s.name+"/"+cause.Error(), func(t *testing.T) {
+				onEachEngine(t, func(t *testing.T, e engine, dsn string) {
+					database := migrated(t, e, dsn)
+					failing(t, database, s.picks, fmt.Errorf("the statement gave up: %w", cause))
+					written := &records{}
+					r := newLogged(t, database, newRecordingBus("accepting", &ledger{}), quick, slog.New(written))
+					r.handle = r.handle.Session(&gorm.Session{Logger: r.handle.Logger.LogMode(logger.Silent)})
+					r.start(t.Context())
+					stageBacklog(t, database, r, 1)
+					if !within(func() bool {
+						return slices.ContainsFunc(written.atLeast(slog.LevelError),
+							func(m string) bool { return strings.HasPrefix(m, s.want) })
+					}) {
+						t.Fatalf("the relay recorded %q, want an error starting %q", written.atLeast(slog.LevelDebug), s.want)
+					}
+				})
+			})
+		}
+	}
+}
 
 func stageBacklog(t *testing.T, database db.Database, r *relay, n int) []string {
 	t.Helper()

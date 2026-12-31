@@ -1,12 +1,15 @@
 package dispatch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -79,6 +82,68 @@ func TestAStopWhoseGraceRunsOutCancelsTheSubscribers(t *testing.T) {
 	}
 	if again := tbl.Stop(); again == nil || again.Error() != err.Error() {
 		t.Fatalf("a second Stop reported %v, want what the first reported: %v", again, err)
+	}
+}
+
+func recordingTable(written *bytes.Buffer) *Table {
+	handler := slog.NewTextHandler(written, &slog.HandlerOptions{Level: slog.LevelDebug})
+	return New("event/test", "test", slog.New(handler), noopTracer{}, propagation.TraceContext{})
+}
+
+// TestASubscriberCutShortByTheStopStageIsNotRecordedAsFailing checks that the
+// cancellation a subscriber returns once the stop stage's grace ran out is
+// recorded at Debug alone.
+func TestASubscriberCutShortByTheStopStageIsNotRecordedAsFailing(t *testing.T) {
+	var written bytes.Buffer
+	tbl := recordingTable(&written)
+	tbl.grace = 20 * time.Millisecond
+	tbl.Subscribe("t", "test", func(ctx context.Context, _ event.Event) error {
+		<-ctx.Done()
+		return fmt.Errorf("the subscriber's call was cut short: %w", ctx.Err())
+	})
+	tbl.Freeze(context.Background())
+	delivered := make(chan struct{})
+	tbl.Go(func(_, handling context.Context) {
+		defer close(delivered)
+		tbl.Deliver(handling, event.Event{Type: "t"})
+	})
+	if err := tbl.Stop(); err == nil {
+		t.Fatal("a stop that cut a subscriber short reported a clean stop")
+	}
+	select {
+	case <-delivered:
+	case <-time.After(coretest.Scale(10 * time.Second)):
+		t.Fatal("the delivery the stop stage cut short never returned")
+	}
+	if got := written.String(); strings.Count(got, "level=") != 1 || !strings.Contains(got, "level=DEBUG") {
+		t.Fatalf("the delivery the stop stage cut short was recorded as %q, want one Debug record", got)
+	}
+}
+
+// TestASubscriberFailureOnALiveOrExpiredContextIsAnError checks that only a
+// cancelled delivery context keeps a subscriber's failure from being an error.
+func TestASubscriberFailureOnALiveOrExpiredContextIsAnError(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now())
+	defer cancel()
+	for name, ctx := range map[string]context.Context{
+		"live context, error carrying a cancellation": context.Background(),
+		"context past its deadline":                   expired,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var written bytes.Buffer
+			tbl := recordingTable(&written)
+			tbl.Subscribe("t", "test", func(ctx context.Context, _ event.Event) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return fmt.Errorf("a call the subscriber made was cancelled: %w", context.Canceled)
+			})
+			tbl.Freeze(context.Background())
+			tbl.Deliver(ctx, event.Event{Type: "t"})
+			if got := written.String(); strings.Count(got, "level=") != 1 || !strings.Contains(got, "level=ERROR") {
+				t.Fatalf("the failure was recorded as %q, want one Error record", got)
+			}
+		})
 	}
 }
 
