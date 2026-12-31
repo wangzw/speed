@@ -36,19 +36,21 @@
 - **不做多账号轮转。** 余量的探测与选号不在本模块之内；本模块只允许使用者把一个别名改指另一份凭据。
 - **不运行交互式登录，不收取工具写在本模块目录之外的登录。**
 - **不在主机之间搬迁目录型凭据。** 目录型凭据属于目录所在的那台主机。
+- **不接管主机上已有的工具配置目录。** 用户在主机上自己登录、由工具或别的程序自行刷新的目录不登记为凭据，由业务模块直接挂进执行环境：本模块对目录型凭据做的建立、刷新、快照、重建与清空，对它不是不需要就是不能做。
 - **不做终端用户授权判定，不挂 HTTP 路由，不导出 MCP 工具。** `Credentials` 与 `Authorizer` 的各方法不判断调用者的权限。
 - **不向凭据的主人发通知。** 本模块只发布事件；把失效与临期告知主人由 [credential.admin](design-credential-admin.md) 经通知模块完成。
 - **不清除已删除租户的行与目录，不撤销它在第三方那里的令牌。** 账户被删除时它的个人租户除外，见“租户与成员”。物理删除归合规处理（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）。
-- **不为调用方发起的动作写审计行。** 那些动作由发起它的一方留痕；本模块只为自己在后台发起的动作写（见“后台动作的审计”）。
+- **不为调用方发起的动作写审计行。** 那些动作由发起它的一方留痕；本模块只为自己在后台发起的动作写（见“后台动作的审计”）。签名是例外：每一次使用私钥都由本模块留痕，见“签名型凭据”。
 
 ## 术语表
 
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
 | 凭据 | credential | 本文档与 `pkg/credential` | 本模块保管的一份第三方登录材料，归属于一个租户或该租户里的一个用户。会刷新的凭据，单位是一次授权得到的那一串令牌；同一个账号授权多次得到多份互不影响的凭据。 |
-| 种类 | kind | 本文档与 `pkg/credential` | 一种凭据的处理办法，决定它是取值型还是目录型、登记时要给哪些字段、交给使用者的有哪些字段，以及怎样续期。 |
+| 种类 | kind | 本文档与 `pkg/credential` | 一种凭据的处理办法，决定它是取值型、目录型还是签名型、登记时要给哪些字段、交给使用者的有哪些字段，以及怎样续期。 |
 | 取值型 | value form | 本文档与 `pkg/credential` | 原件是数据库里一组具名字段的凭据。 |
 | 目录型 | directory form | 本文档与 `pkg/credential` | 原件是一个目录的凭据，目录由消费它的工具直接读写。 |
+| 签名型 | signing form | 本文档与 `pkg/credential` | 原件是一把或一组私钥的凭据。使用者只能列出公钥、请求签名，拿不到私钥。 |
 | 取值 | value | 本文档与 `pkg/credential` | 取值型凭据此刻可以交给使用者的一组具名字段。没有续期器时它就是原件；有续期器时它由续期器从原件得出，带签发与到期时刻。 |
 | 续期器 | renewer | 本文档与 `pkg/credential` | 取值型种类的一部分：从原件得出一份新的取值。 |
 | 使用者 | holder | 本文档与 `pkg/credential` | 要用凭据的一方，以种类与标识指明。种类由消费方式自己定，本模块不解释。 |
@@ -83,7 +85,7 @@ type Spec struct {
     CreatedBy   string            // 登记它的账户，可以为空
     Owner       Owner             // User 为空表示租户级
     Kind        string
-    Fields      map[string][]byte // 取值型的原件；目录型不带
+    Fields      map[string][]byte // 取值型与签名型的原件；目录型不带
     Unattended  bool              // 用户级凭据可否在本人不在场时使用
 }
 
@@ -112,7 +114,7 @@ type Credential struct {
     Description string
     Owner       Owner
     Kind        string
-    Form        Form   // FormValue、FormDirectory
+    Form        Form   // FormValue、FormDirectory、FormSigning
     Provider    string // 授权得到的凭据所用的提供方，其余为空
     Version     int64
     State       State  // StateEmpty、StateValid、StateInvalid
@@ -145,6 +147,7 @@ type KindInfo struct {
     Auth     bool     // 为真的种类只能经 Authorizer 建立
     FreeForm bool     // 为真时登记的字段任意，使用者拿到的就是登记的各字段
     Inputs   []string // FreeForm 为假时登记要给的字段
+    OptionalInputs []string // 登记时可以另给的字段
     Outputs  []string // FreeForm 为假时取值里的字段
 }
 ```
@@ -161,6 +164,20 @@ type Uses interface {
     Directory(ctx context.Context, h Holder, alias string) (DirRef, error)
     Release(ctx context.Context, h Holder) error
     Sequences(ctx context.Context, kind string, after Cursor, limit int) ([]HolderSequence, Cursor, error)
+    Keys(ctx context.Context, h Holder, alias string) ([]PublicKey, error)
+    Sign(ctx context.Context, h Holder, alias string, r SignRequest) ([]byte, error)
+}
+
+type PublicKey struct {
+    Blob    []byte // SSH 线上格式的公钥
+    Comment string
+}
+
+type SignRequest struct {
+    Key     []byte // 用哪一把：公钥的线上格式
+    Data    []byte // 待签的数据
+    Flags   uint32 // SSH agent 协议的签名标志
+    HostKey []byte // 发起方报告的服务器主机公钥，没有时为 nil；只进审计，未经验证
 }
 
 type HolderSequence struct {
@@ -209,9 +226,9 @@ type Snapshot struct {
 }
 
 type UseState struct {
-    Outcome Outcome // OutcomeValue、OutcomeNone、OutcomeKeep、OutcomeDirectory
+    Outcome Outcome // OutcomeValue、OutcomeNone、OutcomeKeep、OutcomeDirectory、OutcomeSigner
     Value   Value   // Outcome 为 OutcomeValue 或 OutcomeKeep 时是现有的取值
-    Reason  Reason  // 给不出取值或目录不可交出时的原因，其余为空
+    Reason  Reason  // 给不出取值、目录不可交出或不能签名时的原因，其余为空
 }
 
 type Reason string
@@ -299,6 +316,7 @@ var (
     ErrUpstream      error // 第三方服务不可达或暂时拒绝
     ErrAddressNotAllowed error // 提供方的地址是没有被允许的内网地址
 
+    ErrUnknownKey    error // 这份签名型凭据里没有所要的那一把密钥
     // 由续期器交回
     ErrRejected  error // 第三方明确拒绝这份原件
     ErrBadParams error // 第三方明确拒绝这次的参数
@@ -308,8 +326,8 @@ var (
 各方法的行为：
 
 - 全部方法在 `ctx` 的租户之内操作，凭据、使用者与取用对其他租户不可见（REQ-credential-007）；`ctx` 里没有租户答 `ErrNotFound`。
-- `Create` 建一份凭据。取值型的种类要求 `Fields` 含种类声明的各输入字段，状态为 `StateValid`；目录型的种类不接受 `Fields`，本模块建出空目录，状态为 `StateEmpty`。授权专用的种类只能经 `Authorizer` 建立，在这里答 `ErrInvalidSpec`。`Name` 在同一归属之内唯一，重复答 `ErrNameTaken`；种类不在启用的模块里答 `ErrUnknownKind`；凭据数到了设置里的上限答 `ErrQuotaExceeded`（REQ-credential-065、REQ-credential-066）；`ID` 与一份现有的凭据相同、还在待回收表里、或取用表里还有指向它的行，答 `ErrInvalidSpec`；`Owner.User` 不是这个租户的成员答 `ErrInvalidSpec`，装配里没有 `authn.Memberships` 时不查；目录型的种类而没有配置 `directory-root` 答 `ErrUnsupported`；其余不合法答 `ErrInvalidSpec`。
-- `Replace` 以新的字段替换取值型凭据的原件，版本加一，状态回到 `StateValid`，随后按“原件变化之后”处理。它对目录型凭据与授权得到的凭据答 `ErrInvalidSpec`：授权得到的凭据只能重新授权。并发的两次 `Replace` 后到的生效。
+- `Create` 建一份凭据。取值型与签名型的种类要求 `Fields` 含种类声明的各输入字段，可以另带它声明的可选字段，状态为 `StateValid`；签名型的种类另经 `Signer.Check` 校验；目录型的种类不接受 `Fields`，本模块建出空目录，状态为 `StateEmpty`。授权专用的种类只能经 `Authorizer` 建立，在这里答 `ErrInvalidSpec`。`Name` 在同一归属之内唯一，重复答 `ErrNameTaken`；种类不在启用的模块里答 `ErrUnknownKind`；凭据数到了设置里的上限答 `ErrQuotaExceeded`（REQ-credential-065、REQ-credential-066）；`ID` 与一份现有的凭据相同、还在待回收表里、或取用表里还有指向它的行，答 `ErrInvalidSpec`；`Owner.User` 不是这个租户的成员答 `ErrInvalidSpec`，装配里没有 `authn.Memberships` 时不查；目录型的种类而没有配置 `directory-root` 答 `ErrUnsupported`；其余不合法答 `ErrInvalidSpec`。
+- `Replace` 以新的字段替换取值型或签名型凭据的原件，版本加一，状态回到 `StateValid`，随后按“原件变化之后”处理。没有续期器的种类没有可以撤销的取值，它的取用不进待撤销表：静态凭据被替换之后，旧的字段随凭据行的更新消失，使用者下一次取到的就是新的字段。它对目录型凭据与授权得到的凭据答 `ErrInvalidSpec`：授权得到的凭据只能重新授权。并发的两次 `Replace` 后到的生效。
 - `Update` 改名字、说明与本人不在场的许可；名字重复答 `ErrNameTaken`。关掉本人不在场的许可不收回已有的取用，只影响此后的 `Hold`。
 - `Disable` 停用一份凭据，`Enable` 恢复它，见“凭据的生命周期”。两者幂等。
 - `Get` 与 `List` 交回的 `Credential` 不含秘密。
@@ -377,6 +395,8 @@ v, err := uses.Value(ctx, h, "smtp") // 每次用之前取，取值快过期时�
 
 模块名、配置与设置的命名空间取同一取值。`credential.manager` 不 import 任何消费方式的包，也不 import `pkg/sandbox`。
 
+**不联系第三方的部署。** `static`、`ssh-key`、`ssh-agent` 与通用的 `directory` 种类从不向第三方发请求。不声明 `providers`、不给任何种类配置 `image`、也不装配带续期器的种类的部署，本模块不做任何续期与刷新；这不需要另设开关。
+
 **`credential.manager` 不在依赖声明里列 `Runner` 与 `Listener`，在 `Init` 里动态取用。** 它们由消费方式交付，而消费方式自己依赖本模块，列进去即成环（[ADR-lifecycle-stages](../../../adr/adr-lifecycle-stages.md)）。由此失去与它们之间的启动与停止次序：本模块在后台循环的第一轮才第一次用 `Runner`。装配里没有 `Runner` 时，要运行官方工具才能刷新的目录型种类不由本模块刷新；平台本身就是 OAuth 客户端的种类不需要它。
 
 ```go
@@ -405,6 +425,8 @@ type RunSpec struct {
 | `directory-root` | 目录型凭据的根，本进程文件系统上的一个绝对路径；各租户的目录在它之下各占一级 | 空，此时不接受目录型种类 |
 | `providers` | OAuth 提供方的清单，每项含名字、授权地址、令牌地址、设备码地址、撤销地址、取用户标识的地址、客户端标识与客户端密钥、重定向地址、缺省的权限范围、是否允许内网地址 | 空 |
 | `kinds.<种类>.image` | 要运行官方工具的目录型种类刷新时所用的镜像 | 空，此时该种类不由本模块刷新 |
+| `kinds.ssh-agent.agents.<名字>.socket` | 主机上一个 SSH agent 的套接字路径 | 无；没有声明任何名字时 `ssh-agent` 种类不可用 |
+| `kinds.ssh-agent.agents.<名字>.tenants` | 可以引用这个 agent 的租户 | 空，即没有租户可以引用 |
 | `kinds.<种类>.idle-after` | 目录型种类的目录闲置多久刷新一次 | 种类给出的值 |
 
 `providers` 里的客户端密钥经日志的字面量匹配器脱敏（[ADR-log-secret-redaction](../../../adr/adr-log-secret-redaction.md)），登记在取具名 logger 之前。提供方决定谁的授权被本模块接受，是部署的信任根，只在配置里声明。提供方的各地址须是 https；缺省只连公网地址，“允许内网地址”为真的提供方可以连内网（REQ-credential-069）。
@@ -438,6 +460,7 @@ type RunSpec struct {
 5. `kinds.<种类>.image` 所指的镜像里装有该种类的官方工具。
 6. 目录型凭据交给多个使用者时，它们共用目录里的全部内容，工具放在同一个目录里的设置与会话历史也在内。使用它的代码只把它交给同一归属的使用者。
 7. `OnBehalfOf` 由调用方如实填写，取自已认证的身份，不取自请求的内容：本模块据它判断用户级凭据可否使用，不另做认证。填错即让一个用户用上另一个用户的凭据。
+8. 用到 `ssh-agent` 种类时，平台进程与配置里声明的各 SSH agent 以同一个用户编号运行：agent 只接受同一用户的连接。多副本部署里，每个副本所在的主机都在声明的路径上有一个加载了同样密钥的 agent。
 
 ### 对外接口
 
@@ -458,7 +481,7 @@ type RunSpec struct {
 | `pkg/loop` | 续期循环与目录扫描循环 |
 | `pkg/clock` | 可选，循环与到期判断的时钟 |
 | `pkg/event` | 可选的事件总线与事务发件箱，发布事件；订阅 `authn.membership.changed`、`authn.account.status-changed` 与 `authn.account.deleted` |
-| `pkg/audit` | 可选，为后台自行发起的动作写审计；声明审计词汇 |
+| `pkg/audit` | 可选，为后台自行发起的动作与每一次签名写审计；声明审计词汇 |
 | `pkg/i18n` | 审计动作标题的消息目录 |
 | `pkg/observability` | 可选的 `observability.MeterProvider`，缺席时不报指标 |
 | `pkg/log` | 可选，记诊断；登记配置里客户端密钥的脱敏匹配器 |
@@ -490,6 +513,8 @@ classDiagram
         +Directory(ctx, Holder, alias) DirRef
         +Release(ctx, Holder) error
         +Sequences(ctx, kind, after, limit) []HolderSequence
+        +Keys(ctx, Holder, alias) []PublicKey
+        +Sign(ctx, Holder, alias, SignRequest) bytes
     }
     class Listener {
         <<interface>>
@@ -500,6 +525,12 @@ classDiagram
         +Begin(ctx, AuthRequest) AuthSession
         +Complete(ctx, owner, state, code) Credential
         +Poll(ctx, id) AuthSession
+    }
+    class Signer {
+        <<interface>>
+        +Check(ctx, Support, owner, fields) error
+        +Keys(ctx, Support, state) []PublicKey
+        +Sign(ctx, Support, state, SignRequest) bytes
     }
     class Renewer {
         <<interface>>
@@ -527,6 +558,7 @@ classDiagram
     Manager ..|> Authorizer
     Manager ..> Renewer : 取值型种类
     Manager ..> DirKind : 目录型种类
+    Manager ..> Signer : 签名型种类
     Manager ..> Runner : Init 里取用
     Manager ..> Listener : Init 里取用
     Delivery ..|> Listener
@@ -541,7 +573,7 @@ classDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> empty : 建目录型凭据
-    [*] --> valid : 建取值型凭据或完成授权
+    [*] --> valid : 建取值型、签名型凭据或完成授权
     empty --> valid : 目录里出现可用的登录
     valid --> invalid : 续期器答原件被拒，目录里的登录失效或消失，或过了截止时刻
     valid --> empty : 通用种类的目录变空
@@ -591,7 +623,7 @@ sequenceDiagram
 | `description`、`created_by`、`created_at`、`updated_at` | 说明、登记它的账户、建立与最近一次修改的时刻 |
 | `disabled`、`account_disabled`、`membership_suspended` | 被 `Disable` 停用；所归的账户被停用；所归的用户在本租户的成员关系被暂停 |
 | `deleting` | 正在删除，不接受新的取用 |
-| `fields` | 取值型的原件，含续期器保存的状态；以 [db](../design-db.md) 的字段级加密落库 |
+| `fields` | 取值型与签名型的原件，含续期器保存的状态；以 [db](../design-db.md) 的字段级加密落库 |
 | `value`、`value_issued_at`、`value_expires_at` | 续期器不按使用者给取值时，各取用共用的那一份取值与它的签发、到期时刻；取值加密落库 |
 | `snapshot`、`content_digest`、`content_changed_at` | 目录型的快照（加密）、目录里属于凭据的内容的摘要、摘要最近一次变化的时刻 |
 | `run_uid`、`run_gid` | 目录型：首次交给使用者时记下的运行身份 |
@@ -696,6 +728,7 @@ sequenceDiagram
 
 - 撤销待撤销表里须撤销的各行。共用的取值不进待撤销表，也不撤销，任它到期：有的提供方撤销访问令牌时把同一个账号的授权一并作废，会连累刚换上的原件。`Disable` 同此。
 - 调各 `Listener`。
+
 - 发布 `credential.credential.changed`，载荷里是使用这份凭据的各使用者。
 
 替换之后由旧原件得出的取值不再交出：新的取值在使用者下一次来取时由新的原件得出，一时得不出时这个别名给不出取值。
@@ -732,7 +765,7 @@ sequenceDiagram
 | `account-disabled` | 所归的账户被停用 | 账户被启用 |
 | `membership-suspended` | 所归的用户在这个租户里的成员关系被暂停 | 成员关系恢复 |
 | `kind-missing` | 种类不在启用的模块里 | 该模块重新启用 |
-| `provider-missing` | 授权所用的提供方不在配置里 | 配置里重新声明该提供方 |
+| `provider-missing` | 授权所用的提供方不在配置里；签名型种类所依赖的声明不在配置里，或不再允许这个租户 | 配置里重新声明 |
 
 `kind-missing` 与 `provider-missing` 不落库，在读取凭据时按当时的装配与配置判定；它们的出现与解除不使变更序号加一，要跟上它们的消费方式自己比较配置。
 
@@ -751,6 +784,7 @@ sequenceDiagram
 | `credential.manager.directory.refreshed` | 目录型凭据经种类刷新 |
 | `credential.manager.credential.invalidated` | 凭据变为 `StateInvalid` |
 | `credential.manager.credential.removed` | 因成员关系被移除或账户被删除而删除凭据 |
+| `credential.manager.signature.made` | 一个使用者请求一份签名型凭据签名一次，成功或失败 |
 
 这些审计行是尽力而为的：写不进时只记 `Error`，动作照常进行。
 
@@ -765,6 +799,48 @@ sequenceDiagram
 5. 删除凭据行。指向它的各取用行留着，标为所指的凭据已被删除，取值清空：这个使用者的别名还在，只是给不出东西，直到它被释放或重新登记时去掉这个别名。
 
 删除即物理删除它的凭据行（含原件、共用的取值与快照）、各取用行里的取值、待撤销行与授权会话，不留墓碑（REQ-credential-057）；取用行本身留到使用者去掉它。目录型凭据不登出：登出要运行工具，本模块清空目录即止；还有使用者拿着的目录清空之后留着，是一个空目录。内置的 OAuth 续期器在 `Discard` 里对刷新令牌与当前的访问令牌各撤销一次，提供方配置了撤销地址时才做（[REF-rfc7009](../../../references.md)）。
+
+### 签名型凭据
+
+签名型凭据的私钥不离开平台（[ADR-credential-signing-without-key](../../../adr/adr-credential-signing-without-key.md)）。它与取值型凭据同样登记与替换：`Create` 与 `Replace` 给出种类声明的字段，状态恒为 `StateValid`，`Replace` 之后下一次 `Keys` 交回的就是新的公钥。它没有取值，不续期，不进待撤销表。
+
+| 方法 | 对签名型的别名 |
+|---|---|
+| `Value` | `ErrInvalidUse` |
+| `Directory`、`Preview` | 不交回目录；`Directory` 答 `ErrInvalidUse` |
+| `Snapshot` | 可以签名时 `OutcomeSigner`；不能时 `OutcomeNone` 带原因 |
+| `Keys`、`Sign` | 见下；对取值型与目录型的别名答 `ErrInvalidUse` |
+
+- `Keys` 交回这份凭据此刻能用来签名的各把公钥。
+- `Sign` 以 `SignRequest.Key` 指明的那一把对 `Data` 签名，交回 SSH agent 协议里的签名（[REF-rfc9987](../../../references.md)）。凭据里没有这一把答 `ErrUnknownKey`。
+- 下列情形之下两者都答 `ErrUnavailable`：凭据被停用、正在删除或已被删除，所归的账户被停用，成员关系被暂停，种类不在启用的模块里，种类所依赖的配置已不在，租户已停用或已删除。每一次签名都重新判断，停用即刻生效；取值型凭据“交出过的可以继续用”的规则对它不适用。
+- 使用许可照常在 `Hold` 判断。
+- 本模块不解释也不限制 `Data`：签的是一次 SSH 登录、一个 git 提交还是别的什么，由持有签名入口的一方决定。
+
+**每一次使用私钥都留痕，不论由谁发起。** 装配里有 `audit.Audit` 时，每一次 `Sign` 记一行 `credential.manager.signature.made`，成功与失败都记；明细是使用者、凭据标识、那把密钥的指纹与结果，不含待签的数据与签名。审计写不进只记 `Error`，不挡签名。协议里的签名请求不带目标主机；`SignRequest.HostKey` 不为空时明细另有服务器主机公钥的指纹，它出自发起的一方，本模块不验证，查的人拿它到自己的 known_hosts 里反查主机名。
+
+种类经 `Kind.Signer` 实现：
+
+```go
+type Signer interface {
+    // Check 在 Create 与 Replace 时调用；字段不合用答错误，凭据不落下。
+    Check(ctx context.Context, s Support, owner Owner, fields map[string][]byte) error
+    // Available 说明这份凭据此刻可否用来签名；不可时给出原因。它只看字段与配置。
+    Available(ctx context.Context, s Support, state map[string][]byte) (Reason, bool)
+    Keys(ctx context.Context, s Support, state map[string][]byte) ([]PublicKey, error)
+    Sign(ctx context.Context, s Support, state map[string][]byte, r SignRequest) ([]byte, error)
+}
+```
+
+准入条件：`Keys` 与 `Sign` 不把私钥写进交回的任何东西、日志与错误里；`Sign` 对不认识的 `Flags` 答错误，不忽略；`Check` 与 `Available` 不联系第三方，也不连任何套接字。
+
+`Get`、`List` 与 `Snapshot` 经 `Available` 得出签名型凭据的 `Unavailable` 与别名的原因，`Keys` 与 `Sign` 在动手之前同样先问它：查到的与签名时得到的因此一致。
+
+内置的签名型种类：
+
+- `ssh-key` 的 `Check` 解析私钥，解不开、口令不对即答 `ErrInvalidSpec`。
+- `ssh-agent` 的 `Check` 核对 `agent` 是配置里声明的名字、凭据所在的租户在它的 `tenants` 里、`fingerprints` 各项合格式，并且只接受归租户的凭据：归用户的答 `ErrInvalidSpec`。主机上的密钥属于部署，登记它因此要有管理凭据的权限，不经给成员自己的途径。归租户的凭据不按成员限制使用：部署者把一个租户列进 `tenants`，这个租户里任何成员发起的工作都可以用这把密钥签名，哪些工作可以用它由业务模块判断。它的 `Available` 重查名字与 `tenants`，已不符合的原因是 `provider-missing`，`Keys` 与 `Sign` 随之答 `ErrUnavailable`：部署者收回许可之后，已登记的凭据随即不能再签，查询凭据也看得到。套接字连不上、agent 里没有所要的密钥时凭据的状态不变，`Keys` 与 `Sign` 答 `ErrUpstream` 或 `ErrUnknownKey`。
+- 以 `ssh-add -h` 限定了目标主机的密钥不在支持之列：那样的密钥要 agent 自己收到 `session-bind@openssh.com` 才肯签，本模块不向它转发这个扩展。
 
 ### 目录型凭据
 
@@ -847,6 +923,7 @@ sequenceDiagram
 | `credential.holders` | 当前值 | `kind` |
 | `credential.renewals` | 计数 | `kind`、`outcome`（`ok`、`retry`、`rejected`、`bad-params`） |
 | `credential.refreshes` | 计数 | `kind`、`outcome` |
+| `credential.signatures` | 计数 | `kind`、`outcome` |
 | `credential.revocations.pending` | 当前值 | 无 |
 | `credential.renewal.duration` | 分布 | `kind` |
 
@@ -915,9 +992,11 @@ type Kind struct {
     Auth     bool     // 为真的种类只能经 Authorizer 建立
     FreeForm bool     // 为真时登记的字段任意，使用者拿到的就是登记的各字段
     Inputs   []string // FreeForm 为假时登记要给的字段
+    OptionalInputs []string // 登记时可以另给的字段
     Outputs  []string // FreeForm 为假时取值里的字段
     Renewer  Renewer  // 取值型：为 nil 即静态凭据
     Dir      DirKind  // 目录型：为 nil 即通用种类
+    Signer   Signer   // 签名型
 }
 ```
 
@@ -928,6 +1007,10 @@ type Support struct {
     HTTP *http.Client // 受限出站客户端
     Now  func() time.Time
     Log  log.Logger   // 可能为 nil
+    // Config 与 ConfigList 读本种类在 kinds.<种类> 之下的配置，键是其下的路径；后者读列表。
+    Config     func(key string) (string, bool)
+    ConfigList func(key string) ([]string, bool)
+    Tenant string // 这次调用所在的租户
 }
 
 type Renewer interface {
@@ -995,6 +1078,8 @@ type DirState struct {
 | `static` | 取值型 | 任意具名字段 | 与登记的相同 | 无 |
 | `oauth` | 取值型，只能经 `Authorizer` 建立 | 无 | `access_token`、`token_type` | 按 `providers` 的配置以刷新令牌换访问令牌，各取用共用。提供方不交回到期时刻时取值不到期、不续。保存的状态里没有刷新令牌时，访问令牌的到期时刻就是原件的截止时刻，到了即失效。一次刷新的应答里没有新的刷新令牌，即沿用原来的那一枚（[REF-rfc6749](../../../references.md)） |
 | `directory` | 目录型，通用 | 无 | 不适用 | 不刷新 |
+| `ssh-key` | 签名型 | `private_key`，OpenSSH 格式的私钥；可选的 `passphrase` | 不适用 | 私钥加密存库，由本模块签名；见“签名型凭据” |
+| `ssh-agent` | 签名型 | `agent`，配置里声明的一个 agent 的名字；可选的 `fingerprints`，只用其中列出的各把 | 不适用 | 不存任何秘密，只接受归租户的凭据。`Keys` 与 `Sign` 转给那个 agent 的套接字，本模块读不到私钥；见“签名型凭据” |
 
 由根凭据签发短期令牌的种类与认识某种工具登录的目录型种类不在本模块之内，由别的模块声明。
 
@@ -1025,4 +1110,5 @@ type DirState struct {
 | 目录型凭据 | 未实现 | — |
 | 成员关系与账户的钩子、定期核对 | 未实现 | — |
 | 后台动作的审计、诊断与指标 | 未实现 | — |
+| 签名型凭据与内置的 `ssh-key`、`ssh-agent` 种类 | 未实现 | — |
 | 共享的受限出站客户端 `pkg/internal/egress` | 未实现 | — |

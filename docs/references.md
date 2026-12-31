@@ -78,6 +78,7 @@
 | REF-rfc9110 | RFC 9110: HTTP Semantics | IETF 互联网标准，定义 HTTP 的语义、方法、状态码、头字段与认证框架 | <https://www.rfc-editor.org/info/rfc9110/> | — |
 | REF-rfc9207 | RFC 9207: OAuth 2.0 Authorization Server Issuer Identification | IETF 标准，定义授权应答中的 `iss` 参数 | <https://www.rfc-editor.org/info/rfc9207/> | — |
 | REF-rfc9449 | RFC 9449: OAuth 2.0 Demonstrating Proof of Possession (DPoP) | IETF 标准，定义在应用层证明持有密钥、约束令牌发送方的 DPoP 机制 | <https://www.rfc-editor.org/info/rfc9449/> | — |
+| REF-rfc9987 | RFC 9987: Secure Shell (SSH) Agent Protocol | IETF 标准，定义 SSH 客户端与持有私钥的 agent 之间列出密钥与请求签名的协议 | <https://www.rfc-editor.org/info/rfc9987/> | — |
 | REF-rfc9457 | RFC 9457: Problem Details for HTTP APIs | IETF 标准，定义 HTTP API 错误应答的问题对象字段与 `application/problem+json` 媒体类型 | <https://www.rfc-editor.org/info/rfc9457/> | — |
 | REF-rfc9470 | RFC 9470: OAuth 2.0 Step Up Authentication Challenge Protocol | IETF 标准，定义资源服务器要求更高认证强度的挑战协议 | <https://www.rfc-editor.org/info/rfc9470/> | — |
 | REF-rfc9562 | RFC 9562: Universally Unique IDentifiers (UUIDs) | IETF 标准，定义 UUID 的格式与各版本，含按时间排序的第 7 版 | <https://www.rfc-editor.org/info/rfc9562/> | — |

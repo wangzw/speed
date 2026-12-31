@@ -473,6 +473,7 @@
 | [工具会刷新的凭据以工具读写的目录为原件所在，在同一台主机上共用](adr-credential-directory-form.md) |
 | [工具自有的登录由官方工具在临时沙箱里刷新，平台不作它的客户端](adr-credential-refresh-by-official-tool.md) |
 | [沙箱里的助手程序经沙箱模块提供的通道向平台取值，不经挂载目录里的套接字](adr-credential-helper-channel.md) |
+| [SSH 私钥不进执行环境，执行环境只得到签名的入口](adr-credential-signing-without-key.md) |
 
 ## 宿主
 

@@ -86,7 +86,7 @@
 |---|---|
 | `id`、`name`、`description` | 标识、名字、说明 |
 | `owner` | `tenant` 或 `user` |
-| `kind`、`form`、`provider` | 种类；`value` 或 `directory`；授权所用的提供方 |
+| `kind`、`form`、`provider` | 种类；`value`、`directory` 或 `signing`；授权所用的提供方 |
 | `state` | `empty`、`valid`、`invalid` |
 | `invalid_reason` | 失效的归类原因 |
 | `unavailable` | 不可交出的原因：`disabled`、`account-disabled`、`membership-suspended`、`kind-missing`、`provider-missing` |
