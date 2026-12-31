@@ -54,6 +54,10 @@ func Module() core.Module {
 			translationSpec(),
 			vocabulary(),
 			messageCatalog,
+			tenantSpec,
+			selfSpec,
+			tenantOperations,
+			selfOperations,
 			feature.Spec{Name: "credential.admin"},
 		},
 
@@ -205,6 +209,10 @@ func (p *product) wire(reg *core.Registry) error {
 	if err := p.checkEndpoints(router); err != nil {
 		return err
 	}
+	if err := p.mount(router); err != nil {
+		return err
+	}
+	p.declareOpen()
 	p.diagnose()
 	return nil
 }
@@ -230,6 +238,6 @@ func (p *product) checkEndpoints(router speedhttp.Router) error {
 }
 
 func (p *product) diagnose() {
-	p.logger.Info(ModuleName+": the endpoints for the credential routes are verified",
+	p.logger.Info(ModuleName+": the credential routes are mounted",
 		"endpoints", p.cfg.endpoints)
 }

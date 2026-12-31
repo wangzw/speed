@@ -141,11 +141,20 @@ func TestModuleDescriptor(t *testing.T) {
 		}
 	}
 
+	var scopes []speedhttp.Scope
+	var operationSets int
 	for _, r := range m.Resources {
-		switch r.(type) {
-		case speedhttp.Spec, speedhttp.Operations:
-			t.Errorf("the descriptor carries %T before the routes are declared", r)
+		switch v := r.(type) {
+		case speedhttp.Spec:
+			scopes = append(scopes, v.Scope)
+		case speedhttp.Operations:
+			operationSets++
 		}
+	}
+	slices.Sort(scopes)
+	if !slices.Equal(scopes, []speedhttp.Scope{"", speedhttp.ScopeTenants}) || operationSets != 2 {
+		t.Errorf("the descriptor carries specs of the scopes %q and %d operation sets, want one spec "+
+			"each of the self-service (empty) and the tenants scope and two operation sets", scopes, operationSets)
 	}
 
 	t.Run("Prepare states enabled", func(t *testing.T) {
