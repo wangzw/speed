@@ -74,6 +74,13 @@ func (h *lifecycleHost) recordVolume(t *testing.T, id string) {
 // It returns the sandbox identity.
 func (h *lifecycleHost) start(t *testing.T) string {
 	t.Helper()
+	return h.startDeclaring(t, nil)
+}
+
+// startDeclaring is start with the container declaring volumes at the given paths, of which the
+// daemon makes an anonymous volume each.
+func (h *lifecycleHost) startDeclaring(t *testing.T, volumes map[string]struct{}) string {
+	t.Helper()
 	h.ensureImage(t)
 	id := uuid.Must(uuid.NewV7()).String()
 	h.recordVolume(t, id)
@@ -82,9 +89,10 @@ func (h *lifecycleHost) start(t *testing.T) string {
 	if _, err := h.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: containerName(h.deployment, id),
 		Config: &container.Config{
-			Image:  dockertest.Image,
-			Cmd:    []string{"sleep", "299"},
-			Labels: sandboxLabels(h.deployment, id),
+			Image:   dockertest.Image,
+			Cmd:     []string{"sleep", "299"},
+			Labels:  sandboxLabels(h.deployment, id),
+			Volumes: volumes,
 		},
 		HostConfig: &container.HostConfig{
 			Init:   &init,
@@ -181,6 +189,103 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	}
 	if h.volumeExists(t, only) {
 		t.Error("Remove left the record volume of a sandbox without a container")
+	}
+}
+
+// anonymousVolumes returns the names of the volumes the container has that are not the sandbox's
+// record volume, which are the ones the daemon made for the paths the image or the configuration
+// declares as volumes. It registers their removal for the end of the test, since a volume without
+// the deployment label is not found by the deployment's cleanup.
+func (h *lifecycleHost) anonymousVolumes(t *testing.T, id string) []string {
+	t.Helper()
+	res, err := h.cli.ContainerInspect(t.Context(), containerName(h.deployment, id), client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatalf("inspecting the container: %v", err)
+	}
+	var names []string
+	for _, m := range res.Container.Mounts {
+		if m.Type == mount.TypeVolume && m.Name != recordVolumeName(h.deployment, id) {
+			names = append(names, m.Name)
+		}
+	}
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		_, err := h.cli.ContainerRemove(ctx, containerName(h.deployment, id), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+		if err != nil && !errdefs.IsNotFound(err) {
+			t.Errorf("removing the container %s: %v", containerName(h.deployment, id), err)
+		}
+		for _, name := range names {
+			if _, err := h.cli.VolumeRemove(ctx, name, client.VolumeRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+				t.Errorf("removing the volume %s: %v", name, err)
+			}
+		}
+	})
+	return names
+}
+
+// namedVolumeExists reports whether the daemon has a volume of the name.
+func (h *lifecycleHost) namedVolumeExists(t *testing.T, name string) bool {
+	t.Helper()
+	_, err := h.cli.VolumeInspect(t.Context(), name, client.VolumeInspectOptions{})
+	if err != nil && !errdefs.IsNotFound(err) {
+		t.Fatalf("inspecting the volume %s: %v", name, err)
+	}
+	return err == nil
+}
+
+// TestRemoveDeletesTheAnonymousVolumesOfTheContainer checks against the host daemon that Remove
+// leaves no volume behind that the container made for a path it declares as a volume, besides the
+// record volume it deletes by name.
+func TestRemoveDeletesTheAnonymousVolumesOfTheContainer(t *testing.T) {
+	t.Parallel()
+	h := newLifecycleHost(t)
+	id := h.startDeclaring(t, map[string]struct{}{"/anonymous": {}})
+	anonymous := h.anonymousVolumes(t, id)
+	if len(anonymous) != 1 {
+		t.Fatalf("the container has the anonymous volumes %v, want one", anonymous)
+	}
+	if !h.namedVolumeExists(t, anonymous[0]) {
+		t.Fatalf("the anonymous volume %s does not exist before Remove", anonymous[0])
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(2*time.Minute))
+	defer cancel()
+
+	if err := h.runtime.Remove(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if h.containerExists(t, id) {
+		t.Error("Remove left the container")
+	}
+	if h.volumeExists(t, id) {
+		t.Error("Remove left the record volume")
+	}
+	if h.namedVolumeExists(t, anonymous[0]) {
+		t.Errorf("Remove left the anonymous volume %s", anonymous[0])
+	}
+}
+
+// TestRemovingTheContainerWithItsVolumesKeepsTheNamedRecordVolume checks against the host daemon
+// that removing a container with its volumes, as the removal of a never-started container that is
+// made again does, deletes its anonymous volume and keeps the record volume, which is mounted by
+// name.
+func TestRemovingTheContainerWithItsVolumesKeepsTheNamedRecordVolume(t *testing.T) {
+	t.Parallel()
+	h := newLifecycleHost(t)
+	id := h.startDeclaring(t, map[string]struct{}{"/anonymous": {}})
+	anonymous := h.anonymousVolumes(t, id)
+	if len(anonymous) != 1 {
+		t.Fatalf("the container has the anonymous volumes %v, want one", anonymous)
+	}
+
+	opts := client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}
+	if _, err := h.cli.ContainerRemove(t.Context(), containerName(h.deployment, id), opts); err != nil {
+		t.Fatal(err)
+	}
+	if !h.volumeExists(t, id) {
+		t.Error("removing the container with its volumes removed the record volume")
+	}
+	if h.namedVolumeExists(t, anonymous[0]) {
+		t.Errorf("the anonymous volume %s is left", anonymous[0])
 	}
 }
 
