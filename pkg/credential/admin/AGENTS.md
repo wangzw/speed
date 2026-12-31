@@ -10,6 +10,10 @@ credential record, table or transaction.
 The descriptor declares the static feature `credential.admin`, present whenever
 the module is in force. The module prepares as enabled, never as auto.
 
+Besides the routes, the module subscribes to the credential events that tell a
+credential's owner something and dispatches two notification types for them
+(see "Owner notifications").
+
 ## What the module is for
 
 - **It holds a request to the group it arrived on.** The tenant group reaches
@@ -18,7 +22,9 @@ the module is in force. The module prepares as enabled, never as auto.
   one that does not exist.
 - **It never returns a secret.** A credential view carries no field and no
   field value; a field value appears only in a request body. The log and the
-  audit detail never hold one either.
+  audit detail never hold one either. An authorization's `state` and `url`
+  appear only in the answer that begins it, and no `state`, `code`, device code
+  or user code is logged or audited.
 - **It writes the audit row before the action**, outside any transaction, and
   does not carry the action out when the row cannot be written.
 - **It declares the two permissions** `credential.read` and
@@ -50,6 +56,11 @@ What it does not do:
 | POST | `/:id/disable` | `credential.manage` | the caller's own | 204 |
 | POST | `/:id/enable` | `credential.manage` | the caller's own | 204 |
 | DELETE | `/:id` | `credential.manage` | the caller's own | 204 |
+| POST | `/authorizations` | `credential.manage` | owned by the caller | 201 session view |
+| POST | `/authorizations/complete` | `credential.manage` | the caller's own | 200 completed view |
+| POST | `/authorizations/:auth/poll` | `credential.manage` | the caller's own | 200 session view |
+| GET | `/authorizations/:auth` | `credential.read` | the caller's own | 200 session view |
+| DELETE | `/authorizations/:auth` | `credential.manage` | the caller's own | 204 |
 
 The tenant group's relative paths follow `/api/v1/tenants/:tenant/credentials`;
 the self-service group's follow `/api/v1/credentials`. Every route is declared
@@ -70,6 +81,74 @@ fields.
 `GET /kinds` answers `kinds[]` with `name`, `form`, `creatable`, `free_form`,
 `inputs` and `optional_inputs`, and `providers`, the names the configuration
 declares.
+
+## Authorizations
+
+The five authorization routes obtain a credential from a provider through
+`credential.Authorizer`. Both groups serve them with the same handlers
+(`beginAuthorization`, `completeAuthorization`, `pollAuthorization`,
+`showAuthorization`, `cancelAuthorization`), and the group's difference reaches
+a handler through the pipeline's `caller`. Begin, complete, poll and cancel are
+write routes, so the decision order's write steps apply to them and not to
+show. The routes are declared open and export no MCP tool.
+
+- **Begin** takes `provider`, `flow` (`code` or `device`), `name`,
+  `description`, `scopes` and, to authorize an existing credential again,
+  `credential`. `provider` and `flow` are required, and `name` is required
+  unless `credential` is given; a bad body is a 400 `invalid` before any
+  audit row. A named `credential` is read through `credentialInScope`, so one
+  outside the group's scope or missing is a 404 before the audit row and the
+  `Authorizer` is not called. Without `credential` the module generates the
+  new credential's identifier (`AuthRequest.NewID`) and writes it into the
+  audit row before the call. `Owner` and `CreatedBy` are the group's owner and
+  the effective account, as for create. `Unattended` is true in the tenant
+  group and false in the self-service group; a member allows unattended use
+  afterwards through `PATCH /:id`.
+- **Complete** takes `state` and `code`. `state` is required. The group's
+  owner goes to `Authorizer.Complete`, which holds the session to it and
+  answers `ErrNotFound` for another group's session, a 404.
+- **Poll** reads the session (`sessionInScope`), writes the audit row, then
+  calls `Authorizer.Poll`, which asks the provider once.
+- **Show** reads the session and never asks the provider or writes an audit
+  row.
+- **Cancel** reads the session, writes the audit row, then calls
+  `Authorizer.Cancel`. A session another call is completing is a 409
+  `authorization-busy`.
+
+`sessionInScope` reads the session and answers the not-found fault for one
+that has expired (judged by `time.Now()`) or lies outside the group, so poll,
+show and cancel never reveal another group's session.
+
+The answer is one view, `CredentialAdminAuthorizationView`, with `id`,
+`status` (`pending`, `completed` or `failed`), `flow`, `expires_at`, `url`,
+`state`, `user_code`, `verification_url`, `interval` (whole seconds, rounded
+up, device flow only), `credential` and `reason`. A member with no value is
+`null`. Only the begin answer carries `state` and `url`, and only of the code
+flow; the device flow's begin answer carries `user_code`, `verification_url`
+and `interval`. The completion answer carries `status` and `credential` and
+nothing of the session. `reason` is set only for a failed session and only
+when it is one of `authReasons`: `denied`, `rejected`, `expired`,
+`name-taken`, `quota-exceeded`, `account-changed`, `conflict`, `not-found`.
+`credential` is the credential view of a completed session, and `null` when
+the credential no longer exists.
+
+A poll the provider has not completed answers 200 with `status` `pending`.
+`Authorizer.Poll` returns no session in that case, so the handler reads the
+session once more (which does not ask the provider) to fill `interval` and
+`expires_at`; when that read fails the answer is `status` alone. A poll or
+completion that ends in `ErrAuthFailed` is a 409 `authorization-failed`
+whose detail is the failure's classified reason. Poll takes the reason from a
+fresh read of the session; complete has no session to read and writes
+`denied` only for an empty `code`, and no reason otherwise.
+
+**The callback page.** The providers' redirect addresses point at a page of
+the host's frontend. The page takes the callback's `state` and `code` and
+calls the completion route of the group that began the authorization. The
+route takes no `error` field: when the provider's callback carries an `error`
+(the user refused on the provider's page), the page calls the route with an
+empty `code`. An empty `code` is an ordinary call, not a bad request:
+`Complete` is called with it, the session fails with `denied`, and the answer
+is the 409 above with detail `denied`.
 
 ## The decision order
 
@@ -131,19 +210,30 @@ the log only. A write the core refuses after that is closed with a best-effort
 | `credential.admin.credential.disable` | `POST /:id/disable` |
 | `credential.admin.credential.enable` | `POST /:id/enable` |
 | `credential.admin.credential.delete` | `DELETE /:id` |
-| `credential.admin.authorization.begin` | declared for the authorization routes |
-| `credential.admin.authorization.complete` | declared for the authorization routes |
-| `credential.admin.authorization.cancel` | declared for the authorization routes |
+| `credential.admin.authorization.begin` | `POST /authorizations` |
+| `credential.admin.authorization.complete` | `POST /authorizations/complete` and `POST /authorizations/:auth/poll` |
+| `credential.admin.authorization.cancel` | `DELETE /authorizations/:auth` |
 
 The descriptor declares all nine actions in its `audit.Vocabulary` under the
-title keys `<action>.title`, and the message catalog carries the titles and the
-two permission descriptions in zh-CN and en-US with matching key sets. The audit
-object is `credential:<id>`.
+title keys `<action>.title`, and the message catalog carries the titles, the
+two permission descriptions and the notification copy in zh-CN and en-US with
+matching key sets. The audit object is `credential:<id>`; for begin it is the
+credential being obtained, the generated identifier or the re-authorized
+credential. Poll and cancel rows use `authorization:<session id>`. The
+completion route's row has no object: before the call it knows only the
+`state`, which no row may hold.
+
+Poll writes one `complete` row before every `Poll` call. When `Poll` fails,
+`ErrPending` for a session the provider has not completed included, a `failed`
+row with the same `action_id` follows, so an unfinished poll leaves two rows
+and a finished one leaves one. The other write routes close a refused call with
+a `failed` row as the credential routes do, and a row that cannot be written is
+a 503 with the core not called.
 
 The detail keys are a closed set: `action_id`, `credential_id`, `session_id`,
 `kind`, `owner` (`tenant` or `user`), `provider`, `flow` and `force` (`true` or
-`false`). An empty fact is not written. The detail never holds a field value or
-an authorization's state or code. `create` writes the credential's identifier
+`false`). An empty fact is not written. The detail never holds a field value
+or an authorization's state, code, device code or user code. `create` writes the credential's identifier
 into the row before the core is called: the module generates it and hands it to
 the core as `Spec.ID`.
 
@@ -168,6 +258,9 @@ is a bare 500 whose cause goes to the log.
 | `ErrAddressNotAllowed` | 502 | `address-not-allowed` |
 | `ErrUpstream`, `ErrRejected`, `ErrBadParams` | 502 | `upstream` |
 | `ErrUnsupported` | 501 | `unsupported` |
+
+`authorization-failed` is the one fault with a detail: the classified reason of
+the failure (see "Authorizations"), empty when there is none to show.
 
 Two further codes belong to the access decision: `user-required` (403) and
 `not-found` (404) for a caller that is no member. A 401, a guard refusal, a
@@ -210,16 +303,63 @@ The module requires `credential.Credentials`, `credential.Authorizer`,
 `guard.Guard`, `authn.SignupVerification`, `authn.ScopeGuard`,
 `authn.Memberships`, `tenant.EndpointTenancy`, `audit.Audit` and
 `config.Reader`. It takes up the HTTP entry point, the `TenantAdminRouteGuard`,
-`authz.Gate` and the logger in `Init`.
+`authz.Gate` and the logger in `Init`. Its optional dependencies are the logger
+and the five the owner notifications use: `event.Bus`,
+`notification.Dispatcher`, `tenant.Catalog`, `i18n.Resolver` and
+`i18n.Localizer`. No route depends on any of them.
 
-## Seams for the routes still to come
+## Owner notifications
 
-The authorization routes (begin, complete, poll, show, cancel) and the two
-notification types are declared by the design as part of this module and are not
-mounted yet: there are no authorization operations, request types, session view
-or notification code. The three authorization audit actions and the two
-permissions are already declared. The seams below are what those routes attach
-to; their names and behavior are not to change as they are added.
+The descriptor declares two `notification.TypeSpec` resources, in the group
+`credential` (title key `credential.admin.group.credential`), with the in-app
+channel as the default and `Unsubscribable` set:
+
+| Constant | Type | Event | Parameters |
+|---|---|---|---|
+| `NotificationInvalidated` | `credential.admin.credential.invalidated` | `credential.EventCredentialInvalidated` | `name`, `reason` |
+| `NotificationExpiring` | `credential.admin.credential.expiring` | `credential.EventCredentialExpiring` | `name`, `deadline` |
+
+The parameters are the whole of `RecipientVisibleParams`. The message catalogs
+carry `title`, `in_app.title` and `in_app.body` for each type, the group title,
+and the three phrases `<invalidated type>.reason.rejected`, `.logged-out` and
+`.expired`. The copy carries no secret and no page link, because the module has
+no page.
+
+`subscribeNotifications` runs in `Init`. It subscribes both events under the
+subscription name `ModuleName` only when `event.Bus`, `notification.Dispatcher`,
+`tenant.Catalog` and `i18n.Resolver` are all delivered; when any is missing it
+subscribes nothing and logs one `Info` line naming what is missing.
+`i18n.Localizer` does not gate the subscription: without it the invalidation
+reason is sent as the event's own reason string instead of a translated phrase,
+and so is a reason outside the three the catalog covers.
+
+A handler (`onInvalidated`, `onExpiring`) always returns nil, so the bus never
+redelivers; every failure is logged and the notice is dropped. Its steps:
+
+1. Decode the payload. An undecodable payload, an empty credential identifier
+   or an empty event tenant ends the handler silently.
+2. Enter the event's tenant through `tenant.Catalog.Enter` (a tenant that
+   cannot be entered logs `Warn`), and read the credential in that context
+   (`ErrNotFound` ends silently, any other error logs `Error`).
+3. Find the recipient. For a user-level credential it is `Owner.User`, with no
+   membership check, because the core deletes the credential when the member
+   leaves. For a tenant-level credential it is `CreatedBy`, and only while
+   `authn.Memberships` reports that account as an active member of the tenant:
+   an empty or unparsable `CreatedBy`, no membership and a suspended membership
+   send nothing and log `Debug`; a membership that cannot be read sends nothing
+   and logs `Error`.
+4. Take the recipient's language from `i18n.Resolver.LocaleFor` and dispatch
+   with `OccurrenceID` set to the event's identifier, so the notification
+   module deduplicates a redelivered event. A failed dispatch logs `Error`.
+
+The log lines carry the type, the tenant, the credential identifier and the
+cause, and never the recipient. The parameters carry the credential's name
+and the reason or deadline (a UTC `time.Time`) and nothing else.
+
+## Seams the routes attach to
+
+The routes of both groups share the pipeline below. Its names and behavior are
+not to change as routes are added.
 
 ```go
 func (p *product) guardRoute(g group, write bool, next gin.HandlerFunc) gin.HandlerFunc
@@ -238,6 +378,9 @@ func userRequired() error
 func (p *product) auditAllowed(ctx context.Context, r auditRow) error
 func (p *product) auditFailed(ctx context.Context, r auditRow)
 func (p *product) audited(ctx context.Context, r auditRow, do func() error) error
+func (p *product) carryOut(ctx context.Context, row auditRow, op string, call func() error) error
+func (p *product) sessionInScope(ctx context.Context, cl caller, id string) (credential.AuthSession, error)
+func authorizationFailed(reason string) error
 ```
 
 - **Access.** `guardRoute` runs steps 1 to 5 of the decision order and puts the
@@ -248,19 +391,22 @@ func (p *product) audited(ctx context.Context, r auditRow, do func() error) erro
   (`:auth`) uses `guardRoute` and holds the session itself to the group.
 - **Scope.** `ownerInScope` takes any `credential.Owner`, so it holds a
   credential, a session's `AuthSession.Owner` and a re-authorization's target
-  credential to the same rule. `caller.account()` is the effective account, the
+  credential to the same rule. `sessionInScope` applies it to a session and
+  adds the expiry check. `caller.account()` is the effective account, the
   impersonated one when the request impersonates; `caller.owner()` is
   `groupOwner(group, account)`.
 - **Errors.** `failureOf` leaves a `speedhttp.Fault` as it is, maps a sentinel
   through the table and turns anything else into a bare 500 with the cause in the
   log. The table already maps `ErrPending` and `ErrAuthFailed`; a route that needs
-  more context on either builds its own fault over the mapping. `userRequired`,
+  more context on either builds its own fault over the mapping, as
+  `authorizationFailed` does for the reason. `userRequired`,
   `notFound` and `invalidRequest` build the module's own faults.
 - **Audit.** `auditAllowed` writes the `success` row and is the 503 gate,
-  `auditFailed` writes the `failed` row linked by `action_id`, and `audited` runs
-  an action between them. A row is an `auditRow` with an `auditDetail`;
-  `newActionID` mints the link. The action constants `actionAuthBegin`,
-  `actionAuthComplete` and `actionAuthCancel` are in `audit.go`.
+  `auditFailed` writes the `failed` row linked by `action_id`, `audited` runs
+  an action between them and `carryOut` adds the failure mapping. A row is an
+  `auditRow` with an `auditDetail`; `newActionID` mints the link. The action
+  constants `actionAuthBegin`, `actionAuthComplete` and `actionAuthCancel` are in
+  `audit.go`.
 - **Adding a route.** Declare the operation in `operations.go` and add it to
   `tenantOperations` or `selfOperations`, add its handler to `routes(g)` in
   `routes.go`, and regenerate the two OpenAPI fragments (see below). `mount` and
@@ -290,11 +436,13 @@ env -C pkg golangci-lint run ./credential/admin/...
 ```
 
 The tests ask for no service and no environment. They hold the decision order,
-the scope of each group, the route table and its mounting on guarded endpoints,
-the audit rows around each write, the closed failure mapping over all
-eighteen sentinels, the absence of any secret from responses, logs and audit
-rows, the endpoint checks, the feature and permission declarations, the message
-catalogs and the generated OpenAPI fragments.
+the scope of each group, the route table and its mounting on guarded endpoints
+without a path conflict, the authorization routes against a stub
+`credential.Authorizer`, the audit rows around each write, the closed failure
+mapping over all eighteen sentinels, the absence of any secret from responses,
+logs and audit rows, the endpoint checks, the feature and permission
+declarations, the notification types, subscriptions and recipient rules, the
+message catalogs and the generated OpenAPI fragments.
 
 ## OpenAPI fragments
 

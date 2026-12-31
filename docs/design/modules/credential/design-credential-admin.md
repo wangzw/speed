@@ -99,7 +99,7 @@
 
 建立的请求体带 `name`、`description`、`kind`、`fields`（字段名到取值的映射，目录型种类不带）与自助组的 `unattended`；替换的请求体只带 `fields`；修改的请求体带 `name`、`description` 与自助组的 `unattended` 之中要改的各项。`fields` 的取值不出现在任何应答、日志与审计明细里。授权专用的种类不能经建立与替换的路由写入。
 
-发起授权的请求体带 `provider`、`flow`（`code` 或 `device`）、`name`、`description`、`scopes`，以及重新授权时的 `credential`；应答带授权会话的标识、到期时刻，以及授权码流程的 `url` 与 `state`，或设备码流程的 `user_code`、`verification_url` 与轮询的间隔。完成的请求体带 `state` 与 `code`。查看与轮询的应答带 `status`（`pending`、`completed`、`failed`）与完成后的凭据视图；已完成的授权在会话到期之前再查仍交回同样的结果。
+发起授权的请求体带 `provider`、`flow`（`code` 或 `device`）、`name`、`description`、`scopes`，以及重新授权时的 `credential`；应答带授权会话的标识、到期时刻，以及授权码流程的 `url` 与 `state`，或设备码流程的 `user_code`、`verification_url` 与轮询的间隔。完成的请求体带 `state` 与 `code`。查看与轮询的应答带 `status`（`pending`、`completed`、`failed`）与完成后的凭据视图；已完成的授权在会话到期之前再查仍交回同样的结果。发起的应答在 `status` 之外带会话的 `id` 与 `expires_at`，授权码流程另带 `url` 与 `state`，设备码流程另带 `user_code`、`verification_url` 与轮询间隔 `interval`（整数秒）。完成的应答只带 `status` 与凭据视图。授权失败时，查看的应答带 `reason`，完成与轮询的 409 应答在详情里写失败的归类原因；用户在授权页拒绝时，回调页以空的 `code` 调用完成路由，会话以 `denied` 失败。
 
 `GET /kinds` 交回启用的种类与配置里声明的提供方的名字 `providers`。每个种类带 `name`、存放形态 `form`、可否经建立的路由登记 `creatable`、字段是否不限 `free_form`、登记时要给的字段 `inputs`，以及登记时可以另给的字段 `optional_inputs`，后者让前端知道一个种类还能带哪些可选字段，例如 `ssh-key` 的 `passphrase`。
 
@@ -130,7 +130,7 @@
 | `credential.admin.credential.invalidated` | `credential.credential.invalidated` | 凭据的名字、失效的归类原因 |
 | `credential.admin.credential.expiring` | `credential.credential.expiring` | 凭据的名字、截止时刻 |
 
-收件人是凭据的主人：用户级凭据是它所归的用户，租户级凭据是登记它的账户。登记它的账户为空，或经 `authn.Memberships` 查得它已不是这个租户的成员时不发；此时没有人收到这份凭据的通知。订阅的处理经 `tenant.Catalog.Enter` 进入事件所属的租户，语言经 `i18n.Resolver.LocaleFor` 取收件人的偏好，派发的 `OccurrenceID` 取事件的标识：事件总线可以把同一个事件投给每个副本，通知模块据它只派发一次。通知的参数不含秘密。装配里没有通知模块时本模块不订阅这些事件；派发失败只记 `Error`。
+收件人是凭据的主人：用户级凭据是它所归的用户，租户级凭据是登记它的账户。登记它的账户为空，或经 `authn.Memberships` 查得它已不是这个租户的成员时不发；此时没有人收到这份凭据的通知。订阅的处理经 `tenant.Catalog.Enter` 进入事件所属的租户，语言经 `i18n.Resolver.LocaleFor` 取收件人的偏好，派发的 `OccurrenceID` 取事件的标识：事件总线可以把同一个事件投给每个副本，通知模块据它只派发一次。通知的参数不含秘密。装配里没有通知模块、事件总线、租户目录或 i18n 引擎时本模块不订阅这些事件；派发失败只记 `Error`。
 
 ### 宿主可见的接口
 
@@ -159,7 +159,7 @@
 | `pkg/feature` | 声明特性 |
 | `pkg/notification` | 可选的 `notification.Dispatcher`；声明通知类型 |
 | `pkg/event` | 可选，订阅失效与临期的事件 |
-| `pkg/i18n` | 权限说明、审计动作标题与通知文案的消息目录，zh-CN 与 en-US；`i18n.Resolver`，取收件人的语言 |
+| `pkg/i18n` | 权限说明、审计动作标题与通知文案的消息目录，zh-CN 与 en-US；可选的 `i18n.Resolver`，取收件人的语言；可选的 `i18n.Localizer`，把失效原因译成收件人语言的短语 |
 | `pkg/log` | 可选，记诊断 |
 
 `pkg/credential` 的根包与 `credential.manager` 不 import 本模块及它的这些依赖。
@@ -248,7 +248,7 @@ sequenceDiagram
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 租户组的路由 | 未实现 | — |
-| 自助组的路由 | 未实现 | — |
-| 权限、审计词汇与特性的声明 | 未实现 | — |
-| 给主人的通知 | 未实现 | — |
+| 租户组的路由 | 已实现 | `pkg/credential/admin/routes.go` `routes`、`mount`、`declareOpen`；`pkg/credential/admin/operations.go` `tenantSpec`、`tenantOperations`；`pkg/credential/admin/handlers.go` `listCredentials`、`listKinds`、`showCredential`、`listHolders`、`createCredential`、`replaceCredential`、`updateCredential`、`switchCredential`、`deleteCredential`；`pkg/credential/admin/handlers_auth.go` `beginAuthorization`、`completeAuthorization`、`pollAuthorization`、`showAuthorization`、`cancelAuthorization`；`pkg/credential/admin/pipeline.go` `guardRoute`、`guardCredentialRoute`；`pkg/credential/admin/scope.go` `ownerInScope`、`groupOwner`；`pkg/credential/admin/errors.go`；`pkg/credential/admin/config.go` `schema` |
+| 自助组的路由 | 已实现 | `pkg/credential/admin/routes.go` `routes`、`mount`、`declareOpen`；`pkg/credential/admin/operations.go` `selfSpec`、`selfOperations`；处理函数与访问管道同租户组，`pkg/credential/admin/pipeline.go` `requireMember`、`requireVerifiedActor` |
+| 权限、审计词汇与特性的声明 | 已实现 | `pkg/credential/admin/permissions.go` `PermissionRead`、`PermissionManage`、`permissionSpec`、`translationSpec`；`pkg/credential/admin/audit.go` `vocabulary`；`pkg/credential/admin/messages.go` `messageCatalog`；`pkg/credential/admin/admin.go` `Module`、`ModuleName` |
+| 给主人的通知 | 已实现 | `pkg/credential/admin/notifications.go` `NotificationInvalidated`、`NotificationExpiring`、`invalidatedSpec`、`expiringSpec`；`pkg/credential/admin/subscriptions.go` `subscribeNotifications`、`onInvalidated`、`onExpiring` |
