@@ -608,7 +608,13 @@ func TestSuperviseExitCodes127And126(t *testing.T) {
 func TestSuperviseCancelAndTimeout(t *testing.T) {
 	fx := newSuperviseFixture(t)
 
-	fx.start("cancel", superviseTestRequest("start-cmd-sleep", nil))
+	// A command that obeys SIGTERM ends long before this grace, so it costs nothing and keeps a
+	// signal that reaches a still-starting command on a loaded runner from ending in SIGKILL.
+	obeysTermGrace := coretest.Scale(10 * time.Second)
+
+	req := superviseTestRequest("start-cmd-sleep", nil)
+	req.CancelGrace = obeysTermGrace
+	fx.start("cancel", req)
 	if resp := fx.ctl("cancel", wire.CtlRequest{Op: wire.CtlCancel}); resp.Code != wire.CodeOK {
 		t.Fatalf("cancel answered %q", resp.Code)
 	}
@@ -616,8 +622,9 @@ func TestSuperviseCancelAndTimeout(t *testing.T) {
 		t.Errorf("cancelled command: %+v", st)
 	}
 
-	req := superviseTestRequest("start-cmd-sleep", nil)
+	req = superviseTestRequest("start-cmd-sleep", nil)
 	req.Timeout = coretest.Scale(time.Second)
+	req.CancelGrace = obeysTermGrace
 	fx.start("timeout", req)
 	if st := fx.waitStatus("timeout"); st.Reason != "timeout" || st.ExitCode != 128+int(syscall.SIGTERM) {
 		t.Errorf("timed out command: %+v", st)
