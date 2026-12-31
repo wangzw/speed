@@ -15,6 +15,8 @@
 - **兑现并发上限。** 每个租户运行中的沙箱数与整个部署运行中的沙箱数各有上限，到上限时创建与恢复以各自的哨兵拒绝。
 - **对账。** 后台循环比较行与后端的计算实例：计算实例已不在运行的沙箱记为挂起，其下运行中的命令记为丢失；没有对应行的计算实例删除。
 - **经后端中立的接口触达后端。** 计算实例的建立、释放、删除与命令的执行经 `sandbox.Runtime`，`sandbox.docker` 是它的一个实现。
+- **把沙箱里的进程发出的请求交给业务模块。** 声明了 `Calls` 的沙箱里，进程经 `CallPath` 发出请求，本模块连同沙箱的标识交给装配里的 `CallHandler`，把应答送回（REQ-sandbox-084）。
+- **在沙箱的状态变化之后发布事件。** 沙箱被挂起、恢复与销毁，各经事务发件箱发布一个事件（REQ-sandbox-085）。
 
 **挂起与恢复之间承诺保留的只有这些：沙箱的标识、标签、挂载的内容、命令没有读走的输出。** 挂载之外的文件系统改动由后端尽力保留，不在承诺之内；进程与端口发布出来的地址不保留。承诺的范围固定，不随后端分级（[ADR-sandbox-lifecycle](../../adr/adr-sandbox-lifecycle.md)）。
 
@@ -71,8 +73,14 @@ type Sandboxes interface {
     WriteInput(ctx context.Context, commandID string, r io.Reader, closeAfter bool) (int64, error)
     Resize(ctx context.Context, commandID string, size TerminalSize) error
 
-    WriteFile(ctx context.Context, id, path string, r io.Reader, size int64) error
+    WriteFile(ctx context.Context, id, path string, r io.Reader, size int64, opts WriteOptions) error
     ReadFile(ctx context.Context, id, path string) (io.ReadCloser, error)
+    RemoveFile(ctx context.Context, id, path string) error
+}
+
+type WriteOptions struct {
+    Mode    fs.FileMode // 权限位；零值取 0644 再经运行身份的掩码
+    Parents bool        // 为真时建出路径上缺少的各级目录
 }
 
 type State string
@@ -107,7 +115,9 @@ type Declaration struct {
     // Isolated 为真时这个沙箱与其他沙箱之间互不可达，出站不受影响。为假时
     // 它与同样未隔离的沙箱互通。
     Isolated bool
-    Labels   map[string]string // 不透明，本模块不解释
+    // Calls 为真时沙箱里的进程可以经 CallPath 向业务模块发请求。
+    Calls  bool
+    Labels map[string]string // 不透明，本模块不解释
 }
 
 type Protocol string
@@ -167,6 +177,8 @@ type Sandbox struct {
     Published      []PublishedPort // 各端口当前的地址，只在 running 时有值
     Limits         Limits
     Isolated       bool
+    Calls          bool
+    Arch           string // 计算实例的处理器架构，GOARCH 的写法；计算实例从未建立时为空
     Labels         map[string]string
     CreatedAt      time.Time
     UpdatedAt      time.Time
@@ -273,7 +285,7 @@ type Runtime interface {
     // 启动之前，Instance.Generation 写进 GenerationPath；
     // 返回时 Instance.Supervisor 里相符的一份在 SupervisorPath 给出的路径上，
     // 已有的各份不动。
-    Ensure(ctx context.Context, inst Instance) ([]PublishedPort, error)
+    Ensure(ctx context.Context, inst Instance) (EnsureResult, error)
     // Release 使计算实例不再占用 CPU 与内存。记录目录与挂载的内容不受影响。
     // 计算实例不存在即成功。
     Release(ctx context.Context, sandboxID string) error
@@ -339,6 +351,29 @@ const GenerationPath = SupervisorDir + "/generation"
 // digest 取这一份文件内容 SHA-256 的小写十六进制，每种架构的一份各按自己的内容取；结果是 SupervisorDir + "/" + digest + "/supervisor"。
 func SupervisorPath(digest string) string
 
+// CallPath 是沙箱里发请求的入口：CallPath <服务名>，请求取自标准输入，应答写到标准输出。
+const CallPath = SupervisorDir + "/call"
+
+// CallHandler 承接一个服务名之下的请求。业务一侧的模块各交付自己的，可以并立；
+// sandbox.manager 在 Init 里取用全部，不把它列进依赖声明。
+type CallHandler interface {
+    Service() string
+    HandleCall(ctx context.Context, sandboxID string, request []byte) ([]byte, error)
+}
+
+// EnsureResult 是 Runtime.Ensure 的结果。
+type EnsureResult struct {
+    Ports []PublishedPort
+    Arch  string // 计算实例的处理器架构，GOARCH 的写法
+}
+
+// 状态变化的事件类型名。载荷含 sandbox_id，挂起的另含 reason。
+const (
+    EventStateSuspended = "sandbox.state.suspended"
+    EventStateResumed   = "sandbox.state.resumed"
+    EventStateDestroyed = "sandbox.state.destroyed"
+)
+
 var (
     ErrSandboxNotFound     error // 本租户看不见的沙箱：未知 id、他人租户、已销毁，一律相同
     ErrCommandNotFound     error // 本租户看不见的命令，含所属沙箱已销毁的
@@ -377,14 +412,18 @@ var (
 - `DiscardOutput` 删除一条命令没有读走的输出（REQ-sandbox-049）；命令仍在运行时，它此后的输出也不再保存。所属沙箱须为 `running`。幂等。
 - `Cancel` 请求结束一条运行中的命令：先向它的会话里的全部进程发 `SIGTERM`，宽限期后向仍在的进程发 `SIGKILL`。它不等命令结束；对已结束的命令是空操作，所属沙箱处于什么状态都一样（REQ-sandbox-038）。命令还没有在沙箱里启动时，`Cancel` 使它不再启动，命令随即以 `cancelled` 结束。
 - 凭命令标识的 `WriteInput`、`Resize`、`Output` 与 `DiscardOutput`，以及对还没有结束的命令的 `Cancel`，都要求所属沙箱为 `running`，否则答 `ErrStateConflict`；`Command` 不要求。
-- `WriteFile` 把 `r` 的 `size` 字节写到沙箱内的 `path`，以沙箱的运行身份创建：先写同一目录下的临时文件再改名，读取方不会读到写了一半的内容；它不代建上级目录；`path` 本身是一条挂载的 `Target`，或运行身份不能在它所在的目录里新建文件时，答 `ErrInvalidRequest`；`r` 给出的字节数与 `size` 不符或 `r` 中途出错时，目标不变。`ReadFile` 交回 `path` 的字节。两者要求沙箱为 `running`，`path` 是绝对路径。`ReadFile` 的 `path` 或 `WriteFile` 的上级目录不存在答 `ErrFileNotFound`；`ReadFile` 的 `path` 不是普通文件、`WriteFile` 的 `path` 是目录、沙箱的运行身份无权读写、`size` 为负，或文件大小超过设置 `file-limit`，答 `ErrInvalidRequest`。这些错误由 `WriteFile` 与 `ReadFile` 直接返回。`ReadFile` 不跟随符号链接，`path` 是符号链接即按不是普通文件处理；`WriteFile` 的 `path` 是符号链接时替换链接本身。
+- `WriteFile` 把 `r` 的 `size` 字节写到沙箱内的 `path`，以沙箱的运行身份创建：先写同一目录下的临时文件再改名，读取方不会读到写了一半的内容；`opts.Parents` 为假时它不代建上级目录，为真时建出缺少的各级，归沙箱的运行身份、权限 `0700`（REQ-sandbox-082）；`opts.Mode` 非零时新文件的权限取它的权限位，不经掩码，含权限位之外的位答 `ErrInvalidRequest`（REQ-sandbox-081）；`path` 本身是一条挂载的 `Target`，或运行身份不能在它所在的目录里新建文件时，答 `ErrInvalidRequest`；`r` 给出的字节数与 `size` 不符或 `r` 中途出错时，目标不变。`ReadFile` 交回 `path` 的字节。两者要求沙箱为 `running`，`path` 是绝对路径。`ReadFile` 的 `path` 或 `WriteFile` 的上级目录不存在答 `ErrFileNotFound`；`ReadFile` 的 `path` 不是普通文件、`WriteFile` 的 `path` 是目录、沙箱的运行身份无权读写、`size` 为负，或文件大小超过设置 `file-limit`，答 `ErrInvalidRequest`。这些错误由 `WriteFile` 与 `ReadFile` 直接返回。`ReadFile` 不跟随符号链接，`path` 是符号链接即按不是普通文件处理；`WriteFile` 的 `path` 是符号链接时替换链接本身。
+- `RemoveFile` 以沙箱的运行身份删除沙箱内的 `path`（REQ-sandbox-083）：`path` 或它的上级不存在时成功返回；`path` 是符号链接时删除链接本身；`path` 是目录、是一条挂载的 `Target`，或运行身份无权删除时答 `ErrInvalidRequest`。它要求沙箱为 `running`，`path` 是绝对路径。
+- 声明了 `Calls` 的沙箱在 `running` 期间承接沙箱里发出的请求，见“沙箱向外的请求”。`Calls` 参与同键的声明是否相同的比较。
+- `Sandbox.Arch` 是后端在建立计算实例时得知的架构（REQ-sandbox-086），此后不变。
+- 沙箱被挂起、恢复与销毁之后各发布一个事件，见“状态变化的事件”。
 - 本模块与各后端写的日志不含 `Declaration.Env` 与 `CommandSpec.Env` 的取值、命令行、工作目录、写进标准输入的字节与命令的输出（REQ-sandbox-078）；诊断凭沙箱与命令的标识。
 
 ### 登记单元与名字
 
 | 包 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
-| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`，审计动作类型名常量，后端工厂与哨兵 | — |
+| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，后端工厂与哨兵 | — |
 | `pkg/sandbox/supervisor` | 不登记 | 监督程序的源码，一个 `main` 包 | — |
 | `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | 排他 |
 | `pkg/sandbox/docker` | `sandbox.docker` | `Runtime`（Docker 后端，REQ-sandbox-073） | 排他 |
@@ -403,7 +442,7 @@ var (
 - `Limits` 的各项不为负。
 - `Isolated` 为真而后端的 `Capabilities` 不兑现隔离时答 `ErrInvalidRequest`，不落行（REQ-sandbox-021）：声明了隔离的沙箱不会在没有隔离的情况下建立。
 - `Labels` 与 `Env` 的键非空。
-- 声明是否与已有沙箱相同，按 `Image`、`User`、`Mounts`、`Ports`、`Limits`、`Isolated` 与 `Labels` 逐项与存下的内容比较：`Image` 取补全之后的形式，`Limits` 取声明的原值，不取换成缺省值之后的值，`Env` 不参与。
+- 声明是否与已有沙箱相同，按 `Image`、`User`、`Mounts`、`Ports`、`Limits`、`Isolated`、`Calls` 与 `Labels` 逐项与存下的内容比较：`Image` 取补全之后的形式，`Limits` 取声明的原值，不取换成缺省值之后的值，`Env` 不参与。
 
 ### 对镜像的要求
 
@@ -428,6 +467,7 @@ const (
 - **`sandbox.manager` 的配置的取值域**：`reconcile-interval` 为正时不得小于 `1s`；`supervisor` 的键是 `GOARCH` 的取值，文件须存在且可读。不满足时启动以 `ErrInvalidConfig` 失败。
 - **`sandbox.docker` 的配置**：`host`（守护进程地址，缺省本机的 unix 套接字）、`tls-ca`、`tls-cert`、`tls-key`（文件路径，`host` 为 TCP 地址时用于双向 TLS）、`deployment`（部署名，必填）、`mount-sources`（源名到根目录的映射；根目录互不相同，也互不包含，否则启动以 `ErrInvalidConfig` 失败）、`network`（未隔离的沙箱所接网络的名字，缺省 `speed-sandbox`，不存在时建立）、`isolation`（布尔，缺省假；为真表示部署者已核实守护进程管理着主机的防火墙规则，`Capabilities` 的 `Isolation` 取它的值）、`isolated-network`（声明了 `Isolated` 的沙箱所接网络的名字，缺省 `speed-sandbox-isolated`，不存在时建立）、`publish-address`（已发布端口在守护进程所在主机上绑定的地址，缺省 `127.0.0.1`）、`registries`（镜像仓库地址到用户名与口令的映射，整项是敏感项）、`pull`（`missing` 或 `always`，缺省 `missing`）、`disk-limit`（布尔，缺省假，见“后端适配”；`Capabilities` 的 `DiskLimit` 取它的值）。
 - **审计动作的类型名**：`sandbox.sandbox.created`、`sandbox.sandbox.destroyed`。
+- **状态变化事件的类型名**：`sandbox.state.suspended`、`sandbox.state.resumed`、`sandbox.state.destroyed`。
 
 `sandbox.manager` 以 `settings.Schema` 声明自己的运行期参数，挂在 `sandbox.manager` 命名空间下：
 
@@ -442,6 +482,8 @@ const (
 | `cancel-grace` | 请求结束与强制结束之间、首进程退出后等待会话里其余进程的宽限 | 时长 | `10s` | `1s` 到 `5m` | 命令启动时 |
 | `record-limit` | 一个沙箱里各条命令没有读走的输出合计的上限 | 整数 | 1 GiB | 不小于 16 MiB | 命令启动时 |
 | `file-limit` | `WriteFile` 与 `ReadFile` 的文件大小上限 | 整数 | 16 MiB | 必须为正 | 每次读写文件 |
+| `call-limit` | 沙箱里发出的一次请求及其应答各自的大小上限 | 整数 | 1 MiB | 必须为正 | 每次请求 |
+| `call-timeout` | `CallHandler` 处理一次请求的时限 | 时长 | `30s` | `1s` 到 `10m` | 每次请求 |
 | `exec-timeout` | 对监督程序的一次短调用的时限 | 时长 | `30s` | `1s` 到 `10m` | 每次调用监督程序 |
 | `start-grace` | 一条命令从最近一次尝试启动到在沙箱里出现的宽限 | 时长 | `1m` | `10s` 到 `1h` | 每次状态查询 |
 | `lease-duration` | 一次占有的期限 | 时长 | `2m` | `10s` 到 `1h` | 每次取得占有 |
@@ -474,6 +516,7 @@ const (
 ### 对外接口
 
 - `Sandboxes`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath` 与全部哨兵，是与调用方及后端实现之间的接口。
+- `CallPath` 的调用方式与退出码，状态变化事件的类型名与载荷的字段，同样是接口。
 - 记录目录之内的文件布局，以及`sandbox.manager`与监督程序之间的调用约定，是本能力的内部约定，后端与调用方都不得依赖；`idle` 子命令例外，它不带版本号、不读请求，供后端用作计算实例的主进程。
 - 本包处于早期阶段，接口不做稳定性承诺（[ADR-no-stability-promise](../../adr/adr-no-stability-promise.md)）。
 
@@ -487,6 +530,7 @@ const (
 | `pkg/db` | `sandbox.manager`：沙箱表、标签表、命令表、名额表及其迁移，环境变量、命令行与工作目录各列的字段级加密 |
 | `pkg/tenant` | `sandbox.manager`：租户上下文、内嵌的 `tenant.Model`；必需的 `tenant.Catalog`，语句过滤插件随它一起声明，对账凭它认出已删除的租户 |
 | `pkg/loop` | `sandbox.manager`：对账循环 |
+| `pkg/event` | `sandbox.manager`：可选的事务发件箱，状态变化的事件经它暂存；缺席时不发布 |
 | `pkg/clock` | `sandbox.manager`：可选，对账循环的时钟 |
 | `pkg/quiesce` | `sandbox.manager`：报告对账循环是否静止 |
 | `pkg/observability` | `sandbox.manager`：可选的 `observability.MeterProvider`，缺席时不报指标 |
@@ -518,14 +562,15 @@ classDiagram
         +Commands(ctx, id, q) []Command
         +WriteInput(ctx, commandID, r, closeAfter) int64
         +Resize(ctx, commandID, size) error
-        +WriteFile(ctx, id, path, r, size) error
+        +WriteFile(ctx, id, path, r, size, opts) error
         +ReadFile(ctx, id, path) io.ReadCloser
+        +RemoveFile(ctx, id, path) error
     }
     class Runtime {
         <<interface>>
         +Name() string
         +Capabilities() Capabilities
-        +Ensure(ctx, inst) []PublishedPort
+        +Ensure(ctx, inst) EnsureResult
         +Release(ctx, sandboxID) error
         +Remove(ctx, sandboxID) error
         +Exec(ctx, sandboxID, req) int
@@ -631,6 +676,9 @@ sequenceDiagram
 | `published` | 各端口当前发布的地址，`running` 时由最近一次 `Ensure` 的结果写入，每一次离开 `running` 时清空；`running` 而还没有写下时为空值，与“没有发布任何端口”的空列表不同 |
 | `generation` | 序号，每一次取得占有、每一次改变状态加一；续期、交还与对账的更新都带上读到的序号作条件，序号变了即放弃 |
 | `lease_holder`、`lease_until` | 占有的持有者标记与期限；期限早于数据库的当前时刻即无人占有 |
+| `calls`、`calls_holder`、`calls_lease_until` | 是否承接向外的请求；承接者的标记与期限，见“沙箱向外的请求” |
+| `resume_pending` | 一次恢复已取得占有而还没有交还；据它在恢复途中进程退出之后补发恢复的事件 |
+| `arch` | 计算实例的处理器架构，首次 `Ensure` 成功时写下 |
 | `created_at`、`updated_at` | 行的时间戳 |
 
 `(tenant_id, idempotency_key)` 上有一条只覆盖未销毁行的唯一索引；`List` 走主键。**`env` 以 [db](design-db.md) 的字段级加密落库**（REQ-sandbox-052），落库前编码为文本：恢复时要凭它重建计算实例，库里存的是密文。同键的声明是否相同由存下的各列逐项比较得出，不另存摘要：带密钥的摘要在更换密钥之后对不上，加密的列不受影响。
@@ -658,6 +706,8 @@ sequenceDiagram
 `(tenant_id, sandbox_id, idempotency_key)` 上有一条只覆盖带键行的唯一索引；`(tenant_id, sandbox_id, id)` 上的索引服务 `Commands`。命令行与工作目录落库的是密文，随命令的记录交回调用方；同键的命令是否相同由解密之后逐项比较得出；环境变量与写进标准输入的字节都不落库。
 
 **`sandbox_slots` 表**，一行一个计数：`scope` 是租户标识或代表整个部署的固定值，该固定值取在租户标识的取值域之外，`running` 是该范围内运行中的沙箱数。它不是租户作用域的表，只由名额的占用与归还读写（见“名额”）。
+
+**`RecordDir` 的顶层另有套接字 `calls`。** 它由 `serve-calls` 监听，只在声明了 `Calls` 的沙箱里出现，见“沙箱向外的请求”。
 
 **记录目录的布局。** 每条命令在 `RecordDir` 的 `commands` 下有一个以命令标识命名的目录，下表除 `workdir` 之外的各项都在这个目录里：
 
@@ -726,10 +776,10 @@ sequenceDiagram
 
 `Resume` 的步骤如下。`Create` 的差别：第 1 步里行由这次调用以 `running` 插入并带着占有，到上限即整个事务回滚；第 4 步改为以仍持有占有为条件把行置为墓碑并归还名额，再调 `Runtime.Remove`。占有已失时这个沙箱已归别的一方处置，这次调用不再动它，把沙箱连同错误一并返回。
 
-1. 取得占有。同一个事务里，行是 `suspended` 时占用名额（见“名额”）并把行置为 `running`，记下这次调用做了转换；行已是 `running` 时不占名额、不改状态。
+1. 取得占有。同一个事务里，行是 `suspended` 时占用名额（见“名额”）并把行置为 `running`，记下这次调用做了转换；行已是 `running` 时不占名额、不改状态。`Resume` 与命中了已有沙箱的 `Create` 在这个事务里置上 `resume_pending`。
 2. 事务提交后调 `Runtime.Ensure`，`Instance.Generation` 取第 1 步之后的序号。
-3. `Ensure` 成功：交还占有，同时把它交回的发布地址写到行上。
-4. `Ensure` 失败：这次调用做了转换的，把行置回 `suspended` 并归还名额，挂起原因与时刻不变；没有做转换的，状态不动。两种情况都交还占有，返回包裹 `ErrRuntimeUnavailable` 或后端给出的哨兵的错误。
+3. `Ensure` 成功：交还占有，同时把它交回的发布地址与架构写到行上；`resume_pending` 为真时在这个事务里暂存恢复的事件并清除它（见“状态变化的事件”）。随后为声明了 `Calls` 的沙箱取承接者的标记并发起 `serve-calls`（见“沙箱向外的请求”）。
+4. `Ensure` 失败：这次调用做了转换的，把行置回 `suspended` 并归还名额，挂起原因与时刻不变；没有做转换的，状态不动。两种情况都交还占有，返回包裹 `ErrRuntimeUnavailable` 或后端给出的哨兵的错误。行置回了 `suspended` 的清除 `resume_pending`，不发事件；行留在 `running` 的保留它，由对账补做。
 
 **只撤销自己做的转换。** 行本来就是 `running` 时，`Ensure` 的失败说明不了计算实例不在运行，把行置回 `suspended` 会让对账停掉一个仍在执行命令的沙箱。
 
@@ -763,19 +813,22 @@ RowsAffected == 0 → 该范围到上限
 | `output` | 按偏移交回一条流的字节，可选跟随到命令结束 | 读到末尾，或跟随到命令结束 |
 | `discard` | 删除一条命令没有读走的输出，并使它此后的输出不再保存 | 立即 |
 | `read-file`、`write-file` | 读写沙箱内的一个文件 | 读写完成之后 |
+| `remove-file` | 删除沙箱内的一个文件 | 删除之后 |
+| `serve-calls` | 承接沙箱里发出的请求：在记录目录里监听，把收到的请求经标准输出交给 `sandbox.manager`，把标准输入送来的应答交还发请求的进程 | 标准输入断开时 |
+| `call` | 供沙箱里的进程经 `CallPath` 运行：把标准输入的请求交给 `serve-calls`，把应答写到标准输出 | 收到应答之后 |
 | `idle` | 供后端用作计算实例的主进程：启动时为上一次运行留下的命令收尾，然后等待 | 不返回 |
 
 **每个版本的监督程序各在各的路径上。** 监督程序放在 `SupervisorDir` 之下以它内容的摘要命名的目录里，`sandbox.manager` 只调用自己带的那一份。配置 `supervisor` 列了多种架构时，`sandbox.manager` 不知道计算实例是哪种架构，依次试各架构的那一份：先试本进程对这个沙箱上次调通的那一份，各份都答 `ErrSupervisorUnavailable` 才按没有这一份处理。计算实例里没有这一份时那次 `Exec` 交回包裹 `ErrSupervisorUnavailable` 的错误，后端只在要执行的文件不存在时这样答：`sandbox.manager` 取得占有、调一次 `Runtime.Ensure` 把它放进去，再试一次，仍调不通答 `ErrSupervisorUnavailable`。已有的各份不删除、不改写，升级途中新旧副本各用各的一份。
 
-**记录目录里有一部分格式固定不变，其余兼容仍在用的各个版本。** 计算实例的主进程是建立它时那一份监督程序，挂起与恢复不重建计算实例，这一份可以比当前的旧任意多个版本，而它在每次启动时要读写当前版本建立的命令目录；沙箱里也可能有旧的一份起的监督进程在看着运行中的命令。因此命令目录的位置与名字，`boot`、`claim` 与 `status` 的名字及其存在与否的含义，`boot` 的内容（启动序号的十进制文本），原因为 `lost` 的 `status` 的内容，两条输出流的目录名 `stdout` 与 `stderr`，以及流目录里段文件的名字（偏移的十九位零填充十进制文本），是不随版本改变的格式：旧的一份写原因为 `lost` 的 `status` 时，要读出当前版本写下的段文件名来取各流的长度。`boot` 先写临时文件再改名，内容不是十进制数的按没有 `boot` 处理。其余的格式与 `ctl` 的约定，新的监督程序须兼容仍有计算实例在用的各个版本，使那些命令仍可查询、读取、写入与取消。
+**记录目录里有一部分格式固定不变，其余兼容仍在用的各个版本。** 计算实例的主进程是建立它时那一份监督程序，挂起与恢复不重建计算实例，这一份可以比当前的旧任意多个版本，而它在每次启动时要读写当前版本建立的命令目录；沙箱里也可能有旧的一份起的监督进程在看着运行中的命令。因此命令目录的位置与名字，`boot`、`claim` 与 `status` 的名字及其存在与否的含义，`boot` 的内容（启动序号的十进制文本），原因为 `lost` 的 `status` 的内容，两条输出流的目录名 `stdout` 与 `stderr`，以及流目录里段文件的名字（偏移的十九位零填充十进制文本），是不随版本改变的格式：旧的一份写原因为 `lost` 的 `status` 时，要读出当前版本写下的段文件名来取各流的长度。`boot` 先写临时文件再改名，内容不是十进制数的按没有 `boot` 处理。其余的格式与 `ctl` 的约定，新的监督程序须兼容仍有计算实例在用的各个版本，使那些命令仍可查询、读取、写入与取消。套接字 `calls` 的名字与经它往返的报文同样不随版本改变：`call` 与 `serve-calls` 可以出自不同版本的监督程序。
 
-**请求经标准输入分帧送入。** 参数里只有调用约定的版本号、子命令与命令标识；命令行、工作目录、环境变量与其余请求内容都经 `ExecRequest.Stdin` 送入，不出现在后端的调用记录与进程列表里。请求以一个结束帧收尾，应答同样分帧并以结束帧收尾。
+**请求经标准输入分帧送入。** 参数里只有调用约定的版本号、子命令与命令标识；命令行、工作目录、环境变量与其余请求内容都经 `ExecRequest.Stdin` 送入，不出现在后端的调用记录与进程列表里。请求以一个结束帧收尾，应答同样分帧并以结束帧收尾。`idle` 与 `call` 例外：它们不带调用约定的版本号。`call` 凭程序被调用时的名字认出，它唯一的参数是服务名，标准输入里是不分帧的请求体。
 
-**标准输入断开即调用方已不在。** `Runtime.Exec` 在 `ctx` 结束或调用方进程退出时关闭那个进程的标准输入，不负责结束它；`sandbox.manager` 在收完应答之前不让 `ExecRequest.Stdin` 读到末尾，进程退出之后 `Exec` 即返回，不等 `Stdin` 的读取。监督程序的各子命令在标准输入断开时立即退出：`output` 不再读取也不再删除，`input` 与 `write-file` 没有收到结束帧即丢弃尚未写下的字节，不关闭命令的标准输入，不把临时文件改名为正式文件。`run` 起的监督进程与 `idle` 不在此列。应答没有以结束帧收尾时，`sandbox.manager` 按那次调用失败处理，不把它当作正常结束。
+**标准输入断开即调用方已不在。** `Runtime.Exec` 在 `ctx` 结束或调用方进程退出时关闭那个进程的标准输入，不负责结束它；`sandbox.manager` 在收完应答之前不让 `ExecRequest.Stdin` 读到末尾，进程退出之后 `Exec` 即返回，不等 `Stdin` 的读取。监督程序的各子命令在标准输入断开时立即退出：`output` 不再读取也不再删除，`input` 与 `write-file` 没有收到结束帧即丢弃尚未写下的字节，不关闭命令的标准输入，不把临时文件改名为正式文件。`run` 起的监督进程与 `idle` 不在此列；`call` 也不在此列，它的标准输入读到末尾即请求已收完。应答没有以结束帧收尾时，`sandbox.manager` 按那次调用失败处理，不把它当作正常结束。
 
 **沙箱里交回的一切都是不可信的输入。** 记录目录归沙箱的运行身份所有，沙箱里的进程可以改写其中的任何文件、把文件换成管道或符号链接。`sandbox.manager` 与监督程序因此各守几条：
 
-- 对监督程序的调用除 `output`、`input`、`read-file` 与 `write-file` 之外，都以 `exec-timeout` 为时限；超时答 `ErrRuntimeUnavailable`，不影响别的沙箱。这几种调用传的是调用方的数据，只受调用方的 `ctx` 约束。
+- 对监督程序的调用除 `output`、`input`、`read-file`、`write-file` 与 `serve-calls` 之外，都以 `exec-timeout` 为时限；超时答 `ErrRuntimeUnavailable`，不影响别的沙箱。这几种调用传的是调用方的数据，只受调用方的 `ctx` 约束。
 - 监督程序交回的应答有固定的大小上限并按格式严格校验，超限或不合格式按那次调用失败处理。
 - `file-limit` 在 `sandbox.manager` 一侧按实际流回的字节再计一遍，到上限即答 `ErrInvalidRequest`，不取信监督程序自己的计数。
 - `status` 里的结束时刻早于命令行的 `started_at` 或晚于数据库的当前时刻时，`FinishedAt` 取落库的时刻。
@@ -836,7 +889,56 @@ RowsAffected == 0 → 该范围到上限
 
 `DiscardOutput` 是一次 `discard` 调用：命令的监督进程还在时经 `ctl` 告诉它，由它删除已有的段并不再保存；监督进程不在时由 `discard` 子命令直接删除。命令还没有在沙箱里出现时它不做任何事，要让一条命令从头不保存输出，在执行时声明 `NoOutput`。
 
-`WriteFile` 与 `ReadFile` 各是一次 `write-file` 与 `read-file` 调用，以沙箱的运行身份读写；监督程序在应答的首帧里说明路径不存在、路径不是普通文件、无权读写或大小超限，这些错误由 `WriteFile` 与 `ReadFile` 直接返回，不留到后续的 `Read`；流回的字节超过监督程序首帧所报而到了 `file-limit` 时例外，由那次 `Read` 交回 `ErrInvalidRequest`。`write-file` 收到的字节数与 `size` 不符，或没有收到结束帧时，删除临时文件，目标不变。新建的文件权限为 `0644` 再经运行身份的掩码；覆盖已有的文件时换成新文件，不保留原来的权限；目标是符号链接时替换链接本身。
+`WriteFile` 与 `ReadFile` 各是一次 `write-file` 与 `read-file` 调用，以沙箱的运行身份读写；监督程序在应答的首帧里说明路径不存在、路径不是普通文件、无权读写或大小超限，这些错误由 `WriteFile` 与 `ReadFile` 直接返回，不留到后续的 `Read`；流回的字节超过监督程序首帧所报而到了 `file-limit` 时例外，由那次 `Read` 交回 `ErrInvalidRequest`。`write-file` 收到的字节数与 `size` 不符，或没有收到结束帧时，删除临时文件，目标不变。新建的文件权限为 `0644` 再经运行身份的掩码；覆盖已有的文件时换成新文件，不保留原来的权限；目标是符号链接时替换链接本身。`Parents` 为真时 `write-file` 自上而下建出缺少的各级目录，每一级权限 `0700`；途中某一级已存在而不是目录（符号链接也算），或运行身份不能在其中新建，答 `ErrInvalidRequest`，已建出的各级留在原处。`RemoveFile` 是一次 `remove-file` 调用，不跟随符号链接。
+
+### 沙箱向外的请求
+
+沙箱里的进程不能主动连到本进程：能发起连接的只有本进程一侧的 `Runtime.Exec`。声明了 `Calls` 的沙箱因此由一个副本保持一次不结束的 `serve-calls` 调用，沙箱里的请求沿这次调用的标准流往返。
+
+**入口。** `CallPath` 是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的那一份监督程序；后端在每一次 `Ensure` 时把它放在那里，放法与监督程序相同，已有而内容相同的不动，内容不同的换成这一份。替换不是原子的，替换的一瞬间这个路径不存在，此时发出的请求失败。升级途中新旧副本各放各的一份，谁后放谁生效：`call` 与 `serve-calls` 之间的报文不随版本改变，哪一份都可用。它是普通文件而不是符号链接：启动之前的查看只接受 `SupervisorDir` 之下的普通文件与目录。沙箱里的进程运行 `CallPath <服务名>`，监督程序凭被调用时的名字 `call` 认出这是一次请求。
+
+**沙箱一侧。** `serve-calls` 在记录目录里建立套接字 `calls`：先以临时名字监听，再改名替换，上一次调用留下的套接字随之失效。`call` 连上它，送出服务名与请求体，等应答。`serve-calls` 给每个请求编号，连同服务名与请求体分帧写到标准输出，从标准输入读回带同一编号的应答交还 `call`；多个请求在一次调用上并行往返。`serve-calls` 每隔一段固定的时间在标准输出上写一个空帧，使后端的连接不因空闲而被切断。`call` 以退出码表明结果：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 应答已写到标准输出 |
+| 1 | 处理方答了错误、处理超时，或请求、应答超过 `call-limit`；成因在标准错误里 |
+| 68 | 装配里没有承接这个服务名的处理方 |
+| 69 | 没有承接请求的一方：沙箱没有声明 `Calls`，或此刻没有副本保持着 `serve-calls` |
+
+`call` 在套接字连不上时至多等 10 秒，这个时限是监督程序里的常量，不取自设置：连不上套接字时沙箱里没有途径得知设置的取值。`call-limit` 由 `sandbox.manager` 在发起 `serve-calls` 时送入，`serve-calls` 按它拒绝过大的请求，`sandbox.manager` 对交来的请求再计一遍。
+
+**本进程一侧。** `sandbox.manager` 在 `Init` 里取用装配里全部的 `CallHandler`，按 `Service` 建表；两个处理方报同一个服务名即启动失败。它不把 `CallHandler` 列进依赖声明：交付处理方的模块自己依赖 `Sandboxes`，列进去即成环（[ADR-lifecycle-stages](../../adr/adr-lifecycle-stages.md)），由此两者之间没有停止次序的保证，处理方在停止期间答的错误原样交还 `call`。对 `serve-calls` 交来的每个请求，`sandbox.manager` 按服务名找到处理方，在该沙箱所属租户的上下文里调 `HandleCall`，时限 `call-timeout`，把应答或错误写回；没有处理方的服务名答 68。请求来自哪个沙箱由这次 `Exec` 所在的沙箱确定，不取自请求的内容。沙箱里的任何进程都能发请求，处理方把请求体当作不可信的输入。
+
+**一个沙箱同一时刻只有一次 `serve-calls`。** 沙箱行上的 `calls_holder` 与 `calls_lease_until` 是承接者的标记与期限，与占有互不相干：
+
+- 取标记的条件是行为 `running`、`calls` 为真、期限早于数据库的当前时刻；取得即写入本副本的随机标记与新的期限，期限取 `lease-duration`。
+- 持有标记的副本每隔期限的四分之一续期，条件是标记仍是自己的。取标记与续期都不改 `generation`，不影响进行中的占有。
+- 调用断开、续期失败或沙箱离开 `running` 时放弃：结束这次调用，并以标记仍是自己的为条件清空标记与期限。清空之后别的副本可以立即接上。
+- `Create` 与 `Resume` 在 `Ensure` 成功之后取标记并发起调用；对账每一轮为可以取标记的沙箱补上。
+- 这次调用是 `sandbox.manager` 自己的后台任务：它不挂在 `Create`、`Resume` 调用方的 `ctx` 上，也不算在对账的一轮之内。`Stop` 结束它、取消进行中的 `HandleCall` 并清空标记。
+- `Release` 与 `Remove` 使计算实例里的 `serve-calls` 随之结束，持有标记的副本从调用的断开得知。
+
+副本退出或连接断开之后、另一个副本接上之前，沙箱里的请求以退出码 69 失败。
+
+**请求可能被处理而收不到应答。** 连接在 `HandleCall` 返回之后、应答送达之前断开时，`call` 以 69 失败而处理已经发生；`CallHandler` 的实现须使重复的请求无害。
+
+### 状态变化的事件
+
+装配里有事务发件箱（[event-outbox](event/design-event-outbox.md)）时，`sandbox.manager` 为沙箱状态的变化暂存事件，事件带沙箱所属的租户。事件随它所在的事务一同提交或回滚，提交之后由发件箱发布：
+
+| 事件 | 暂存所在的事务 | 订阅者收到时 |
+|---|---|---|
+| `sandbox.state.suspended` | 把行从 `running` 置为 `suspended` 的事务：`Suspend` 取得占有的那个事务，对账把计算实例已不在运行的沙箱置为挂起的那个事务 | 沙箱的状态是挂起 |
+| `sandbox.state.resumed` | 一次恢复的 `Ensure` 成功之后交还占有的事务 | 沙箱里可以执行命令、读写文件 |
+| `sandbox.state.destroyed` | 把行置为墓碑的事务 | 沙箱已查询不到 |
+
+- 挂起与销毁的事件只在状态真的变了时暂存：对已挂起的沙箱再 `Suspend`、对已销毁的沙箱再 `Destroy` 不发。挂起的事件发出时计算实例可能还没有释放。
+- 新建沙箱的 `Create` 途中失败而撤销时置下的墓碑不发销毁的事件：这个沙箱从未交给调用方。
+- 恢复的事件在每一次成功的恢复之后都发，行此前已是 `running` 的也发：对 `running` 而计算实例已不在的沙箱 `Resume` 会重建计算实例，订阅者把每一次恢复都当作计算实例里挂载之外的内容可能已经不在。同键的 `Create` 命中已有的沙箱而恢复了它时同样发；新建沙箱的 `Create` 不发，调用方从它的返回值得知。
+- 恢复取得占有时在同一个事务里置上 `resume_pending`，交还占有、暂存事件的事务清除它。进程在两者之间退出时标记留着：对账第 10 步为这样的行补 `Ensure` 之后，在交还的事务里暂存恢复的事件并清除标记。
+
+这些事件与“审计动作”一节的 `sandbox.sandbox.created`、`sandbox.sandbox.destroyed` 是两回事：审计动作由宿主在自己的调用点发布，供审计模块点名；状态变化的事件由本模块发布，供别的模块跟上沙箱的状态。订阅者的失败不影响沙箱的状态。装配里没有事务发件箱时不发布，启动诊断写明。
 
 ### 对账
 
@@ -851,21 +953,22 @@ RowsAffected == 0 → 该范围到上限
 7. 未销毁的行所属的租户在 `tenant.Catalog` 里查得到且状态为已删除：按 `Destroy` 的步骤销毁这个沙箱。名册里查不到的租户与查询出错的都不动。装配里没有 `tenant.Catalog` 时没有这一步。
 8. 墓碑行：取得占有，`Runtime.Remove`，成功即删除这一行及其标签行与命令行。
 9. 计算实例在第 1 步读到的行里没有对应：按沙箱标识重新读一次行，仍然没有才 `Runtime.Remove`。行总是先于计算实例落库，重读时没有行即确实没有主。
-10. 行是 `running` 且计算实例在运行：问其下 `running` 命令的状态，已结束与已丢失的落库（见“命令的监督”）；行上的发布地址还没有写下时，取得占有，调一次 `Runtime.Ensure` 并写回。
+10. 行是 `running` 且计算实例在运行：问其下 `running` 命令的状态，已结束与已丢失的落库（见“命令的监督”）；行上的发布地址还没有写下，或 `resume_pending` 为真时，取得占有，调一次 `Runtime.Ensure` 并写回；`resume_pending` 为真的在交还的事务里暂存恢复的事件并清除它，`Ensure` 失败时标记留着，下一轮再试。
 11. 核对名额计数（见“名额”）。
+12. 行是 `running`、声明了 `Calls` 而 `calls_lease_until` 已过：取承接者的标记，发起 `serve-calls`（见“沙箱向外的请求”）。
 
 **先读行、后看后端，落库带上读到的序号。** 第 1 步之后才开始的操作会取得占有而使 `generation` 加一，第 4、5 步的条件因此匹配不到行；第 1 步之前已经结束的操作，它的结果已在第 2 步看到的后端状态里；第 1 步时正在进行的操作持有占有，行被第 3 步跳过；第 1 步之后才创建的沙箱由第 9 步的重读认出。对账因此不会依据一份过时的观察去挂起、释放或删除一个刚被创建或恢复的沙箱，多个副本各跑各的循环时同样如此。行与后端不一致时，改哪一边看哪一边是意图：`running` 而计算实例不在的，行让位于事实；其余情形后端让位于行。
 
 各沙箱的处置互不等待：对监督程序的状态查询以 `exec-timeout` 为时限，持有占有的后端调用按“占有”处理、不另设期限；一个沙箱上的调用失败只记 `Warn`，下一轮重试，不耽误其余沙箱；模块正在停止时只记 `Debug`。时间判定一律取数据库的时钟。命令被判为 `lost`、计算实例丢失、占有被接管与墓碑连续删不掉各记一条 `Warn`，带沙箱与命令的标识。
 
-**关闭对账即放弃这些保障**：计算实例丢失的沙箱一直是 `running` 并占着名额，其下的命令一直是 `running`；墓碑与没有对应行的计算实例无人清理；已删除租户的沙箱无人销毁；名额计数的偏差无人改正；没有调用方来问的命令不落库；没有写下的发布地址无人补上。`start-grace` 不取自 `reconcile-interval`，关闭对账不影响命令是否丢失的判定。
+**关闭对账即放弃这些保障**：计算实例丢失的沙箱一直是 `running` 并占着名额，其下的命令一直是 `running`；墓碑与没有对应行的计算实例无人清理；已删除租户的沙箱无人销毁；名额计数的偏差无人改正；没有调用方来问的命令不落库；没有写下的发布地址无人补上；副本退出之后声明了 `Calls` 的沙箱无人重新承接；恢复途中进程退出的沙箱不发布恢复的事件。`start-grace` 不取自 `reconcile-interval`，关闭对账不影响命令是否丢失的判定。
 
 ### 后端适配
 
 `sandbox.docker` 把一个沙箱映射为一个容器、一个记录卷与一组标签，把一个挂载源映射为一个卷。
 
 - **识别。** 容器名与卷名由沙箱标识导出；容器与记录卷都带标签 `speed.sandbox.deployment`（取配置 `deployment`）与 `speed.sandbox.id`。`Observe` 按第一个标签过滤列举容器与卷，已停止的容器与没有容器的记录卷都列出。
-- **`Ensure`。** 按名字查看容器：在运行即只补放监督程序，不再判定挂载；存在而未运行即启动；不存在即建立再启动。之后读出容器当前的端口映射并交回，主机一侧的端口在容器每次启动时由守护进程重新分配。建立之前按 `pull` 拉取镜像，带 `registries` 里匹配的凭据。挂载的源名在 `mount-sources` 里找不到，或挂载被“挂载”与“启动之前的查看”拒绝，答 `ErrMountNotAllowed`。已有的容器不随配置的改动而重建：`publish-address`、`network` 一类的配置只对此后建立的容器生效。例外是从未启动过、主进程又不是当前那一份监督程序的容器：后端删掉它（记录卷保留），按建立的路径重建再启动。
+- **`Ensure`。** 按名字查看容器：在运行即只补放监督程序与 `CallPath`，不再判定挂载；存在而未运行即启动；不存在即建立再启动。之后读出容器当前的端口映射并交回，主机一侧的端口在容器每次启动时由守护进程重新分配。建立之前按 `pull` 拉取镜像，带 `registries` 里匹配的凭据。挂载的源名在 `mount-sources` 里找不到，或挂载被“挂载”与“启动之前的查看”拒绝，答 `ErrMountNotAllowed`。已有的容器不随配置的改动而重建：`publish-address`、`network` 一类的配置只对此后建立的容器生效。例外是从未启动过、主进程又不是当前那一份监督程序的容器：后端删掉它（记录卷保留），按建立的路径重建再启动。
 - **挂载。** 每个挂载源在守护进程里是一个绑定到其根目录的卷，卷名由部署名与源名导出，后端在启动时使它存在并指向配置的根目录。一条挂载是这个卷加 `SubPath` 作卷内子路径，子路径与根的拼接由守护进程在容器每次启动时完成（[REF-docker-engine-api](../../references.md)）：拼接结果经符号链接越出根目录，或子路径不存在，守护进程在启动之前的查看或启动时拒绝，后端都答 `ErrMountNotAllowed`；它不代建子路径。每条挂载都以不预填充的方式声明：缺省时守护进程会在建立容器时把镜像里 `Target` 处的内容拷进空的挂载源，只读的挂载也不例外。子路径上的符号链接由守护进程在它自己的卷挂载点上逐级解析，是否越出根目录也按这个挂载点判断：相对写法的照常跟随，解析结果仍在挂载点之内即接受；绝对写法的按守护进程所在主机的路径解析，即使按主机路径指向根目录之内，也落在挂载点之外，守护进程一样拒绝。本模块不查看子路径上的符号链接。挂载源的根目录按规整之后的字面写法比较，有包含关系或相同，启动以 `ErrInvalidConfig` 失败；根目录按守护进程所在的主机解释，后端不解析其中的符号链接，只经符号链接才相同或相互包含的两个根目录查不出来。
 - **目标路径的解析。** 容器以声明的 `Target` 作挂载的目标建立，守护进程在启动时自己顺着容器文件系统里的符号链接把挂载落到实处；`Target` 经过 `/var/run`、`/bin` 一类镜像自带的符号链接时因此照常可用，沙箱里按声明的写法访问得到。从未启动过的容器，即状态里没有启动时刻的，后端在启动之前依次做下面几件事，它们可以重复执行，中途失败的下一次整个重做。其一，经 archive 端点逐级查看各 `Target`，按其中的符号链接解析出不含符号链接的路径；解析出的路径是 `/`，与 `RecordDir` 或 `SupervisorDir` 相同、在它们之内或是它们的上级，或有挂载解析出同一个路径，答 `ErrMountNotAllowed`。其二，取容器的文件系统差异，把其中标为新增、且是某条 `Target` 解析出的路径的上级的目录改为归沙箱的运行身份：archive 端点每次调用都会先放好各挂载，并以 root 建出缺少的挂载位置，凭查看分不出哪一级是镜像自带的，而文件系统差异只比较容器的可写层与镜像，不经过挂载。`Target` 自身不改属主，它在 archive 的视图里就是挂载源；不在差异里的各级是镜像自带的，或在另一条挂载之内，都不动。其三，把解析结果记在 `SupervisorDir` 下后端自己的一个文件里。容器丢失之后重建时重新解析、重新记下。交给调用方的 `Mount.Target` 仍是声明的写法。
 - **启动之前的查看。** 容器每次启动之前，新建与原样启动都在内，后端先查看、后放入文件。它经 archive 端点读出目录项的类型、属主与权限位：根目录不可被沙箱的运行身份写；`SupervisorDir` 已存在时须是归 root、不可被沙箱的运行身份写的目录，其下各摘要目录同样如此，不存在时由后端在查看之后建出；`RecordDir` 不是符号链接；否则答 `ErrImageUnusable`。“可被运行身份写”指属主是该身份的用户，或属组是该身份的组而组可写，或其他人可写；运行身份是 uid 0 时不查根目录这一条。`SupervisorDir` 与 `RecordDir` 都直接在根目录之下，根目录不可写，它们就改不了名、换不成符号链接。已经启动过的容器，各挂载的 `Target` 从根目录起逐级重新解析一次，每一级都查看而不只看末级：结果与记下的不同，或有一级不再是目录，答 `ErrMountNotAllowed`：前者错误点名是哪一级；后者守护进程放好各挂载时就拒绝了读取，后端只认得出是哪个挂载位置，错误点名这个 `Target`。有一级已不存在的，守护进程放挂载时把缺的各级按 root、`0755` 建出，挂载仍落在记下的位置，不算不同。启动过而记下的文件不存在同样答 `ErrMountNotAllowed`。**这项比对是尽力而为的。** 沙箱里的进程可以在自己可写的目录下把挂载位置的上级换成符号链接，下一次启动时守护进程会照着链接把挂载落到别处，包括 `SupervisorDir`；比对拦得住不经意的改动与简单的调包，拦不住精心的布置：archive 端点在查看之前先顺着容器里现有的符号链接放好各挂载，后放的挂载可以遮住先前的符号链接，见“非保证”。
@@ -885,7 +988,7 @@ RowsAffected == 0 → 该范围到上限
 
 | 事件 | 级别 | 字段 |
 |---|---|---|
-| 启动诊断：对账已关闭、`allow-root` 已放开、后端不兑现磁盘上限或隔离 | `Info` | `setting`、`value` |
+| 启动诊断：对账已关闭、`allow-root` 已放开、后端不兑现磁盘上限或隔离、装配里没有事务发件箱 | `Info` | `setting`、`value` |
 | 命令被判为 `lost` | `Warn` | `sandbox_id`、`command_id`、`cause`（`not-started`、`supervisor-gone`、`instance-lost`、`forced-suspend`，沙箱内先行写下而分不出成因的记 `unknown`） |
 | 计算实例丢失，沙箱转为挂起 | `Warn` | `sandbox_id`、`tenant_id` |
 | 占有被接管，或续期时发现占有已失 | `Warn` | `sandbox_id`、`operation` |
@@ -923,9 +1026,9 @@ RowsAffected == 0 → 该范围到上限
 | `sandbox.sandboxes` | 可观察的量表 | `{sandbox}` | `state`（`running`、`suspended`、`destroying`） | 对账最近一轮读到的整个部署各状态的沙箱数，每个副本各报一份，汇总时取最大值而不求和；`destroying` 是还没有删净的墓碑 |
 | `sandbox.operations` | 计数器 | `{operation}` | `operation`（`Sandboxes` 的方法名）、`outcome`（`ok`、哨兵的名字、`ctx` 结束时的 `canceled`，其余为 `internal`） | 接口各方法的调用次数 |
 | `sandbox.commands.finished` | 计数器 | `{command}` | `reason` | 落库为已结束的命令数 |
-| `sandbox.runtime.duration` | 直方图 | `s` | `operation`（`ensure`、`release`、`remove`、`exec`、`observe`）、`outcome` | 一次后端调用的耗时；跟随读取与写入输入的 `exec` 不计 |
+| `sandbox.runtime.duration` | 直方图 | `s` | `operation`（`ensure`、`release`、`remove`、`exec`、`observe`）、`outcome` | 一次后端调用的耗时；跟随读取、写入输入与 `serve-calls` 的 `exec` 不计 |
 | `sandbox.reconcile.duration` | 直方图 | `s` | 无 | 对账一轮的耗时 |
-| `sandbox.reconcile.actions` | 计数器 | `{action}` | `action`（`suspend-lost`、`release`、`commands-lost`、`destroy-tenant-deleted`、`remove-tombstone`、`remove-orphan`、`ensure-published`、`slots-corrected`） | 对账做出的各类处置的次数 |
+| `sandbox.reconcile.actions` | 计数器 | `{action}` | `action`（`suspend-lost`、`release`、`commands-lost`、`destroy-tenant-deleted`、`remove-tombstone`、`remove-orphan`、`ensure-published`、`slots-corrected`、`serve-calls`） | 对账做出的各类处置的次数 |
 
 属性里没有租户、沙箱与命令的标识：它们的取值不封顶，按它们排查靠日志。`sandbox.sandboxes` 的 `destroying` 持续不为零、`sandbox.reconcile.actions` 的 `remove-orphan` 与 `slots-corrected` 持续增长，各说明后端删除一直失败、有别的部署在用同一个部署名或进程在转换途中频繁退出。关闭对账时 `sandbox.sandboxes` 不更新。
 
@@ -937,12 +1040,16 @@ RowsAffected == 0 → 该范围到上限
 |---|---|
 | 声明或请求的格式不合法，uid 或 gid 0 未放开，文件超过 `file-limit`，读写的路径是目录或沙箱的运行身份无权读写 | `ErrInvalidRequest`，不落行 |
 | `ReadFile` 的路径或 `WriteFile` 的上级目录不存在 | `ErrFileNotFound` |
+| `RemoveFile` 的路径是目录、是一条挂载的 `Target`，或运行身份无权删除；`WriteFile` 的 `Mode` 含权限位之外的位，`Parents` 途中某一级不是目录 | `ErrInvalidRequest` |
+| 沙箱里发请求时沙箱没有声明 `Calls`，或没有副本在承接 | `call` 以退出码 69 结束 |
+| 沙箱里发请求的服务名没有处理方 | `call` 以退出码 68 结束 |
+| `HandleCall` 答错误或超过 `call-timeout`，请求或应答超过 `call-limit` | `call` 以退出码 1 结束，成因在标准错误里 |
 | 镜像不在允许清单内 | `ErrImageNotAllowed`，不落行 |
 | 挂载源未声明，子路径经符号链接越出根目录，要挂的路径不存在，或沙箱内挂载位置上的某一级在计算实例建立之后被换成了符号链接或普通文件 | `ErrMountNotAllowed`；`Resume` 时行留在 `suspended`，`Create` 不留下沙箱 |
 | 沙箱的幂等键已被声明不同的沙箱占用 | `ErrIdempotencyConflict` |
 | 本租户或整个部署运行中的沙箱数到上限 | `ErrQuotaExceeded` 或 `ErrCapacityExceeded`，行的状态不变；`Create` 不落行 |
 | 点名了本租户看不见的沙箱或命令 | `ErrSandboxNotFound`、`ErrCommandNotFound`，未知、他人租户与已销毁一律相同；`Destroy` 例外，一律成功 |
-| 在 `suspended` 的沙箱上执行命令、读写文件，或对其下没有结束的命令取消，对其下的命令写入、调整尺寸、读取或丢弃输出 | `ErrStateConflict` |
+| 在 `suspended` 的沙箱上执行命令、读写与删除文件，或对其下没有结束的命令取消，对其下的命令写入、调整尺寸、读取或丢弃输出 | `ErrStateConflict` |
 | `Limit` 为负，`After` 不合标识的格式 | `ErrInvalidRequest` |
 | 读取输出途中连接断开，或沙箱被挂起、销毁 | `Read` 交回包裹 `ErrRuntimeUnavailable` 的错误，不交回 `io.EOF` |
 | `Suspend` 时有运行中的命令 | `ErrCommandsRunning`，命令不受影响；`Force` 为真时不拒绝，这些命令记为 `lost` |
@@ -999,13 +1106,15 @@ RowsAffected == 0 → 该范围到上限
 - **`record-limit` 只管经监督进程落下的输出，统计以段为单位。** 多条命令同时写时合计可以超出上限若干段；沙箱里的进程绕过监督进程直接写进记录目录的内容不在其内。
 - **挂载之外的文件系统改动只是尽力保留。** Docker 后端挂起时停止容器而不删除它，恢复之后这些改动通常都在；计算实例丢失后的恢复会重建容器，这些改动随之丢失。调用方必须留下的内容放在挂载的内容里。
 - **`Declaration.Env` 留在容器的配置里。** 库里存的是密文，但能访问守护进程的一方读得到容器的配置；不愿如此的机密随 `CommandSpec.Env` 给出。`CommandSpec.Env` 只避开容器的配置，同一个沙箱里的其他进程读得到它，与同一个用户的进程互读环境相同。
-- **同一个沙箱里的各条命令彼此之间等同于同一台主机上同一个用户的进程。** 本能力没有在这之上加隔离，也没有比它更弱。由此而来：一条命令读得到另一条命令启动时的环境变量，改得了它的输出与状态文件，连得上它的 `ctl`，结束得了看着它的监督进程；一条命令的状态、退出码、输出与超时因此可以被同一个沙箱里的另一条命令改动。互不信任的工作放在不同的沙箱里。
+- **同一个沙箱里的各条命令彼此之间等同于同一台主机上同一个用户的进程。** 本能力没有在这之上加隔离，也没有比它更弱。由此而来：一条命令读得到另一条命令启动时的环境变量，改得了它的输出与状态文件，连得上它的 `ctl`，换得掉记录目录里的套接字 `calls` 而截走别的进程发出的请求并伪造应答，结束得了看着它的监督进程；一条命令的状态、退出码、输出与超时因此可以被同一个沙箱里的另一条命令改动。互不信任的工作放在不同的沙箱里。
 - **沙箱以 uid 0 运行时，监督程序也可以被改写。** `allow-root` 为真的部署里，可以被沙箱里的代码拿到的范围扩大到 `sandbox.manager` 交给监督程序的全部内容：之后每一条命令的命令行、环境变量与写入的字节。
 - **`lost` 的命令没有输出的完整性保证。** 计算实例丢失时命令被强行结束，已写入而没有读走的输出仍可读，退出状态无从得知。
 - **已结束命令的目录留到沙箱销毁。** 其中的输出随读取删除，`boot`、`claim`、`status` 与 `proc` 等小文件留着，它们是命令至多启动一次的凭据。
+- **沙箱里发出的请求可能被处理而收不到应答。** 见“沙箱向外的请求”。
+- **状态变化的事件只在装配了事务发件箱时发布，投递的次数与先后随事件总线的后端而定。** 订阅者以沙箱标识查询当前的状态，不凭事件的先后推断。
 - **各沙箱以同一个 uid 运行时共用内核按用户计的限额。** 没有启用用户命名空间重映射的主机上，一个沙箱耗尽这类限额会影响同 uid 的其他沙箱，不同租户的也在内。互不信任的租户用不同的 uid。
 - **已经结束而结果还没有落库的命令，在计算实例丢失时记为 `lost`。** 强制挂起先尽力问一次状态，问不通时同样如此。它的进程已不在，调用方按 `lost` 重做。
-- **进程数上限含本能力自己的进程。** 主进程、守护进程带起的 init 与每条运行中命令的监督进程都计在 `Limits.PIDs` 之内，对监督程序的每一次调用另占一个。
+- **进程数上限含本能力自己的进程。** 主进程、守护进程带起的 init 与每条运行中命令的监督进程都计在 `Limits.PIDs` 之内，对监督程序的每一次调用另占一个。声明了 `Calls` 的沙箱另有一个常驻的 `serve-calls`。
 - **翻页不是快照。** 标识由各副本各自生成，一个较小的标识可以晚于较大的标识提交；与翻页同时创建的沙箱与命令可能不在这一轮的结果里。
 - **对运行中的沙箱不重新校验声明。** 部署者撤下镜像或 root 许可之后，行仍是 `running` 而计算实例需要重新启动的沙箱，`Resume` 照旧使它运行；挂起之后的恢复才被拒绝。
 - **一个 `Target` 落在另一条挂载之内时，能写外层挂载内容的一方可以改动内层挂载的落点。** 内层 `Target` 的上级在外层挂载的那处目录里，启动之前的查看与容器启动之间有一段间隔：其间对那处目录有写权限的一方，别的沙箱与主机上的进程都在内，可以把内层的目标换成符号链接，使内层挂载落到沙箱里的别处，包括 `SupervisorDir`，从而拿到这个沙箱此后每一条命令的命令行、环境变量与写入的字节。互不信任的各方各用各的挂载源时，能这样做的只有沙箱自己的一方。内层挂载的位置在外层挂载的内容里不存在时，守护进程以 root 在外层的挂载源里建出它，销毁沙箱不删除；外层只读时建不出，答 `ErrMountNotAllowed`。
@@ -1048,6 +1157,9 @@ RowsAffected == 0 → 该范围到上限
 - `Capabilities` 的 `Isolation` 为真的后端，使 `Instance.Isolated` 为真的计算实例与其他沙箱的计算实例互不可达，并保持它的出站。
 - 要挂的路径不存在时答 `ErrMountNotAllowed`，不代为建立。
 - `Exec` 只带参数与标准流，不带环境变量；`sandbox.manager` 要交给命令的环境变量经标准输入送达监督程序。
+- `Ensure` 每一次返回时，`CallPath` 上是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此；沙箱的运行身份可以执行它而不能改写它。
+- `Ensure` 交回计算实例的处理器架构。
+- `Exec` 的一次调用可以保持到计算实例被释放为止，其间标准输入与标准输出双向传送；后端的连接有空闲时限时由后端自己保活。
 
 k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除 Pod，记录目录与挂载源各映射到持久卷，端口经 Service 发布；`Sandboxes` 的调用方不需要改动（REQ-sandbox-074、REQ-sandbox-075）。它与 Docker 后端有这些差异（[REF-kubernetes](../../references.md)）：
 
@@ -1063,4 +1175,8 @@ k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除
 | 生命周期与命令 `sandbox.manager` | 已实现 | `pkg/sandbox/manager/module.go` `Module`；`pkg/sandbox/manager/config.go` `ModuleName` |
 | Docker 后端 `sandbox.docker` | 已实现 | `pkg/sandbox/docker/module.go` `ModuleName` |
 | 监督程序 `pkg/sandbox/supervisor` | 已实现 | `pkg/sandbox/supervisor/main.go` `main` |
+| 写入文件时的权限与上级目录，删除文件 | 未实现 | — |
+| 沙箱向外的请求 | 未实现 | — |
+| 状态变化的事件 | 未实现 | — |
+| 沙箱的处理器架构 | 未实现 | — |
 | Kubernetes 后端 `sandbox.k8s` | 未实现 | — |
