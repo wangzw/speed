@@ -56,6 +56,9 @@ records what a contributor to the package needs and does not restate it.
 | `carriers.go` | `newCarrierTable` and the `carriers` implementation |
 | `metrics.go` | `instruments`, `recordDelivery`, `recordHelperRequest` |
 | `audit.go` | the `answerAudit` implementation and the audit vocabulary |
+| `answer.go` | `Answer`: the helper item, the route, the alias values and the audit and count of the call |
+| `protocols.go` | `valueProtocol`, `lookupValueProtocol`, `normalizeHost` and the `plain` convention |
+| `protocol_git.go`, `protocol_aws.go`, `protocol_docker.go` | the `git-credential`, `aws-credential-process` and `docker-credential` conventions |
 | `shared.go` | `tenantOf`, `readPlan` |
 | `module.go`, `config.go`, `settings.go`, `messages.go`, `start.go` | the module descriptor, the `helper` configuration, the settings, their texts and the start and stop sequence |
 | `locales/` | the zh-CN and en-US texts, which must carry the same keys |
@@ -128,6 +131,65 @@ does nothing before `Start` and after `Stop`.
 - **Stop.** `Stop` clears the wake target, withdraws the callbacks and stops the
   timers and the loops. It does nothing before `Start` or after a stop.
 
+## Answering helper calls
+
+`Answer` finds the helper item of the environment's plan by its cleaned path
+and answers it under the calling convention the item names. An `ssh-agent`
+item goes to `agentAnswerer` as soon as the item is found, before the
+convention table is consulted. Every other convention is a `valueProtocol` in
+`protocols.go`, found by `lookupValueProtocol` (false for `ssh-agent` and for an
+unknown name): `parse` reads the arguments and the standard input, `reply`
+writes the answer from the rendered slots, and `none` writes the "no
+credential" answer. The conventions read no database and
+call neither the core nor the carrier, so a case of a convention needs no
+delivery. The table in `items.go` and the conventions here must name the same
+conventions and slots; a new convention goes into both.
+
+- **No credential is an answer, a failure is an error.** `Answer` answers the
+  convention's "no credential" when the plan is withdrawn, no route matches,
+  the core answers `ErrNotFound`, `ErrInvalidUse`, `ErrUnavailable`,
+  `ErrUpstream` or `ErrBadParams` for an alias, a referenced field has no
+  value, or the rendered content cannot be written under the convention (a git
+  slot holding a line break or a NUL byte, a JSON slot that is not valid
+  UTF-8). Anything else is an error that wraps its cause: a database failure, an
+  ended context, a failing `Carrier.Stat` or `Carrier.SocketAddress`, or any
+  other rendering error. The call then fails, which tells a tool a broken
+  platform from a missing credential.
+- **Before the helper item is known, an error and no record.** No tenant in the
+  context, no plan for the environment and no helper item at the path wrap
+  `ErrNotFound`; a kind without a registered carrier wraps `ErrUnsupported`; an
+  item that names an unknown convention is an error of its own. The convention
+  is not known in these cases, so the calls are neither audited nor counted.
+- **Only fetches are recorded.** The audit row and the
+  `credential.helper.requests` count belong to the calls that ask for a
+  credential: `get` of `git-credential` and `docker-credential`, and every call
+  of `aws-credential-process` and `plain`. `store`, `erase`, `list` and an
+  unknown action answer without either, because they hand nothing out. A fetch
+  that ends in an error is recorded too. The audit result is `success`,
+  `no-credential` or `failed`, and the `outcome` attribute of the count is the
+  same word, taken from the same function, `auditOutcome`.
+- **Routes.** The first route whose host is empty or equals the host of the
+  request answers. The route's host and the request's host go through the same
+  `normalizeHost`. `aws-credential-process` and `plain` carry no host, so a
+  route that names a host never matches under them. Such a route is not an
+  error, and nothing answers from it.
+- **Expiry.** When the aliases a route uses carry expiry times, the earliest
+  one is written: `password_expiry_utc` under `git-credential`, `Expiration`
+  under `aws-credential-process`.
+- **Values and time.** A value in the snapshot is used when it has one, and the
+  core's `Value` is called for the others. `Carrier.Stat` is called only when a
+  slot contains `${root}`. `Answer` sets no time limit of its own: the wait for
+  a value is bounded by the core and the rest by the context the carrier hands
+  in.
+- **git runs the helper through `sh -c`.** A `credential.helper` value is
+  executed as a shell command, so a helper path with a space or a shell
+  metacharacter has to be quoted by whoever writes the configuration. git sends
+  `get` with whatever attributes it holds, `wwwauth[]` lines included, which the
+  parse tolerates, and sends `store` to every helper after each successful
+  operation; that is answered with a zero exit and no output. A password that
+  has expired is dropped, and the same git process does not ask the same helper
+  again. To fetch again, start a new git process.
+
 ## Tests
 
 A case that needs the seams builds its delivery with
@@ -153,6 +215,13 @@ themselves.
 the database opener; `helpers_integration_test.go` adds the PostgreSQL engine
 under the `integration` tag.
 
+The `Answer` cases build their delivery with `newAnswerRig` from
+`answer_helpers_test.go`: a delivery with a readable meter and a context in the
+test tenant. `rig.plan` writes the plan row of an environment, and the
+`answerSnapshotValue` and `answerFetchValue` helpers script what the core
+answers for an alias. The conventions' own cases call the convention directly. A
+failure message names lengths, never a value or an answer.
+
 Run the touched tests of this package, not the whole module:
 
 ```
@@ -173,6 +242,45 @@ go -C pkg test -tags integration ./credential/delivery/... -run '<TestName>' -co
 
 An integration run that cannot reach the server fails; it never skips. Waits in
 a test go through `coretest.Scale`, which reads `GATE_TIME_SCALE`.
+
+`helper_git_integration_test.go` (`integration` tag) runs the host's real git
+against the real `Answer`. Each case builds the helper program with
+`go build` of its import path, `github.com/vislake/speed/pkg/credential/helper`,
+with `CGO_ENABLED=0` for the host's system and architecture, serves a unix
+socket from the test that decodes each request with `helperwire.DecodeRequest`,
+calls `Answer` and writes the reply back, and puts a `.conf` of the `unix`
+channel, with a `retry_for` of `0s`, beside the program. An `Answer` error fails
+the case and closes the connection. The repositories come from
+`internal/gittest`. It needs `git`, `git http-backend` and `go` on `PATH` and
+the loopback network, and starts no compose backend and no Docker. A missing
+tool fails the case and names the tool.
+
+- **The socket path has to be short.** A unix socket path holds 107 bytes on
+  Linux and 103 on darwin, so a checkout's deep `TMPDIR` can overflow it. Point
+  `TMPDIR` at a short directory; the case makes its socket directory under it
+  and fails with the path length and `TMPDIR`'s length when the path is over 107
+  bytes. The check knows no darwin limit: a path of 104 to 107 bytes passes it
+  and fails when the socket is listened on.
+- **The helper path has to be plain.** git runs `credential.helper` through
+  `sh -c`, so the case fails, and says to point `TMPDIR` at a plain directory,
+  when the helper's path holds white space or a character the shell reads.
+- **git gets an explicit environment and a working directory.** The case drops
+  `GIT_*`, `SSL_CERT*`, `*_proxy`, `*_PROXY`, `LC_*`, `XDG_*`, `HOME`, `LANG`,
+  `LANGUAGE`, `SSH_AUTH_SOCK` and `SSH_ASKPASS` from the host's environment and
+  sets `GIT_CONFIG_NOSYSTEM=1`, a `GIT_CONFIG_GLOBAL` file in the test directory
+  whose `credential.helper` is the helper program's absolute path,
+  `GIT_TERMINAL_PROMPT=0`, `HOME` in the test directory, `LC_ALL=C`, which keeps
+  git's messages in English for the cases that read them, and
+  `GIT_CEILING_DIRECTORIES` as the test directory. Every git command starts in
+  that `HOME`, so when `TMPDIR` lies inside a checkout git does not find the
+  checkout's repository or read its configuration. `TestGitConfigIsolated`
+  checks with `git config --list --show-origin` that every configuration line
+  git reads comes from that file.
+
+```
+mkdir -p <short directory>
+TMPDIR=<short directory> go -C pkg test -count=1 -tags=integration ./credential/delivery/ -run '^(TestGitConfigIsolated|TestGitCloneThroughHelper|TestGitHostsGetTheirOwnCredentials|TestGitPushLargeThroughHelper|TestGitFetchesAudited)$'
+```
 
 Lint and format run from inside `pkg`; handed an absolute path from outside the
 module, `golangci-lint` prints zero issues without loading the packages:
