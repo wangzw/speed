@@ -58,8 +58,8 @@ describe('defaultTokens', () => {
       const value = defaultTokens.color.neutralDark?.[tone] ?? ''
       expect(HEX_COLOR.test(value), `neutralDark.${tone}`).toBe(true)
     }
-    expect(defaultTokens.color.neutralDark?.[50]).toBe('#F8FAFC')
-    expect(defaultTokens.color.neutralDark?.[950]).toBe('#020617')
+    expect(defaultTokens.color.neutralDark?.[50]).toBe('#E6E8E3')
+    expect(defaultTokens.color.neutralDark?.[950]).toBe('#1A1E21')
   })
 
   it('ships the text, background and divider colors as hex literals', () => {
@@ -142,13 +142,13 @@ describe('defaultTokens', () => {
     ])
     expect(defaultTokens.surface).toEqual({
       page: {},
-      container: { borderWidth: 1 },
-      overlay: {},
-      header: {},
+      container: { borderWidth: 1, fillDark: '#2B3136' },
+      overlay: { fillDark: '#313840' },
+      header: { fillDark: '#313840' },
     })
   })
 
-  it('carries no surface color literals: an omitted field inherits its slot', () => {
+  it('carries no shared surface color literals: an omitted field inherits its slot', () => {
     for (const role of Object.values(defaultTokens.surface)) {
       expect('fill' in role).toBe(false)
       expect('borderColor' in role).toBe(false)
@@ -217,7 +217,11 @@ describe('defaultTokens optional effect fields', () => {
         },
       },
     })
-    expect(merged.surface.overlay).toEqual({ fill: '#101820', opacity: 0.6 })
+    expect(merged.surface.overlay).toEqual({
+      fill: '#101820',
+      opacity: 0.6,
+      fillDark: defaultTokens.surface.overlay.fillDark,
+    })
     expect(merged.typography.textGlow).toBe(glow)
     expect(merged.color.background.canvas).toEqual({
       light: { from: '#F8FAFC', to: '#DBEAFE' },
@@ -267,9 +271,13 @@ describe('defaultTokens optional effect fields', () => {
 })
 
 describe('defaultTokens dark-mode surface fields and the modal backdrop', () => {
-  it('leaves the dark-mode role fields and the backdrop absent by default', () => {
+  it('gives container, overlay and header a solid dark fill and leaves the other dark fields and the backdrop absent', () => {
+    const { page, container, overlay, header } = defaultTokens.surface
+    expect('fillDark' in page).toBe(false)
+    for (const role of [container, overlay, header]) {
+      expect(HEX_COLOR.test(role.fillDark ?? '')).toBe(true)
+    }
     for (const role of Object.values(defaultTokens.surface)) {
-      expect('fillDark' in role).toBe(false)
       expect('opacityDark' in role).toBe(false)
       expect('backdropFilterDark' in role).toBe(false)
     }

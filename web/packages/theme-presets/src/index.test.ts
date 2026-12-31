@@ -120,20 +120,6 @@ function inheritedFill(tokens: SpeedTokens, mode: ColorMode, role: Role): string
 /** MUI's own modal backdrop color, painted where the tokens declare none. */
 const MUI_BACKDROP = 'rgba(0, 0, 0, 0.5)'
 
-interface ModelOptions {
-  /**
-   * Count the white tint MUI paints over an elevation-variant Paper in dark
-   * mode, on the roles where the theme keeps it (no `fillDark`).
-   */
-  readonly elevationOverlay: boolean
-}
-
-/** Every preset's contract: composites without MUI's dark elevation tint. */
-const SHARED_MODEL: ModelOptions = { elevationOverlay: false }
-
-/** What the theme paints: MUI's tint counted wherever ui-kit keeps it. */
-const PAINTED_MODEL: ModelOptions = { elevationOverlay: true }
-
 /** MUI's `getOverlayAlpha`: the white tint's alpha for a Paper elevation. */
 function overlayAlpha(elevation: number): number {
   const value = elevation < 1 ? 5.11916 * elevation ** 2 : 4.5 * Math.log(elevation + 1) + 2
@@ -168,16 +154,19 @@ function layered(tokens: SpeedTokens, mode: ColorMode, role: Role, bases: readon
     : bases.map((base) => composite(color, opacity, base))
 }
 
-/** The bodies with MUI's tint for `elevation`, or none where the tint is not painted or not counted. */
+/**
+ * The bodies with the white tint MUI paints over an elevation-variant Paper
+ * in dark mode, or none where the theme drops it (light mode, or a role that
+ * gives `fillDark`).
+ */
 function tinted(
   tokens: SpeedTokens,
   mode: ColorMode,
   role: Role,
   bodies: readonly Rgb[],
   elevation: number,
-  options: ModelOptions,
 ): Rgb[] {
-  if (!options.elevationOverlay || mode !== 'dark' || tokens.surface[role].fillDark !== undefined) {
+  if (mode !== 'dark' || tokens.surface[role].fillDark !== undefined) {
     return []
   }
   const white: Rgba = { r: 255, g: 255, b: 255, a: overlayAlpha(elevation) }
@@ -204,11 +193,7 @@ interface PaintedSurface {
  * MUI's dark tint uses each component's elevation: the app bar's default 4,
  * menus and popovers 8, the temporary drawer 16, the dialog 24.
  */
-function paintedSurfaces(
-  tokens: SpeedTokens,
-  mode: ColorMode,
-  options: ModelOptions,
-): PaintedSurface[] {
+function paintedSurfaces(tokens: SpeedTokens, mode: ColorMode): PaintedSurface[] {
   const canvas = tokens.color.background.canvas
   const pageLayer = backdropStops(tokens, mode)
   const container = layered(tokens, mode, 'container', pageLayer)
@@ -218,8 +203,8 @@ function paintedSurfaces(
   const floating = layered(tokens, mode, 'overlay', floatingBases)
   const modal = layered(tokens, mode, 'overlay', modalBases)
   const modalTinted = [
-    ...tinted(tokens, mode, 'overlay', modal, 16, options),
-    ...tinted(tokens, mode, 'overlay', modal, 24, options),
+    ...tinted(tokens, mode, 'overlay', modal, 16),
+    ...tinted(tokens, mode, 'overlay', modal, 24),
   ]
   return [
     {
@@ -228,12 +213,12 @@ function paintedSurfaces(
     },
     {
       label: 'container',
-      bodies: [...container, ...tinted(tokens, mode, 'container', container, 4, options)],
+      bodies: [...container, ...tinted(tokens, mode, 'container', container, 4)],
     },
     { label: 'header', bodies: layered(tokens, mode, 'header', container) },
     {
       label: 'menu, popover and tooltip',
-      bodies: [...floating, ...tinted(tokens, mode, 'overlay', floating, 8, options)],
+      bodies: [...floating, ...tinted(tokens, mode, 'overlay', floating, 8)],
     },
     {
       label: 'dialog and temporary drawer',
@@ -524,7 +509,7 @@ describe('glass', () => {
         mode === 'light' ? tokens.color.divider : tokens.color.dividerDark
       expect(declared, mode).toBeDefined()
       const divider = parseColor(declared ?? '')
-      for (const surface of paintedSurfaces(tokens, mode, PAINTED_MODEL)) {
+      for (const surface of paintedSurfaces(tokens, mode)) {
         for (const body of surface.bodies) {
           const drawn = compositeRgba(divider, body)
           expect(
@@ -582,7 +567,7 @@ describe('the contrast model', () => {
   it('reads the page fill the theme paints, dark field first, when there is no canvas', () => {
     const tokens = deepMerge(defaultTokens, { surface: { page: { fillDark: '#FFFFFF' } } })
     const white = parseHex('#FFFFFF')
-    const page = paintedSurfaces(tokens, 'dark', SHARED_MODEL).find(({ label }) => label === 'page')
+    const page = paintedSurfaces(tokens, 'dark').find(({ label }) => label === 'page')
     expect(page?.bodies).toEqual([white])
     expect(backdropStops(tokens, 'dark')).toEqual([white])
     expect(backdropStops(tokens, 'light')).toEqual([parseHex(defaultTokens.color.background.default)])
@@ -609,13 +594,9 @@ describe('contrast', () => {
     'success',
   ] as const
 
-  function worstOn(
-    tokens: SpeedTokens,
-    mode: ColorMode,
-    color: string,
-    options: ModelOptions = SHARED_MODEL,
-  ): number {
-    const ratios = paintedSurfaces(tokens, mode, options).flatMap((surface) =>
+  /** The worst contrast of `color` on what the theme paints, MUI's dark elevation tint included where it is kept. */
+  function worstOn(tokens: SpeedTokens, mode: ColorMode, color: string): number {
+    const ratios = paintedSurfaces(tokens, mode).flatMap((surface) =>
       surface.bodies.map((body) => contrastRatio(parseHex(color), body)),
     )
     return Math.min(...ratios)
@@ -694,7 +675,7 @@ describe('contrast', () => {
     it('keeps text and filled-control labels at 5:1, a margin over the 4.5:1 contract', () => {
       for (const [label, color] of allText) {
         expect(
-          worstOn(tokens, 'light', color, PAINTED_MODEL),
+          worstOn(tokens, 'light', color),
           `glass: light mode, ${label} text`,
         ).toBeGreaterThanOrEqual(5)
       }
@@ -716,24 +697,6 @@ describe('contrast', () => {
           contrastRatio(parseHex(color), body),
           `glass: light mode, ${label} text against body text`,
         ).toBeGreaterThanOrEqual(1.5)
-      }
-    })
-  })
-
-  describe('glass in dark mode', () => {
-    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
-
-    it('keeps text at 4.5:1 on what the theme paints, MUI’s elevation tint included where it is kept', () => {
-      const text: readonly (readonly [string, string])[] = [
-        ['body', bodyText(tokens, 'dark')],
-        ['secondary', secondaryText(tokens, 'dark')],
-        ...SEMANTIC_ROLES.map((role) => [role, semanticText(tokens, 'dark', role)] as const),
-      ]
-      for (const [label, color] of text) {
-        expect(
-          worstOn(tokens, 'dark', color, PAINTED_MODEL),
-          `glass: dark mode, ${label} text`,
-        ).toBeGreaterThanOrEqual(4.5)
       }
     })
   })

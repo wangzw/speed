@@ -90,7 +90,7 @@ function colorModeOptionLabel(
 }
 
 const LIGHT_PAGE_BACKGROUND = 'rgb(242, 244, 240)'
-const DARK_PAGE_BACKGROUND = 'rgb(15, 23, 42)'
+const DARK_PAGE_BACKGROUND = 'rgb(34, 39, 43)'
 
 function sessionsSection(page: Page, locale: CopyLocale): Locator {
   return page.getByRole('region', {
