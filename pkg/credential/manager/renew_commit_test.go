@@ -886,6 +886,72 @@ func TestRenewDirectoryRefreshFailureLogsItsCause(t *testing.T) {
 	})
 }
 
+// TestRenewDirectoryRefreshRecordFailureWarnsOnce checks that a directory
+// refresh that cannot write down its own failure, whichever of its three
+// database steps fails, is logged once, as a Warn from the renewal entry with
+// the cause record-failed.
+func TestRenewDirectoryRefreshRecordFailureWarnsOnce(t *testing.T) {
+	errInjected := errors.New("injected database failure")
+	failQuery := func(t *testing.T, r *renewRig, match func(selects []string) bool) {
+		t.Helper()
+		err := r.m.db.Callback().Query().Before("gorm:query").Register("renew-test:fail-query", func(tx *gorm.DB) {
+			if match(tx.Statement.Selects) {
+				_ = tx.AddError(errInjected)
+			}
+		})
+		if err != nil {
+			t.Fatalf("registering the failing query: %v", err)
+		}
+	}
+	cases := []struct {
+		name   string
+		inject func(t *testing.T, r *renewRig)
+	}{
+		{"inspection", func(t *testing.T, r *renewRig) {
+			failQuery(t, r, func(selects []string) bool { return slices.Contains(selects, "invalid_reason") })
+		}},
+		{"read of the state", func(t *testing.T, r *renewRig) {
+			failQuery(t, r, func(selects []string) bool { return slices.Equal(selects, []string{"id", "state"}) })
+		}},
+		{"write of renewed_at", func(t *testing.T, r *renewRig) {
+			err := r.m.db.Callback().Update().Before("gorm:update").Register("renew-test:fail-update", func(tx *gorm.DB) {
+				if set, ok := tx.Statement.Dest.(map[string]any); ok {
+					if _, has := set["renewed_at"]; has {
+						_ = tx.AddError(errInjected)
+					}
+				}
+			})
+			if err != nil {
+				t.Fatalf("registering the failing update: %v", err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, e engine) {
+				r := newRenewRig(t, e, withConfig(config{directoryRoot: t.TempDir()}), withRealConstructors("newDirStore"))
+				r.seedCredential(t, renewTenant, "dir", renewDirKind, nil)
+				r.dir.inspectFn = func(credential.Dir) (credential.DirState, error) {
+					return credential.DirState{Login: credential.LoginUsable, Stale: true}, nil
+				}
+				tc.inject(t, r)
+
+				if err := r.m.renewer.renew(t.Context(), renewTargetOf("dir"), renewForeground); err != nil {
+					t.Fatalf("renew = %v, want nil", err)
+				}
+				if n := r.dir.refreshCalls.count(); n != 1 {
+					t.Fatalf("the directory kind was refreshed %d times, want once", n)
+				}
+				lines := r.logs.lines(slog.LevelWarn, "")
+				if len(lines) != 1 || !strings.Contains(lines[0], "a directory credential could not be refreshed") ||
+					!strings.Contains(lines[0], " cause="+renewCauseRecordFailed) {
+					t.Errorf("the Warn lines are %q, want one from the renewal entry with cause %s", lines, renewCauseRecordFailed)
+				}
+			})
+		})
+	}
+}
+
 // TestRenewRecordsRenewalMetrics checks that each leased call to the third
 // party counts once under its outcome, and that a backoff or a lease held
 // elsewhere counts nothing.

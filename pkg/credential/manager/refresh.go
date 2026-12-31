@@ -123,7 +123,8 @@ func (k *dirKeeper) refreshDirectory(ctx context.Context, given credentialRow, m
 // and the audit row. The inspection runs even when ctx has ended, because a
 // failed or timed-out tool may have changed the directory; it waits for any
 // other inspection of the credential first, and waiting and inspecting
-// together take at most renew-timeout.
+// together take at most renew-timeout. An outcome that cannot be written down
+// answers an error wrapping errRefreshRecord, and the renewal entry logs it.
 func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refreshErr error) error {
 	m := k.m
 	tenantID := string(row.TenantID)
@@ -133,14 +134,14 @@ func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refres
 	cancel()
 	if err != nil {
 		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
-		k.refreshWarn(row.ID, refreshCauseRecord)
-		return fmt.Errorf("credential.manager: inspecting credential %s after its refresh: %w", row.ID, err)
+		k.refreshDebug(row.ID, refreshCauseRecord)
+		return fmt.Errorf("credential.manager: inspecting credential %s after its refresh: %w: %w", row.ID, errRefreshRecord, err)
 	}
 	now, found, err := k.row(after, tenantID, row.ID, "id", "state")
 	if err != nil {
 		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
-		k.refreshWarn(row.ID, refreshCauseRecord)
-		return fmt.Errorf("credential.manager: reading credential %s after its refresh: %w", row.ID, err)
+		k.refreshDebug(row.ID, refreshCauseRecord)
+		return fmt.Errorf("credential.manager: reading credential %s after its refresh: %w: %w", row.ID, errRefreshRecord, err)
 	}
 	invalid := found && now.State == string(credential.StateInvalid)
 
@@ -151,8 +152,7 @@ func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refres
 		}
 		m.recordRefresh(after, row.Kind, outcome)
 		cause, sentinel := refreshClassify(refreshErr)
-		m.logger.Debug("credential.manager: refreshing a directory credential failed",
-			slog.String("credential_id", row.ID), slog.String("cause", cause))
+		k.refreshDebug(row.ID, cause)
 		if sentinel == nil {
 			return fmt.Errorf("credential.manager: refreshing credential %s: %s", row.ID, cause)
 		}
@@ -167,12 +167,17 @@ func (k *dirKeeper) refreshSettle(ctx context.Context, row credentialRow, refres
 		Update("renewed_at", gorm.Expr(m.stmts.Now)).Error
 	if err != nil {
 		m.recordRefresh(after, row.Kind, refreshOutcomeFailed)
-		k.refreshWarn(row.ID, refreshCauseRecord)
-		return fmt.Errorf("credential.manager: recording the refresh of credential %s: %w", row.ID, err)
+		k.refreshDebug(row.ID, refreshCauseRecord)
+		return fmt.Errorf("credential.manager: recording the refresh of credential %s: %w: %w", row.ID, errRefreshRecord, err)
 	}
 	m.recordRefresh(after, row.Kind, refreshOutcomeOK)
 	_ = m.writeAudit(after, nil, auditEntry{Action: auditDirectoryRefreshed, CredentialID: row.ID})
 	return nil
+}
+
+func (k *dirKeeper) refreshDebug(id, cause string) {
+	k.m.logger.Debug("credential.manager: refreshing a directory credential failed",
+		slog.String("credential_id", id), slog.String("cause", cause))
 }
 
 func (k *dirKeeper) refreshWarn(id, cause string) {
