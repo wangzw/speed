@@ -51,6 +51,10 @@ status of each part is in the design's implementation status table.
 | `seams.go` | `tunables`, `config`, `provider`, `kindConfig`, the internal interfaces below, `renewTarget`, `renewMode`, `revokeSelector`, `deleteMode` |
 | `kinds.go` | `newKindRegistry`, `enabledKinds` and the `kinds` implementation |
 | `providers.go` | `newProviderClients`, which builds one restricted outbound client per configured provider and the public-only client, each verifying against `config.rootCAs` (set only by tests; nil means the system roots) and wrapped in `observability.Transport`; `checkProviderAddresses`, which judges a provider's configured addresses with `egress.PermittedBy` before any connection |
+| `auth.go` | `Begin`, `Session`, `Cancel` and `Providers`, the request checks they share, and `provider.authConfig`, which builds the `oauth2.Config` of a provider |
+| `auth_store.go` | the session reads and writes `auth.go` and `auth_complete.go` share, the credential count of an owner and the identifier check |
+| `auth_complete.go` | `Complete` and `Poll`: the claim, the token exchange or the single device poll, the classification of a provider's failure, the account read and the transaction that stores a new credential or writes a reauthorization back |
+| `oauth.go` | `newOAuthRenewer`, the `credential.Renewer` of the built-in `oauth` kind, with the keys of its original state and shared value |
 | `metrics.go` | `instruments`, `newInstruments`, `recordRenewal`, `recordRefresh`, `recordSignature`, the metric names |
 | `shared.go` | `tenantOf`; `transact`, through which every transaction of the package opens, with the collector behind `registerCommitAction` that runs the functions `changes.afterCommit` registered once the transaction commits and drops them on a rollback; `writeAudit`, which writes one audit row, after the commit when given a transaction and at once when not, with `recordAudit`, `auditEntry` and the constants of the audit actions; `validAgentName`, which says whether a name is a legal ssh-agent entry name |
 | `models.go` | the row types, their views, the column encoding, `migrations` |
@@ -72,7 +76,7 @@ status of each part is in the design's implementation status table.
 | `withdraw.go` | `credentialWithdraw`, which takes back the values a credential issued to its holders and marks its revocation rows, with the holder list, the use-lease clearing, the withdrawn event and the after-commit call of the revoker |
 | `replace.go` | `Replace` |
 | `delete.go` | `Delete` and the `deleter` implementation, `newDeleter` |
-| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; the placeholder OAuth renewer's `PerHolder` is false; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
+| `stub*.go` | placeholder implementations that answer `errNotImplemented`, which wraps no sentinel, apart from these: `registerGauges` registers nothing and answers a nil registration and nil; the placeholder directory store's `rootMounted` is false; the constructors return the placeholders |
 
 `newManager` builds the struct, builds the three built-in implementations
 (`newOAuthRenewer`, `newSSHKeySigner`, `newSSHAgentSigner`), then the kind
@@ -344,6 +348,53 @@ nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
   resumed in `deleteRequestedForce` keeps its row, and a hook or personal
   deletion that finishes what `Delete` started writes none. A deletion
   through `Delete` writes none.
+
+## Authorization and the oauth kind
+
+- **A session row keeps no address and no plain `state`.** `Begin` returns the
+  `state` and the authorization address once; the row keeps the SHA-256 digest
+  of `state` in `state_digest`, and the PKCE verifier, the device code and the
+  user code in encrypted columns. `Complete` finds its session by that digest.
+- **A call claims a session before it asks the provider.** The claim is one
+  conditional update that writes a random `claim_holder` and a `claim_until`
+  on the database clock, only while the session is pending and unclaimed;
+  `Poll` also requires `last_polled_at` plus `poll_interval` to have passed.
+  A call that finds the session claimed by another call rereads it in real
+  time until `renew-timeout` and answers `ErrPending` when nothing settled
+  it. A `Poll` whose interval has not passed does not ask the provider and
+  answers `ErrPending` at once. A temporary failure releases the claim and
+  leaves the session pending.
+- **Storing the result is one transaction through `m.transact`**, conditioned
+  on the session still existing under this call's claim. A failed condition
+  drops the tokens without revoking them. A reauthorization tells the holders
+  through `changes.bump` alone and calls no listener itself.
+- **The `oauth` original state holds `provider` and, when the provider issued
+  one, `refresh_token`; the shared value holds `access_token` and
+  `token_type`.** The renewer reads the provider configuration through the
+  name in the state, because `Renew` sees no credential row.
+- **A failed session keeps one of these reasons** in `reason`, and later
+  `Complete` and `Poll` calls answer `ErrAuthFailed`: `denied`, `rejected`,
+  `expired`, `name-taken`, `quota-exceeded`, `account-changed`, `conflict`,
+  `not-found`. The list is exhaustive.
+- **No error, log line or `Reason` carries a `state`, a code, a device or user
+  code, a token or a provider's answer.** A provider's failure is classified
+  first; an `oauth2.RetrieveError` is never wrapped, because its message
+  repeats the answer.
+
+`config.rootCAs` is set only by tests and left nil by the configuration
+decoding; nil means the system roots. The tests of the authorization trust the
+fake provider `pkg/credential/internal/oauthtest` by setting it to the pool of
+the fake's authority, and run without `SSL_CERT_FILE`. `authtest_test.go`
+holds `newAuthFixture`, which builds a test manager whose configuration points
+at a fake provider; a case that needs a session to expire, a claim to lapse or
+a poll interval to pass changes the row's millisecond columns, never waits.
+`auth_flow_test.go` runs a code flow, a device flow and a reauthorization
+through to `Renew` and `Discard` with the real oauth renewer and provider
+clients. Run them by name, for example:
+
+```sh
+go -C pkg test ./credential/manager/ -run '^(TestAuthorizationCodeJourneyAtTheManager|TestDeviceJourneyAtTheManager|TestReauthorizationThenRenew)$' -count=1
+```
 
 ## Tests
 
