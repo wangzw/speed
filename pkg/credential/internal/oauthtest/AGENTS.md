@@ -44,7 +44,10 @@ after the last poll is answered `slow_down` and raises the interval by five
 seconds, unless the grant has been approved; client credentials are accepted in
 an HTTP Basic header or in the form; the authorization endpoint serves no page.
 `BeforeToken` runs before a token request is handled and may panic with
-`http.ErrAbortHandler` to drop the connection.
+`http.ErrAbortHandler` to drop the connection. What net/http reports about the
+server, such as the panic of a hook that panics with anything else, goes to the
+test log until the provider is closed; a case that provokes such an error on
+purpose says so.
 
 ## Trusting the provider
 

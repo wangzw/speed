@@ -8,12 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -197,6 +199,8 @@ func TestWriteCAIsTrustedByTheServer(t *testing.T) {
 		}
 	}
 
+	// The empty pool makes the handshake fail, and net/http reports the failure
+	// as a TLS handshake error in the test log. That line is expected.
 	distrustful := trustingClient(t, x509.NewCertPool())
 	_, err = distrustful.Get(p.Endpoints().UserinfoURL)
 	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); !ok {
@@ -682,6 +686,52 @@ func TestBeforeTokenRunsBeforeTheGrant(t *testing.T) {
 	}
 	if got := f.p.Calls("/token"); got != 2 {
 		t.Errorf("Calls(/token) = %d, want 2", got)
+	}
+}
+
+// logRecorder is a testing.TB that keeps what is logged to it instead of
+// passing it on.
+type logRecorder struct {
+	testing.TB
+	mu    sync.Mutex
+	lines []string
+}
+
+func (r *logRecorder) Log(args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lines = append(r.lines, fmt.Sprint(args...))
+}
+
+func (r *logRecorder) logged() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.lines, "\n")
+}
+
+// TestServerErrorsReachTheTestLog checks that what net/http reports about a
+// handler goes to the test log. BeforeToken panics on purpose with a value
+// other than http.ErrAbortHandler, so net/http logs the panic and drops the
+// connection; no other case provokes a server error.
+func TestServerErrorsReachTheTestLog(t *testing.T) {
+	_, ca, err := WriteCA(t.TempDir())
+	if err != nil {
+		t.Fatalf("WriteCA: %v", err)
+	}
+	rec := &logRecorder{TB: t}
+	p := New(rec, ca, Options{BeforeToken: func(string) { panic("hook-failure-932") }})
+	client := trustingClient(t, ca.Pool())
+
+	resp, err := client.Post(p.Endpoints().TokenURL, "application/x-www-form-urlencoded", strings.NewReader("grant_type=refresh_token"))
+	if err == nil {
+		resp.Body.Close()
+		t.Fatalf("a request whose handler panicked got the status %d", resp.StatusCode)
+	}
+	got := rec.logged()
+	for _, want := range []string{"http: panic serving", "hook-failure-932"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the test log lacks %q; it holds %q", want, got)
+		}
 	}
 }
 

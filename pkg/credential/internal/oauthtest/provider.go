@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -170,11 +169,40 @@ func New(t testing.TB, ca *CA, o Options) *Provider {
 	}
 	server := httptest.NewUnstartedServer(p.handler())
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	sink := &testLog{t: t}
+	server.Config.ErrorLog = log.New(sink, "", 0)
 	server.StartTLS()
-	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		server.Close()
+		sink.stop()
+	})
 	p.base = server.URL
 	return p
+}
+
+// testLog is the writer behind the server's ErrorLog. It logs what net/http
+// reports, such as a handler panic or a second WriteHeader, to the test, and
+// drops anything that arrives after stop so that it never logs once the test
+// has finished.
+type testLog struct {
+	mu      sync.Mutex
+	t       testing.TB
+	stopped bool
+}
+
+func (l *testLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.stopped {
+		l.t.Log(strings.TrimRight(string(b), "\n"))
+	}
+	return len(b), nil
+}
+
+func (l *testLog) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stopped = true
 }
 
 // Endpoints returns the addresses the provider serves.
