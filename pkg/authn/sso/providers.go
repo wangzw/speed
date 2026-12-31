@@ -503,7 +503,7 @@ func normalizeDomain(domain string) (string, error) {
 	if strings.ContainsAny(trimmed, "@ \t") {
 		return "", fmt.Errorf("%w: a domain carries no separator such as @ or a space", errInvalidDomain)
 	}
-	for _, label := range strings.Split(trimmed, ".") {
+	for label := range strings.SplitSeq(trimmed, ".") {
 		if label == "" || len(label) > 63 {
 			return "", fmt.Errorf("%w: a domain's labels are 1 to 63 bytes", errInvalidDomain)
 		}
@@ -521,7 +521,7 @@ func normalizeDomain(domain string) (string, error) {
 }
 
 func isConcreteIssuer(u *url.URL) bool {
-	for _, segment := range strings.Split(u.Path, "/") {
+	for segment := range strings.SplitSeq(u.Path, "/") {
 		switch strings.ToLower(segment) {
 		case "common", "organizations", "consumers":
 			return false
