@@ -62,12 +62,15 @@ func (m *manager) Sign(ctx context.Context, h credential.Holder, alias string, r
 	if err != nil {
 		return nil, err
 	}
-	return m.signingSign(ctx, target, r)
+	signature, err := m.signingSign(ctx, target, r)
+	m.signingRecord(ctx, target, r, err)
+	return signature, err
 }
 
 // signingSign is the part of Sign that runs once the alias has resolved to a
 // signing credential: it judges whether the credential can sign now and, when
-// it can, signs through the kind's Signer.
+// it can, signs through the kind's Signer. Sign counts and audits what it
+// answers.
 func (m *manager) signingSign(ctx context.Context, target signingTarget, r credential.SignRequest) ([]byte, error) {
 	call, err := m.signingPrepare(ctx, target)
 	if err != nil {
