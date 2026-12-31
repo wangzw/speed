@@ -113,7 +113,10 @@ var ioAnswerCodes = map[wire.Subcommand][]wire.Code{
 	},
 	wire.SubWriteFile: {
 		wire.CodeOK, wire.CodeNotFound, wire.CodeIsDirectory, wire.CodePermission, wire.CodeTooLarge,
-		wire.CodeMountTarget, wire.CodeInvalid,
+		wire.CodeMountTarget, wire.CodeNotDirectory, wire.CodeInvalid,
+	},
+	wire.SubRemoveFile: {
+		wire.CodeOK, wire.CodeIsDirectory, wire.CodePermission, wire.CodeMountTarget, wire.CodeInvalid,
 	},
 }
 

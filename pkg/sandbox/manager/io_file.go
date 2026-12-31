@@ -42,18 +42,17 @@ type ioWriteFileState struct {
 
 // WriteFile writes the size bytes r yields to the file at path in the sandbox.
 // The destination is replaced only when r delivers exactly size bytes; any
-// other outcome leaves it unchanged. Non-zero options are not supported yet.
+// other outcome leaves it unchanged. A mode with bits beyond the permission
+// bits is rejected before any lookup.
 func (m *manager) WriteFile(ctx context.Context, id, filePath string, r io.Reader, size int64,
 	opts sandbox.WriteOptions,
 ) (err error) {
 	defer func() { m.recordOperation(ctx, "WriteFile", err) }()
 
-	if opts != (sandbox.WriteOptions{}) {
-		return errors.New("sandbox.manager: WriteFile options are not supported yet")
-	}
-
 	limit := m.tunables.fileLimit(ctx)
-	req := wire.WriteFileRequest{Path: filePath, Size: size, Limit: limit}
+	req := wire.WriteFileRequest{
+		Path: filePath, Size: size, Limit: limit, Mode: uint32(opts.Mode), Parents: opts.Parents,
+	}
 	if err = ioFilePathErr(filePath, req.Validate); err != nil {
 		return err
 	}
@@ -201,6 +200,120 @@ func ioTruncated(ctx context.Context, callErr error) error {
 		return runtimeErr(ctx, callErr)
 	}
 	return fmt.Errorf("%w: the response ended without an end frame", sandbox.ErrRuntimeUnavailable)
+}
+
+// RemoveFile removes the file at path in the sandbox. A path that does not
+// exist is removed already.
+func (m *manager) RemoveFile(ctx context.Context, id, filePath string) (err error) {
+	defer func() { m.recordOperation(ctx, "RemoveFile", err) }()
+
+	req := wire.RemoveFileRequest{Path: filePath}
+	if err = ioFilePathErr(filePath, req.Validate); err != nil {
+		return err
+	}
+	header, err := wire.EncodeMessage(req)
+	if err != nil {
+		return fmt.Errorf("%w: %w", sandbox.ErrInvalidRequest, err)
+	}
+	if len(header) > wire.MaxHeaderPayload {
+		return fmt.Errorf("%w: the request header has %d bytes, over %d", sandbox.ErrInvalidRequest, len(header), wire.MaxHeaderPayload)
+	}
+	sb, err := m.ioSandboxTarget(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err = ioRemoveMountTarget(sb, filePath); err != nil {
+		return err
+	}
+
+	var st ioRemoveFileState
+	callErr := m.caller.call(ctx, sb, supervisorCall{
+		Sub:  string(wire.SubRemoveFile),
+		Send: func(_ context.Context, w io.Writer) error { return ioRemoveFileSend(w, header) },
+		Recv: func(f frame) error { return m.ioRemoveFileRecv(ctx, &st, id, f) },
+	})
+	return m.ioRemoveFileResult(ctx, &st, id, callErr)
+}
+
+// ioRemoveMountTarget rejects a path that is a declared mount's target once
+// cleaned. A path inside a target, or one that reaches a target through a
+// symbolic link, is left to the supervisor.
+func ioRemoveMountTarget(sb sandboxRow, filePath string) error {
+	mounts, err := decodeColumnList[sandbox.Mount](sb.ID, "mounts", sb.Mounts)
+	if err != nil {
+		return fmt.Errorf("sandbox.manager: reading mounts: %w", err)
+	}
+	clean := path.Clean(filePath)
+	for _, mount := range mounts {
+		if path.Clean(mount.Target) == clean {
+			return fmt.Errorf("%w: %s is a mount target", sandbox.ErrInvalidRequest, clean)
+		}
+	}
+	return nil
+}
+
+// ioRemoveFileState is what one RemoveFile call learns. Recv is the only
+// writer.
+type ioRemoveFileState struct {
+	resp    *wire.RemoveFileResponse
+	sawEnd  bool
+	recvErr error
+}
+
+// ioRemoveFileSend writes the request. A failed header write is returned so
+// that a retry starts over; a failed end frame means the supervisor already
+// answered, and the response decides. The removal is idempotent, so a repeated
+// attempt is harmless.
+func ioRemoveFileSend(w io.Writer, header []byte) error {
+	if err := wire.WriteFrame(w, wire.Frame{Kind: wire.KindHeader, Payload: header}); err != nil {
+		return err
+	}
+	_ = wire.WriteFrame(w, wire.Frame{Kind: wire.KindEnd})
+	return nil
+}
+
+// ioRemoveFileRecv checks the response: one header, then the end frame.
+func (m *manager) ioRemoveFileRecv(ctx context.Context, st *ioRemoveFileState, id string, f frame) error {
+	fail := func() error {
+		st.recvErr = m.ioMalformed(ctx, id, wire.SubRemoveFile)
+		return st.recvErr
+	}
+	switch {
+	case st.sawEnd:
+		return fail()
+	case f.Kind == byte(wire.KindEnd):
+		if st.resp == nil {
+			return fail()
+		}
+		st.sawEnd = true
+		return nil
+	case f.Kind != byte(wire.KindHeader) || st.resp != nil:
+		return fail()
+	}
+	var resp wire.RemoveFileResponse
+	if err := wire.DecodeMessage(f.Payload, &resp); err != nil {
+		return fail()
+	}
+	st.resp = &resp
+	return nil
+}
+
+func (m *manager) ioRemoveFileResult(ctx context.Context, st *ioRemoveFileState, id string, callErr error) error {
+	switch {
+	case st.recvErr != nil:
+		return st.recvErr
+	case st.resp != nil:
+		if err := m.ioCodeErr(ctx, id, wire.SubRemoveFile, st.resp.Code); err != nil {
+			return err
+		}
+		if st.sawEnd {
+			return nil
+		}
+	}
+	if callErr != nil {
+		return runtimeErr(ctx, callErr)
+	}
+	return m.ioMalformed(ctx, id, wire.SubRemoveFile)
 }
 
 // ReadFile returns the bytes of the file at path in the sandbox. It answers

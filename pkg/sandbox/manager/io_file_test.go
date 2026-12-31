@@ -5,13 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/sandbox"
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
@@ -34,11 +41,13 @@ func (c ioFileCaller) call(ctx context.Context, sb sandboxRow, sc supervisorCall
 }
 
 type ioFileEnv struct {
-	m     *manager
-	ctx   context.Context
-	other context.Context
-	peer  *ioPeer
-	logs  *bytes.Buffer
+	m        *manager
+	ctx      context.Context
+	other    context.Context
+	peer     *ioPeer
+	logs     *bytes.Buffer
+	database sandboxDatabase
+	reader   *sdkmetric.ManualReader
 }
 
 // ioNewFileEnv builds a manager over a running sandbox "sbx-run" and a
@@ -48,8 +57,9 @@ func ioNewFileEnv(t *testing.T, e engine, fileLimit int64, caller func(*ioPeer) 
 	database := openSandboxDatabase(t, e)
 	tun := newFakeTunables()
 	tun.FileLimit = fileLimit
+	reader, meter := readerFor(t)
 	m, err := newManager(deps{
-		DB: database.DB(), Dialect: database.Dialect(), Runtime: &fakeRuntime{}, Tunables: tun,
+		DB: database.DB(), Dialect: database.Dialect(), Runtime: &fakeRuntime{}, Tunables: tun, Meter: meter,
 	})
 	if err != nil {
 		t.Fatalf("building the manager: %v", err)
@@ -72,7 +82,7 @@ func ioNewFileEnv(t *testing.T, e engine, fileLimit int64, caller func(*ioPeer) 
 	}
 	m.caller = caller(peer)
 	return &ioFileEnv{
-		m: m, peer: peer, logs: logs,
+		m: m, peer: peer, logs: logs, database: database, reader: reader,
 		ctx:   database.enter(t, string(tablesTestTenant)),
 		other: database.enter(t, "other"),
 	}
@@ -300,6 +310,7 @@ func TestWriteFileCodes(t *testing.T) {
 			wire.CodePermission:      sandbox.ErrInvalidRequest,
 			wire.CodeTooLarge:        sandbox.ErrInvalidRequest,
 			wire.CodeMountTarget:     sandbox.ErrInvalidRequest,
+			wire.CodeNotDirectory:    sandbox.ErrInvalidRequest,
 			wire.CodeInvalid:         sandbox.ErrInvalidRequest,
 			wire.CodeStaleGeneration: sandbox.ErrRuntimeUnavailable,
 			wire.CodeFinished:        sandbox.ErrRuntimeUnavailable,
@@ -937,6 +948,447 @@ func TestReadFileRejects(t *testing.T) {
 		}
 		if subs := ioFileSubs(env.peer); len(subs) != 0 {
 			t.Errorf("rejected requests called the supervisor: %v", subs)
+		}
+	})
+}
+
+// TestWriteFileModeAndParents checks that the options reach the request
+// header, and that no options leave the header as it was before they existed.
+func TestWriteFileModeAndParents(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		cases := []struct {
+			name string
+			opts sandbox.WriteOptions
+		}{
+			{"mode and parents", sandbox.WriteOptions{Mode: 0o600, Parents: true}},
+			{"widest mode without parents", sandbox.WriteOptions{Mode: 0o777}},
+			{"parents only", sandbox.WriteOptions{Parents: true}},
+			{"zero options", sandbox.WriteOptions{}},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
+				if err := env.m.WriteFile(env.ctx, "sbx-run", "/a/b", strings.NewReader("hello"), 5, c.opts); err != nil {
+					t.Fatalf("WriteFile: %v", err)
+				}
+				req, _, _ := ioFileRequest(t, env.peer)
+				if req.Mode != uint32(c.opts.Mode) || req.Parents != c.opts.Parents {
+					t.Errorf("header mode %#o, parents %v, want %#o, %v", req.Mode, req.Parents, uint32(c.opts.Mode), c.opts.Parents)
+				}
+				if c.opts != (sandbox.WriteOptions{}) {
+					return
+				}
+				want, err := wire.EncodeMessage(wire.WriteFileRequest{Path: "/a/b", Size: 5, Limit: 1 << 20})
+				if err != nil {
+					t.Fatalf("encoding the request: %v", err)
+				}
+				frames, _ := env.peer.snapshot()
+				if len(frames) == 0 {
+					t.Fatal("the peer received no frame")
+				}
+				if !bytes.Equal(frames[0].Payload, want) {
+					t.Errorf("zero options changed the header bytes: %q, want %q", frames[0].Payload, want)
+				}
+			})
+		}
+	})
+}
+
+// TestWriteFileModeOutsidePermissionBits checks that a mode with any bit
+// beyond the permission bits is invalid whatever the sandbox's state, and
+// that the supervisor is not called.
+func TestWriteFileModeOutsidePermissionBits(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 100, nil, ioPeerWriteFile(wire.CodeOK))
+		modes := []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{"directory", fs.ModeDir | 0o644},
+			{"setuid", fs.ModeSetuid | 0o755},
+			{"sticky", fs.ModeSticky | 0o700},
+			{"symlink", fs.ModeSymlink},
+		}
+		for _, c := range modes {
+			for _, id := range []string{"sbx-run", "sbx-sus", "sbx-none"} {
+				err := env.m.WriteFile(env.ctx, id, "/f", strings.NewReader("x"), 1, sandbox.WriteOptions{Mode: c.mode, Parents: true})
+				if !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Errorf("%s on %s: WriteFile = %v, want ErrInvalidRequest", c.name, id, err)
+				}
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Errorf("rejected modes called the supervisor: %v", subs)
+		}
+	})
+}
+
+// ioFileCallInfo is what ioFileCalls keeps of a supervisorCall.
+type ioFileCallInfo struct {
+	sub       string
+	commandID string
+	streaming bool
+}
+
+// ioFileCalls records each supervisorCall and delegates to the peer.
+type ioFileCalls struct {
+	peer  *ioPeer
+	calls []ioFileCallInfo
+}
+
+func (c *ioFileCalls) call(ctx context.Context, sb sandboxRow, sc supervisorCall) error {
+	c.calls = append(c.calls, ioFileCallInfo{sub: sc.Sub, commandID: sc.CommandID, streaming: sc.Streaming})
+	return ioFileCaller{peer: c.peer}.call(ctx, sb, sc)
+}
+
+// ioPeerRemoveFile reads a remove-file request, header and end frame, then
+// runs reply.
+func ioPeerRemoveFile(reply func(c *ioPeerConn) error) ioPeerScript {
+	return func(c *ioPeerConn) error {
+		var req wire.RemoveFileRequest
+		if err := c.readHeader(&req); err != nil {
+			return err
+		}
+		f, err := c.read()
+		if err != nil {
+			return err
+		}
+		if f.Kind != wire.KindEnd {
+			return errors.New("io peer: the remove-file request has a frame after the header that is not the end")
+		}
+		return reply(c)
+	}
+}
+
+// ioRemoveFileAnswers replies with a header carrying code and an end frame.
+func ioRemoveFileAnswers(code wire.Code) ioPeerScript {
+	return ioPeerRemoveFile(func(c *ioPeerConn) error {
+		if err := c.replyHeader(wire.RemoveFileResponse{Code: code}); err != nil {
+			return err
+		}
+		return c.replyEnd()
+	})
+}
+
+// ioRemovePaths returns the paths of the remove-file headers the peer got.
+func ioRemovePaths(t *testing.T, peer *ioPeer) (paths []string, kinds string) {
+	t.Helper()
+	frames, _ := peer.snapshot()
+	for _, f := range frames {
+		kinds += string(rune(f.Kind))
+		if f.Kind != wire.KindHeader {
+			continue
+		}
+		var req wire.RemoveFileRequest
+		if err := wire.DecodeMessage(f.Payload, &req); err != nil {
+			t.Fatalf("decoding the request header: %v", err)
+		}
+		paths = append(paths, req.Path)
+	}
+	return paths, kinds
+}
+
+// ioOperationCount reads how often sandbox.operations counted operation with
+// outcome.
+func ioOperationCount(t *testing.T, reader *sdkmetric.ManualReader, operation, outcome string) int64 {
+	t.Helper()
+	sum, ok := collected(t, reader, "sandbox.operations").Data.(metricdata.Sum[int64])
+	if !ok {
+		t.Fatal("sandbox.operations is not an int64 sum")
+	}
+	var n int64
+	for _, p := range sum.DataPoints {
+		op, _ := p.Attributes.Value("operation")
+		oc, _ := p.Attributes.Value("outcome")
+		if op.AsString() == operation && oc.AsString() == outcome {
+			n += p.Value
+		}
+	}
+	return n
+}
+
+// TestRemoveFile checks the frames RemoveFile sends, the mapping of the five
+// codes the supervisor answers and the operation it counts.
+func TestRemoveFile(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		want := map[wire.Code]error{
+			wire.CodeOK:          nil,
+			wire.CodeIsDirectory: sandbox.ErrInvalidRequest,
+			wire.CodePermission:  sandbox.ErrInvalidRequest,
+			wire.CodeMountTarget: sandbox.ErrInvalidRequest,
+			wire.CodeInvalid:     sandbox.ErrInvalidRequest,
+		}
+		for code, sentinel := range want {
+			t.Run(string(code), func(t *testing.T) {
+				var calls *ioFileCalls
+				env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller {
+					calls = &ioFileCalls{peer: p}
+					return calls
+				}, ioRemoveFileAnswers(code))
+				err := env.m.RemoveFile(env.ctx, "sbx-run", "/work/out.txt")
+				if sentinel == nil && err != nil || sentinel != nil && !errors.Is(err, sentinel) {
+					t.Fatalf("RemoveFile = %v, want %v", err, sentinel)
+				}
+				if paths, kinds := ioRemovePaths(t, env.peer); len(paths) != 1 || paths[0] != "/work/out.txt" || kinds != "HE" {
+					t.Errorf("request paths %q in frames %q, want one header for /work/out.txt then the end frame", paths, kinds)
+				}
+				wantCall := ioFileCallInfo{sub: "remove-file", streaming: false}
+				if len(calls.calls) != 1 || calls.calls[0] != wantCall {
+					t.Errorf("calls = %+v, want [%+v]", calls.calls, wantCall)
+				}
+				if n := ioOperationCount(t, env.reader, "RemoveFile", outcomeOf(sentinel)); n != 1 {
+					t.Errorf("RemoveFile counted %d times with outcome %s, want once", n, outcomeOf(sentinel))
+				}
+			})
+		}
+	})
+}
+
+// TestRemoveFileExecTimeout checks that a RemoveFile the supervisor never
+// answers ends at exec-timeout as runtime unavailable, while its context is
+// still valid.
+func TestRemoveFileExecTimeout(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		database := openSandboxDatabase(t, e)
+		manual := clocktest.New(testEpoch)
+		tun := newFakeTunables()
+		sup := newFakeSupervisor(callerAmd64)
+		started := make(chan struct{})
+		sup.handle = hang(started)
+		m, err := newManager(deps{
+			DB: database.DB(), Dialect: database.Dialect(), Runtime: &fakeRuntime{execFn: sup.exec},
+			Tunables: tun, Clock: manual,
+			Config: config{
+				Supervisors:       map[string][]byte{"amd64": []byte("amd64-program")},
+				SupervisorDigests: map[string]string{"amd64": callerAmd64},
+			},
+		})
+		if err != nil {
+			t.Fatalf("building the manager: %v", err)
+		}
+		m.logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
+		row := tablesSandboxRow(t, "sbx-run", tablesDeclaration())
+		row.IdempotencyKey = nil
+		if err = tablesCreate(t, database, &row); err != nil {
+			t.Fatalf("seeding sandbox sbx-run: %v", err)
+		}
+		ctx := database.enter(t, string(tablesTestTenant))
+
+		done := make(chan error, 1)
+		go func() { done <- m.RemoveFile(ctx, "sbx-run", "/work/out.txt") }()
+		<-started
+		if manual.Waiters() == 0 {
+			t.Fatal("RemoveFile armed no exec-timeout deadline")
+		}
+		manual.Advance(tun.ExecTimeout)
+		select {
+		case err = <-done:
+		case <-time.After(coretest.Scale(20 * time.Second)):
+			t.Fatal("RemoveFile did not end at exec-timeout")
+		}
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) || errors.Is(err, context.Canceled) {
+			t.Fatalf("RemoveFile = %v, want ErrRuntimeUnavailable and no cancellation", err)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the caller's context ended: %v", ctx.Err())
+		}
+	})
+}
+
+// ioSeedMountTargets adds the running sandbox "sbx-file" to env. It mounts a
+// single file at /data/config.txt and a directory at /work.
+func ioSeedMountTargets(t *testing.T, env *ioFileEnv) {
+	t.Helper()
+	decl := tablesDeclaration()
+	decl.Mounts = []sandbox.Mount{
+		{Source: "cfg", SubPath: "config.txt", Target: "/data/config.txt"},
+		{Source: "work", Target: "/work"},
+	}
+	row := tablesSandboxRow(t, "sbx-file", decl)
+	row.IdempotencyKey = nil
+	if err := tablesCreate(t, env.database, &row); err != nil {
+		t.Fatalf("seeding sandbox sbx-file: %v", err)
+	}
+}
+
+// TestRemoveFileOnMountTarget checks that RemoveFile refuses a path that
+// cleans to a declared mount target without calling the supervisor, and
+// calls it for a path inside a target, above one or elsewhere.
+func TestRemoveFileOnMountTarget(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 1<<20, nil, ioRemoveFileAnswers(wire.CodeOK))
+		ioSeedMountTargets(t, env)
+
+		for _, p := range []string{
+			"/data/config.txt", "/data//config.txt", "/data/./config.txt", "/data/x/../config.txt",
+			"/work", "/work/", "//work", "/work/.",
+		} {
+			if err := env.m.RemoveFile(env.ctx, "sbx-file", p); !errors.Is(err, sandbox.ErrInvalidRequest) {
+				t.Errorf("RemoveFile(%q) = %v, want ErrInvalidRequest", p, err)
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Fatalf("a mount target reached the supervisor: %v", subs)
+		}
+
+		allowed := []string{"/data/config.txt/inner", "/data", "/", "/other", "/work/file", "/workspace"}
+		for _, p := range allowed {
+			if err := env.m.RemoveFile(env.ctx, "sbx-file", p); err != nil {
+				t.Errorf("RemoveFile(%q) = %v, want nil", p, err)
+			}
+		}
+		paths, _ := ioRemovePaths(t, env.peer)
+		if !slices.Equal(paths, allowed) {
+			t.Errorf("the supervisor got %q, want %q", paths, allowed)
+		}
+	})
+}
+
+// TestRemoveFileStateConflict checks that RemoveFile answers a suspended
+// sandbox with ErrStateConflict and a missing or foreign one with
+// ErrSandboxNotFound, calling nothing.
+func TestRemoveFileStateConflict(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 100, nil, ioRemoveFileAnswers(wire.CodeOK))
+		for _, c := range ioRejectCases(env, func(ctx context.Context, id string) error {
+			return env.m.RemoveFile(ctx, id, "/f")
+		}) {
+			if !errors.Is(c.got, c.want) {
+				t.Errorf("%s: RemoveFile = %v, want %v", c.name, c.got, c.want)
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Errorf("rejected requests called the supervisor: %v", subs)
+		}
+	})
+}
+
+// TestRemoveFileRejects checks that RemoveFile rejects a path that is not
+// absolute, is empty, holds a NUL byte or does not fit a request header, calling
+// nothing and looking nothing up.
+func TestRemoveFileRejects(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 100, nil, ioRemoveFileAnswers(wire.CodeOK))
+		paths := []struct {
+			name string
+			path string
+		}{
+			{"relative path", "rel/file"},
+			{"empty path", ""},
+			{"path with NUL", "/a\x00b"},
+			{"path over the header capacity", "/" + strings.Repeat("a", wire.MaxHeaderPayload)},
+		}
+		for _, c := range paths {
+			for _, id := range []string{"sbx-run", "sbx-none"} {
+				if err := env.m.RemoveFile(env.ctx, id, c.path); !errors.Is(err, sandbox.ErrInvalidRequest) {
+					t.Errorf("%s on %s: RemoveFile = %v, want ErrInvalidRequest", c.name, id, err)
+				}
+			}
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 0 {
+			t.Errorf("rejected requests called the supervisor: %v", subs)
+		}
+	})
+}
+
+// TestRemoveFileMalformedAnswer checks that an answer that breaks the frame
+// order, or carries a code remove-file never answers, fails as runtime
+// unavailable with one warning, and that a peer that drops the connection is
+// classified by runtimeErr.
+func TestRemoveFileMalformedAnswer(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		header := func(c *ioPeerConn, code wire.Code) error { return c.replyHeader(wire.RemoveFileResponse{Code: code}) }
+		malformed := []struct {
+			name  string
+			reply func(c *ioPeerConn) error
+		}{
+			{"no header", func(c *ioPeerConn) error { return c.replyEnd() }},
+			{"nothing at all", func(*ioPeerConn) error { return nil }},
+			{"header without an end frame", func(c *ioPeerConn) error { return header(c, wire.CodeOK) }},
+			{"two headers", func(c *ioPeerConn) error {
+				if err := header(c, wire.CodeOK); err != nil {
+					return err
+				}
+				return header(c, wire.CodeOK)
+			}},
+			{"a data frame", func(c *ioPeerConn) error { return c.replyOutput(0, []byte("x")) }},
+			{"not-found", func(c *ioPeerConn) error {
+				if err := header(c, wire.CodeNotFound); err != nil {
+					return err
+				}
+				return c.replyEnd()
+			}},
+			{"a code of another subcommand", func(c *ioPeerConn) error {
+				if err := header(c, wire.CodeStaleGeneration); err != nil {
+					return err
+				}
+				return c.replyEnd()
+			}},
+			{"an unknown code", func(c *ioPeerConn) error {
+				if err := c.reply(wire.KindHeader, []byte(`{"code":"nonsense"}`)); err != nil {
+					return err
+				}
+				return c.replyEnd()
+			}},
+		}
+		for _, c := range malformed {
+			t.Run(c.name, func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 100, nil, ioPeerRemoveFile(c.reply))
+				err := env.m.RemoveFile(env.ctx, "sbx-run", "/f")
+				if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+					t.Fatalf("RemoveFile = %v, want ErrRuntimeUnavailable", err)
+				}
+				if n := strings.Count(env.logs.String(), "\n"); n != 1 {
+					t.Errorf("%d log lines, want one: %s", n, env.logs)
+				}
+				ioExpectMalformedWarn(t, env.logs)
+			})
+		}
+
+		lost := errors.New("connection lost")
+		for _, c := range []struct {
+			name  string
+			reply func(c *ioPeerConn) error
+			want  error
+		}{
+			{"before any answer", func(*ioPeerConn) error { return lost }, sandbox.ErrRuntimeUnavailable},
+			{"after the header", func(c *ioPeerConn) error {
+				if err := c.replyHeader(wire.RemoveFileResponse{Code: wire.CodeOK}); err != nil {
+					return err
+				}
+				return lost
+			}, sandbox.ErrRuntimeUnavailable},
+			{"with a classified error", func(*ioPeerConn) error {
+				return fmt.Errorf("%w: busy", sandbox.ErrStateConflict)
+			}, sandbox.ErrStateConflict},
+		} {
+			t.Run("dropped "+c.name, func(t *testing.T) {
+				env := ioNewFileEnv(t, e, 100, nil, ioPeerRemoveFile(c.reply))
+				if err := env.m.RemoveFile(env.ctx, "sbx-run", "/f"); !errors.Is(err, c.want) {
+					t.Fatalf("RemoveFile = %v, want %v", err, c.want)
+				}
+				if env.logs.Len() != 0 {
+					t.Errorf("a dropped connection logged: %s", env.logs)
+				}
+			})
+		}
+	})
+}
+
+// TestRemoveFileReinvoked checks that a second attempt after a failed header
+// write still succeeds, and that the supervisor handles one removal.
+func TestRemoveFileReinvoked(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		env := ioNewFileEnv(t, e, 100, func(p *ioPeer) supervisorCaller { return ioFileHeaderFailsOnce{peer: p} },
+			ioRemoveFileAnswers(wire.CodeOK))
+		if err := env.m.RemoveFile(env.ctx, "sbx-run", "/f"); err != nil {
+			t.Fatalf("RemoveFile: %v", err)
+		}
+		if paths, kinds := ioRemovePaths(t, env.peer); len(paths) != 1 || kinds != "HE" {
+			t.Errorf("the supervisor got paths %q in frames %q, want one removal", paths, kinds)
+		}
+		if subs := ioFileSubs(env.peer); len(subs) != 1 {
+			t.Errorf("the supervisor was called %d times, want once", len(subs))
 		}
 	})
 }
