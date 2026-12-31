@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -699,16 +700,26 @@ func TestFakeCallsServerRecords(t *testing.T) {
 		t.Errorf("stopAll before any start was recorded %d times, want 1", n)
 	}
 
-	var hooked []string
-	f.startFn = func(tenantID, sandboxID string) { hooked = append(hooked, tenantID+"/"+sandboxID) }
+	var (
+		hookMu sync.Mutex
+		hooked []string
+	)
+	f.startFn = func(tenantID, sandboxID string) {
+		hookMu.Lock()
+		defer hookMu.Unlock()
+		hooked = append(hooked, tenantID+"/"+sandboxID)
+	}
 	f.start("acme", "sbx-1")
 	f.start("globex", "sbx-2")
 	want := []fakeCallsStart{{"acme", "sbx-1"}, {"globex", "sbx-2"}}
 	if got := f.startCalls.all(); !reflect.DeepEqual(got, want) {
 		t.Errorf("start calls = %+v, want %+v", got, want)
 	}
-	if !reflect.DeepEqual(hooked, []string{"acme/sbx-1", "globex/sbx-2"}) {
-		t.Errorf("the start hook saw %v", hooked)
+	hookMu.Lock()
+	sawHook := slices.Clone(hooked)
+	hookMu.Unlock()
+	if !reflect.DeepEqual(sawHook, []string{"acme/sbx-1", "globex/sbx-2"}) {
+		t.Errorf("the start hook saw %v", sawHook)
 	}
 
 	var stopped sync.WaitGroup
