@@ -651,7 +651,7 @@ sequenceDiagram
 
 ## 核心数据结构
 
-除根表之外各表都内嵌 `tenant.Model`，索引以租户列打头，只有六条是例外：`credential_credentials` 的 `next_attempt_at` 与 `expires_at`，`credential_uses` 的 `next_attempt_at` 与 `requested_at`，`credential_revocations` 的 `next_attempt_at`，`credential_auth_sessions` 的 `expires_at`。这六条服务后台循环的跨租户粗筛：续期、撤销、续做删除、临期检查和清除过期会话的循环都不分租户，按到点的时间列扫描全部租户的行，再逐租户处理，以租户列打头的索引在这里用不上。
+除根表之外各表都内嵌 `tenant.Model`，索引以租户列打头，只有六条是例外：`credential_credentials` 的 `next_attempt_at` 与 `expires_at`，`credential_uses` 的 `next_attempt_at` 与 `requested_at`，`credential_revocations` 的 `next_attempt_at`，`credential_auth_sessions` 的 `expires_at`。这六条服务后台循环的跨租户粗筛：续期、撤销、临期检查和清除过期会话的循环都不分租户，按到点的时间列扫描全部租户的行，再逐租户处理，以租户列打头的索引在这里用不上。
 
 凭据表 `credential_credentials`：
 
