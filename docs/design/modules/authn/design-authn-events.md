@@ -33,7 +33,7 @@
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
 | 强制档 | mandatory tier | 本文与引用本文的 `design-authn-*` 文档 | 审计的一档：审计写成功是动作执行的前提。写入次序见核心算法与流程的“强制档的写入顺序”。 |
-| 尽力档 | best-effort tier | 本文与引用本文的 `design-authn-*` 文档 | 审计的一档：审计写失败只记 Error 日志与计数，不影响业务。 |
+| 尽力档 | best-effort tier | 本文与引用本文的 `design-authn-*` 文档 | 审计的一档：审计写失败只记 Error 日志与计数，不影响业务。停机取消了事件订阅者的上下文而写不成时只记调试日志，见 [design-authn-failure](design-authn-failure.md#其他失败语义)。 |
 | 信封 | envelope | 本文与引用本文的 `design-authn-*` 文档 | 事件的租户放在 `Event.TenantID` 上，载荷里不带租户字段；事件表的租户列写“信封”的类型即属此类。 |
 
 ## 外部接口契约
@@ -414,7 +414,7 @@ audit.Entry{
 
 ### 尽力档
 
-尽力档的审计不阻塞动作。写失败只记 Error 日志并让 `authn.audit.write-failures`（`mandatory` 为 `false`）加一，动作的结果不变。代为操作的结束总是允许：审计写失败不阻止结束，因为结束是朝安全方向的动作。
+尽力档的审计不阻塞动作。写失败只记 Error 日志并让 `authn.audit.write-failures`（`mandatory` 为 `false`）加一，动作的结果不变。停机取消了事件订阅者的上下文而写不成时只记调试日志，不计数，见 [design-authn-failure](design-authn-failure.md#其他失败语义)。代为操作的结束总是允许：审计写失败不阻止结束，因为结束是朝安全方向的动作。
 
 ### `Start` 之前
 
@@ -445,7 +445,7 @@ audit.Entry{
 | 事件发布失败 | 不令业务操作失败 | Warn 日志 |
 | 发件箱或总线缺席 | 降级方式见外部接口契约“事件”一节的投递路径 | 启动诊断一行 Warn |
 | 强制档审计写失败（含 `ErrNotAccepting`、`ErrWriteFailed`） | 动作不执行，次序见核心算法与流程的“强制档的写入顺序” | Error 日志；`authn.audit.write-failures`（`mandatory` 为 `true`） |
-| 尽力档审计写失败 | 业务不受影响 | Error 日志；`authn.audit.write-failures`（`mandatory` 为 `false`） |
+| 尽力档审计写失败 | 业务不受影响 | Error 日志；`authn.audit.write-failures`（`mandatory` 为 `false`）；停机取消了事件订阅者的上下文而写不成时只记调试日志，不计数，见 [design-authn-failure](design-authn-failure.md#其他失败语义) |
 | 装配里没有 `audit.Audit` | `authn.admin` 与 `authn.impersonation` 启动失败；其余模块不记审计，经 Go 接口的直接调用只写 Warn | 启动失败或 Warn |
 | `MeterProvider` 缺席 | 静默跳过上报 | 无 |
 | 取用 `MeterProvider` 得到缺席以外的错误，或仪器登记失败 | 终止启动 | 启动错误 |

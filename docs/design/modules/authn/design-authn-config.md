@@ -616,7 +616,7 @@ flowchart TD
 | 强制类开关读设置出错 | 拒绝 | 503 |
 | 调参类设置读出错 | 取声明默认值，记 `Error` | 无；`Error` 指向编程错误 |
 | 写路径设置（`authn.account.password-algorithm`）读出错或越域 | 令写失败，不替换为默认值；键没有任何声明覆盖时按声明默认值写出并记 `Error` | 登记账户与改口令 503；登录后再哈希跳过并记 `Error`，登录本身成功 |
-| 放宽变更的尽力档审计记录写入失败 | 业务继续，记 `Error` 与 `authn.audit.write-failures` 计数 | 无 |
+| 放宽变更的尽力档审计记录写入失败 | 业务继续，记 `Error`；`authn.account`、`authn.authorize`、`authn.mfa`、`authn.sms` 与 `authn.token` 另让 `authn.audit.write-failures` 计数，其余模块只记日志；订阅所用的上下文因取消而结束时只记调试日志，不计数（见 [design-authn-failure](design-authn-failure.md#其他失败语义)） | 无 |
 | 加密列读写时 `db` 根密钥不可用 | 拒绝 | 503；启动时即缺失的情形已被启动期自检拦下 |
 
 设置变更在副本之间最终一致：最坏延迟是刷新间隔；放宽变更的监视依赖事件，事件未投递到的副本由周期刷新使新值生效，但那个副本上不出现 `Warn` 与审计记录。

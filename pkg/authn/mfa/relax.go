@@ -2,6 +2,7 @@ package mfa
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -55,8 +56,12 @@ func (m *product) onSettingsChanged(ctx context.Context, evt event.Event) error 
 		Detail:  map[string]string{"change": direction},
 	})
 	if err != nil {
-		m.meters.auditFailed(ctx)
-		m.logger.Error(ModuleName+": the audit record of a relaxed setting could not be written",
+		level := slog.LevelDebug
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelError
+			m.meters.auditFailed(ctx)
+		}
+		m.logger.Log(context.Background(), level, ModuleName+": the audit record of a relaxed setting could not be written",
 			slog.String("setting", change.Key), slog.String("cause", err.Error()))
 	}
 	return nil

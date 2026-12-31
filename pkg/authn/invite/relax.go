@@ -2,6 +2,7 @@ package invite
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -66,7 +67,11 @@ func (p *product) reportRelaxation(ctx context.Context, key string) {
 		Detail:  map[string]string{"change": moveUp},
 	})
 	if err != nil {
-		p.logger.Error(ModuleName+": the audit record of a relaxed setting could not be written",
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		p.logger.Log(context.Background(), level, ModuleName+": the audit record of a relaxed setting could not be written",
 			slog.String("setting", key), slog.String("cause", err.Error()))
 	}
 }

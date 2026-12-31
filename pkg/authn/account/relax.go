@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -156,8 +157,12 @@ func (p *product) reportRelaxation(ctx context.Context, key, direction string) {
 		Detail:  map[string]string{"change": direction},
 	})
 	if err != nil {
-		p.meters.auditFailed(ctx, false)
-		p.logger.Error(ModuleName+": the audit record of a relaxed setting could not be written",
+		level := slog.LevelDebug
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelError
+			p.meters.auditFailed(ctx, false)
+		}
+		p.logger.Log(context.Background(), level, ModuleName+": the audit record of a relaxed setting could not be written",
 			slog.String("setting", key), slogCause(err))
 	}
 }

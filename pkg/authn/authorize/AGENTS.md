@@ -58,9 +58,12 @@ The API is the package's godoc.
   metric.** The token endpoint counts the operation. A failed best-effort audit
   write anywhere in the module (a consent decision, a code-reuse row, the
   relaxed-setting watch) adds one to `authn.audit.write-failures` with
-  `mandatory=false`. A second redemption revokes the first session with
-  `authn.ReasonCodeReuse`; a session whose token could not be issued is revoked
-  with `authn.ReasonIssueFailed`. Errors leave through the grant sentinels only.
+  `mandatory=false`, except a relaxed-setting write that fails after the
+  subscriber's context was cancelled, which is logged at Debug and not counted
+  (`docs/design/modules/authn/design-authn-failure.md`). A second redemption
+  revokes the first session with `authn.ReasonCodeReuse`; a session whose token
+  could not be issued is revoked with `authn.ReasonIssueFailed`. Errors leave
+  through the grant sentinels only.
 - **The settings are optional.** Without a settings store each takes its
   declared value. `authn.authorize.consent-path` cannot fall back when it is
   present and unusable: a page the module cannot name is no place to send the user

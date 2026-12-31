@@ -2,6 +2,7 @@ package sso
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -59,7 +60,11 @@ func (p *product) onSettingsChanged(ctx context.Context, evt event.Event) error 
 		Outcome: relaxedOutcome,
 		Detail:  map[string]string{"change": direction},
 	}); err != nil {
-		p.logger.Error(ModuleName+": the audit record of a relaxed setting could not be written",
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		p.logger.Log(context.Background(), level, ModuleName+": the audit record of a relaxed setting could not be written",
 			slog.String("setting", change.Key), slog.String("cause", err.Error()))
 	}
 	return nil

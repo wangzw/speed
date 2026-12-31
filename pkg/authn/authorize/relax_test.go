@@ -2,13 +2,17 @@ package authorize
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -155,6 +159,49 @@ func TestAFailedBestEffortAuditWriteCounts(t *testing.T) {
 	if points[true] != 0 {
 		t.Errorf("authn.audit.write-failures{mandatory=true} = %d, want none", points[true])
 	}
+}
+
+type ctxAudit struct{ err error }
+
+func (a ctxAudit) Record(ctx context.Context, _ audit.Entry) error { return cmp.Or(a.err, ctx.Err()) }
+
+type countingCounter struct {
+	metric.Int64Counter
+	added int
+}
+
+func (c *countingCounter) Add(context.Context, int64, ...metric.AddOption) { c.added++ }
+
+// TestACancelledRelaxationAuditWriteIsNoFailure checks that an audit write failed
+// by a cancelled handler context is logged at Debug and not counted, while a
+// deadline, a failing store and a cancellation error under a live context are
+// still logged at Error and counted.
+func TestACancelledRelaxationAuditWriteIsNoFailure(t *testing.T) {
+	check := func(ctx context.Context, fail error, level string, counted int) {
+		t.Helper()
+		var logs strings.Builder
+		counter := &countingCounter{}
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		p := &product{logger: logger, audit: ctxAudit{fail}, meters: &meters{auditFailures: counter}}
+		change := settings.Change{Key: clientMetadataPath, Old: "false", New: "true"}
+		if err := p.onSettingsChanged(ctx, event.Event{Payload: change}); err != nil {
+			t.Fatalf("onSettingsChanged: %v", err)
+		}
+		if out := logs.String(); strings.Count(out, "\n") != 2 || !strings.Contains(out, "level="+level) {
+			t.Errorf("with %v and %v the log is not a Warn and one %s record:\n%s", ctx.Err(), fail, level, out)
+		}
+		if counter.added != counted {
+			t.Errorf("with %v and %v the failure was counted %d times, want %d", ctx.Err(), fail, counter.added, counted)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, nil, "DEBUG", 0)
+	check(expired, nil, "ERROR", 1)
+	check(context.Background(), errors.New("the audit store is down"), "ERROR", 1)
+	check(context.Background(), fmt.Errorf("a store call: %w", context.Canceled), "ERROR", 1)
 }
 
 // The loopback switch, when on, is named at startup.

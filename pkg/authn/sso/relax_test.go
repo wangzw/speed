@@ -1,10 +1,15 @@
 package sso
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/event"
@@ -153,6 +158,37 @@ func TestAnAuditWriteFailureStillWarns(t *testing.T) {
 	if got := r.logs.lines("WARN", "direction="+dirIncrease); len(got) != 1 {
 		t.Errorf("a failed audit write dropped the Warn; the log was:\n%s", r.logs.String())
 	}
+}
+
+type ctxAudit struct{ err error }
+
+func (a ctxAudit) Record(ctx context.Context, _ audit.Entry) error { return cmp.Or(a.err, ctx.Err()) }
+
+// TestACancelledRelaxationAuditWriteIsNoFailure checks that an audit write failed
+// by a cancelled handler context is logged at Debug, while a deadline, a failing
+// store and a cancellation error under a live context are still logged at Error.
+func TestACancelledRelaxationAuditWriteIsNoFailure(t *testing.T) {
+	check := func(ctx context.Context, fail error, level string) {
+		t.Helper()
+		var logs strings.Builder
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		p := &product{logger: logger, audit: ctxAudit{fail}}
+		change := settings.Change{Key: assertionMaxAgePath, Old: "5m0s", New: "8m0s"}
+		if err := p.onSettingsChanged(ctx, event.Event{Payload: change}); err != nil {
+			t.Fatalf("onSettingsChanged: %v", err)
+		}
+		if out := logs.String(); strings.Count(out, "\n") != 2 || !strings.Contains(out, "level="+level) {
+			t.Errorf("with %v and %v the log is not a Warn and one %s record:\n%s", ctx.Err(), fail, level, out)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, nil, "DEBUG")
+	check(expired, nil, "ERROR")
+	check(context.Background(), errors.New("the audit store is down"), "ERROR")
+	check(context.Background(), fmt.Errorf("a store call: %w", context.Canceled), "ERROR")
 }
 
 // TestWithNoBusOrStoreTheSubscriptionIsInert checks that without a bus or store the subscription is inert.
