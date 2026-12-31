@@ -48,12 +48,12 @@ func (r *reconcileRound) ensurePublished(ctx context.Context, row reconcileRow) 
 		return errors.Join(err, held.Release(ctx, nil))
 	}
 	start := m.clock.Now()
-	ports, err := m.runtime.Ensure(held.Context(), instance)
+	ensured, err := m.runtime.Ensure(held.Context(), instance)
 	m.recordRuntime(ctx, "ensure", start, err)
 	if err != nil {
 		return errors.Join(runtimeErr(ctx, err), held.Release(ctx, nil))
 	}
-	text, err := encodeColumnList("published", ports)
+	text, err := encodeColumnList("published", ensured.Ports)
 	if err != nil {
 		return errors.Join(err, held.Release(ctx, nil))
 	}

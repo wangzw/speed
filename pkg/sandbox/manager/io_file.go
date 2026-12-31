@@ -42,9 +42,15 @@ type ioWriteFileState struct {
 
 // WriteFile writes the size bytes r yields to the file at path in the sandbox.
 // The destination is replaced only when r delivers exactly size bytes; any
-// other outcome leaves it unchanged.
-func (m *manager) WriteFile(ctx context.Context, id, filePath string, r io.Reader, size int64) (err error) {
+// other outcome leaves it unchanged. Non-zero options are not supported yet.
+func (m *manager) WriteFile(ctx context.Context, id, filePath string, r io.Reader, size int64,
+	opts sandbox.WriteOptions,
+) (err error) {
 	defer func() { m.recordOperation(ctx, "WriteFile", err) }()
+
+	if opts != (sandbox.WriteOptions{}) {
+		return errors.New("sandbox.manager: WriteFile options are not supported yet")
+	}
 
 	limit := m.tunables.fileLimit(ctx)
 	req := wire.WriteFileRequest{Path: filePath, Size: size, Limit: limit}

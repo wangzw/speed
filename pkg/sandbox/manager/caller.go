@@ -168,12 +168,12 @@ func (c *supervisorExec) placeSupervisor(ctx context.Context, ref sandboxRef) er
 			return instErr
 		}
 		start := m.clock.Now()
-		ports, ensureErr := m.runtime.Ensure(held.Context(), inst)
+		ensured, ensureErr := m.runtime.Ensure(held.Context(), inst)
 		m.recordRuntime(held.Context(), "ensure", start, ensureErr)
 		if ensureErr != nil {
 			return runtimeErr(held.Context(), ensureErr)
 		}
-		published, instErr = encodeColumnList("published", ports)
+		published, instErr = encodeColumnList("published", ensured.Ports)
 		return instErr
 	}()
 	releaseErr := held.Release(ctx, func(tx *gorm.DB, _ *sandboxRow) error {

@@ -425,9 +425,9 @@ func TestSupervisorCallTriesEachArchitecture(t *testing.T) {
 func TestSupervisorCallConsumesNoRequestBytesOnFailedAttempt(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e)
-		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
 			env.sup.setPresent(callerArm64, true)
-			return nil, nil
+			return sandbox.EnsureResult{}, nil
 		}
 		body := []byte("0123456789abcdefghij-request-body")
 		var sends, consumed atomic.Int64
@@ -522,9 +522,9 @@ func TestSupervisorCallPlacesSupervisorAgain(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := newCallerEnv(t, e)
 		ports := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "127.0.0.1", HostPort: 31000}}
-		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
 			env.sup.setPresent(callerAmd64, true)
-			return ports, nil
+			return sandbox.EnsureResult{Ports: ports}, nil
 		}
 		c := &collector{}
 		if err := env.callWithin(t, t.Context(), cancelCall(c)); err != nil {
@@ -613,8 +613,8 @@ func TestSupervisorCallPlacementFailures(t *testing.T) {
 		})
 		t.Run("ensure fails", func(t *testing.T) {
 			env := newCallerEnv(t, e)
-			env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-				return nil, errors.New("backend down")
+			env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+				return sandbox.EnsureResult{}, errors.New("backend down")
 			}
 			err := env.callWithin(t, t.Context(), cancelCall(&collector{}))
 			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
@@ -996,9 +996,9 @@ func TestSupervisorCallRecordsRuntime(t *testing.T) {
 			}
 		}
 		env.sup.setPresent(callerArm64, false)
-		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+		env.tm.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
 			env.sup.setPresent(callerAmd64, true)
-			return nil, nil
+			return sandbox.EnsureResult{}, nil
 		}
 		if err := env.callWithin(t, t.Context(), cancelCall(&collector{})); err != nil {
 			t.Fatalf("call with placement: %v", err)

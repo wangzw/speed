@@ -160,7 +160,7 @@ func (m *manager) createRunning(ctx context.Context, tenantID string, lease held
 	labels []labelRow,
 ) (sandbox.Sandbox, error) {
 	row := lease.Row()
-	published, ensureErr := m.ensureResumed(ctx, lease)
+	ensured, ensureErr := m.ensureResumed(ctx, lease)
 
 	cleanup, cancel := m.cleanupContext(ctx)
 	defer cancel()
@@ -169,9 +169,9 @@ func (m *manager) createRunning(ctx context.Context, tenantID string, lease held
 	}
 
 	releaseErr := lease.Release(cleanup, func(tx *gorm.DB, held *sandboxRow) error {
-		return m.writePublished(tx, held, published)
+		return m.writePublished(tx, held, ensured.Ports)
 	})
-	text, err := encodeColumnList("published", published)
+	text, err := encodeColumnList("published", ensured.Ports)
 	if err != nil {
 		return sandbox.Sandbox{}, errors.Join(err, releaseErr)
 	}

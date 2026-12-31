@@ -153,8 +153,8 @@ func TestReconcileOnceEnsuresUnwrittenPublished(t *testing.T) {
 		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "fresh", rowStateRunning)
 		reconcileObserving(h.testManager, []string{"fresh"})
 		ports := []sandbox.PublishedPort{{Port: 8080, Protocol: "tcp", Host: "127.0.0.1", HostPort: 40001}}
-		h.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return ports, nil
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Ports: ports}, nil
 		}
 
 		if err := h.round(t); err != nil {
@@ -241,8 +241,8 @@ func TestReconcileOnceEnsureFailureReleasesLease(t *testing.T) {
 		h := newReconcileRunningHarness(t, e)
 		seedReconcileSandbox(t, h.testManager, tablesTestTenant, "broken", rowStateRunning)
 		reconcileObserving(h.testManager, []string{"broken"})
-		h.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return nil, errors.New("boom")
+		h.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{}, errors.New("boom")
 		}
 
 		if err := h.round(t); err != nil {

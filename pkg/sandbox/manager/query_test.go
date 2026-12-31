@@ -35,7 +35,9 @@ func newQueryFixture(t *testing.T, e engine) *queryFixture {
 	reader, meter := readerFor(t)
 	failure := errors.New("the backend is down")
 	runtime := &fakeRuntime{
-		ensureFn:  func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) { return nil, failure },
+		ensureFn: func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{}, failure
+		},
 		releaseFn: func(context.Context, string) error { return failure },
 		removeFn:  func(context.Context, string) error { return failure },
 		execFn:    func(context.Context, string, sandbox.ExecRequest) (int, error) { return 0, failure },

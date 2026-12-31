@@ -36,7 +36,7 @@ func (m *manager) resumeStored(ctx context.Context, id string) error {
 		return err
 	}
 
-	published, ensureErr := m.ensureResumed(ctx, lease)
+	ensured, ensureErr := m.ensureResumed(ctx, lease)
 
 	cleanup, cancel := m.cleanupContext(ctx)
 	defer cancel()
@@ -47,7 +47,7 @@ func (m *manager) resumeStored(ctx context.Context, id string) error {
 			}
 			return m.undoResume(tx, tenantID, row)
 		}
-		return m.writePublished(tx, row, published)
+		return m.writePublished(tx, row, ensured.Ports)
 	})
 	switch {
 	case errors.Is(releaseErr, sandbox.ErrSandboxBusy):
@@ -84,17 +84,17 @@ func (m *manager) resumeInTx(ctx context.Context, tx *gorm.DB, tenantID string, 
 }
 
 // ensureResumed asks the backend to run the instance under the lease and
-// returns the addresses it published.
-func (m *manager) ensureResumed(ctx context.Context, lease heldLease) ([]sandbox.PublishedPort, error) {
+// returns what the backend reports about it.
+func (m *manager) ensureResumed(ctx context.Context, lease heldLease) (sandbox.EnsureResult, error) {
 	inst, err := lease.Row().instance(lease.Generation(), m.cfg.Supervisors)
 	if err != nil {
-		return nil, err
+		return sandbox.EnsureResult{}, err
 	}
 	start := m.clock.Now()
-	published, err := m.runtime.Ensure(lease.Context(), inst)
+	ensured, err := m.runtime.Ensure(lease.Context(), inst)
 	err = runtimeErr(ctx, err)
 	m.recordRuntime(ctx, "ensure", start, err)
-	return published, err
+	return ensured, err
 }
 
 // undoResume puts a row this call resumed back to suspended and returns its

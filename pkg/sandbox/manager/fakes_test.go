@@ -49,7 +49,7 @@ type fakeRuntime struct {
 	capsMu sync.Mutex
 	caps   sandbox.Capabilities
 
-	ensureFn  func(ctx context.Context, inst sandbox.Instance) ([]sandbox.PublishedPort, error)
+	ensureFn  func(ctx context.Context, inst sandbox.Instance) (sandbox.EnsureResult, error)
 	releaseFn func(ctx context.Context, sandboxID string) error
 	removeFn  func(ctx context.Context, sandboxID string) error
 	execFn    func(ctx context.Context, sandboxID string, req sandbox.ExecRequest) (int, error)
@@ -85,10 +85,10 @@ func (r *fakeRuntime) setCapabilities(c sandbox.Capabilities) {
 	r.caps = c
 }
 
-func (r *fakeRuntime) Ensure(ctx context.Context, inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
+func (r *fakeRuntime) Ensure(ctx context.Context, inst sandbox.Instance) (sandbox.EnsureResult, error) {
 	r.ensureCalls.record(inst)
 	if r.ensureFn == nil {
-		return nil, nil
+		return sandbox.EnsureResult{}, nil
 	}
 	return r.ensureFn(ctx, inst)
 }
@@ -795,8 +795,8 @@ func TestFakeRuntimeRecordsAndScripts(t *testing.T) {
 	}
 
 	// Unscripted: zero values and nil.
-	if ports, err := r.Ensure(ctx, sandbox.Instance{SandboxID: "a"}); ports != nil || err != nil {
-		t.Errorf("unscripted Ensure = %v, %v", ports, err)
+	if got, err := r.Ensure(ctx, sandbox.Instance{SandboxID: "a"}); !reflect.DeepEqual(got, sandbox.EnsureResult{}) || err != nil {
+		t.Errorf("unscripted Ensure = %+v, %v", got, err)
 	}
 	if err := r.Release(ctx, "a"); err != nil {
 		t.Errorf("unscripted Release: %v", err)
@@ -812,8 +812,11 @@ func TestFakeRuntimeRecordsAndScripts(t *testing.T) {
 	}
 
 	boom := errors.New("boom")
-	r.ensureFn = func(_ context.Context, inst sandbox.Instance) ([]sandbox.PublishedPort, error) {
-		return []sandbox.PublishedPort{{Port: 80, HostPort: uint16(inst.Generation)}}, nil
+	r.ensureFn = func(_ context.Context, inst sandbox.Instance) (sandbox.EnsureResult, error) {
+		return sandbox.EnsureResult{
+			Ports: []sandbox.PublishedPort{{Port: 80, HostPort: uint16(inst.Generation)}},
+			Arch:  "arm64",
+		}, nil
 	}
 	r.releaseFn = func(context.Context, string) error { return boom }
 	r.removeFn = func(context.Context, string) error { return boom }
@@ -821,8 +824,9 @@ func TestFakeRuntimeRecordsAndScripts(t *testing.T) {
 	r.observeFn = func(context.Context) ([]sandbox.Observed, error) {
 		return []sandbox.Observed{{SandboxID: "b", Running: true}}, nil
 	}
-	if ports, err := r.Ensure(ctx, sandbox.Instance{SandboxID: "b", Generation: 9}); err != nil || len(ports) != 1 || ports[0].HostPort != 9 {
-		t.Errorf("scripted Ensure = %v, %v", ports, err)
+	if got, err := r.Ensure(ctx, sandbox.Instance{SandboxID: "b", Generation: 9}); err != nil ||
+		len(got.Ports) != 1 || got.Ports[0].HostPort != 9 || got.Arch != "arm64" {
+		t.Errorf("scripted Ensure = %+v, %v", got, err)
 	}
 	if err := r.Release(ctx, "b"); !errors.Is(err, boom) {
 		t.Errorf("scripted Release = %v", err)
