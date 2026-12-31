@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -342,8 +343,10 @@ func TestRemovesSocketOnCleanup(t *testing.T) {
 	if len(entries) != 0 {
 		t.Errorf("the socket directory still has %d entries after cleanup", len(entries))
 	}
-	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Errorf("read on a connection left open at cleanup: err = %v, want EOF", err)
+	// A connection the agent had not yet accepted is reset by the kernel when
+	// the listener closes, so ECONNRESET means closed just as EOF does.
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("read on a connection left open at cleanup: err = %v, want EOF or ECONNRESET", err)
 	}
 	if c, err := (&net.Dialer{}).DialContext(context.Background(), "unix", socket); err == nil {
 		_ = c.Close()
