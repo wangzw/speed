@@ -16,6 +16,8 @@ import Skeleton from '@mui/material/Skeleton'
 import Switch from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import { useTheme } from '@mui/material/styles'
 import {
   ActionButton,
   CopyButton,
@@ -418,6 +420,9 @@ function SettingsPageBody({
   readonly operations: SettingsOperations
 }) {
   const { t } = useAdminUiTranslation()
+  const theme = useTheme()
+  const wide = useMediaQuery(theme.breakpoints.up('md'))
+  const namespaceMenu = useInertSelectMenu()
   const [selected, setSelected] = useState<string>(ALL)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
@@ -521,6 +526,9 @@ function SettingsPageBody({
     }
     return [...set].sort((a, b) => a.localeCompare(b))
   }, [allSettings.data])
+  // A language switch re-reads the namespaces; the chosen one stays an option meanwhile, so the select's value is always among its options.
+  const namespaceOptions =
+    selected === ALL || namespaces.includes(selected) ? namespaces : [selected, ...namespaces]
 
   const items = settings.data
   const pending = settings.isPending && items === undefined
@@ -984,30 +992,53 @@ function SettingsPageBody({
             flexShrink: 0,
           }}
         >
-          <SectionCard flushContent>
-            <List dense>
-              <ListItem disablePadding>
-                <ListItemButton
-                  selected={selected === ALL}
-                  aria-disabled={feedback.pending || undefined}
-                  onClick={() => navigate(ALL)}
-                >
-                  <ListItemText primary={t('settings.nav.all')} />
-                </ListItemButton>
-              </ListItem>
-              {namespaces.map((namespace) => (
-                <ListItem key={namespace} disablePadding>
+          {wide ? (
+            <SectionCard flushContent>
+              <List dense>
+                <ListItem disablePadding>
                   <ListItemButton
-                    selected={selected === namespace}
+                    selected={selected === ALL}
                     aria-disabled={feedback.pending || undefined}
-                    onClick={() => navigate(namespace)}
+                    onClick={() => navigate(ALL)}
                   >
-                    <ListItemText primary={namespace} />
+                    <ListItemText primary={t('settings.nav.all')} />
                   </ListItemButton>
                 </ListItem>
+                {namespaces.map((namespace) => (
+                  <ListItem key={namespace} disablePadding>
+                    <ListItemButton
+                      selected={selected === namespace}
+                      aria-disabled={feedback.pending || undefined}
+                      onClick={() => navigate(namespace)}
+                    >
+                      <ListItemText primary={namespace} />
+                    </ListItemButton>
+                  </ListItem>
+                ))}
+              </List>
+            </SectionCard>
+          ) : (
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label={t('settings.nav.select')}
+              value={selected}
+              disabled={feedback.pending}
+              onChange={(event) => navigate(event.target.value)}
+              slotProps={{
+                select: { ...namespaceMenu, displayEmpty: true },
+                inputLabel: { shrink: true },
+              }}
+            >
+              <MenuItem value={ALL}>{t('settings.nav.all')}</MenuItem>
+              {namespaceOptions.map((namespace) => (
+                <MenuItem key={namespace} value={namespace}>
+                  {namespace}
+                </MenuItem>
               ))}
-            </List>
-          </SectionCard>
+            </TextField>
+          )}
         </Box>
 
         {/* The sticky save bar sits under the section, not inside it, so the

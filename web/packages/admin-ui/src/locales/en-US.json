@@ -616,7 +616,8 @@
     },
     "nav": {
       "label": "Namespace navigation",
-      "all": "All namespaces"
+      "all": "All namespaces",
+      "select": "Namespace"
     },
     "loading": "Loading settings",
     "tableLabel": "Settings table",

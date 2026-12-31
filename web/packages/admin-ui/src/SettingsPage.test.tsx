@@ -5,7 +5,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { zhCN as muiZhCN } from '@mui/material/locale'
 import { useTheme } from '@mui/material/styles'
+import { useQuery } from '@tanstack/react-query'
 import { SettingsPage } from './SettingsPage.js'
+import { useAdminUiTranslation } from './internal/translation.js'
 import type { AdminSetting } from './operations.js'
 import { escapeRegExp } from '../test-utils/escape-regexp.js'
 import { buttonClasses } from '@mui/material/Button'
@@ -689,6 +691,94 @@ describe('SettingsPage', () => {
     await user.click(within(nav).getByText('mail'))
 
     await waitFor(() => expect(seen).toContain('mail'))
+  })
+
+  it('offers the namespaces as a labelled select below md and narrows the read on a choice', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    const seen: (string | undefined)[] = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSettings: (namespace) => {
+          seen.push(namespace)
+          return Promise.resolve([item, sessionItem])
+        },
+      }),
+    )
+    renderWithProviders(<SettingsPage />, { operations })
+    await screen.findByDisplayValue('5')
+
+    const nav = screen.getByRole('navigation', { name: zhCN.settings.nav.label })
+    expect(within(nav).queryByRole('list')).toBeNull()
+    const select = within(nav).getByRole('combobox', { name: zhCN.settings.nav.select })
+    expect(select).toHaveTextContent(zhCN.settings.nav.all)
+    await user.click(select)
+    const listbox = await screen.findByRole('listbox')
+    expect(
+      within(listbox).getAllByRole('option').map((option) => option.textContent),
+    ).toEqual([zhCN.settings.nav.all, 'authn', 'mail'])
+    await user.click(within(listbox).getByRole('option', { name: 'mail' }))
+
+    await waitFor(() => expect(seen).toContain('mail'))
+    expect(select).toHaveTextContent('mail')
+    await expectNoAxeViolations()
+  })
+
+  it('keeps the chosen namespace in the narrow select while a language switch re-reads its options', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    let read = (): Promise<AdminSetting[]> => Promise.resolve([item, sessionItem])
+    const operations = {
+      ...createAdminOperations(makeAdminBackend()),
+      // The production read keys by language, so a switch re-reads with no cached answer.
+      useSettings(namespace: string | undefined) {
+        const { i18n } = useAdminUiTranslation()
+        return useQuery({ queryKey: ['settings', namespace, i18n.language], queryFn: () => read() })
+      },
+    }
+    const warn = vi.spyOn(console, 'warn')
+    try {
+      const { i18n } = renderWithProviders(<SettingsPage />, { operations })
+      const select = await screen.findByRole('combobox', { name: zhCN.settings.nav.select })
+      await user.click(select)
+      await user.click(await screen.findByRole('option', { name: 'mail' }))
+      await waitFor(() => expect(select).toHaveTextContent('mail'))
+      read = () => new Promise(() => {})
+      await act(async () => {
+        await i18n.changeLanguage('en-US')
+      })
+      expect(select).toHaveTextContent('mail')
+      expect(warn.mock.calls.flat().join(' ')).not.toContain('out-of-range')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('disables the narrow namespace select while a batch save is in flight', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    let release: (() => void) | undefined
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSettings: () => Promise.resolve([item]),
+        setSetting: () =>
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+      }),
+    )
+    renderWithProviders(<SettingsPage />, { operations })
+    const input = await screen.findByDisplayValue('5')
+    await user.clear(input)
+    await user.type(input, '9')
+    await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+
+    const select = screen.getByRole('combobox', { name: zhCN.settings.nav.select })
+    await waitFor(() => expect(select).toHaveAttribute('aria-disabled', 'true'))
+
+    await act(async () => {
+      release?.()
+    })
   })
 
   it('writes every changed item from the sticky save bar', async () => {
