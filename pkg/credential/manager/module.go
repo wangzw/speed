@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"go.opentelemetry.io/otel/metric"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/vislake/speed/pkg/event/outbox"
 	"github.com/vislake/speed/pkg/internal/literal"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/loop"
 	"github.com/vislake/speed/pkg/observability"
 	"github.com/vislake/speed/pkg/settings"
 	"github.com/vislake/speed/pkg/tenant"
@@ -100,6 +102,22 @@ func Module() core.Module {
 			}
 			return p.init(reg)
 		},
+
+		Start: func(ctx context.Context, _ *core.Registry, instance any) error {
+			p, ok := instance.(*product)
+			if !ok || p == nil {
+				return fmt.Errorf("%s: the instance is %T, not the module's product", ModuleName, instance)
+			}
+			return p.start(ctx)
+		},
+
+		Stop: func(ctx context.Context, _ *core.Registry, instance any) error {
+			p, ok := instance.(*product)
+			if !ok || p == nil {
+				return nil
+			}
+			return p.stop(ctx)
+		},
 	}
 }
 
@@ -108,8 +126,35 @@ func Module() core.Module {
 type product struct {
 	*manager
 
-	// subscribe is m.subscribeMembers unless a case replaces it.
-	subscribe func(event.Bus) error
+	// meter is nil when the assembly has no MeterProvider.
+	meter metric.Meter
+
+	// These are the manager's subscribeMembers, registerGauges, renewRound,
+	// scanRound and reconcileMembers unless a case replaces them.
+	subscribe      func(event.Bus) error
+	gaugeRegistrar func(metric.Meter) (metric.Registration, error)
+	renewRun       func(context.Context) error
+	scanRun        func(context.Context) error
+	reconcileRun   func(context.Context) error
+
+	mu      sync.Mutex
+	gauges  metric.Registration
+	loops   []*loop.Loop
+	running bool
+}
+
+// wrapManager returns the product of m, whose meter is nil without a
+// MeterProvider.
+func wrapManager(m *manager, meter metric.Meter) *product {
+	return &product{
+		manager:        m,
+		meter:          meter,
+		subscribe:      m.subscribeMembers,
+		gaugeRegistrar: m.registerGauges,
+		renewRun:       m.renewRound,
+		scanRun:        m.scanRound,
+		reconcileRun:   m.reconcileMembers,
+	}
 }
 
 func configReaderOf(reg *core.Registry) (hostconfig.Reader, error) {
@@ -246,7 +291,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &product{manager: m, subscribe: m.subscribeMembers}, nil
+	return wrapManager(m, meter), nil
 }
 
 // kindModuleDisabled reports whether reg stood the module down, so the kinds

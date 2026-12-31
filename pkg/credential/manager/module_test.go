@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"go.opentelemetry.io/otel/metric/noop"
@@ -368,9 +369,66 @@ func TestModuleDescriptor(t *testing.T) {
 	if want := 5 + len(builtinKinds()); len(m.Resources) != want {
 		t.Errorf("Resources = %d entries, want %d", len(m.Resources), want)
 	}
-	if m.Prepare == nil || m.New == nil || m.Init == nil {
-		t.Error("the descriptor lacks Prepare, New or Init")
+	if m.Prepare == nil || m.New == nil || m.Init == nil || m.Start == nil || m.Stop == nil {
+		t.Error("the descriptor lacks Prepare, New, Init, Start or Stop")
 	}
+}
+
+// TestModuleStartsAndStopsLoops checks that driving the module to the start
+// stage starts the product's loops on the assembled clock and that ending the
+// drive stops them, leaving none of their timers armed.
+func TestModuleStartsAndStopsLoops(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		manual := clocktest.New(testEpoch)
+		var renews atomic.Int32
+		// The loops' timers fall due one tick after start. The tenant
+		// catalog's refresher arms a ticker on the same clock, due later.
+		loopTimers := func() int {
+			n := 0
+			for _, d := range manual.Deadlines() {
+				if d.Equal(testEpoch.Add(loopTick)) {
+					n++
+				}
+			}
+			return n
+		}
+		var p *product
+		a := moduleAssembly{
+			extra: []core.Module{moduleStandIn("stand-in.clock", manual, (*clock.Clock)(nil))},
+			start: true,
+			wrap: wrapNew(func(built *product) {
+				built.renewRun = func(context.Context) error {
+					renews.Add(1)
+					return nil
+				}
+			}),
+		}
+		err := driveModule(t, e, a, func(_ context.Context, reg *core.Registry) error {
+			p = productOf(t, reg)
+			p.mu.Lock()
+			running, loops := p.running, len(p.loops)
+			p.mu.Unlock()
+			if !running || loops != 2 {
+				t.Errorf("at the start stage the product runs %t with %d loops, want true with 2", running, loops)
+				return nil
+			}
+			startWaitFor(t, "the renewal round at start", func() bool { return renews.Load() == 1 })
+			startWaitFor(t, "the loops to arm their timers", func() bool { return loopTimers() == 2 })
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("assembling the module: %v", err)
+		}
+		if got := loopTimers(); got != 0 {
+			t.Errorf("loop timers still armed after the drive = %d, want none", got)
+		}
+		p.mu.Lock()
+		running := p.running
+		p.mu.Unlock()
+		if running {
+			t.Error("the product still runs after the drive")
+		}
+	})
 }
 
 // TestModuleAssembles checks that the module assembles around the database and
