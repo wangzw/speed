@@ -26,6 +26,7 @@ func TestUnsupportedOnWindows(t *testing.T) {
 		"Rmdir":     r.Rmdir("a"),
 		"Touch":     r.Touch("a"),
 		"Symlink":   r.Symlink("t", "a"),
+		"Readlink":  func() error { _, err := r.Readlink("a"); return err }(),
 		"Walk":      func() error { _, err := r.Walk(func(string, fs.FileInfo) error { return nil }); return err }(),
 		"Flock":     func() error { _, err := r.Flock(context.Background(), "a"); return err }(),
 	}

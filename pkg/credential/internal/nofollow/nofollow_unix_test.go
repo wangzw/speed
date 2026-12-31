@@ -805,3 +805,60 @@ func TestTouchCreatesAndRefreshes(t *testing.T) {
 		t.Errorf("t holds %q, want it unchanged", got)
 	}
 }
+
+// TestReadlink checks that Readlink returns the stored target of a link on the last level as written,
+// including a dangling, a relative and a very long one, refuses a link on a middle level, and fails
+// with fs.ErrInvalid on a last level that is not a link, fs.ErrNotExist on a missing path, and
+// fs.ErrClosed after Close.
+func TestReadlink(t *testing.T) {
+	r, root := openRoot(t)
+	outside := t.TempDir()
+	long := "/" + strings.Repeat("d/", 280) + "end"
+	symlink(t, outside, filepath.Join(root, "abs"))
+	symlink(t, "../relative/target", filepath.Join(root, "rel"))
+	symlink(t, "/nonexistent/dangling", filepath.Join(root, "dangling"))
+	symlink(t, long, filepath.Join(root, "long"))
+	mkdir(t, filepath.Join(root, "sub"))
+	symlink(t, "inner", filepath.Join(root, "sub", "link"))
+	symlink(t, outside, filepath.Join(root, "via"))
+	writeFile(t, filepath.Join(outside, "file"), "x")
+	symlink(t, "file", filepath.Join(outside, "inner-link"))
+	writeFile(t, filepath.Join(root, "regular"), "x")
+
+	for name, want := range map[string]string{
+		"abs":      outside,
+		"rel":      "../relative/target",
+		"dangling": "/nonexistent/dangling",
+		"long":     long,
+		"sub/link": "inner",
+	} {
+		if got, err := r.Readlink(name); err != nil || got != want {
+			t.Errorf("Readlink(%q) = %q, %v, want %q", name, got, err, want)
+		}
+	}
+
+	if _, err := r.Readlink("via/inner-link"); !errors.Is(err, ErrSymlink) {
+		t.Errorf("Readlink through a link on a middle level = %v, want ErrSymlink", err)
+	}
+	for _, name := range []string{"regular", "sub"} {
+		if _, err := r.Readlink(name); !errors.Is(err, fs.ErrInvalid) {
+			t.Errorf("Readlink(%q), which is not a link = %v, want fs.ErrInvalid", name, err)
+		}
+	}
+	for _, name := range []string{"absent", "sub/absent", "nodir/link"} {
+		if _, err := r.Readlink(name); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Readlink(%q), which does not exist = %v, want fs.ErrNotExist", name, err)
+		}
+	}
+	for _, name := range []string{"", ".", "/abs", "sub/../abs", "sub/"} {
+		if _, err := r.Readlink(name); !errors.Is(err, fs.ErrInvalid) {
+			t.Errorf("Readlink(%q) = %v, want fs.ErrInvalid", name, err)
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := r.Readlink("abs"); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("Readlink after Close = %v, want fs.ErrClosed", err)
+	}
+}
