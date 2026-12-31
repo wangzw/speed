@@ -82,6 +82,20 @@ type carrier struct {
 	envs map[envKey]envState
 
 	shutdown *stopper
+
+	// signingPlace serializes PlaceSocket and RemoveSocket, which look up,
+	// replace and retire the listener at an address. signingMu guards
+	// signingAt, the signing listeners this carrier holds by address.
+	signingPlace sync.Mutex
+	signingMu    sync.Mutex
+	signingAt    map[string]*signingListener
+
+	// lifecycleMu guards envLocks, the lock of each environment while an Open
+	// or a Close of it holds it, and helperRemovals, the removal of each
+	// environment's helper socket while the socket exists.
+	lifecycleMu    sync.Mutex
+	envLocks       map[envKey]chan struct{}
+	helperRemovals map[envKey]func(context.Context) error
 }
 
 func newCarrier(d deps) *carrier {
@@ -103,6 +117,10 @@ func newCarrier(d deps) *carrier {
 		cfg:        d.Config,
 		envs:       map[envKey]envState{},
 		shutdown:   newStopper(),
+
+		signingAt:      map[string]*signingListener{},
+		envLocks:       map[envKey]chan struct{}{},
+		helperRemovals: map[envKey]func(context.Context) error{},
 	}
 }
 

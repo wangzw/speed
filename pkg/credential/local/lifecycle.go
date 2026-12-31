@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"syscall"
 
 	"gorm.io/gorm/clause"
@@ -18,45 +17,25 @@ import (
 	"github.com/vislake/speed/pkg/tenant"
 )
 
-// lifecycleKey names one environment of one carrier in lifecycleTables.
-type lifecycleKey struct {
-	c   *carrier
-	env envKey
-}
-
-// lifecycleTables holds what Open and Close keep for an environment besides
-// its state: the lock that makes them exclude each other, present while one
-// of them runs, and the removal of the environment's helper socket, present
-// while the socket exists.
-var lifecycleTables = struct {
-	mu      sync.Mutex
-	locks   map[lifecycleKey]chan struct{}
-	helpers map[lifecycleKey]func(context.Context) error
-}{
-	locks:   map[lifecycleKey]chan struct{}{},
-	helpers: map[lifecycleKey]func(context.Context) error{},
-}
-
 // lockEnv takes the lock of environment key, waiting while another Open or
 // Close of it holds the lock. It answers an error wrapping ctx's error when
 // ctx ends while it waits.
 func (c *carrier) lockEnv(ctx context.Context, key envKey) (unlock func(), err error) {
-	k := lifecycleKey{c: c, env: key}
 	for {
-		lifecycleTables.mu.Lock()
-		busy, taken := lifecycleTables.locks[k]
+		c.lifecycleMu.Lock()
+		busy, taken := c.envLocks[key]
 		if !taken {
 			mine := make(chan struct{})
-			lifecycleTables.locks[k] = mine
-			lifecycleTables.mu.Unlock()
+			c.envLocks[key] = mine
+			c.lifecycleMu.Unlock()
 			return func() {
-				lifecycleTables.mu.Lock()
-				delete(lifecycleTables.locks, k)
-				lifecycleTables.mu.Unlock()
+				c.lifecycleMu.Lock()
+				delete(c.envLocks, key)
+				c.lifecycleMu.Unlock()
 				close(mine)
 			}, nil
 		}
-		lifecycleTables.mu.Unlock()
+		c.lifecycleMu.Unlock()
 		select {
 		case <-busy:
 		case <-ctx.Done():
@@ -68,29 +47,28 @@ func (c *carrier) lockEnv(ctx context.Context, key envKey) (unlock func(), err e
 
 // hasHelperRemoval reports whether environment key has a helper socket.
 func (c *carrier) hasHelperRemoval(key envKey) bool {
-	lifecycleTables.mu.Lock()
-	defer lifecycleTables.mu.Unlock()
-	_, ok := lifecycleTables.helpers[lifecycleKey{c: c, env: key}]
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	_, ok := c.helperRemovals[key]
 	return ok
 }
 
 // keepHelperRemoval records remove as the removal of the helper socket of
 // environment key.
 func (c *carrier) keepHelperRemoval(key envKey, remove func(context.Context) error) {
-	lifecycleTables.mu.Lock()
-	defer lifecycleTables.mu.Unlock()
-	lifecycleTables.helpers[lifecycleKey{c: c, env: key}] = remove
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	c.helperRemovals[key] = remove
 }
 
 // removeHelperSocket removes the helper socket of environment key, when it
 // has one, and forgets the removal whether or not it succeeds: a removal
 // that fails has still closed the listener and deleted the socket file.
 func (c *carrier) removeHelperSocket(ctx context.Context, key envKey) error {
-	k := lifecycleKey{c: c, env: key}
-	lifecycleTables.mu.Lock()
-	remove, ok := lifecycleTables.helpers[k]
-	delete(lifecycleTables.helpers, k)
-	lifecycleTables.mu.Unlock()
+	c.lifecycleMu.Lock()
+	remove, ok := c.helperRemovals[key]
+	delete(c.helperRemovals, key)
+	c.lifecycleMu.Unlock()
 	if !ok {
 		return nil
 	}
