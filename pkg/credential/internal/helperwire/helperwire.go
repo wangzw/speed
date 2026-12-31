@@ -62,8 +62,9 @@ type Reply struct {
 	Retry    bool   `json:"retry,omitempty"` // The carrier is stopping; the helper treats the channel as unreachable.
 }
 
-// ReadConf reads one Conf object from r, reading at most 64 KiB, and ignores
-// anything after the object. A missing required field, a retry_for that
+// ReadConf reads one Conf object from r and ignores anything after the object.
+// It reads up to one byte beyond 64 KiB, which tells an object over the limit
+// from one that ends at it. A missing required field, a retry_for that
 // time.ParseDuration cannot parse or that is negative, an unknown channel
 // kind or an object over the limit gives an error wrapping ErrMalformed.
 func ReadConf(r io.Reader) (Conf, error) {
@@ -134,8 +135,9 @@ func EncodeRequest(w io.Writer, q Request) error {
 	return writeAll(w, b, "request")
 }
 
-// DecodeRequest reads one Request object from r, reading at most MaxRequest
-// bytes, and ignores anything after the object. A missing or empty path or an
+// DecodeRequest reads one Request object from r and ignores anything after
+// the object. It reads up to one byte beyond MaxRequest, which tells an object
+// over the limit from one that ends at it. A missing or empty path or an
 // object over the limit gives an error wrapping ErrMalformed. Absent or empty
 // Args, Stdin and HostKey decode as nil.
 func DecodeRequest(r io.Reader) (Request, error) {
@@ -173,10 +175,11 @@ func EncodeReply(w io.Writer, p Reply) error {
 	return writeAll(w, b, "reply")
 }
 
-// DecodeReply reads one Reply object from r, reading at most MaxReply bytes,
-// and ignores anything after the object. A missing exit_code or an object
-// over the limit gives an error wrapping ErrMalformed. An absent or empty
-// Stdout decodes as nil.
+// DecodeReply reads one Reply object from r and ignores anything after the
+// object. It reads up to one byte beyond MaxReply, which tells an object over
+// the limit from one that ends at it. A missing exit_code or an object over
+// the limit gives an error wrapping ErrMalformed. An absent or empty Stdout
+// decodes as nil.
 func DecodeReply(r io.Reader) (Reply, error) {
 	var f struct {
 		Stdout   []byte `json:"stdout"`
