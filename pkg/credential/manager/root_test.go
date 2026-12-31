@@ -74,13 +74,14 @@ func newRootFixtureAt(t *testing.T, e engine, dir string) rootFixture {
 func (f rootFixture) replica(t *testing.T) (*rootGuard, *rootLogSink) {
 	t.Helper()
 	m, err := newManager(deps{
-		DB:        f.tm.database.DB(),
-		Dialect:   f.tm.database.Dialect(),
-		Tunables:  newFakeTunables(),
-		Config:    config{directoryRoot: f.dir},
-		Clock:     f.tm.clock,
-		Catalog:   f.tm.database.roster,
-		TxCatalog: f.tm.m.txCatalog,
+		DB:         f.tm.database.DB(),
+		Dialect:    f.tm.database.Dialect(),
+		BlindIndex: f.tm.database.BlindIndex,
+		Tunables:   newFakeTunables(),
+		Config:     config{directoryRoot: f.dir},
+		Clock:      f.tm.clock,
+		Catalog:    f.tm.database.roster,
+		TxCatalog:  f.tm.m.txCatalog,
 	})
 	if err != nil {
 		t.Fatalf("building the second replica: %v", err)
