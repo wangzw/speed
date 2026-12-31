@@ -79,13 +79,17 @@ const (
 	CodeFinished Code = "finished"
 	// CodeInvalid means the request cannot be decoded or its content is not acceptable.
 	CodeInvalid Code = "invalid"
+	// CodeNotDirectory means a write-file with Parents found a path element on the way that
+	// exists and is not a directory, a symbolic link included.
+	CodeNotDirectory Code = "not-directory"
 )
 
-// Validate rejects a value outside the twelve codes, the empty one included.
+// Validate rejects a value outside the thirteen codes, the empty one included.
 func (c Code) Validate() error {
 	switch c {
 	case CodeOK, CodeNotFound, CodeNotRegular, CodeIsDirectory, CodePermission, CodeTooLarge,
-		CodeMountTarget, CodeStaleGeneration, CodeNoInput, CodeNoTTY, CodeFinished, CodeInvalid:
+		CodeMountTarget, CodeStaleGeneration, CodeNoInput, CodeNoTTY, CodeFinished, CodeInvalid,
+		CodeNotDirectory:
 		return nil
 	}
 	return fmt.Errorf("wire: unknown result code %q", string(c))
@@ -444,11 +448,19 @@ func (r ReadFileResponse) Validate() error {
 // WriteFileRequest announces a file of Size bytes to write at Path, which is not empty and holds
 // no NUL. Size is at least 0. Limit is the largest size in bytes the caller accepts; it is
 // required and positive, so a header that leaves it out is rejected.
+//
+// Mode holds the permission bits of the file, within 0o777; 0 means the default, and a header
+// without the key decodes as 0. Parents asks for the missing directories on Path to be created.
 type WriteFileRequest struct {
-	Path  string `json:"path"`
-	Size  int64  `json:"size"`
-	Limit int64  `json:"limit"`
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	Limit   int64  `json:"limit"`
+	Mode    uint32 `json:"mode"`
+	Parents bool   `json:"parents"`
 }
+
+// maxFileMode is the permission bits a WriteFileRequest may carry.
+const maxFileMode = 0o777
 
 // Validate implements Message.
 func (r WriteFileRequest) Validate() error {
@@ -461,6 +473,9 @@ func (r WriteFileRequest) Validate() error {
 	if err := nonNegative("size", r.Size); err != nil {
 		return err
 	}
+	if r.Mode&^maxFileMode != 0 {
+		return fmt.Errorf("wire: write-file: mode %#o has bits beyond the permission bits", r.Mode)
+	}
 	return positive("limit", r.Limit)
 }
 
@@ -471,6 +486,46 @@ type WriteFileResponse struct {
 
 // Validate implements Message.
 func (r WriteFileResponse) Validate() error { return r.Code.Validate() }
+
+// RemoveFileRequest asks for the file at Path to be removed, without following a symbolic link.
+// Path is not empty and holds no NUL.
+type RemoveFileRequest struct {
+	Path string `json:"path"`
+}
+
+// Validate implements Message.
+func (r RemoveFileRequest) Validate() error {
+	if r.Path == "" {
+		return errors.New("wire: remove-file: path is empty")
+	}
+	return validText("path", r.Path)
+}
+
+// RemoveFileResponse answers a remove-file once the end frame has arrived. Code is CodeOK when
+// the file was removed or it does not exist, and also when a directory on its path does not
+// exist or is not a directory; CodeIsDirectory, CodePermission, CodeMountTarget when the file
+// system answers EBUSY, or CodeInvalid for a path the supervisor cannot use.
+type RemoveFileResponse struct {
+	Code Code `json:"code"`
+}
+
+// Validate implements Message.
+func (r RemoveFileResponse) Validate() error { return r.Code.Validate() }
+
+// ServeCallsRequest is the first frame serve-calls reads, a header frame. CallLimit is the most
+// bytes of a request body or an answer body a call may carry, from 1 to MaxCallLimit; a header
+// that leaves it out is rejected instead of decoding as 0.
+type ServeCallsRequest struct {
+	CallLimit int64 `json:"call_limit"`
+}
+
+// Validate implements Message.
+func (r ServeCallsRequest) Validate() error {
+	if r.CallLimit < 1 || r.CallLimit > MaxCallLimit {
+		return fmt.Errorf("wire: serve-calls: call limit %d, want 1 to %d", r.CallLimit, int64(MaxCallLimit))
+	}
+	return nil
+}
 
 const int64Size = 8
 

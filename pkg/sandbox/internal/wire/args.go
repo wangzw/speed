@@ -13,16 +13,18 @@ type Subcommand string
 
 // The subcommands. SubIdle is the program run as a sandbox's idle process.
 const (
-	SubRun       Subcommand = "run"
-	SubInput     Subcommand = "input"
-	SubResize    Subcommand = "resize"
-	SubCancel    Subcommand = "cancel"
-	SubStatus    Subcommand = "status"
-	SubOutput    Subcommand = "output"
-	SubDiscard   Subcommand = "discard"
-	SubReadFile  Subcommand = "read-file"
-	SubWriteFile Subcommand = "write-file"
-	SubIdle      Subcommand = "idle"
+	SubRun        Subcommand = "run"
+	SubInput      Subcommand = "input"
+	SubResize     Subcommand = "resize"
+	SubCancel     Subcommand = "cancel"
+	SubStatus     Subcommand = "status"
+	SubOutput     Subcommand = "output"
+	SubDiscard    Subcommand = "discard"
+	SubReadFile   Subcommand = "read-file"
+	SubWriteFile  Subcommand = "write-file"
+	SubRemoveFile Subcommand = "remove-file"
+	SubServeCalls Subcommand = "serve-calls"
+	SubIdle       Subcommand = "idle"
 )
 
 // maxCommandIDLen is the longest command ID: a file name's limit, since the ID names a directory
@@ -34,7 +36,7 @@ const maxCommandIDLen = 255
 var (
 	// ErrVersionMismatch is returned when the first argument is not Version.
 	ErrVersionMismatch = errors.New("wire: unsupported calling convention version")
-	// ErrUnknownSubcommand is returned when the subcommand is not one of the ten.
+	// ErrUnknownSubcommand is returned when the subcommand is not one of the twelve.
 	ErrUnknownSubcommand = errors.New("wire: unknown subcommand")
 	// ErrBadArgs is returned when the arguments do not fit the subcommand: a missing or
 	// unexpected command ID, an invalid one, or extra arguments.
@@ -46,7 +48,7 @@ func takesCommandID(sub Subcommand) (takes, known bool) {
 	switch sub {
 	case SubRun, SubInput, SubResize, SubCancel, SubOutput, SubDiscard:
 		return true, true
-	case SubStatus, SubReadFile, SubWriteFile, SubIdle:
+	case SubStatus, SubReadFile, SubWriteFile, SubRemoveFile, SubServeCalls, SubIdle:
 		return false, true
 	default:
 		return false, false

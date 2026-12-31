@@ -21,14 +21,16 @@ var argsCases = []struct {
 	{SubStatus, "", []string{"1", "status"}},
 	{SubReadFile, "", []string{"1", "read-file"}},
 	{SubWriteFile, "", []string{"1", "write-file"}},
+	{SubRemoveFile, "", []string{"1", "remove-file"}},
+	{SubServeCalls, "", []string{"1", "serve-calls"}},
 	{SubIdle, "", []string{"idle"}},
 }
 
 // TestArgsRoundTrip checks that every subcommand's argument vector parses back to the same
 // subcommand and command ID, and that valid command IDs up to the length limit are accepted.
 func TestArgsRoundTrip(t *testing.T) {
-	if len(argsCases) != 10 {
-		t.Fatalf("the cases cover %d subcommands, want all 10", len(argsCases))
+	if len(argsCases) != 12 {
+		t.Fatalf("the cases cover %d subcommands, want all 12", len(argsCases))
 	}
 	for _, c := range argsCases {
 		got := Args(c.sub, c.id)
@@ -70,6 +72,11 @@ func TestParseArgsRejects(t *testing.T) {
 		{"output without ID", []string{"1", "output"}, ErrBadArgs},
 		{"status with ID", []string{"1", "status", "c1"}, ErrBadArgs},
 		{"read-file with ID", []string{"1", "read-file", "c1"}, ErrBadArgs},
+		{"remove-file with ID", []string{"1", "remove-file", "c1"}, ErrBadArgs},
+		{"serve-calls with ID", []string{"1", "serve-calls", "c1"}, ErrBadArgs},
+		{"call as a subcommand", []string{"1", "call"}, ErrUnknownSubcommand},
+		{"call without version", []string{"call"}, ErrVersionMismatch},
+		{"serve-calls without version", []string{"serve-calls"}, ErrVersionMismatch},
 		{"extra argument", []string{"1", "run", "c1", "x"}, ErrBadArgs},
 		{"idle with extra", []string{"idle", "x"}, ErrBadArgs},
 		{"empty ID", []string{"1", "run", ""}, ErrBadArgs},

@@ -27,6 +27,14 @@ const (
 	KindAck Kind = 'A'
 	// KindEnd ends a request or a response. Its payload is empty.
 	KindEnd Kind = 'E'
+	// KindCall carries a request that serve-calls writes to its standard output; see
+	// CallRequest.
+	KindCall Kind = 'C'
+	// KindReply carries the answer to a KindCall frame, written to serve-calls's standard
+	// input; see CallReply.
+	KindReply Kind = 'R'
+	// KindKeepalive keeps an idle serve-calls connection open. Its payload is empty.
+	KindKeepalive Kind = 'K'
 )
 
 // Frame is one unit on the wire: 1 byte of kind, 4 bytes of big-endian payload length, the payload.
@@ -38,7 +46,7 @@ type Frame struct {
 var (
 	// ErrOversize is returned when a frame's payload exceeds the limit.
 	ErrOversize = errors.New("wire: frame payload exceeds the limit")
-	// ErrMalformed is returned for an unknown frame kind or a non-empty end frame.
+	// ErrMalformed is returned for an unknown frame kind, or a non-empty end or keepalive frame.
 	ErrMalformed = errors.New("wire: malformed frame")
 )
 
@@ -46,18 +54,21 @@ const frameHeaderSize = 5
 
 func validKind(k Kind) bool {
 	switch k {
-	case KindHeader, KindData, KindAck, KindEnd:
+	case KindHeader, KindData, KindAck, KindEnd, KindCall, KindReply, KindKeepalive:
 		return true
 	default:
 		return false
 	}
 }
 
-// WriteFrame writes f in one Write call. It rejects an unknown kind or a non-empty end frame with
-// ErrMalformed and a payload longer than the length field holds with ErrOversize. Staying within
-// MaxHeaderPayload or MaxDataPayload is the caller's duty.
+// mustBeEmpty reports whether frames of kind k carry no payload.
+func mustBeEmpty(k Kind) bool { return k == KindEnd || k == KindKeepalive }
+
+// WriteFrame writes f in one Write call. It rejects an unknown kind or a non-empty end or
+// keepalive frame with ErrMalformed and a payload longer than the length field holds with
+// ErrOversize. Staying within MaxHeaderPayload or MaxDataPayload is the caller's duty.
 func WriteFrame(w io.Writer, f Frame) error {
-	if !validKind(f.Kind) || (f.Kind == KindEnd && len(f.Payload) != 0) {
+	if !validKind(f.Kind) || (mustBeEmpty(f.Kind) && len(f.Payload) != 0) {
 		return fmt.Errorf("%w: kind %q with %d payload bytes", ErrMalformed, byte(f.Kind), len(f.Payload))
 	}
 	if uint64(len(f.Payload)) > math.MaxUint32 {
@@ -73,8 +84,8 @@ func WriteFrame(w io.Writer, f Frame) error {
 
 // ReadFrame reads one frame whose payload is at most limit bytes. The length comes from the
 // other side, so a longer one is answered with ErrOversize before the payload is read or
-// allocated. An unknown kind or a non-empty end frame is ErrMalformed. End of input at a frame
-// boundary is io.EOF; end of input inside a frame is io.ErrUnexpectedEOF.
+// allocated. An unknown kind or a non-empty end or keepalive frame is ErrMalformed. End of input
+// at a frame boundary is io.EOF; end of input inside a frame is io.ErrUnexpectedEOF.
 func ReadFrame(r io.Reader, limit int) (Frame, error) {
 	var head [frameHeaderSize]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {
@@ -88,8 +99,8 @@ func ReadFrame(r io.Reader, limit int) (Frame, error) {
 	if int64(n) > int64(limit) {
 		return Frame{}, fmt.Errorf("%w: %d bytes, limit %d", ErrOversize, n, limit)
 	}
-	if kind == KindEnd && n != 0 {
-		return Frame{}, fmt.Errorf("%w: end frame with %d payload bytes", ErrMalformed, n)
+	if mustBeEmpty(kind) && n != 0 {
+		return Frame{}, fmt.Errorf("%w: %q frame with %d payload bytes", ErrMalformed, head[0], n)
 	}
 	payload := make([]byte, n)
 	if _, err := io.ReadFull(r, payload); err != nil {

@@ -13,6 +13,8 @@ const (
 	RecordDir      = "/.speed-sandbox-record"
 	SupervisorDir  = "/.speed-sandbox"
 	GenerationPath = SupervisorDir + "/generation"
+	// CallPath is the program a process in the sandbox runs to send a request out.
+	CallPath = SupervisorDir + "/call"
 )
 
 // Names inside the record directory. CommandsDir, BootFile, ClaimFile,
@@ -26,6 +28,10 @@ const (
 	StatusFile  = "status"
 	ProcFile    = "proc"
 	CtlSocket   = "ctl"
+	// CallsSocket is the socket serve-calls listens on, directly under the record
+	// directory's root. Its name and the messages that cross it, see WriteSocketRequest and
+	// WriteSocketReply, are fixed across versions: call and serve-calls may be of different ones.
+	CallsSocket = "calls"
 	// The stream directories and the segment names inside them are fixed because any
 	// version of idle must read them to measure the streams' lengths when it declares a
 	// command lost.

@@ -2,6 +2,7 @@ package wire
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,7 +46,12 @@ func msgTestCases() []msgTestCase {
 		{"ReadFileRequest", ReadFileRequest{Path: "/etc/hosts", Limit: 100}, func() Message { return new(ReadFileRequest) }},
 		{"ReadFileResponse", ReadFileResponse{Code: CodeOK, Size: 12}, func() Message { return new(ReadFileResponse) }},
 		{"WriteFileRequest", WriteFileRequest{Path: "/tmp/x", Size: 5, Limit: 10}, func() Message { return new(WriteFileRequest) }},
+		{"WriteFileRequestOptions", WriteFileRequest{Path: "/tmp/x/y", Size: 5, Limit: 10, Mode: 0o640, Parents: true}, func() Message { return new(WriteFileRequest) }},
 		{"WriteFileResponse", WriteFileResponse{Code: CodeMountTarget}, func() Message { return new(WriteFileResponse) }},
+		{"WriteFileResponseNotDirectory", WriteFileResponse{Code: CodeNotDirectory}, func() Message { return new(WriteFileResponse) }},
+		{"RemoveFileRequest", RemoveFileRequest{Path: "/tmp/x"}, func() Message { return new(RemoveFileRequest) }},
+		{"RemoveFileResponse", RemoveFileResponse{Code: CodeMountTarget}, func() Message { return new(RemoveFileResponse) }},
+		{"ServeCallsRequest", ServeCallsRequest{CallLimit: 1 << 20}, func() Message { return new(ServeCallsRequest) }},
 	}
 }
 
@@ -138,6 +144,10 @@ func TestMessagesRejectMissingFields(t *testing.T) {
 		"read-file response no code":    {`{"size":1}`, new(ReadFileResponse)},
 		"write-file without path":       {`{"size":1,"limit":1}`, new(WriteFileRequest)},
 		"write-file response no code":   {`{}`, new(WriteFileResponse)},
+		"remove-file without path":      {`{}`, new(RemoveFileRequest)},
+		"remove-file with empty path":   {`{"path":""}`, new(RemoveFileRequest)},
+		"remove-file response no code":  {`{}`, new(RemoveFileResponse)},
+		"serve-calls without limit":     {`{}`, new(ServeCallsRequest)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := DecodeMessage([]byte(tc.payload), tc.msg); err == nil {
@@ -187,6 +197,15 @@ func TestMessagesRejectOutOfRange(t *testing.T) {
 		"write-file negative limit": WriteFileRequest{Path: "/a", Limit: -1},
 		"write-file zero limit":     WriteFileRequest{Path: "/a"},
 		"write-file NUL path":       WriteFileRequest{Path: "/a\x00", Limit: 1},
+		"write-file mode 01000":     WriteFileRequest{Path: "/a", Limit: 1, Mode: 0o1000},
+		"write-file mode setuid":    WriteFileRequest{Path: "/a", Limit: 1, Mode: 0o4755},
+		"write-file mode high bit":  WriteFileRequest{Path: "/a", Limit: 1, Mode: 1 << 31},
+		"remove-file empty path":    RemoveFileRequest{},
+		"remove-file NUL path":      RemoveFileRequest{Path: "/a\x00"},
+		"remove-file unknown code":  RemoveFileResponse{Code: "removed"},
+		"serve-calls zero limit":    ServeCallsRequest{},
+		"serve-calls negative":      ServeCallsRequest{CallLimit: -1},
+		"serve-calls over uint32":   ServeCallsRequest{CallLimit: math.MaxUint32 + 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := EncodeMessage(m); err == nil {
@@ -205,6 +224,13 @@ func TestMessagesRejectOutOfRange(t *testing.T) {
 		"negative written":    {`{"code":"ok","written":-5}`, new(InputResponse)},
 		"negative file size":  {`{"code":"ok","size":-5}`, new(ReadFileResponse)},
 		"negative limit":      {`{"path":"/a","size":1,"limit":-1}`, new(WriteFileRequest)},
+		"negative mode":       {`{"path":"/a","size":1,"limit":1,"mode":-1}`, new(WriteFileRequest)},
+		"mode above uint32":   {`{"path":"/a","size":1,"limit":1,"mode":4294967296}`, new(WriteFileRequest)},
+		"mode beyond 0777":    {`{"path":"/a","size":1,"limit":1,"mode":512}`, new(WriteFileRequest)},
+		"parents not boolean": {`{"path":"/a","size":1,"limit":1,"parents":1}`, new(WriteFileRequest)},
+		"call limit zero":     {`{"call_limit":0}`, new(ServeCallsRequest)},
+		"call limit negative": {`{"call_limit":-1}`, new(ServeCallsRequest)},
+		"call limit too big":  {`{"call_limit":4294967296}`, new(ServeCallsRequest)},
 	} {
 		t.Run("decode "+name, func(t *testing.T) {
 			if err := DecodeMessage([]byte(tc.payload), tc.msg); err == nil {
@@ -214,15 +240,16 @@ func TestMessagesRejectOutOfRange(t *testing.T) {
 	}
 }
 
-// TestCodeSetIsClosed checks that the response codes are exactly the twelve listed, each valid, and
-// that any other or non-string code is refused on validation, decoding and encoding.
+// TestCodeSetIsClosed checks that the response codes are exactly the thirteen listed, each valid,
+// and that any other or non-string code is refused on validation, decoding and encoding.
 func TestCodeSetIsClosed(t *testing.T) {
 	all := []Code{
 		CodeOK, CodeNotFound, CodeNotRegular, CodeIsDirectory, CodePermission, CodeTooLarge,
 		CodeMountTarget, CodeStaleGeneration, CodeNoInput, CodeNoTTY, CodeFinished, CodeInvalid,
+		CodeNotDirectory,
 	}
-	if len(all) != 12 {
-		t.Fatalf("%d codes, want 12", len(all))
+	if len(all) != 13 {
+		t.Fatalf("%d codes, want 13", len(all))
 	}
 	seen := map[Code]bool{}
 	for _, c := range all {
@@ -250,6 +277,122 @@ func TestCodeSetIsClosed(t *testing.T) {
 	}
 	if err := DecodeMessage([]byte(`{"code":7}`), new(SimpleResponse)); err == nil {
 		t.Error("a numeric code accepted")
+	}
+}
+
+// TestWriteFileOptions checks that the mode and parents of a write-file request travel as the keys
+// mode and parents, that a header without them decodes to their zero values, and that a mode with
+// bits beyond 0o777 is refused.
+func TestWriteFileOptions(t *testing.T) {
+	p, err := EncodeMessage(WriteFileRequest{Path: "/a/b", Size: 1, Limit: 2, Mode: 0o600, Parents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"path":"/a/b","size":1,"limit":2,"mode":384,"parents":true}`
+	if string(p) != want {
+		t.Errorf("encoded = %s, want %s", p, want)
+	}
+
+	var old WriteFileRequest
+	if err := DecodeMessage([]byte(`{"path":"/a","size":3,"limit":4}`), &old); err != nil {
+		t.Fatalf("a header without the new keys: %v", err)
+	}
+	if old != (WriteFileRequest{Path: "/a", Size: 3, Limit: 4}) {
+		t.Errorf("a header without the new keys decoded to %+v, want zero Mode and Parents", old)
+	}
+
+	for _, mode := range []uint32{0, 0o644, 0o700, 0o777} {
+		if _, err := EncodeMessage(WriteFileRequest{Path: "/a", Limit: 1, Mode: mode}); err != nil {
+			t.Errorf("mode %#o rejected: %v", mode, err)
+		}
+	}
+	for _, mode := range []uint32{0o1000, 0o1777, 0o2755, 0o4755, 1 << 16, math.MaxUint32} {
+		if _, err := EncodeMessage(WriteFileRequest{Path: "/a", Limit: 1, Mode: mode}); err == nil {
+			t.Errorf("mode %#o accepted", mode)
+		}
+	}
+	if err := DecodeMessage([]byte(`{"path":"/a","size":0,"limit":1,"mode":1023}`), new(WriteFileRequest)); err == nil {
+		t.Error("a decoded mode of 0o1777 accepted")
+	}
+}
+
+// TestRemoveFileMessages checks the remove-file header and response: their encoding, the strict
+// decoding of both, and the five codes a response answers.
+func TestRemoveFileMessages(t *testing.T) {
+	p, err := EncodeMessage(RemoveFileRequest{Path: "/a/b"})
+	if err != nil || string(p) != `{"path":"/a/b"}` {
+		t.Fatalf("request encoded = %s, %v", p, err)
+	}
+	var req RemoveFileRequest
+	if err := DecodeMessage(p, &req); err != nil || req.Path != "/a/b" {
+		t.Fatalf("request decoded = %+v, %v", req, err)
+	}
+	for name, in := range map[string]string{
+		"unknown field": `{"path":"/a","mode":1}`,
+		"no path":       `{}`,
+		"empty path":    `{"path":""}`,
+		"NUL in path":   `{"path":"/a\u0000"}`,
+		"null path":     `{"path":null}`,
+	} {
+		if err := DecodeMessage([]byte(in), new(RemoveFileRequest)); err == nil {
+			t.Errorf("request, %s: %s accepted", name, in)
+		}
+	}
+	for _, c := range []Code{CodeOK, CodeIsDirectory, CodePermission, CodeMountTarget, CodeInvalid} {
+		p, err := EncodeMessage(RemoveFileResponse{Code: c})
+		if err != nil || string(p) != `{"code":"`+string(c)+`"}` {
+			t.Fatalf("response with %q encoded = %s, %v", c, p, err)
+		}
+		var resp RemoveFileResponse
+		if err := DecodeMessage(p, &resp); err != nil || resp.Code != c {
+			t.Errorf("response with %q decoded = %+v, %v", c, resp, err)
+		}
+	}
+	for name, in := range map[string]string{
+		"unknown field": `{"code":"ok","size":1}`,
+		"no code":       `{}`,
+		"unknown code":  `{"code":"removed"}`,
+	} {
+		if err := DecodeMessage([]byte(in), new(RemoveFileResponse)); err == nil {
+			t.Errorf("response, %s: %s accepted", name, in)
+		}
+	}
+}
+
+// TestServeCallsRequest checks that the call limit of a serve-calls request is accepted from 1 to
+// math.MaxUint32 and refused outside that range or when it is missing.
+func TestServeCallsRequest(t *testing.T) {
+	for _, limit := range []int64{1, 4096, 1 << 20, math.MaxUint32} {
+		p, err := EncodeMessage(ServeCallsRequest{CallLimit: limit})
+		if err != nil {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
+		var got ServeCallsRequest
+		if err := DecodeMessage(p, &got); err != nil || got.CallLimit != limit {
+			t.Errorf("limit %d: decoded %+v, %v from %s", limit, got, err, p)
+		}
+	}
+	p, _ := EncodeMessage(ServeCallsRequest{CallLimit: 7})
+	if string(p) != `{"call_limit":7}` {
+		t.Errorf("encoded = %s", p)
+	}
+	for _, limit := range []int64{0, -1, math.MaxUint32 + 1, math.MaxInt64, math.MinInt64} {
+		if _, err := EncodeMessage(ServeCallsRequest{CallLimit: limit}); err == nil {
+			t.Errorf("encoding limit %d accepted", limit)
+		}
+	}
+	for name, in := range map[string]string{
+		"missing":       `{}`,
+		"zero":          `{"call_limit":0}`,
+		"negative":      `{"call_limit":-5}`,
+		"over uint32":   `{"call_limit":4294967296}`,
+		"string":        `{"call_limit":"1"}`,
+		"unknown field": `{"call_limit":1,"limit":1}`,
+		"trailing":      `{"call_limit":1} {}`,
+	} {
+		if err := DecodeMessage([]byte(in), new(ServeCallsRequest)); err == nil {
+			t.Errorf("%s: %s accepted", name, in)
+		}
 	}
 }
 
