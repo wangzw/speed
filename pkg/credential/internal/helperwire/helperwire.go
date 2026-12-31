@@ -31,10 +31,11 @@ const (
 // Conf is the content of a helper's conf file. Path, Channel and RetryFor are
 // required.
 type Conf struct {
-	Path     string  `json:"path"`             // Path of the helper item in the plan.
-	Channel  Channel `json:"channel"`          // Channel the carrier gave for reaching the platform.
-	RetryFor string  `json:"retry_for"`        // time.Duration text; how long to retry an unreachable platform, "0s" for never.
-	Socket   string  `json:"socket,omitempty"` // Path serve listens on, for the ssh-agent convention.
+	Path     string  `json:"path"`               // Path of the helper item in the plan.
+	Channel  Channel `json:"channel"`            // Channel the carrier gave for reaching the platform.
+	RetryFor string  `json:"retry_for"`          // time.Duration text; how long to retry an unreachable platform, "0s" for never.
+	Socket   string  `json:"socket,omitempty"`   // Path serve listens on, for the ssh-agent convention.
+	NoStdin  bool    `json:"no_stdin,omitempty"` // When true the helper does not read standard input and Request.Stdin is empty.
 }
 
 // Channel names how the helper reaches the platform. Kind is "call" or

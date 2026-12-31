@@ -135,6 +135,45 @@ func TestConfRoundTrip(t *testing.T) {
 	}
 }
 
+// TestConfNoStdin checks that no_stdin survives a write and a read when true, decodes as false
+// when the key is absent, and is not written when false.
+func TestConfNoStdin(t *testing.T) {
+	base := Conf{Path: "bin/aws", Channel: Channel{Kind: "unix", Path: "/run/credential.sock"}, RetryFor: "5s"}
+
+	set := base
+	set.NoStdin = true
+	var buf bytes.Buffer
+	if err := WriteConf(&buf, set); err != nil {
+		t.Fatalf("WriteConf: %v", err)
+	}
+	if got := wireMap(t, buf.Bytes())["no_stdin"]; got != true {
+		t.Errorf("no_stdin in %s = %v, want true", buf.Bytes(), got)
+	}
+	got, err := ReadConf(&buf)
+	if err != nil {
+		t.Fatalf("ReadConf: %v", err)
+	}
+	if !got.NoStdin || !reflect.DeepEqual(got, set) {
+		t.Errorf("ReadConf = %+v, want %+v", got, set)
+	}
+
+	got, err = ReadConf(strings.NewReader(validConfJSON))
+	if err != nil {
+		t.Fatalf("ReadConf without the key: %v", err)
+	}
+	if got.NoStdin {
+		t.Errorf("a conf without no_stdin decoded NoStdin = true")
+	}
+
+	buf.Reset()
+	if err := WriteConf(&buf, base); err != nil {
+		t.Fatalf("WriteConf: %v", err)
+	}
+	if _, ok := wireMap(t, buf.Bytes())["no_stdin"]; ok {
+		t.Errorf("a false NoStdin was written: %s", buf.Bytes())
+	}
+}
+
 // TestChannelKinds checks that call and unix channels are accepted and that a call channel
 // without a service, an unknown kind and an empty path are rejected.
 func TestChannelKinds(t *testing.T) {
