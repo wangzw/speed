@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -550,6 +551,35 @@ func (r *Root) Symlink(target, name string) error {
 	}
 	defer d.close()
 	return pathErr("symlink", name, unix.Symlinkat(target, d.fd, last))
+}
+
+// Readlink returns the target of the symbolic link name exactly as stored,
+// without resolving it. A link on a middle level fails with ErrSymlink, and a
+// last level that is not a symbolic link with an error wrapping fs.ErrInvalid.
+func (r *Root) Readlink(name string) (string, error) {
+	if err := r.enter("readlink", name); err != nil {
+		return "", err
+	}
+	defer r.h.mu.RUnlock()
+	d, last, err := r.parentOf("readlink", name)
+	if err != nil {
+		return "", err
+	}
+	defer d.close()
+	buf := make([]byte, 256)
+	for {
+		n, err := retry(func() (int, error) { return unix.Readlinkat(d.fd, last, buf) })
+		switch {
+		case err == nil && n < len(buf):
+			return string(buf[:n]), nil
+		case err == nil:
+			buf = make([]byte, 2*len(buf))
+		case errors.Is(err, unix.EINVAL):
+			return "", pathErr("readlink", name, fmt.Errorf("not a symbolic link: %w", fs.ErrInvalid))
+		default:
+			return "", pathErr("readlink", name, err)
+		}
+	}
 }
 
 type walker struct {

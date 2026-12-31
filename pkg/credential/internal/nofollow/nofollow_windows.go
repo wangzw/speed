@@ -64,6 +64,11 @@ func (r *Root) Symlink(target, name string) error {
 	return pathErr("symlink", name, ErrUnsupported)
 }
 
+// Readlink always fails with an error wrapping ErrUnsupported.
+func (r *Root) Readlink(name string) (string, error) {
+	return "", pathErr("readlink", name, ErrUnsupported)
+}
+
 // Walk always fails with an error wrapping ErrUnsupported.
 func (r *Root) Walk(fn func(rel string, info fs.FileInfo) error) (skipped int, err error) {
 	return 0, pathErr("walk", ".", ErrUnsupported)

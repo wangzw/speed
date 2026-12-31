@@ -55,6 +55,10 @@ local host. Both treat what is inside such a directory as untrusted input.
   whatever the umask, and leave the permissions of an existing file. `Touch` sets
   the modification time to now; `Flock` retries a non-blocking exclusive lock
   until its context ends and returns that error wrapped.
+- **`Readlink`** returns the stored target of the symbolic link at the last
+  level without resolving it. A link on a middle level fails with `ErrSymlink`,
+  and a last level that is not a symbolic link with an error wrapping
+  `fs.ErrInvalid`.
 - **`ReadFile`** compares the size with the limit before reading and never
   reads more than the limit plus one byte in total, so a file that grows while
   being read is refused. The error it answers is not exported.
