@@ -25,7 +25,8 @@ func init() { register(wire.SubReadFile, readFileHandler) }
 //
 // The announced Size is the file's size when it was opened. A file that grows afterwards is sent
 // only up to Size; one that shrinks fails the call without an end frame. Standard input closing
-// stops the call. Standard error never names the path.
+// stops the call. A path the file system refuses as too long is invalid. Standard error never
+// names the path.
 func readFileHandler(ctx context.Context, inv invocation) int {
 	req, ok := readFileReadRequest(inv.Stdin)
 	if !ok {
@@ -138,8 +139,8 @@ func readFileOpenCode(path string, err error) (code wire.Code, ok bool) {
 	return readFileErrnoCode(err)
 }
 
-// readFileErrnoCode maps an errno-carrying error to the Code a missing, forbidden or
-// misplaced path answers.
+// readFileErrnoCode maps an errno-carrying error to the Code a missing, forbidden, misplaced or
+// overlong path answers.
 func readFileErrnoCode(err error) (code wire.Code, ok bool) {
 	switch {
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR):
@@ -148,6 +149,8 @@ func readFileErrnoCode(err error) (code wire.Code, ok bool) {
 		return wire.CodePermission, true
 	case errors.Is(err, syscall.EISDIR):
 		return wire.CodeIsDirectory, true
+	case errors.Is(err, syscall.ENAMETOOLONG):
+		return wire.CodeInvalid, true
 	}
 	return "", false
 }

@@ -249,12 +249,70 @@ func TestWriteFileCodes(t *testing.T) {
 		{syscall.EACCES, wire.CodePermission, true},
 		{syscall.EPERM, wire.CodePermission, true},
 		{&os.PathError{Op: "open", Path: "/x", Err: syscall.EROFS}, wire.CodePermission, true},
+		{syscall.ENAMETOOLONG, wire.CodeInvalid, true},
+		{&os.PathError{Op: "lstat", Path: "/x", Err: syscall.ENAMETOOLONG}, wire.CodeInvalid, true},
 		{syscall.EIO, "", false},
 	} {
 		if got, ok := writeFileCode(tc.err); got != tc.want || ok != tc.ok {
 			t.Errorf("writeFileCode(%v) = %q, %v, want %q, %v", tc.err, got, ok, tc.want, tc.ok)
 		}
 	}
+}
+
+// TestWriteFileNameTooLong checks that a path the kernel refuses as too long is answered as
+// invalid wherever that happens, with no target and no temporary file left. With Parents the
+// levels above the offending element stay and nothing is created below it.
+func TestWriteFileNameTooLong(t *testing.T) {
+	put := func(t *testing.T, root, path string, parents bool) {
+		t.Helper()
+		data := []byte("data")
+		req := wire.WriteFileRequest{Path: path, Size: int64(len(data)), Limit: 1 << 30, Parents: parents}
+		exit, code, stderr := writeFileTestCall(t, bytes.NewReader(writeFileTestFrames(t, req, data, wire.MaxDataPayload, true)))
+		if exit != 0 || code != wire.CodeInvalid {
+			t.Errorf("exit %d (%q), code %q, want 0 and invalid", exit, stderr, code)
+		}
+		if strings.Contains(stderr, root) {
+			t.Errorf("standard error names the path: %q", stderr)
+		}
+	}
+
+	t.Run("without Parents", func(t *testing.T) {
+		for name, rel := range map[string]func(root string) string{
+			"last element over NAME_MAX": func(root string) string { return filepath.Join(root, fileTestOverlongName) },
+			"total over PATH_MAX":        func(root string) string { return fileTestPathOfLength(root, 5000) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				root := t.TempDir()
+				put(t, root, rel(root), false)
+				if names := writeFileTestEntries(t, root); len(names) != 0 {
+					t.Errorf("directory holds %v, want it empty", names)
+				}
+			})
+		}
+	})
+
+	t.Run("Parents with an element over NAME_MAX in the middle", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, root, filepath.Join(root, "a", fileTestOverlongName, "b", "file"), true)
+		if names := writeFileTestEntries(t, root); !slices.Equal(names, []string{"a"}) {
+			t.Fatalf("root holds %v, want only a", names)
+		}
+		if got := writeFileTestPerm(t, filepath.Join(root, "a")); got != 0o700 {
+			t.Errorf("a: mode = %o, want 0700", got)
+		}
+		if names := writeFileTestEntries(t, filepath.Join(root, "a")); len(names) != 0 {
+			t.Errorf("a holds %v, want it empty", names)
+		}
+	})
+
+	t.Run("Parents with a temporary file name that overruns PATH_MAX", func(t *testing.T) {
+		root := t.TempDir()
+		dir := fileTestPathOfLength(root, 4070)
+		put(t, root, dir+"/f", true)
+		if names := writeFileTestEntries(t, dir); len(names) != 0 {
+			t.Errorf("the directory holds %v, want it empty", names)
+		}
+	})
 }
 
 // TestWriteFileSizeMismatchKeepsTarget checks that a write that carries fewer or more bytes than
@@ -327,6 +385,7 @@ func TestWriteFileMountTargetMapping(t *testing.T) {
 		{syscall.EBUSY, wire.CodeMountTarget, true},
 		{syscall.EISDIR, wire.CodeIsDirectory, true},
 		{syscall.EACCES, wire.CodePermission, true},
+		{&os.LinkError{Op: "rename", Old: "/a", New: "/b", Err: syscall.ENAMETOOLONG}, wire.CodeInvalid, true},
 		{syscall.EXDEV, "", false},
 		{syscall.EIO, "", false},
 	} {
@@ -852,6 +911,7 @@ func TestWriteFileParentsPermission(t *testing.T) {
 		{syscall.EACCES, wire.CodePermission, true, false},
 		{syscall.EPERM, wire.CodePermission, true, false},
 		{&os.PathError{Op: "mkdir", Path: "/x", Err: syscall.EROFS}, wire.CodePermission, true, false},
+		{syscall.ENAMETOOLONG, wire.CodeInvalid, true, false},
 		{syscall.ENOENT, "", false, true},
 		{syscall.ENOTDIR, "", false, true},
 		{syscall.ENOSPC, "", false, true},

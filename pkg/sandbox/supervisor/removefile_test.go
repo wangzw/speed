@@ -222,7 +222,7 @@ func TestRemoveFileRefusesDirectory(t *testing.T) {
 
 // TestRemoveFileCodes checks that a relative path is invalid, that a file in a directory the run
 // identity cannot write to answers permission and stays, and how the errors of looking up and
-// unlinking map to codes.
+// unlinking, a name that is too long among them, map to codes.
 func TestRemoveFileCodes(t *testing.T) {
 	if code := removeFileTestRemove(t, "relative/path"); code != wire.CodeInvalid {
 		t.Errorf("relative path: code = %q, want invalid", code)
@@ -258,6 +258,7 @@ func TestRemoveFileCodes(t *testing.T) {
 		{syscall.EBUSY, wire.CodeMountTarget, true},
 		{&os.PathError{Op: "unlink", Path: "/x", Err: syscall.EBUSY}, wire.CodeMountTarget, true},
 		{syscall.EISDIR, wire.CodeIsDirectory, true},
+		{syscall.ENAMETOOLONG, wire.CodeInvalid, true},
 		{syscall.EACCES, wire.CodePermission, true},
 		{syscall.EPERM, wire.CodePermission, true},
 		{syscall.EROFS, wire.CodePermission, true},
@@ -270,6 +271,29 @@ func TestRemoveFileCodes(t *testing.T) {
 		if got, ok := removeFileCode(tc.err); got != tc.want || ok != tc.ok {
 			t.Errorf("removeFileCode(%v) = %q, %v, want %q, %v", tc.err, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// TestRemoveFileNameTooLong checks that a path with an element over NAME_MAX, or one over
+// PATH_MAX in total, is answered as invalid, with nothing else in the directory touched.
+func TestRemoveFileNameTooLong(t *testing.T) {
+	dir := t.TempDir()
+	removeFileTestSeed(t, filepath.Join(dir, "other"), "kept")
+	for name, path := range map[string]string{
+		"element over NAME_MAX": filepath.Join(dir, fileTestOverlongName),
+		"total over PATH_MAX":   fileTestPathOfLength(dir, 5000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code := removeFileTestRemove(t, path); code != wire.CodeInvalid {
+				t.Errorf("code = %q, want invalid", code)
+			}
+		})
+	}
+	if names := removeFileTestEntries(t, dir); !slices.Equal(names, []string{"other"}) {
+		t.Errorf("directory holds %v, want only other", names)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "other")); string(got) != "kept" {
+		t.Errorf("other = %q, want kept", got)
 	}
 }
 

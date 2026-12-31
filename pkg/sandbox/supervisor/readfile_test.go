@@ -10,11 +10,25 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/vislake/speed/pkg/sandbox/internal/wire"
 )
+
+// fileTestOverlongName is a path element one byte over NAME_MAX.
+var fileTestOverlongName = strings.Repeat("n", 256)
+
+// fileTestPathOfLength returns a cleaned absolute path of n bytes below dir whose elements all
+// stay within NAME_MAX, so only the total length can make the kernel refuse it.
+func fileTestPathOfLength(dir string, n int) string {
+	p := dir
+	for n-len(p) > 200 {
+		p += "/" + strings.Repeat("d", 99)
+	}
+	return p + "/" + strings.Repeat("d", n-len(p)-1)
+}
 
 // readFileTestCall runs the read-file handler on a request and returns what it wrote.
 func readFileTestCall(t *testing.T, stdout io.Writer, path string, limit int64) (exit int, stderr string) {
@@ -144,6 +158,31 @@ func TestReadFileCodes(t *testing.T) {
 	}
 }
 
+// TestReadFileNameTooLong checks that a path with an element over NAME_MAX, or one over PATH_MAX
+// in total, is answered as invalid with exit code 0 and a standard error that does not name it.
+func TestReadFileNameTooLong(t *testing.T) {
+	dir := t.TempDir()
+	for name, path := range map[string]string{
+		"element over NAME_MAX": filepath.Join(dir, fileTestOverlongName),
+		"total over PATH_MAX":   fileTestPathOfLength(dir, 5000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			exit, stderr := readFileTestCall(t, &out, path, 1<<20)
+			if exit != 0 {
+				t.Fatalf("exit code = %d (%q), want 0", exit, stderr)
+			}
+			if strings.Contains(stderr, dir) {
+				t.Errorf("standard error names the path: %q", stderr)
+			}
+			a := readFileTestParse(t, out.Bytes())
+			if a.resp.Code != wire.CodeInvalid || !a.ended || len(a.data) != 0 {
+				t.Errorf("answer = code %q, ended %v, %d bytes, want invalid, ended, no data", a.resp.Code, a.ended, len(a.data))
+			}
+		})
+	}
+}
+
 // TestReadFileLimit checks that a file larger than the requested limit is refused as too large and
 // a file of exactly the limit is returned in full.
 func TestReadFileLimit(t *testing.T) {
@@ -248,7 +287,7 @@ func TestReadFileTruncatedDuringRead(t *testing.T) {
 
 // TestReadFileErrnoMapping checks how open and read errors map to answer codes: missing paths to
 // not-found, permission errors to permission, directories to is-directory and non-regular files to
-// not-regular, with other errors left unmapped.
+// not-regular, names that are too long to invalid, with other errors left unmapped.
 func TestReadFileErrnoMapping(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -260,6 +299,7 @@ func TestReadFileErrnoMapping(t *testing.T) {
 		{syscall.EACCES, wire.CodePermission, true},
 		{syscall.EPERM, wire.CodePermission, true},
 		{syscall.EISDIR, wire.CodeIsDirectory, true},
+		{syscall.ENAMETOOLONG, wire.CodeInvalid, true},
 		{&os.PathError{Op: "open", Path: "/x", Err: syscall.EACCES}, wire.CodePermission, true},
 		{syscall.EIO, "", false},
 		{errors.New("other"), "", false},

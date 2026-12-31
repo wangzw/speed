@@ -49,6 +49,8 @@ var writeFileTempCreated func()
 // the path are created before any data is read, each with mode 0700 and owned by the run
 // identity, and they stay when the write fails later. An existing element of the path that is not
 // a directory, a symbolic link included, is refused.
+// A path the file system refuses as too long is invalid at whichever step meets it, and the levels
+// created before that stay.
 // A refusal known before any data arrives is answered at once, without reading the data frames.
 // The temporary file is removed on every failure and on a signal. Standard error never names
 // the path.
@@ -244,13 +246,13 @@ func writeFileEnsureDir(path string) (wire.Code, bool, error) {
 }
 
 // writeFileParentsResult turns the error of looking up or creating a directory into the result
-// of writeFileEnsureDir: nil is a success, a refusal of permission is CodePermission, and any
-// other error is returned.
+// of writeFileEnsureDir: nil is a success, a refusal of permission is CodePermission, a name that
+// is too long is CodeInvalid, and any other error is returned.
 func writeFileParentsResult(err error) (wire.Code, bool, error) {
 	if err == nil {
 		return "", false, nil
 	}
-	if code, ok := writeFileCode(err); ok && code == wire.CodePermission {
+	if code, ok := writeFileCode(err); ok && (code == wire.CodePermission || code == wire.CodeInvalid) {
 		return code, true, nil
 	}
 	return "", false, err
@@ -318,12 +320,15 @@ func writeFileAnswer(inv invocation, code wire.Code) int {
 }
 
 // writeFileCode maps the error of looking up or creating in the target's directory to a Code.
+// A path or element the file system refuses as too long is invalid.
 func writeFileCode(err error) (code wire.Code, ok bool) {
 	switch {
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR):
 		return wire.CodeNotFound, true
 	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
 		return wire.CodePermission, true
+	case errors.Is(err, syscall.ENAMETOOLONG):
+		return wire.CodeInvalid, true
 	}
 	return "", false
 }

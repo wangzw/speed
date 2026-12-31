@@ -24,9 +24,11 @@ func init() { register(wire.SubRemoveFile, removeFileHandler) }
 // nothing until both request frames have been read.
 //
 // A path that is not absolute or not in its cleaned form (a trailing slash, a "." or ".."
-// element, a repeated slash) is invalid before the file system is looked at. A path that does
-// not exist, or whose directory does not exist or is not a directory, is already removed. A directory is never removed, empty or not. Anything else is unlinked itself,
-// a symbolic link included, whatever it points at. Standard error never names the path.
+// element, a repeated slash) is invalid before the file system is looked at. A path the file
+// system refuses as too long is invalid too. A path that does not exist, or whose directory does
+// not exist or is not a directory, is already removed. A directory is never removed, empty or
+// not. Anything else is unlinked itself, a symbolic link included, whatever it points at.
+// Standard error never names the path.
 func removeFileHandler(_ context.Context, inv invocation) int {
 	req, ok := removeFileReadRequest(inv.Stdin)
 	if !ok {
@@ -94,11 +96,14 @@ func removeFileAnswer(inv invocation, code wire.Code) int {
 
 // removeFileCode maps the error of looking up or unlinking the file to a Code. A file or
 // directory that is not there, or one below something that is not a directory, is gone already.
-// EBUSY is what a file that is a mount's target answers.
+// EBUSY is what a file that is a mount's target answers. A path or element the file system refuses
+// as too long is invalid.
 func removeFileCode(err error) (code wire.Code, ok bool) {
 	switch {
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR):
 		return wire.CodeOK, true
+	case errors.Is(err, syscall.ENAMETOOLONG):
+		return wire.CodeInvalid, true
 	case errors.Is(err, syscall.EISDIR):
 		return wire.CodeIsDirectory, true
 	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
