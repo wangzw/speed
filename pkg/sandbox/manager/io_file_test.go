@@ -192,7 +192,7 @@ func TestWriteFileFramesAndEnd(t *testing.T) {
 		for _, size := range []int{3*wire.MaxDataPayload + 100, 0} {
 			env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
 			content := ioFileContent(size)
-			if err := env.m.WriteFile(env.ctx, "sbx-run", "/work/out.bin", bytes.NewReader(content), int64(size)); err != nil {
+			if err := env.m.WriteFile(env.ctx, "sbx-run", "/work/out.bin", bytes.NewReader(content), int64(size), sandbox.WriteOptions{}); err != nil {
 				t.Fatalf("size %d: WriteFile: %v", size, err)
 			}
 			req, data, kinds := ioFileRequest(t, env.peer)
@@ -231,7 +231,7 @@ func TestWriteFileSizeMismatch(t *testing.T) {
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
 				env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
-				err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(ioFileContent(c.have)), c.size)
+				err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(ioFileContent(c.have)), c.size, sandbox.WriteOptions{})
 				if !errors.Is(err, sandbox.ErrInvalidRequest) {
 					t.Fatalf("WriteFile = %v, want ErrInvalidRequest", err)
 				}
@@ -263,7 +263,7 @@ func TestWriteFileReaderError(t *testing.T) {
 			env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(wire.CodeOK))
 			boom := errors.New("source failed")
 			r := io.MultiReader(bytes.NewReader(ioFileContent(100)), iotest.ErrReader(boom))
-			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", r, 200)
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", r, 200, sandbox.WriteOptions{})
 			if !errors.Is(err, boom) {
 				t.Fatalf("WriteFile = %v, want the error of the source", err)
 			}
@@ -276,7 +276,7 @@ func TestWriteFileReaderError(t *testing.T) {
 			ctx, cancel := context.WithCancel(env.ctx)
 			defer cancel()
 			r := &ioCancelReader{cancel: cancel, r: bytes.NewReader(ioFileContent(3 * wire.MaxDataPayload))}
-			err := env.m.WriteFile(ctx, "sbx-run", "/f", r, 3*int64(wire.MaxDataPayload))
+			err := env.m.WriteFile(ctx, "sbx-run", "/f", r, 3*int64(wire.MaxDataPayload), sandbox.WriteOptions{})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("WriteFile = %v, want an error wrapping context.Canceled", err)
 			}
@@ -307,7 +307,7 @@ func TestWriteFileCodes(t *testing.T) {
 		for code, sentinel := range want {
 			t.Run(string(code), func(t *testing.T) {
 				env := ioNewFileEnv(t, e, 1<<20, nil, ioPeerWriteFile(code))
-				err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+				err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5, sandbox.WriteOptions{})
 				if sentinel == nil && err != nil || sentinel != nil && !errors.Is(err, sentinel) {
 					t.Fatalf("WriteFile = %v, want %v", err, sentinel)
 				}
@@ -326,7 +326,7 @@ func TestWriteFileCodes(t *testing.T) {
 					}
 				}
 			})
-			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5, sandbox.WriteOptions{})
 			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 				t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
 			}
@@ -344,7 +344,7 @@ func TestWriteFileCodes(t *testing.T) {
 					}
 				}
 			})
-			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5, sandbox.WriteOptions{})
 			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 				t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
 			}
@@ -357,7 +357,7 @@ func TestWriteFileCodes(t *testing.T) {
 				}
 				return c.replyOutput(0, []byte("x"))
 			})
-			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5)
+			err := env.m.WriteFile(env.ctx, "sbx-run", "/f", strings.NewReader("hello"), 5, sandbox.WriteOptions{})
 			if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 				t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
 			}
@@ -406,7 +406,7 @@ func TestWriteFilePeerAnswersEarly(t *testing.T) {
 			for code, sentinel := range want {
 				t.Run(sc.name+"/"+string(code), func(t *testing.T) {
 					env := ioNewFileEnv(t, e, 1<<20, nil, sc.script(code))
-					err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), int64(len(content)))
+					err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), int64(len(content)), sandbox.WriteOptions{})
 					if !errors.Is(err, sentinel) {
 						t.Fatalf("WriteFile = %v, want %v", err, sentinel)
 					}
@@ -475,7 +475,7 @@ func TestWriteFileReinvokedAfterConsumingContentFails(t *testing.T) {
 		re := &ioFileReinvoke{t: t}
 		env := ioNewFileEnv(t, e, 1<<20, func(*ioPeer) supervisorCaller { return re }, nil)
 		content := ioFileContent(3 * wire.MaxDataPayload)
-		err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), int64(len(content)))
+		err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), int64(len(content)), sandbox.WriteOptions{})
 		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 			t.Fatalf("WriteFile = %v, want ErrRuntimeUnavailable", err)
 		}
@@ -506,7 +506,7 @@ func TestWriteFileReinvokedAfterFailedHeaderSucceeds(t *testing.T) {
 		env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller { return ioFileHeaderFailsOnce{peer: p} },
 			ioPeerWriteFile(wire.CodeOK))
 		content := ioFileContent(1000)
-		if err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), 1000); err != nil {
+		if err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(content), 1000, sandbox.WriteOptions{}); err != nil {
 			t.Fatalf("WriteFile: %v", err)
 		}
 		if _, data, kinds := ioFileRequest(t, env.peer); !bytes.Equal(data, content) || kinds != "HDE" {
@@ -546,7 +546,7 @@ func TestWriteFileEmptyRetriedAfterSwallowedHeader(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		env := ioNewFileEnv(t, e, 1<<20, func(p *ioPeer) supervisorCaller { return ioFileHeaderSwallowedOnce{t: t, peer: p} },
 			ioPeerWriteFile(wire.CodeOK))
-		if err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(nil), 0); err != nil {
+		if err := env.m.WriteFile(env.ctx, "sbx-run", "/f", bytes.NewReader(nil), 0, sandbox.WriteOptions{}); err != nil {
 			t.Fatalf("WriteFile: %v", err)
 		}
 		if req, data, kinds := ioFileRequest(t, env.peer); req.Size != 0 || len(data) != 0 || kinds != "HE" {
@@ -589,13 +589,13 @@ func TestWriteFileRejects(t *testing.T) {
 			{"size over the limit", "/f", 101},
 		}
 		for _, c := range invalid {
-			err := env.m.WriteFile(env.ctx, "sbx-run", c.path, strings.NewReader("x"), c.size)
+			err := env.m.WriteFile(env.ctx, "sbx-run", c.path, strings.NewReader("x"), c.size, sandbox.WriteOptions{})
 			if !errors.Is(err, sandbox.ErrInvalidRequest) {
 				t.Errorf("%s: WriteFile = %v, want ErrInvalidRequest", c.name, err)
 			}
 		}
 		for _, c := range ioRejectCases(env, func(ctx context.Context, id string) error {
-			return env.m.WriteFile(ctx, id, "/f", strings.NewReader("x"), 1)
+			return env.m.WriteFile(ctx, id, "/f", strings.NewReader("x"), 1, sandbox.WriteOptions{})
 		}) {
 			if !errors.Is(c.got, c.want) {
 				t.Errorf("%s: WriteFile = %v, want %v", c.name, c.got, c.want)
@@ -614,7 +614,7 @@ func TestWriteFileNilReader(t *testing.T) {
 		env := ioNewFileEnv(t, e, 100, nil, ioPeerWriteFile(wire.CodeOK))
 		for _, id := range []string{"sbx-none", "sbx-run"} {
 			for _, size := range []int64{0, 5} {
-				err := env.m.WriteFile(env.ctx, id, "/f", nil, size)
+				err := env.m.WriteFile(env.ctx, id, "/f", nil, size, sandbox.WriteOptions{})
 				if !errors.Is(err, sandbox.ErrInvalidRequest) {
 					t.Errorf("sandbox %s, size %d: WriteFile = %v, want ErrInvalidRequest before any lookup", id, size, err)
 				}

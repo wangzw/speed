@@ -52,7 +52,7 @@ func journeyInsideWriteFile(t *testing.T, ctx context.Context, s sandbox.Sandbox
 	t.Helper()
 	writeCtx, cancel := context.WithTimeout(ctx, coretest.Scale(time.Minute))
 	defer cancel()
-	return s.WriteFile(writeCtx, sandboxID, path, strings.NewReader(content), int64(len(content)))
+	return s.WriteFile(writeCtx, sandboxID, path, strings.NewReader(content), int64(len(content)), sandbox.WriteOptions{})
 }
 
 // journeyInsideHostOwner returns the owner of the host file at path.

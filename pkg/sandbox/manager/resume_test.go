@@ -168,8 +168,8 @@ func TestResumeSuspendedSandbox(t *testing.T) {
 		id := f.seed(t, tablesTestTenant, nil)
 		before := f.stored(t, id)
 		want := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "10.0.0.1", HostPort: 40000}}
-		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return want, nil
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Ports: want}, nil
 		}
 
 		if err := f.m.Resume(f.ctx, id); err != nil {
@@ -253,8 +253,8 @@ func TestResumeRunningSandboxOnlyEnsures(t *testing.T) {
 		})
 		f.setConfig(t, false, "ghcr.io/acme/*")
 		fresh := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "10.0.0.2", HostPort: 41000}}
-		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return fresh, nil
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Ports: fresh}, nil
 		}
 
 		if err := f.m.Resume(f.ctx, id); err != nil {
@@ -384,8 +384,8 @@ func TestResumeEnsureFailureUndoesOwnTransition(t *testing.T) {
 				f := newResumeFixture(t, e)
 				id := f.seed(t, tablesTestTenant, nil)
 				before := f.stored(t, id)
-				f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-					return []sandbox.PublishedPort{{Port: 1}}, tc.failure
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+					return sandbox.EnsureResult{Ports: []sandbox.PublishedPort{{Port: 1}}}, tc.failure
 				}
 
 				err := f.m.Resume(f.ctx, id)
@@ -427,8 +427,8 @@ func TestResumeEnsureFailureOnRunningKeepsState(t *testing.T) {
 			r.SuspendedAt = nil
 			r.Published = &published
 		})
-		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return nil, errors.New("the backend is down")
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{}, errors.New("the backend is down")
 		}
 
 		err := f.m.Resume(f.ctx, id)
@@ -489,10 +489,10 @@ func TestResumeCanceledContextUndoes(t *testing.T) {
 		id := f.seed(t, tablesTestTenant, nil)
 		ctx, cancel := context.WithCancel(f.ctx)
 		defer cancel()
-		f.runtime.ensureFn = func(ensureCtx context.Context, _ sandbox.Instance) ([]sandbox.PublishedPort, error) {
+		f.runtime.ensureFn = func(ensureCtx context.Context, _ sandbox.Instance) (sandbox.EnsureResult, error) {
 			cancel()
 			<-ensureCtx.Done()
-			return nil, ensureCtx.Err()
+			return sandbox.EnsureResult{}, ensureCtx.Err()
 		}
 
 		err := f.m.Resume(ctx, id)
@@ -570,9 +570,9 @@ func TestResumeReleasesWithCleanupContext(t *testing.T) {
 		id := f.seed(t, tablesTestTenant, nil)
 		ctx, cancel := context.WithCancel(f.ctx)
 		defer cancel()
-		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
 			cancel()
-			return nil, nil
+			return sandbox.EnsureResult{}, nil
 		}
 		type released struct {
 			err      error

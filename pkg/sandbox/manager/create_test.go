@@ -150,8 +150,8 @@ func TestCreateReturnsRunningSandbox(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
 		want := []sandbox.PublishedPort{{Port: 8080, Protocol: sandbox.TCP, Host: "10.0.0.1", HostPort: 40000}}
-		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return want, nil
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{Ports: want}, nil
 		}
 
 		got, err := f.m.Create(f.ctx, createDeclaration())
@@ -719,8 +719,8 @@ func TestCreateUndoesOnEnsureFailure(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				f := newCreateFixture(t, e)
-				f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-					return nil, tc.fail
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+					return sandbox.EnsureResult{}, tc.fail
 				}
 				got, err := f.m.Create(f.ctx, createDeclaration())
 				if !errors.Is(err, tc.want) {
@@ -756,8 +756,8 @@ func TestCreateUndoesOnEnsureFailure(t *testing.T) {
 		}
 		t.Run("destroy failure keeps the result", func(t *testing.T) {
 			f := newCreateFixture(t, e)
-			f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-				return nil, errors.New("daemon down")
+			f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+				return sandbox.EnsureResult{}, errors.New("daemon down")
 			}
 			f.destroyer.destroyFn = func(context.Context, sandboxRef) error { return sandbox.ErrRuntimeUnavailable }
 			_, err := f.m.Create(f.ctx, createDeclaration())
@@ -778,8 +778,8 @@ func TestCreateReturnsSandboxWhenUndoFails(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newCreateFixture(t, e)
 		ensureErr := errors.New("daemon down")
-		f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
-			return nil, ensureErr
+		f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+			return sandbox.EnsureResult{}, ensureErr
 		}
 		f.leaser.releaseFn = func(context.Context, *fakeHeldLease,
 			func(*gorm.DB, *sandboxRow) error,
@@ -807,10 +807,10 @@ func TestCreateCanceledContextUndoes(t *testing.T) {
 		f := newCreateFixture(t, e)
 		ctx, cancel := context.WithCancel(f.ctx)
 		defer cancel()
-		f.runtime.ensureFn = func(c context.Context, _ sandbox.Instance) ([]sandbox.PublishedPort, error) {
+		f.runtime.ensureFn = func(c context.Context, _ sandbox.Instance) (sandbox.EnsureResult, error) {
 			cancel()
 			<-c.Done()
-			return nil, c.Err()
+			return sandbox.EnsureResult{}, c.Err()
 		}
 		var destroyCtxErr error
 		f.destroyer.destroyFn = func(c context.Context, _ sandboxRef) error {
@@ -876,12 +876,12 @@ func TestCreateReleasesWithCleanupContext(t *testing.T) {
 				f := newCreateFixture(t, e)
 				ctx, cancel := context.WithCancel(f.ctx)
 				defer cancel()
-				f.runtime.ensureFn = func(context.Context, sandbox.Instance) ([]sandbox.PublishedPort, error) {
+				f.runtime.ensureFn = func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
 					cancel()
 					if fail {
-						return nil, errors.New("daemon down")
+						return sandbox.EnsureResult{}, errors.New("daemon down")
 					}
-					return nil, nil
+					return sandbox.EnsureResult{}, nil
 				}
 				var seen struct {
 					calls    int
