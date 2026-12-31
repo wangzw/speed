@@ -185,7 +185,16 @@ type supervisorCall struct {
 	// Streaming is true for output, input, read-file and write-file: no
 	// exec-timeout applies, only ctx.
 	Streaming bool
-	// Send writes the request frames, the end frame included. It runs
+	// Serve marks a call that lasts as long as the connection: no end frame is
+	// expected, so a reply stream that ends without one is a normal end, and no
+	// runtime duration is recorded for it. The caller sets Streaming as well.
+	Serve bool
+	// FrameLimit, when positive, replaces the fixed limit on the payload of a
+	// reply frame; the smaller limit on data and acknowledgement frames stays.
+	FrameLimit int
+	// Send writes the request frames, the end frame included. When Serve is set
+	// it writes no end frame and expects none back: the reply stream reaching
+	// its end, with Exec returning without an error, is a normal end. It runs
 	// concurrently with Recv, and standard input stays open after it returns
 	// until the response's end frame arrives. When Exec did not start, its
 	// writes return an error. Every retry, whether for another architecture or
@@ -194,10 +203,10 @@ type supervisorCall struct {
 	// resends the bytes already read but not acknowledged; data that cannot be
 	// replayed makes it answer an error wrapping ErrRuntimeUnavailable. ctx is
 	// one per attempt, and call ends it before it waits for Send to return, so
-	// any wait in Send other than a write must watch ctx too. An error from
-	// Send is the call's error except in two cases: it is the error a write
-	// got because the attempt had stopped reading, or the attempt's ctx has
-	// ended and it wraps that ctx's error.
+	// any wait in Send other than a write must watch ctx too. An error from Send
+	// is the call's error except in two cases: it is the error a write got
+	// because the attempt had stopped reading, or the attempt's ctx has ended
+	// and it wraps that ctx's error.
 	Send func(ctx context.Context, w io.Writer) error
 	// Recv is called once per response frame, the end frame included; an error
 	// aborts the call.
@@ -217,6 +226,8 @@ type supervisorCaller interface {
 	// aborts the call and is returned unchanged. Exceeding exec-timeout,
 	// an oversized or malformed response, a response without an end frame and
 	// any other Exec error wrap ErrRuntimeUnavailable; an ended ctx wraps ctx's
-	// error.
+	// error. When c.Serve is set no end frame is written or expected: a
+	// response that reaches its end without one, with Exec returning without
+	// an error, is a normal end and call returns nil.
 	call(ctx context.Context, sb sandboxRow, c supervisorCall) error
 }

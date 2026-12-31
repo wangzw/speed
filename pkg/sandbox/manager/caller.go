@@ -201,6 +201,8 @@ type supervisorAttempt struct {
 	// ctx is the attempt's context, the one Send gets.
 	ctx  context.Context
 	stop context.CancelFunc
+	// frameLimit is the largest payload readReply accepts in a frame.
+	frameLimit int
 
 	mu         sync.Mutex
 	closing    bool
@@ -274,7 +276,7 @@ func (a *supervisorAttempt) sendFailed(err error) {
 func (a *supervisorAttempt) readReply(r io.Reader, recv func(frame) error) {
 	defer func() { _, _ = io.Copy(io.Discard, r) }()
 	for {
-		f, err := wire.ReadFrame(r, wire.MaxHeaderPayload)
+		f, err := wire.ReadFrame(r, a.frameLimit)
 		if err == nil && (f.Kind == wire.KindData || f.Kind == wire.KindAck) && len(f.Payload) > wire.MaxDataPayload {
 			err = fmt.Errorf("%w: %d bytes in a %q frame", wire.ErrOversize, len(f.Payload), byte(f.Kind))
 		}
@@ -322,7 +324,7 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 ) (voided bool, err error) {
 	m := c.m
 	start := m.clock.Now()
-	if sc.Sub != string(wire.SubInput) && sc.Sub != string(wire.SubOutput) {
+	if sc.Sub != string(wire.SubInput) && sc.Sub != string(wire.SubOutput) && !sc.Serve {
 		defer func() { m.recordRuntime(ctx, "exec", start, err) }()
 	}
 
@@ -337,7 +339,10 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 
 	pr, pw := io.Pipe()
 	or, ow := io.Pipe()
-	a := &supervisorAttempt{pw: pw, ctx: innerCtx, stop: stop}
+	a := &supervisorAttempt{pw: pw, ctx: innerCtx, stop: stop, frameLimit: wire.MaxHeaderPayload}
+	if sc.FrameLimit > 0 {
+		a.frameLimit = sc.FrameLimit
+	}
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -395,6 +400,8 @@ func (c *supervisorExec) attempt(ctx context.Context, sandboxID string, sub wire
 		return false, fmt.Errorf("sandbox.manager: supervisor %s call: %w", sub, ctx.Err())
 	case execErr != nil:
 		return false, runtimeErr(ctx, execErr)
+	case sc.Serve:
+		return false, nil
 	}
 	fail = &supervisorFailure{
 		err:   fmt.Errorf("%w: supervisor %s reply ended without an end frame", sandbox.ErrRuntimeUnavailable, sub),
