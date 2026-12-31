@@ -14,8 +14,8 @@ import (
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/internal/dockertest"
 	"github.com/vislake/speed/pkg/sandbox"
-	"github.com/vislake/speed/pkg/sandbox/internal/dockertest"
 )
 
 // integrationConfig is a configuration for the host's daemon: a deployment, networks and a mount

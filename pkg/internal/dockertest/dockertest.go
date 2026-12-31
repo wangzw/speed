@@ -1,5 +1,5 @@
-// Package dockertest is the fixture of the Docker backend's integration tests, and of the tests
-// of whatever drives that backend, against the Docker daemon of the host.
+// Package dockertest is the fixture of the integration tests that run containers against the
+// Docker daemon of the host, whether they test the Docker backend itself or whatever drives it.
 //
 // The daemon is the one DOCKER_HOST names, the local unix socket when it is not set. A daemon that
 // cannot be reached fails the test; it never skips it.

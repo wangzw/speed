@@ -9,7 +9,7 @@ import (
 )
 
 // idlePackage is the stand-in supervisor the backend's tests build.
-const idlePackage = "../../docker/testdata/idle"
+const idlePackage = "../../sandbox/docker/testdata/idle"
 
 var deploymentValue = regexp.MustCompile(`^[a-z0-9-]+$`)
 

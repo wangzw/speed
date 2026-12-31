@@ -24,8 +24,8 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/internal/dockertest"
 	"github.com/vislake/speed/pkg/sandbox"
-	"github.com/vislake/speed/pkg/sandbox/internal/dockertest"
 )
 
 // ensureBed is a backend opened against the host's daemon through the module's own Open, with a

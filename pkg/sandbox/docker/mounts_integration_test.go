@@ -18,8 +18,8 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/internal/dockertest"
 	"github.com/vislake/speed/pkg/sandbox"
-	"github.com/vislake/speed/pkg/sandbox/internal/dockertest"
 )
 
 // mountsBed is a container that has never been started, built straight on the host daemon with one

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vislake/speed/pkg/sandbox/internal/dockertest"
+	"github.com/vislake/speed/pkg/internal/dockertest"
 )
 
 // daemonName is what the daemon accepts as the name of a container or a volume.

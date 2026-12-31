@@ -14,8 +14,8 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/internal/dockertest"
 	"github.com/vislake/speed/pkg/sandbox"
-	"github.com/vislake/speed/pkg/sandbox/internal/dockertest"
 )
 
 // lifecycleHost is a runtime over the host's daemon for one deployment of a test.

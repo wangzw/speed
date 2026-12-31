@@ -17,7 +17,7 @@ const (
 
 var allowedImporters = []string{
 	moduleImportPath + "/sandbox/docker",
-	moduleImportPath + "/sandbox/internal/dockertest",
+	moduleImportPath + "/internal/dockertest",
 }
 
 // TestOnlyTheBackendAndItsFixtureImportTheDockerClient checks that, in this module, the packages
@@ -47,7 +47,7 @@ func TestOnlyTheBackendAndItsFixtureImportTheDockerClient(t *testing.T) {
 func TestTheDependencyGuardReportsAnOffender(t *testing.T) {
 	listing := strings.Join([]string{
 		moduleImportPath + "/sandbox/docker\tcontext github.com/moby/moby/client github.com/containerd/errdefs",
-		moduleImportPath + "/sandbox/internal/dockertest\tgithub.com/moby/moby/client",
+		moduleImportPath + "/internal/dockertest\tgithub.com/moby/moby/client",
 		moduleImportPath + "/sandbox\tcontext errors",
 		moduleImportPath + "/sandbox/manager\tcontext github.com/moby/moby/api/types/container",
 		moduleImportPath + "/tenant\tgithub.com/containerd/errdefs github.com/moby/moby/client",
