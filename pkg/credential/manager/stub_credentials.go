@@ -14,10 +14,6 @@ func (stubDeleter) deleteCredential(context.Context, string, string, deleteMode)
 	return errNotImplemented
 }
 
-func (m *manager) Create(context.Context, credential.Spec) (credential.Credential, error) {
-	return credential.Credential{}, errNotImplemented
-}
-
 func (m *manager) Replace(context.Context, string, map[string][]byte) (credential.Credential, error) {
 	return credential.Credential{}, errNotImplemented
 }
