@@ -266,16 +266,16 @@ func mountPathWithin(p, dir string) bool {
 	return dir == "/" || p == dir || strings.HasPrefix(p, dir+"/")
 }
 
-// checkResolvedMountTargets refuses a resolved path that is "/", that is sandbox.RecordDir or
-// sandbox.SupervisorDir, lies inside either or is a parent of either, and two targets that resolve
-// to the same path.
+// checkResolvedMountTargets refuses a resolved path that is "/", that is sandbox.RecordDir,
+// sandbox.SupervisorDir or sandbox.ScratchDir, lies inside any of them or is a parent of any of
+// them, and two targets that resolve to the same path.
 func checkResolvedMountTargets(targets, resolved []string) error {
 	seen := make(map[string]string, len(resolved))
 	for i, p := range resolved {
 		if p == "/" {
 			return refuseMountTarget(targets[i], "", "resolves to the root directory")
 		}
-		for _, reserved := range []string{sandbox.RecordDir, sandbox.SupervisorDir} {
+		for _, reserved := range []string{sandbox.RecordDir, sandbox.SupervisorDir, sandbox.ScratchDir} {
 			if mountPathWithin(p, reserved) || mountPathWithin(reserved, p) {
 				return refuseMountTarget(targets[i], "", "resolves to a path that is, holds or lies inside "+reserved)
 			}

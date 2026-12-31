@@ -203,7 +203,9 @@ func TestResolvedTargetsAvoidReservedPathsAndEachOther(t *testing.T) {
 		{"inside the record directory", []string{sandbox.RecordDir + "/x"}, true},
 		{"the supervisor directory", []string{sandbox.SupervisorDir}, true},
 		{"inside the supervisor directory", []string{sandbox.SupervisorDir + "/abc/supervisor"}, true},
-		{"a name that only starts like a reserved one", []string{sandbox.SupervisorDir + "x"}, false},
+		{"the scratch directory", []string{sandbox.ScratchDir}, true},
+		{"inside the scratch directory", []string{sandbox.ScratchDir + "/work"}, true},
+		{"a name that only starts like a reserved one", []string{sandbox.SupervisorDir + "x", sandbox.ScratchDir + "-other"}, false},
 		{"the same path twice", []string{"/work", "/data", "/work"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

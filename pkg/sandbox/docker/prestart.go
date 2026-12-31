@@ -27,6 +27,8 @@ const (
 	// prestartCallMode lets every identity read and execute the call program; being owned by root it
 	// can be rewritten by root alone.
 	prestartCallMode = 0o755
+	// prestartScratchMode keeps sandbox.ScratchDir to the run identity alone.
+	prestartScratchMode = 0o700
 	// prestartGenerationMode lets every identity read the generation file but not rewrite it.
 	prestartGenerationMode = 0o444
 )
@@ -35,9 +37,13 @@ const (
 // an existing stopped one alike. It inspects the container's file system, then runs mounts, which
 // is prepareMountTargets for a container that has never been started and compareMountTargets for
 // one started before (nil for none), then puts into the container, in this order: the supervisor
-// program for arch, the same program at sandbox.CallPath, inst.Generation at sandbox.GenerationPath
-// and the ownership of the record volume's root. Inspection comes first so nothing, the mount
-// target record included, is written into a container that turns out to be unusable.
+// program for arch, the same program at sandbox.CallPath, inst.Generation at sandbox.GenerationPath,
+// sandbox.ScratchDir and the ownership of the record volume's root. Inspection comes first so
+// nothing, the mount target record included, is written into a container that turns out to be
+// unusable.
+//
+// sandbox.ScratchDir is put as a directory owned by the run identity with mode 0700. One that
+// exists keeps its content and has its owner and mode set again by the same put.
 //
 // The inspection's first call is the archive-get of "/", so it is the call that meets the
 // daemon's refusal to lay the mounts, with the refusal's text; a failure of the inspection is
@@ -48,7 +54,8 @@ const (
 // when the root directory can be written by the run identity (not checked for uid 0), when
 // sandbox.SupervisorDir exists and is not a directory owned by root that the identity cannot
 // write, when an entry directly below it is neither a regular file nor a directory that passes
-// the same check, or when sandbox.RecordDir is a symbolic link. The supervisor directories belong
+// the same check, when sandbox.RecordDir is a symbolic link, or when sandbox.ScratchDir exists and
+// is not a directory, a symbolic link being judged as the link. The supervisor directories belong
 // to root, which a uid 0 identity is, so for it only their ownership is checked.
 // sandbox.SupervisorDir is created by the placement when it is missing. Regular files directly
 // below sandbox.SupervisorDir, the generation file and others, are not inspected; the placement
@@ -85,6 +92,9 @@ func (r *dockerRuntime) prepareContainerForStart(ctx context.Context, container 
 	}); err != nil {
 		return fmt.Errorf("writing the generation: %w", err)
 	}
+	if err := r.giveScratchDirToIdentity(ctx, container, inst); err != nil {
+		return err
+	}
 	return r.giveRecordVolumeRootToIdentity(ctx, container, inst)
 }
 
@@ -117,6 +127,13 @@ func (r *dockerRuntime) inspectContainerBeforeStart(ctx context.Context, contain
 	}
 	if found && record.Typeflag == tar.TypeSymlink {
 		return fmt.Errorf("%w: %s is a symbolic link", sandbox.ErrImageUnusable, sandbox.RecordDir)
+	}
+	scratch, found, err := r.prestartFirstHeader(ctx, id, container, sandbox.ScratchDir)
+	if err != nil {
+		return err
+	}
+	if found && scratch.Typeflag != tar.TypeDir {
+		return fmt.Errorf("%w: %s is not a directory", sandbox.ErrImageUnusable, sandbox.ScratchDir)
 	}
 	return nil
 }
@@ -306,6 +323,23 @@ func prestartPrefixed(prefix string, entries []prestartEntry) []prestartEntry {
 		out[i] = e
 	}
 	return out
+}
+
+// giveScratchDirToIdentity puts a directory entry owned by the run identity, mode 0700, at
+// sandbox.ScratchDir. Over a directory that exists the put changes its owner and mode and leaves
+// its content as it is.
+func (r *dockerRuntime) giveScratchDirToIdentity(ctx context.Context, container string, inst sandbox.Instance) error {
+	content, err := prestartArchive(prestartEntry{
+		name: path.Base(sandbox.ScratchDir), dir: true, mode: prestartScratchMode,
+		uid: int64(inst.User.UID), gid: int64(inst.User.GID),
+	})
+	if err != nil {
+		return err
+	}
+	if err := r.calls.ArchivePut(ctx, inst.SandboxID, container, client.CopyToContainerOptions{DestinationPath: "/", Content: content}); err != nil {
+		return fmt.Errorf("making the scratch directory: %w", err)
+	}
+	return nil
 }
 
 // giveRecordVolumeRootToIdentity puts a directory entry owned by the run identity over the root of

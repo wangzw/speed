@@ -1196,23 +1196,27 @@ func TestEnsureMakesItsFirstArchiveCallAnArchiveGet(t *testing.T) {
 	}
 }
 
-// TestEnsureInspectsBeforeItWritesAnything checks that a supervisor directory that is not a
-// directory is refused before anything, the mount target record included, is put into the container.
+// TestEnsureInspectsBeforeItWritesAnything checks that a supervisor directory or a scratch
+// directory that is not a directory is refused before anything, the mount target record included,
+// is put into the container.
 func TestEnsureInspectsBeforeItWritesAnything(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		where string
 		entry tarEntry
 		stat  func(mountFS)
 	}{
-		{"a regular file", tarEntry{Name: ".speed-sandbox", Mode: 0o644}, func(m mountFS) { m.file(sandbox.SupervisorDir) }},
-		{"a symbolic link", tarEntry{Name: ".speed-sandbox", Linkname: "/tmp"}, func(m mountFS) { m.link(sandbox.SupervisorDir, "/tmp") }},
+		{"a regular file", sandbox.SupervisorDir, tarEntry{Name: ".speed-sandbox", Mode: 0o644}, func(m mountFS) { m.file(sandbox.SupervisorDir) }},
+		{"a symbolic link", sandbox.SupervisorDir, tarEntry{Name: ".speed-sandbox", Linkname: "/tmp"}, func(m mountFS) { m.link(sandbox.SupervisorDir, "/tmp") }},
+		{"a scratch directory that is a regular file", sandbox.ScratchDir, tarEntry{Name: ".speed-scratch", Mode: 0o644}, func(m mountFS) { m.file(sandbox.ScratchDir) }},
+		{"a scratch directory that is a symbolic link", sandbox.ScratchDir, tarEntry{Name: ".speed-scratch", Linkname: "/etc"}, func(m mountFS) { m.link(sandbox.ScratchDir, "/etc") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newEnsureWorld(t, nil)
-			fsys := mountFS{}.dir("/work", "/tmp")
+			fsys := mountFS{}.dir("/work", "/tmp", "/etc")
 			tc.stat(fsys)
 			fsys.install(w.d)
-			w.files[sandbox.SupervisorDir] = []tarEntry{tc.entry}
+			w.files[tc.where] = []tarEntry{tc.entry}
 			w.d.fail("CopyToContainer", errdefs.ErrInvalidArgument)
 			inst := w.instance()
 			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/work"}}

@@ -48,6 +48,11 @@ const defaultRegistryHost = "docker.io"
 // returns the path holds the program for the image's architecture. A path that holds something
 // other than a regular file fails Ensure with sandbox.ErrImageUnusable.
 //
+// Before each start, a container made and one started again but not one that runs, sandbox.ScratchDir
+// is put as a directory owned by the run identity with mode 0700, its content kept when it exists.
+// A path that holds something other than a directory fails Ensure with sandbox.ErrImageUnusable
+// before anything is put into the container.
+//
 // A refusal of the daemon that names a mount's sub-path comes back wrapping
 // sandbox.ErrMountNotAllowed, from the first archive-get before the start as well as from the
 // start, and so does its refusal to lay a mount below a level that is no longer a directory.

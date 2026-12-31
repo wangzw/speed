@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -394,13 +395,13 @@ func TestSupervisorPlacementLeavesExistingCopies(t *testing.T) {
 		}
 		for _, p := range w.puts {
 			for _, e := range p.Entries {
-				if e.Name != "generation" && e.Name != ".speed-sandbox-record/" {
+				if e.Name != "generation" && e.Name != ".speed-scratch/" && e.Name != ".speed-sandbox-record/" {
 					t.Errorf("an archive put %+v touched what exists", p)
 				}
 			}
 		}
-		if len(w.puts) != 2 {
-			t.Errorf("%d archives were put, want the generation and the record volume only", len(w.puts))
+		if len(w.puts) != 3 {
+			t.Errorf("%d archives were put, want the generation, the scratch directory and the record volume only", len(w.puts))
 		}
 	})
 
@@ -525,9 +526,9 @@ func TestGenerationIsWrittenBeforeEachStart(t *testing.T) {
 		for i, p := range w.puts {
 			names[i] = p.Dest + " " + p.Entries[0].Name
 		}
-		want := []string{"/ .speed-sandbox/", sandbox.SupervisorDir + " call", sandbox.SupervisorDir + " generation", "/ .speed-sandbox-record/"}
+		want := []string{"/ .speed-sandbox/", sandbox.SupervisorDir + " call", sandbox.SupervisorDir + " generation", "/ .speed-scratch/", "/ .speed-sandbox-record/"}
 		if !slices.Equal(names, want) {
-			t.Errorf("the archives were put to %v, want the supervisor, the call program, the generation and the record volume in that order", names)
+			t.Errorf("the archives were put to %v, want the supervisor, the call program, the generation, the scratch directory and the record volume in that order", names)
 		}
 	})
 
@@ -564,5 +565,114 @@ func TestRecordVolumeRootGoesToTheIdentity(t *testing.T) {
 	want := prestartPut{Dest: "/", Entries: []prestartPutEntry{{Name: ".speed-sandbox-record/", Dir: true, Mode: 0o755, UID: 1000, GID: 1001}}}
 	if !equalPut(last, want) {
 		t.Errorf("the last archive put is %+v, want %+v", last, want)
+	}
+}
+
+// scratchPuts are the archives put to the root directory that carry the scratch directory.
+func (w *prestartWorld) scratchPuts() []prestartPut {
+	w.lock()
+	defer w.unlock()
+	var out []prestartPut
+	for _, p := range w.puts {
+		for _, e := range p.Entries {
+			if e.Name == ".speed-scratch/" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// TestPreStartPutsTheScratchDirForTheIdentity checks that every start puts the scratch directory as
+// a directory entry of the root directory owned by the run identity with mode 0700, for a uid 0
+// identity as well.
+func TestPreStartPutsTheScratchDirForTheIdentity(t *testing.T) {
+	for name, identity := range map[string]sandbox.User{
+		"an ordinary identity": prestartIdentity,
+		"a uid 0 identity":     {UID: 0, GID: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			inst := w.instance()
+			inst.User = identity
+			if err := w.prepare(inst); err != nil {
+				t.Fatal(err)
+			}
+			want := prestartPut{Dest: "/", Entries: []prestartPutEntry{
+				{Name: ".speed-scratch/", Dir: true, Mode: 0o700, UID: int(identity.UID), GID: int(identity.GID)},
+			}}
+			if got := w.scratchPuts(); len(got) != 1 || !equalPut(got[0], want) {
+				t.Errorf("the archives put for the scratch directory are %+v, want one %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestPreStartRepairsAnExistingScratchDir checks that a scratch directory that exists with another
+// owner and mode is met by the same put as one that is missing, so the daemon sets its owner and
+// mode again.
+func TestPreStartRepairsAnExistingScratchDir(t *testing.T) {
+	for name, existing := range map[string]tarEntry{
+		"another owner":   {Name: ".speed-scratch/", Dir: true, UID: 0, GID: 0, Mode: 0o700},
+		"another mode":    {Name: ".speed-scratch/", Dir: true, UID: 1000, GID: 1001, Mode: 0o777},
+		"both":            {Name: ".speed-scratch/", Dir: true, UID: 5, GID: 6, Mode: 0o755},
+		"the right state": {Name: ".speed-scratch/", Dir: true, UID: 1000, GID: 1001, Mode: 0o700},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			w.files[sandbox.ScratchDir] = []tarEntry{existing}
+			if err := w.prepare(w.instance()); err != nil {
+				t.Fatal(err)
+			}
+			want := prestartPut{Dest: "/", Entries: []prestartPutEntry{
+				{Name: ".speed-scratch/", Dir: true, Mode: 0o700, UID: 1000, GID: 1001},
+			}}
+			if got := w.scratchPuts(); len(got) != 1 || !equalPut(got[0], want) {
+				t.Errorf("the archives put for the scratch directory are %+v, want one %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestPreStartRefusesAScratchDirOfAnotherType checks that a scratch directory path that holds a
+// regular file, a symbolic link or another type is refused with ErrImageUnusable naming it, before
+// anything is put into the container.
+func TestPreStartRefusesAScratchDirOfAnotherType(t *testing.T) {
+	for name, existing := range map[string]tarEntry{
+		"a regular file":  {Name: ".speed-scratch", Mode: 0o644, Body: "x"},
+		"a symbolic link": {Name: ".speed-scratch", Mode: 0o777, Linkname: "/etc"},
+		"a named pipe":    {Name: ".speed-scratch", Mode: 0o644, Type: tar.TypeFifo},
+		"a symbolic link to a directory of the identity": {Name: ".speed-scratch", Mode: 0o777, UID: 1000, Linkname: "/work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			w.files[sandbox.ScratchDir] = []tarEntry{existing}
+			err := w.prepare(w.instance())
+			if !errors.Is(err, sandbox.ErrImageUnusable) {
+				t.Fatalf("got %v, want ErrImageUnusable", err)
+			}
+			if !strings.Contains(err.Error(), sandbox.ScratchDir) {
+				t.Errorf("the error %q does not name %s", err, sandbox.ScratchDir)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put before the refusal", n)
+			}
+		})
+	}
+}
+
+// TestScratchDirNotPutIntoARunningContainer checks that a container that runs is neither inspected
+// for the scratch directory nor given one.
+func TestScratchDirNotPutIntoARunningContainer(t *testing.T) {
+	w := newPrestartWorld(t)
+	w.files[sandbox.ScratchDir] = []tarEntry{{Name: ".speed-scratch", Mode: 0o644}}
+	if err := w.rt.placeSupervisorIntoRunningContainer(t.Context(), prestartContainer, w.instance(), "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.scratchPuts(); len(got) != 0 {
+		t.Errorf("a running container was given the scratch directory: %+v", got)
+	}
+	if slices.Contains(w.getList, sandbox.ScratchDir) {
+		t.Errorf("a running container was inspected for the scratch directory: %v", w.getList)
 	}
 }

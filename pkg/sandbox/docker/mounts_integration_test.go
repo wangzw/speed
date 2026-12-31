@@ -4,6 +4,7 @@ package docker
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -269,5 +270,36 @@ func TestAMissingLevelIsRecreatedByTheDaemonOnRestart(t *testing.T) {
 	}
 	if want := "0:0 755 directory\n1\n"; out != want {
 		t.Errorf("the recreated level and the mount are %q, want %q", out, want)
+	}
+}
+
+// TestATargetResolvingIntoTheScratchDirIsMountNotAllowed checks against the host daemon that a
+// mount target that reaches the scratch directory through a symbolic link of the image, as the
+// link itself or with a level below it, is refused with ErrMountNotAllowed naming the directory.
+func TestATargetResolvingIntoTheScratchDirIsMountNotAllowed(t *testing.T) {
+	t.Parallel()
+	b := newMountsBed(t)
+	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(2*time.Minute))
+	defer cancel()
+
+	var link bytes.Buffer
+	tw := tar.NewWriter(&link)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "mnt-to-scratch", Linkname: sandbox.ScratchDir, Mode: 0o777}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.rt.calls.ArchivePut(ctx, b.inst.SandboxID, b.name, client.CopyToContainerOptions{DestinationPath: "/", Content: &link}); err != nil {
+		t.Fatalf("putting a link to the scratch directory into the image: %v", err)
+	}
+
+	for _, target := range []string{"/mnt-to-scratch", "/mnt-to-scratch/work"} {
+		inst := b.inst
+		inst.Mounts = []sandbox.Mount{{Source: "src", Target: target}}
+		err := b.rt.prepareMountTargets(ctx, inst)
+		if !errors.Is(err, sandbox.ErrMountNotAllowed) || !strings.Contains(err.Error(), sandbox.ScratchDir) {
+			t.Errorf("target %s: the error is %v, want ErrMountNotAllowed naming %s", target, err, sandbox.ScratchDir)
+		}
 	}
 }

@@ -6,8 +6,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"testing"
@@ -327,4 +329,194 @@ exit 0`
 		}
 	}
 	b.expectFile(t, id, sandbox.CallPath, 0o755, string(b.program))
+}
+
+// run executes argv in the container as its user and returns what it wrote to standard output and
+// standard error, and its exit code.
+func (s *prestartLiveSandbox) run(t *testing.T, argv ...string) (string, int) {
+	t.Helper()
+	var out bytes.Buffer
+	code, err := s.rt.Exec(s.ctx, s.inst.SandboxID, sandbox.ExecRequest{Argv: argv, Stdout: &out, Stderr: &out})
+	if err != nil {
+		t.Fatalf("exec %v: %v", argv, err)
+	}
+	return out.String(), code
+}
+
+// scratchState is what stat reports for sandbox.ScratchDir in the sandbox: owner, group, mode and
+// type.
+func (b *ensureBed) scratchState(t *testing.T, id string) string {
+	t.Helper()
+	out, code := b.run(t, id, "/bin/stat", "-c", "%u:%g %a %F", sandbox.ScratchDir)
+	if code != 0 {
+		t.Fatalf("stat %s exited %d: %q", sandbox.ScratchDir, code, out)
+	}
+	return strings.TrimSpace(out)
+}
+
+func scratchStateOf(user sandbox.User) string {
+	return strconv.FormatUint(uint64(user.UID), 10) + ":" + strconv.FormatUint(uint64(user.GID), 10) + " 700 directory"
+}
+
+// TestScratchDirPlacedBeforeTheFirstStart checks against the host daemon that preparing a
+// never-started container makes the scratch directory a mode 0700 directory of the run identity,
+// and that once the container runs the identity can create a file there, run a program it copied
+// there and run a program that listens on a unix socket there.
+func TestScratchDirPlacedBeforeTheFirstStart(t *testing.T) {
+	t.Parallel()
+	s := newPrestartLiveSandbox(t)
+	if err := s.rt.prepareContainerForStart(s.ctx, s.name, s.inst, s.arch, nil); err != nil {
+		t.Fatalf("preparing the container: %v", err)
+	}
+	h, _ := s.entry(t, sandbox.ScratchDir)
+	if h.Typeflag != tar.TypeDir || h.Uid != os.Getuid() || h.Gid != os.Getgid() || h.Mode&0o777 != 0o700 {
+		t.Errorf("%s is type %c, %d:%d, mode %o; want a directory of %d:%d with mode 700",
+			sandbox.ScratchDir, h.Typeflag, h.Uid, h.Gid, h.Mode&0o777, os.Getuid(), os.Getgid())
+	}
+	if err := s.rt.calls.ContainerStart(s.ctx, s.inst.SandboxID, s.name); err != nil {
+		t.Fatalf("starting the prepared container: %v", err)
+	}
+
+	program, err := prestartArchive(prestartEntry{
+		name: "scratchsock", mode: 0o755, uid: int64(os.Getuid()), gid: int64(os.Getgid()),
+		body: dockertest.BuildLinux(t, "./testdata/scratchsock", s.arch),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rt.calls.ArchivePut(s.ctx, s.inst.SandboxID, s.name, client.CopyToContainerOptions{DestinationPath: sandbox.ScratchDir, Content: program}); err != nil {
+		t.Fatalf("putting a program into the scratch directory: %v", err)
+	}
+	for name, step := range map[string]struct {
+		script string
+		want   string
+	}{
+		"creating a file":            {"echo made > " + sandbox.ScratchDir + "/made && cat " + sandbox.ScratchDir + "/made", "made\n"},
+		"running a program it made":  {"cp /bin/echo " + sandbox.ScratchDir + "/echo && chmod 755 " + sandbox.ScratchDir + "/echo && " + sandbox.ScratchDir + "/echo ran", "ran\n"},
+		"listening on a unix socket": {sandbox.ScratchDir + "/scratchsock " + sandbox.ScratchDir + "/sock", "echo ping\n"},
+	} {
+		if out, code := s.run(t, "/bin/sh", "-c", step.script); code != 0 || out != step.want {
+			t.Errorf("%s: exit %d, output %q, want 0 and %q", name, code, out, step.want)
+		}
+	}
+}
+
+// TestScratchDirRepairedOnRestart checks against the host daemon that a scratch directory whose
+// owner and mode were changed is set right by the next start, with its content kept.
+func TestScratchDirRepairedOnRestart(t *testing.T) {
+	t.Parallel()
+	b := newEnsureBed(t, nil)
+	inst := b.instance()
+	id := inst.SandboxID
+	want := scratchStateOf(inst.User)
+	b.mustEnsure(t, inst)
+	if got := b.scratchState(t, id); got != want {
+		t.Fatalf("the scratch directory is %q after the first Ensure, want %q", got, want)
+	}
+	if out, code := b.run(t, id, "/bin/sh", "-c", "echo kept > "+sandbox.ScratchDir+"/kept"); code != 0 {
+		t.Fatalf("writing into the scratch directory exited %d: %q", code, out)
+	}
+
+	damage, err := prestartArchive(prestartEntry{name: path.Base(sandbox.ScratchDir), dir: true, mode: 0o777})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(time.Minute))
+	defer cancel()
+	if err := b.rt.calls.ArchivePut(ctx, id, containerName(b.rt.deployment, id), client.CopyToContainerOptions{DestinationPath: "/", Content: damage}); err != nil {
+		t.Fatalf("changing the owner and mode of the scratch directory: %v", err)
+	}
+	if got := b.scratchState(t, id); got != "0:0 777 directory" {
+		t.Fatalf("the scratch directory is %q after the change, want 0:0 777 directory", got)
+	}
+
+	b.stopped(t, id)
+	b.mustEnsure(t, inst)
+	if got := b.scratchState(t, id); got != want {
+		t.Errorf("the scratch directory is %q after the restart, want %q", got, want)
+	}
+	if out, _ := b.run(t, id, "/bin/cat", sandbox.ScratchDir+"/kept"); out != "kept\n" {
+		t.Errorf("the file in the scratch directory reads %q after the repair, want it kept", out)
+	}
+}
+
+// TestScratchDirOfAnotherTypeIsImageUnusable checks against the host daemon that a scratch
+// directory path that holds a regular file or a symbolic link makes the preparation fail with
+// ErrImageUnusable naming it before anything is put into the container, where the daemon's own
+// refusal of the put carries no mark of the type.
+func TestScratchDirOfAnotherTypeIsImageUnusable(t *testing.T) {
+	t.Parallel()
+	for name, hdr := range map[string]tar.Header{
+		"a regular file":  {Typeflag: tar.TypeReg, Name: path.Base(sandbox.ScratchDir), Mode: 0o644},
+		"a symbolic link": {Typeflag: tar.TypeSymlink, Name: path.Base(sandbox.ScratchDir), Linkname: "/etc", Mode: 0o777},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newPrestartLiveSandbox(t)
+			var buf bytes.Buffer
+			tw := tar.NewWriter(&buf)
+			if err := tw.WriteHeader(&hdr); err != nil {
+				t.Fatal(err)
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.rt.calls.ArchivePut(s.ctx, s.inst.SandboxID, s.name, client.CopyToContainerOptions{DestinationPath: "/", Content: &buf}); err != nil {
+				t.Fatalf("putting %s at the scratch directory: %v", name, err)
+			}
+
+			err := s.rt.prepareContainerForStart(s.ctx, s.name, s.inst, s.arch, nil)
+			if !errors.Is(err, sandbox.ErrImageUnusable) || !strings.Contains(err.Error(), sandbox.ScratchDir) {
+				t.Fatalf("preparing a container with %s at the scratch directory gave %v, want ErrImageUnusable naming %s", name, err, sandbox.ScratchDir)
+			}
+			if found, existsErr := s.rt.prestartExists(s.ctx, s.inst.SandboxID, s.name, sandbox.SupervisorDir); existsErr != nil || found {
+				t.Errorf("%s exists (%v) after the refusal (error %v); nothing should have been put", sandbox.SupervisorDir, found, existsErr)
+			}
+			if h, _ := s.entry(t, sandbox.ScratchDir); h.Typeflag != hdr.Typeflag {
+				t.Errorf("the scratch directory path is now type %c, want %c left as it was", h.Typeflag, hdr.Typeflag)
+			}
+
+			err = s.rt.giveScratchDirToIdentity(s.ctx, s.name, s.inst)
+			if want := `cannot overwrite non-directory "/.speed-scratch" with directory "/"`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("putting the directory over %s gave %v, want the daemon's refusal %q", name, err, want)
+			}
+		})
+	}
+}
+
+// TestScratchDirContentSurvivesRestartNotRebuild checks against the host daemon that what the run
+// identity left in the scratch directory is still there after the container is stopped and
+// started again, and gone after the container is removed and made again.
+func TestScratchDirContentSurvivesRestartNotRebuild(t *testing.T) {
+	t.Parallel()
+	b := newEnsureBed(t, nil)
+	inst := b.instance()
+	id := inst.SandboxID
+	want := scratchStateOf(inst.User)
+	b.mustEnsure(t, inst)
+	if out, code := b.run(t, id, "/bin/sh", "-c", "echo hello > "+sandbox.ScratchDir+"/keep"); code != 0 {
+		t.Fatalf("writing into the scratch directory exited %d: %q", code, out)
+	}
+
+	b.stopped(t, id)
+	b.mustEnsure(t, inst)
+	if out, code := b.run(t, id, "/bin/cat", sandbox.ScratchDir+"/keep"); code != 0 || out != "hello\n" {
+		t.Errorf("after a restart the file reads %q (exit %d), want hello", out, code)
+	}
+	if got := b.scratchState(t, id); got != want {
+		t.Errorf("the scratch directory is %q after the restart, want %q", got, want)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(2*time.Minute))
+	defer cancel()
+	if err := b.rt.Remove(ctx, id); err != nil {
+		t.Fatalf("removing the sandbox: %v", err)
+	}
+	b.mustEnsure(t, inst)
+	if got := b.scratchState(t, id); got != want {
+		t.Errorf("the scratch directory is %q after a rebuild, want %q", got, want)
+	}
+	if out, code := b.run(t, id, "/bin/ls", "-A", sandbox.ScratchDir); code != 0 || out != "" {
+		t.Errorf("after a rebuild the scratch directory holds %q (exit %d), want it empty", out, code)
+	}
 }
