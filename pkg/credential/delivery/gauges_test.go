@@ -13,7 +13,19 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/vislake/speed/pkg/credential"
+	"github.com/vislake/speed/pkg/db"
 )
+
+// bareDelivery builds a delivery with nothing but a dialect, so every seam is
+// its default.
+func bareDelivery(t *testing.T) *deliverer {
+	t.Helper()
+	d, err := newDelivery(deps{Dialect: db.SQLite})
+	if err != nil {
+		t.Fatalf("newDelivery: %v", err)
+	}
+	return d
+}
 
 // pendingPoints returns what the credential.deliveries.pending gauge reports,
 // by carrier; the map is empty when the reader holds no point of it.
@@ -177,7 +189,7 @@ func TestPendingGaugeSilentBeforeFirstRound(t *testing.T) {
 
 // TestRegisterGaugesNilMeter checks that without a meter nothing is registered.
 func TestRegisterGaugesNilMeter(t *testing.T) {
-	d := placeholderDelivery(t)
+	d := bareDelivery(t)
 	registration, err := d.registerGauges(nil)
 	if registration != nil || err != nil {
 		t.Errorf("registerGauges(nil) = %v, %v, want nil, nil", registration, err)
@@ -208,7 +220,7 @@ func (m failingMeter) RegisterCallback(f metric.Callback, instruments ...metric.
 // TestRegisterGaugesError checks that a refused gauge and a refused callback
 // each answer an error that names the metric and wraps the cause.
 func TestRegisterGaugesError(t *testing.T) {
-	d := placeholderDelivery(t)
+	d := bareDelivery(t)
 	refused := errors.New("the meter refused")
 	for name, meter := range map[string]failingMeter{
 		"gauge":    {gaugeErr: refused},

@@ -1059,7 +1059,7 @@ func TestCredentialsSurface(t *testing.T) {
 		}
 		for name, call := range calls {
 			err := call()
-			if errors.Is(err, errNotImplemented) || !errors.Is(err, credential.ErrNotFound) {
+			if !errors.Is(err, credential.ErrNotFound) {
 				t.Errorf("%s answered %v, want an error wrapping credential.ErrNotFound", name, err)
 			}
 		}

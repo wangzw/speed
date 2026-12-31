@@ -84,7 +84,6 @@ records what a contributor to the package needs and does not restate it.
 | `validate.go`, `aliases.go` | the plan checks and the alias information they read |
 | `prepare.go`, `dirs.go`, `apply.go`, `env.go` | `Prepare`; the recorded directories and the hold set; `Apply`; `Env` |
 | `status.go`, `withdraw.go`, `forget.go` | `Status`, `Withdraw`, `Forget` |
-| `stub.go` | `errNotImplemented`, which wraps no sentinel |
 
 `newDelivery` fills the defaults, picks `statements` for the dialect, builds the
 instruments and wires the seams through `newConverger`, `newLeaser`,
