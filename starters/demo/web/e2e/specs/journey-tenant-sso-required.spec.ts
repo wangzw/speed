@@ -27,7 +27,7 @@ import {
 import { copy, copyPattern } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
 import { chooseSelectOption } from '../helpers/select-option'
-import { sessionEndedHeading } from '../helpers/session-ended'
+import { sessionEndedNotice } from '../helpers/session-ended'
 import {
   enterAdmin,
   goHome,
@@ -517,7 +517,7 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
       .first()
       .click()
     await expect(signInHeading(page)).toBeVisible()
-    await expect(sessionEndedHeading(page)).toHaveCount(0)
+    await expect(sessionEndedNotice(page)).toHaveCount(0)
     await expect(
       page.getByRole('textbox', {
         name: copy('authUi', 'passwordSignIn.identifierLabel'),

@@ -997,9 +997,7 @@ describe('the organization admin route admission', () => {
     expect(
       screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
     ).toHaveValue('alice')
-    expect(
-      screen.queryByRole('heading', { name: tAuth('sessionEnded.title') }),
-    ).toBeNull()
+    expect(screen.queryByText(demoEnUS.signIn.sessionEnded)).toBeNull()
 
     act(() => {
       session.set(ANONYMOUS_SNAPSHOT)
@@ -1042,24 +1040,11 @@ describe('the organization admin route admission', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    await flushReads()
-    expect(window.location.pathname).toBe(
-      '/organization/admin/service-accounts',
-    )
-
-    await user.click(
-      screen.getByRole('button', { name: tAuth('sessionEnded.signInAction') }),
-    )
-
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
         name: demoEnUS.signIn.heading,
       }),
     ).toBeInTheDocument()
+    expect(screen.queryByText(demoEnUS.signIn.sessionEnded)).toBeNull()
+    await flushReads()
     expect(window.location.pathname).toBe(
       '/organization/admin/service-accounts',
     )
@@ -1739,6 +1724,43 @@ describe('the organization admin strength refusal', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText(tAccount('mfa.stepUp.title'))).toBeNull()
     expect(screen.queryByText(tAccount('mfa.factor.kind.totp'))).toBeNull()
+  })
+
+  it('lands the enterprise sign-in action on the sign-in page with the username filled in and no notice', async () => {
+    const user = userEvent.setup()
+    const { session } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      permissionsFor: () => strengthRefusal('authn.sso_required'),
+    })
+    Object.assign(session, {
+      logout: (options?: { readonly signInAgain?: boolean }): Promise<void> => {
+        session.set(
+          options?.signInAgain === true
+            ? { ...ANONYMOUS_SNAPSHOT, signInAgain: { loginName: 'alice' } }
+            : ANONYMOUS_SNAPSHOT,
+        )
+        return Promise.resolve()
+      },
+    })
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: demoEnUS.organization.refused.sso.action,
+      }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(demoEnUS.signIn.sessionEnded)).toBeNull()
+    expect(
+      screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
+    ).toHaveValue('alice')
+    expect(window.location.pathname).toBe('/organization/admin/invitations')
   })
 
   it('keeps the home card under a two-step verification refusal and leads it to the refusal page', async () => {

@@ -283,7 +283,8 @@ export function createAccounts({
       .click()
     await page
       .getByRole('heading', {
-        name: copy('authUi', 'sessionEnded.title'),
+        level: 1,
+        name: copy('demo', 'signIn.heading'),
         exact: true,
       })
       .waitFor()

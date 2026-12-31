@@ -78,4 +78,16 @@ describe('StandaloneFrame', () => {
     expect(ref.current).toBe(frame)
     expect(frame).toHaveAttribute('tabindex', '-1')
   })
+
+  it('renders a plain container instead of a main landmark when landmark is false', () => {
+    renderThemed(
+      'default',
+      'light',
+      <StandaloneFrame landmark={false}>
+        <p>content</p>
+      </StandaloneFrame>,
+    )
+    expect(screen.queryByRole('main')).not.toBeInTheDocument()
+    expect(screen.getByText('content')).toBeInTheDocument()
+  })
 })

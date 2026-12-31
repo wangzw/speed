@@ -22,15 +22,13 @@
     "failed": "Could not load available features",
     "retry": "Try again"
   },
-  "sessionEnded": {
-    "announcement": "Session ended. Sign in again to continue."
-  },
   "signIn": {
     "heading": "Sign in",
     "subtitle": "Use your account to continue.",
     "registerHeading": "Create an account",
     "registerSubtitle": "Create your account with one of the methods below.",
-    "back": "Back"
+    "back": "Back",
+    "sessionEnded": "Your session has ended. Sign in again to continue."
   },
   "home": {
     "heading": "Get started",

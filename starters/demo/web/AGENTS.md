@@ -329,36 +329,45 @@ program beside this directory embeds with `go:embed` and serves through
   the server's httpOnly cookie (the login flow requests `delivery: 'session'`,
   the client sends it with `credentials: 'same-origin'`), so a reload
   re-establishes the session from that cookie instead of dropping to anonymous.
-  Both areas show the same session-ended screen (`SessionEndedView`) when a
-  session genuinely ends (a sign-out, or a cookie that no longer holds): the
-  tenant area is gated by product-shell, whose session-ended branch renders it
-  through the `sessionEnded` slot for a session that turned anonymous after
-  having been authenticated; the admin area's session gate renders it for a
-  session that turned anonymous after the gate saw it authenticated. A
-  re-login exit (a step-up or enterprise sign-in requirement that ends the
-  session with `logout({ signInAgain: true })`) skips the end screen in both
-  areas: the sign-in surface appears at the same path with the account's
-  username filled in. A
-  never-authenticated visitor meets the sign-in surface first at any path
-  under `/admin` and at a declared path that reaches the tenant frame; an
-  undeclared tenant-area path shows the anonymous not-found page with its
-  sign-in link instead. The device also records that it has held a session
-  (with no account information), so a full page load whose session has ended
-  shows the same end screen; signing out from the account menu, the end
-  screen's sign-in action and the re-login exit clear that record, and on
-  in-app navigation the host reads `GET /api/v1/auth/session` once and falls
-  to the same end screen when the session is gone. The invitation landing,
-  the OAuth consent page and `/password-reset` are dispatched before either
-  area and render their own
-  pages. The account menu records the viewer's own sign-out
-  (`signed-out-mark.ts`, in memory) so the screen then says only that the
-  viewer signed out; any other end keeps the default description. The screen
-  reads the record once, when it mounts. The record is cleared on the next
+  When a session genuinely ends (a sign-out, or a cookie that no longer
+  holds) both areas land on the sign-in card at the same path; there is no
+  separate session-ended page. The tenant area hands the card
+  (`SessionEndedSignIn` in `src/app.tsx`) to product-shell as its
+  `sessionEnded` slot, so the shell's ended branch renders it for a session
+  that turned anonymous after having been authenticated; the admin area's
+  session gate renders the same card for a session that turned anonymous
+  after the gate saw it authenticated, in a container built like the shell's
+  ended branch. In both the container is the page's one main landmark, so the
+  card renders without one of its own (`SignInView`'s `landmark`), focus lands
+  on the card's heading, and a status region announces product-shell's
+  `announcements.sessionEnded` text, the same words in both areas for a
+  sign-out and for any other end. The card shows the session-ended notice
+  (`signIn.sessionEnded`) above the form unless the viewer signed out from
+  the account menu, and only while the card is in its sign-in mode; the
+  notice is not a live region. The menu records the
+  viewer's own sign-out (`signed-out-mark.ts`, in memory) and the card reads
+  the record once, when it mounts. The record is cleared on the next
   authenticated snapshot, and when a logout settles with the session still
   authenticated (refused without ending it, or replaced by another sign-in),
-  so a later revocation still reads as an ended session; a refused logout that
-  already turned the session anonymous keeps it, and the screen says the
-  viewer signed out. Either way a request that dies with its session never
+  so a later revocation still shows the notice; a refused logout that already
+  turned the session anonymous keeps it, and the card shows no notice. A
+  re-login exit (a step-up or enterprise sign-in requirement that ends the
+  session with `logout({ signInAgain: true })`) never enters an ended branch
+  in either area: the sign-in card appears at the same path with the
+  account's username filled in, without the notice and without the
+  announcement. A never-authenticated visitor meets the sign-in surface first
+  at any path under `/admin` and at a declared path that reaches the tenant
+  frame; an undeclared tenant-area path shows the anonymous not-found page
+  with its sign-in link instead. The device also records that it has held a
+  session (`device-session-history.ts`, with no account information), so a
+  full page load whose session has ended shows the sign-in card with the
+  notice at any path in both areas, with no announcement and no focus move;
+  signing out from the account menu and the re-login exit clear that record,
+  and it otherwise stays until the next sign-in. On in-app navigation the
+  host reads `GET /api/v1/auth/session` once and falls to the card with the
+  notice when the session is gone. The invitation landing, the OAuth consent
+  page and `/password-reset` are dispatched before either area and render
+  their own pages. Either way a request that dies with its session never
   leaves a view stuck loading. Nothing persists a credential to storage; the
   cookie is the browser's, not a script's.
 

@@ -11,18 +11,28 @@ function homeHeading(page: Page): Locator {
   })
 }
 
-export function sessionEndedHeading(page: Page): Locator {
+function signInHeading(page: Page): Locator {
   return page.getByRole('heading', {
     level: 1,
-    name: copy('authUi', 'sessionEnded.title'),
+    name: copy('demo', 'signIn.heading'),
     exact: true,
   })
 }
 
+/** The notice the sign-in page carries when the device's session ended without the viewer signing out. */
+export function sessionEndedNotice(page: Page): Locator {
+  return page.getByText(copy('demo', 'signIn.sessionEnded'), { exact: true })
+}
+
+/**
+ * Drives the device until a request meets its ended session, then asserts
+ * the page is the sign-in page with the session-ended notice and no
+ * authenticated surface.
+ */
 export async function expectSessionEnded(page: Page): Promise<void> {
-  const ended = sessionEndedHeading(page)
+  const signIn = signInHeading(page)
   await expect(async () => {
-    if (await ended.isVisible()) {
+    if (await signIn.isVisible()) {
       return
     }
     const profileLink = page
@@ -52,18 +62,13 @@ export async function expectSessionEnded(page: Page): Promise<void> {
     } else {
       await page.reload().catch(() => undefined)
     }
-    if (!(await ended.isVisible())) {
+    if (!(await signIn.isVisible())) {
       throw new Error(
         'the ended device still shows an authenticated surface after a request',
       )
     }
   }).toPass({ timeout: scaledTimeout(15_000), intervals: [500] })
-  await expect(ended).toBeVisible()
-  await expect(
-    page.getByRole('button', {
-      name: copy('authUi', 'sessionEnded.signInAction'),
-      exact: true,
-    }),
-  ).toBeVisible()
+  await expect(signIn).toBeVisible()
+  await expect(sessionEndedNotice(page)).toBeVisible()
   await expect(homeHeading(page)).toHaveCount(0)
 }

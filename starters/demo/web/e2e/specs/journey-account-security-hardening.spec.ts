@@ -14,7 +14,7 @@ import { copy, copyPattern } from '../helpers/i18n'
 import { fillFactorName } from '../helpers/mfa'
 import {
   expectSessionEnded,
-  sessionEndedHeading,
+  sessionEndedNotice,
 } from '../helpers/session-ended'
 import { totpCode } from '../helpers/totp'
 import {
@@ -42,6 +42,14 @@ function homeHeading(page: Page): Locator {
   return page.getByRole('heading', {
     level: 1,
     name: copy('demo', 'home.heading'),
+    exact: true,
+  })
+}
+
+function signInHeading(page: Page): Locator {
+  return page.getByRole('heading', {
+    level: 1,
+    name: copy('demo', 'signIn.heading'),
     exact: true,
   })
 }
@@ -374,7 +382,8 @@ test('account-security-hardening: an account enrols two factors, ends another de
 
     await test.step('step 3: the account signs out of device A and returns to the sign-in surface', async () => {
       await accounts.signOut()
-      await expect(sessionEndedHeading(page)).toBeVisible()
+      await expect(signInHeading(page)).toBeVisible()
+      await expect(sessionEndedNotice(page)).toHaveCount(0)
     })
 
     await test.step('step 4: a password sign-in stops at the second factor, and the authenticator app completes it', async () => {
@@ -725,12 +734,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
       if (deviceBPage === undefined) {
         throw new Error('device B was never opened')
       }
-      await deviceBPage
-        .getByRole('button', {
-          name: copy('authUi', 'sessionEnded.signInAction'),
-          exact: true,
-        })
-        .click()
+      await expect(signInHeading(deviceBPage)).toBeVisible()
       const deviceB = createAccounts({ page: deviceBPage, server })
       await deviceB.signIn({
         identifier: account.username,

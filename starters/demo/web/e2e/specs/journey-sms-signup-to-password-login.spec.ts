@@ -14,6 +14,7 @@ import {
   openAccountSection,
 } from '../helpers/account-sections'
 import { copy } from '../helpers/i18n'
+import { sessionEndedNotice } from '../helpers/session-ended'
 
 const PHONE_NATIONAL = '13800138000'
 const PHONE_E164 = '+8613800138000'
@@ -127,13 +128,8 @@ async function signOutToSignIn(
   accounts: Accounts,
 ): Promise<void> {
   await accounts.signOut()
-  await page
-    .getByRole('button', {
-      name: copy('authUi', 'sessionEnded.signInAction'),
-      exact: true,
-    })
-    .click()
   await expect(signInHeading(page)).toBeVisible()
+  await expect(sessionEndedNotice(page)).toHaveCount(0)
 }
 
 async function expectBothWaysToSignIn(

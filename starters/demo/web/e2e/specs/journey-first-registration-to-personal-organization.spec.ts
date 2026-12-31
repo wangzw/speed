@@ -9,6 +9,7 @@ import {
   expectCurrentOrganization,
 } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
+import { sessionEndedNotice } from '../helpers/session-ended'
 import { goHome } from '../helpers/sidebar-destinations'
 
 const ORGANIZATION_DISPLAY_NAME = 'E2E Team'
@@ -36,12 +37,6 @@ async function signOutToSignIn(
   accounts: Accounts,
 ): Promise<void> {
   await accounts.signOut()
-  await page
-    .getByRole('button', {
-      name: copy('authUi', 'sessionEnded.signInAction'),
-      exact: true,
-    })
-    .click()
   await expect(
     page.getByRole('heading', {
       level: 1,
@@ -49,6 +44,7 @@ async function signOutToSignIn(
       exact: true,
     }),
   ).toBeVisible()
+  await expect(sessionEndedNotice(page)).toHaveCount(0)
 }
 
 function registrationField(page: Page, key: string) {

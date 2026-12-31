@@ -20,6 +20,7 @@ import {
   principal,
 } from '../test-utils/session-harness.js'
 import demoEnUS from '../locales/en-US.json' with { type: 'json' }
+import { DEVICE_SESSION_STORAGE_KEY } from '../device-session-history.js'
 import { pendingInvitationReturn } from '../sign-in-return.js'
 import {
   ACCOUNT_PATH,
@@ -224,6 +225,45 @@ describe('the sign-in surface', () => {
       }),
     ).toBeInTheDocument()
     expect(screen.getByText(demoEnUS.signIn.subtitle)).toBeInTheDocument()
+  })
+
+  it('shows the session-ended notice in the sign-in mode only', async () => {
+    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+    const session: AuthSession = Object.assign(createTestSession(), {
+      listMethods: (): Promise<AuthnMethodList> =>
+        Promise.resolve({
+          methods: [{ name: 'password', kind: 'form', opens_account: true }],
+          signup: { enabled: true, password: { enabled: false } },
+          mfa: { factors: [] },
+          human: {
+            phone: { required: false, provider: 'off' },
+            other: { required: false, provider: 'off' },
+          },
+          password_reset: { enabled: false, methods: [] },
+        }),
+    })
+    renderDemoApp({ session })
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByText(demoEnUS.signIn.sessionEnded),
+    ).toBeInTheDocument()
+
+    await user.click(
+      await screen.findByRole('button', { name: authEn.mode.registerEntry }),
+    )
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.registerHeading,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(demoEnUS.signIn.sessionEnded)).toBeNull()
+
+    await user.click(
+      screen.getByRole('button', { name: authEn.mode.signInEntry }),
+    )
+    expect(screen.getByText(demoEnUS.signIn.sessionEnded)).toBeInTheDocument()
   })
 
   it('navigates the current window to a redirect method authorization URL', async () => {

@@ -22,6 +22,7 @@ import {
   NOTIFICATION_UI_NAMESPACE,
   notificationUiResources,
 } from '@speed/notification-ui'
+import { PRODUCT_SHELL_NAMESPACE } from '@speed/product-shell'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
 import { RouteProvider, useRedirect } from '@speed/route-kit'
 import type { RouteTable } from '@speed/route-kit'
@@ -114,6 +115,7 @@ const tAdminZh = textI18n.getFixedT('zh-CN', ADMIN_UI_NAMESPACE)
 const tLayout = textI18n.getFixedT('en-US', LAYOUT_KIT_NAMESPACE)
 const tLayoutZh = textI18n.getFixedT('zh-CN', LAYOUT_KIT_NAMESPACE)
 const tNotification = textI18n.getFixedT('en-US', NOTIFICATION_UI_NAMESPACE)
+const tProductShell = textI18n.getFixedT('en-US', PRODUCT_SHELL_NAMESPACE)
 const tUiKit = textI18n.getFixedT('en-US', UI_KIT_NAMESPACE)
 
 async function openHeaderAccountMenu(
@@ -382,6 +384,35 @@ async function signOutFromHeaderMenu(
   )
 }
 
+function findSignInHeading(): Promise<HTMLElement> {
+  return screen.findByRole('heading', {
+    level: 1,
+    name: demoEnUS.signIn.heading,
+  })
+}
+
+function querySessionEndedNotice(): HTMLElement | null {
+  return screen.queryByText(demoEnUS.signIn.sessionEnded)
+}
+
+function queryEndedScreenHeading(): HTMLElement | null {
+  return screen.queryByRole('heading', { name: tAuth('sessionEnded.title') })
+}
+
+const SESSION_END_AREAS = [
+  {
+    area: 'tenant',
+    path: '/',
+    landed: () => screen.findByTestId('user-menu-trigger'),
+  },
+  {
+    area: 'admin',
+    path: '/admin/tenants',
+    landed: () =>
+      screen.findByRole('navigation', { name: tAdmin('shell.navLabel') }),
+  },
+]
+
 type PendingLogout = {
   readonly resolve: () => void
   readonly reject: (error: Error) => void
@@ -403,48 +434,29 @@ const LOGOUTS_SETTLING_SIGNED_IN = [
   },
 ]
 
-describe('signing out ends in one screen in both areas', () => {
-  it('tells the viewer who signed out from the admin area that they signed out', async () => {
-    window.history.replaceState({}, '', '/admin/tenants')
-    const user = userEvent.setup()
-    renderDemoApp({
-      session: sessionWithSignOut(
-        authenticatedSnapshot({ system: ['tenant.read'] }),
-      ),
-    })
-    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
+describe('a session that ends lands on the sign-in page in both areas', () => {
+  it.each(SESSION_END_AREAS)(
+    'lands a viewer who signs out from the $area area on the sign-in page at the same address, without the notice',
+    async ({ path, landed }) => {
+      window.history.replaceState({}, '', path)
+      const user = userEvent.setup()
+      renderDemoApp({
+        session: sessionWithSignOut(
+          authenticatedSnapshot({ system: ['tenant.read'] }),
+        ),
+      })
+      await landed()
 
-    await signOutFromHeaderMenu(user)
+      await signOutFromHeaderMenu(user)
 
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(tAuth('sessionEnded.signedOutDescription')),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', { name: demoEnUS.signIn.heading }),
-    ).not.toBeInTheDocument()
-  })
+      expect(await findSignInHeading()).toBeInTheDocument()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
+      expect(queryEndedScreenHeading()).not.toBeInTheDocument()
+      expect(window.location.pathname).toBe(path)
+    },
+  )
 
-  it('tells the viewer who signed out from the tenant area that they signed out', async () => {
-    const user = userEvent.setup()
-    renderDemoApp({
-      session: sessionWithSignOut(authenticatedSnapshot()),
-    })
-    await screen.findByTestId('user-menu-trigger')
-
-    await signOutFromHeaderMenu(user)
-
-    expect(
-      await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
-    ).toBeInTheDocument()
-  })
-
-  it('tells the viewer who signed out from the side column account entry that they signed out', async () => {
+  it('lands a viewer who signs out from the side column account entry on the sign-in page without the notice', async () => {
     const user = userEvent.setup()
     renderDemoApp({
       session: sessionWithSignOut(authenticatedSnapshot()),
@@ -457,55 +469,96 @@ describe('signing out ends in one screen in both areas', () => {
       screen.getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
     )
 
-    expect(
-      await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByText(tAuth('sessionEnded.description')),
-    ).not.toBeInTheDocument()
+    expect(await findSignInHeading()).toBeInTheDocument()
+    expect(querySessionEndedNotice()).not.toBeInTheDocument()
+    expect(queryEndedScreenHeading()).not.toBeInTheDocument()
   })
 
-  it('announces the end from the admin ended branch once its region is in place', async () => {
-    window.history.replaceState({}, '', '/admin/tenants')
-    const session = createTestSession(
-      authenticatedSnapshot({ system: ['tenant.read'] }),
-    )
-    renderDemoApp({ session })
-    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
-
-    act(() => {
-      session.set(ANONYMOUS_SNAPSHOT)
-    })
-
-    const status = within(screen.getByRole('main')).getByRole('status')
-    expect(status).toHaveTextContent('')
-    await waitFor(() =>
-      expect(status).toHaveTextContent(demoEnUS.sessionEnded.announcement),
-    )
-  })
-
-  it('keeps the default description when the session ends without the menu, in both areas', async () => {
-    for (const path of ['/', '/admin/tenants']) {
+  it.each(SESSION_END_AREAS)(
+    'lands a session that ends without the menu in the $area area on the sign-in page with the notice, inside one main landmark',
+    async ({ path, landed }) => {
       window.history.replaceState({}, '', path)
       const session = createTestSession(
         authenticatedSnapshot({ system: ['tenant.read'] }),
       )
-      const view = renderDemoApp({ session })
-      await screen.findByTestId('user-menu-trigger')
+      renderDemoApp({ session })
+      await landed()
 
       act(() => {
         session.set(ANONYMOUS_SNAPSHOT)
       })
 
+      const heading = await findSignInHeading()
+      const notice = querySessionEndedNotice()
+      expect(notice).toBeInTheDocument()
+      expect(notice?.closest('[role="status"], [role="alert"]')).toBeNull()
+      expect(queryEndedScreenHeading()).not.toBeInTheDocument()
+      expect(screen.getAllByRole('main')).toHaveLength(1)
+      expect(screen.getByRole('main')).toContainElement(heading)
+      expect(window.location.pathname).toBe(path)
+    },
+  )
+
+  it.each(
+    SESSION_END_AREAS.flatMap((area) => [
+      { ...area, end: 'signs out from the menu', signOut: true },
+      { ...area, end: 'loses the session', signOut: false },
+    ]),
+  )(
+    'announces the shell’s session-ended words once the viewer in the $area area $end',
+    async ({ path, landed, signOut }) => {
+      window.history.replaceState({}, '', path)
+      const user = userEvent.setup()
+      const session = sessionWithSignOut(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      )
+      renderDemoApp({ session })
+      await landed()
+
+      if (signOut) {
+        await signOutFromHeaderMenu(user)
+      } else {
+        act(() => {
+          session.set(ANONYMOUS_SNAPSHOT)
+        })
+      }
+
+      await findSignInHeading()
+      const announcement = await within(screen.getByRole('main')).findByText(
+        tProductShell('announcements.sessionEnded'),
+      )
+      expect(announcement.closest('[role="status"]')).not.toBeNull()
+    },
+  )
+
+  it.each(SESSION_END_AREAS)(
+    'commits the $area area ended branch with an empty status region and writes the announcement into it afterwards',
+    async ({ path, landed }) => {
+      window.history.replaceState({}, '', path)
+      const session = createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      )
+      renderDemoApp({ session })
+      await landed()
+
+      act(() => {
+        session.set(ANONYMOUS_SNAPSHOT)
+      })
+
+      const main = within(screen.getByRole('main'))
       expect(
-        await screen.findByText(tAuth('sessionEnded.description')),
-      ).toBeInTheDocument()
-      expect(
-        screen.queryByText(tAuth('sessionEnded.signedOutDescription')),
-      ).not.toBeInTheDocument()
-      view.unmount()
-    }
-  })
+        main.queryByText(tProductShell('announcements.sessionEnded')),
+      ).toBeNull()
+      const emptyRegions = main
+        .getAllByRole('status')
+        .filter((region) => region.textContent === '')
+      expect(emptyRegions.length).toBeGreaterThan(0)
+      const announcement = await main.findByText(
+        tProductShell('announcements.sessionEnded'),
+      )
+      expect(emptyRegions).toContain(announcement.closest('[role="status"]'))
+    },
+  )
 
   it('forgets the sign-out once the viewer is signed in again', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
@@ -516,7 +569,8 @@ describe('signing out ends in one screen in both areas', () => {
     renderDemoApp({ session })
     await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
     await signOutFromHeaderMenu(user)
-    await screen.findByText(tAuth('sessionEnded.signedOutDescription'))
+    await findSignInHeading()
+    expect(querySessionEndedNotice()).not.toBeInTheDocument()
 
     act(() => {
       session.set(authenticatedSnapshot({ system: ['tenant.read'] }))
@@ -526,9 +580,8 @@ describe('signing out ends in one screen in both areas', () => {
       session.set(ANONYMOUS_SNAPSHOT)
     })
 
-    expect(
-      await screen.findByText(tAuth('sessionEnded.description')),
-    ).toBeInTheDocument()
+    await findSignInHeading()
+    expect(querySessionEndedNotice()).toBeInTheDocument()
   })
 
   it.each(
@@ -561,17 +614,13 @@ describe('signing out ends in one screen in both areas', () => {
         session.set(ANONYMOUS_SNAPSHOT)
       })
 
-      expect(
-        await screen.findByText(tAuth('sessionEnded.description')),
-      ).toBeInTheDocument()
-      expect(
-        screen.queryByText(tAuth('sessionEnded.signedOutDescription')),
-      ).not.toBeInTheDocument()
+      await findSignInHeading()
+      expect(querySessionEndedNotice()).toBeInTheDocument()
     },
   )
 
   it.each(['/', '/admin/tenants'])(
-    'keeps saying the viewer signed out at %s when a refused logout already ended the session',
+    'keeps the notice off at %s when a refused logout already ended the session',
     async (path) => {
       window.history.replaceState({}, '', path)
       const user = userEvent.setup()
@@ -587,48 +636,19 @@ describe('signing out ends in one screen in both areas', () => {
       renderDemoApp({ session })
       await screen.findByTestId('user-menu-trigger')
       await signOutFromHeaderMenu(user)
-      expect(
-        await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
-      ).toBeInTheDocument()
+      await findSignInHeading()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
 
       act(() => {
         session.set({ ...ANONYMOUS_SNAPSHOT })
       })
 
       expect(
-        screen.getByText(tAuth('sessionEnded.signedOutDescription')),
+        screen.getByRole('heading', { level: 1, name: demoEnUS.signIn.heading }),
       ).toBeInTheDocument()
-      expect(
-        screen.queryByText(tAuth('sessionEnded.description')),
-      ).not.toBeInTheDocument()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
     },
   )
-
-  it('returns the admin viewer to the sign-in surface at the same address', async () => {
-    window.history.replaceState({}, '', '/admin/tenants')
-    const user = userEvent.setup()
-    renderDemoApp({
-      session: sessionWithSignOut(
-        authenticatedSnapshot({ system: ['tenant.read'] }),
-      ),
-    })
-    await screen.findByRole('navigation', { name: tAdmin('shell.navLabel') })
-    await signOutFromHeaderMenu(user)
-
-    await user.click(
-      await screen.findByRole('button', {
-        name: tAuth('sessionEnded.signInAction'),
-      }),
-    )
-
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: demoEnUS.signIn.heading,
-      }),
-    ).toBeInTheDocument()
-    expect(window.location.pathname).toBe('/admin/tenants')
-  })
 })
 
 describe('the device session history', () => {
@@ -641,74 +661,69 @@ describe('the device session history', () => {
     vi.restoreAllMocks()
   })
 
-  it('ends a full page load at a declared tenant path on the session-ended screen', () => {
-    window.history.replaceState({}, '', '/account/profile')
-    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+  it.each([
+    { area: 'tenant area at a declared path', path: '/account/profile' },
+    { area: 'tenant area at an undeclared path', path: '/no-such-page' },
+    { area: 'admin area', path: '/admin' },
+  ])(
+    'ends a full page load in the $area on the sign-in page with the notice',
+    ({ path }) => {
+      window.history.replaceState({}, '', path)
+      window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
 
-    renderDemoApp()
+      renderDemoApp()
 
-    expect(
-      screen.getByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(tAuth('sessionEnded.description')),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', {
-        level: 1,
-        name: demoEnUS.signIn.heading,
-      }),
-    ).not.toBeInTheDocument()
-  })
+      expect(
+        screen.getByRole('heading', {
+          level: 1,
+          name: demoEnUS.signIn.heading,
+        }),
+      ).toBeInTheDocument()
+      expect(querySessionEndedNotice()).toBeInTheDocument()
+      expect(queryEndedScreenHeading()).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', {
+          level: 1,
+          name: demoEnUS.notFound.heading,
+        }),
+      ).not.toBeInTheDocument()
+      expect(window.location.pathname).toBe(path)
+    },
+  )
 
-  it('ends a full page load at an undeclared tenant path on the session-ended screen', () => {
-    window.history.replaceState({}, '', '/no-such-page')
-    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+  it.each([
+    { area: 'tenant area', path: '/account/profile' },
+    { area: 'admin area', path: '/admin' },
+  ])(
+    'neither announces the end nor moves focus on a full page load in the $area',
+    async ({ path }) => {
+      window.history.replaceState({}, '', path)
+      window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
 
-    renderDemoApp()
-
-    expect(
-      screen.getByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(tAuth('sessionEnded.description')),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', {
-        level: 1,
-        name: demoEnUS.notFound.heading,
-      }),
-    ).not.toBeInTheDocument()
-  })
-
-  it('ends a full page load in the admin area on the session-ended screen', () => {
-    window.history.replaceState({}, '', '/admin')
-    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
-
-    renderDemoApp()
-
-    expect(
-      screen.getByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(tAuth('sessionEnded.description')),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', {
+      renderDemoApp()
+      const heading = screen.getByRole('heading', {
         level: 1,
         name: demoEnUS.signIn.heading,
-      }),
-    ).not.toBeInTheDocument()
-  })
+      })
+      // An announcement region writes its words on the second frame after it mounts.
+      await act(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            )
+          }),
+      )
+
+      expect(querySessionEndedNotice()).toBeInTheDocument()
+      expect(
+        screen.queryByText(tProductShell('announcements.sessionEnded')),
+      ).toBeNull()
+      expect(heading).not.toHaveFocus()
+    },
+  )
 
   it.each([
     {
@@ -745,40 +760,15 @@ describe('the device session history', () => {
         ).toBeInTheDocument(),
     },
   ])(
-    'clears the history and returns the $area to the sign-in surface from the ended screen',
-    async ({ path, expectLanding }) => {
+    'shows the $area its first-visit page without the notice when the device holds no history',
+    ({ path, expectLanding }) => {
       window.history.replaceState({}, '', path)
-      window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
-      const view = renderDemoApp()
-      const user = userEvent.setup()
-
-      await user.click(
-        screen.getByRole('button', {
-          name: tAuth('sessionEnded.signInAction'),
-        }),
-      )
-
-      expect(
-        window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
-      ).toBeNull()
-      expectLanding()
-      expect(
-        screen.queryByRole('heading', {
-          level: 1,
-          name: tAuth('sessionEnded.title'),
-        }),
-      ).not.toBeInTheDocument()
-      view.unmount()
 
       renderDemoApp()
 
       expectLanding()
-      expect(
-        screen.queryByRole('heading', {
-          level: 1,
-          name: tAuth('sessionEnded.title'),
-        }),
-      ).not.toBeInTheDocument()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
+      expect(queryEndedScreenHeading()).not.toBeInTheDocument()
     },
   )
 
@@ -806,9 +796,8 @@ describe('the device session history', () => {
         screen.getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
       )
 
-      expect(
-        await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
-      ).toBeInTheDocument()
+      await findSignInHeading()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
       expect(
         window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
       ).toBeNull()
@@ -822,12 +811,7 @@ describe('the device session history', () => {
           name: demoEnUS.signIn.heading,
         }),
       ).toBeInTheDocument()
-      expect(
-        screen.queryByRole('heading', {
-          level: 1,
-          name: tAuth('sessionEnded.title'),
-        }),
-      ).not.toBeInTheDocument()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
     },
   )
 
@@ -862,6 +846,7 @@ describe('the device session history', () => {
         name: demoEnUS.signIn.heading,
       }),
     ).toBeInTheDocument()
+    expect(querySessionEndedNotice()).not.toBeInTheDocument()
   })
 
   it('clears the history when a re-login exit ends the session', async () => {
@@ -889,6 +874,7 @@ describe('the device session history', () => {
         name: demoEnUS.signIn.heading,
       }),
     ).toBeInTheDocument()
+    expect(querySessionEndedNotice()).not.toBeInTheDocument()
     expect(
       window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
     ).toBeNull()
@@ -1006,13 +992,8 @@ describe('the navigation session check', () => {
 
     await user.click(screen.getByRole('link', { name: demoEnUS.nav.home }))
 
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    expect(screen.getByText(tAuth('sessionEnded.description'))).toBeInTheDocument()
+    expect(await findSignInHeading()).toBeInTheDocument()
+    expect(querySessionEndedNotice()).toBeInTheDocument()
     expect(
       screen.queryByRole('heading', {
         level: 1,
@@ -1048,12 +1029,8 @@ describe('the navigation session check', () => {
       within(nav).getByRole('link', { name: tAdmin('settings.title') }),
     )
 
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
+    expect(await findSignInHeading()).toBeInTheDocument()
+    expect(querySessionEndedNotice()).toBeInTheDocument()
     expect(
       screen.queryByRole('heading', {
         level: 1,
@@ -1088,7 +1065,7 @@ describe('the navigation session check', () => {
     expect(
       screen.queryByRole('heading', {
         level: 1,
-        name: tAuth('sessionEnded.title'),
+        name: demoEnUS.signIn.heading,
       }),
     ).not.toBeInTheDocument()
     await waitFor(() => expect(reads()).toBe(1))
@@ -1388,7 +1365,7 @@ describe('the remembered organization', () => {
   })
 })
 
-describe('a re-login exit skips the end screen in both areas', () => {
+describe('a re-login exit lands on the sign-in page without the notice in both areas', () => {
   it.each([
     {
       area: 'tenant',
@@ -1431,9 +1408,8 @@ describe('a re-login exit skips the end screen in both areas', () => {
       expect(
         screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
       ).toHaveValue('alice')
-      expect(
-        screen.queryByRole('heading', { name: tAuth('sessionEnded.title') }),
-      ).not.toBeInTheDocument()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
+      expect(queryEndedScreenHeading()).not.toBeInTheDocument()
       expect(window.location.pathname).toBe(path)
 
       act(() => {
@@ -1446,16 +1422,15 @@ describe('a re-login exit skips the end screen in both areas', () => {
       expect(
         screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
       ).toHaveValue('alice')
-      expect(
-        screen.queryByRole('heading', { name: tAuth('sessionEnded.title') }),
-      ).not.toBeInTheDocument()
+      expect(querySessionEndedNotice()).not.toBeInTheDocument()
+      expect(queryEndedScreenHeading()).not.toBeInTheDocument()
       expect(window.location.pathname).toBe(path)
     },
   )
 })
 
 describe('the admin area', () => {
-  it('follows a session that ends to the session-ended screen', async () => {
+  it('follows a session that ends to the sign-in page with the notice', async () => {
     window.history.replaceState({}, '', '/admin/tenants')
     const session = createTestSession(
       authenticatedSnapshot({ system: ['tenant.read'] }),
@@ -1471,15 +1446,9 @@ describe('the admin area', () => {
     act(() => {
       session.set(ANONYMOUS_SNAPSHOT)
     })
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: tAuth('sessionEnded.title'),
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', { name: demoEnUS.signIn.heading }),
-    ).not.toBeInTheDocument()
+    expect(await findSignInHeading()).toBeInTheDocument()
+    expect(querySessionEndedNotice()).toBeInTheDocument()
+    expect(queryEndedScreenHeading()).not.toBeInTheDocument()
     expect(
       screen.queryByRole('navigation', { name: tAdmin('shell.navLabel') }),
     ).not.toBeInTheDocument()

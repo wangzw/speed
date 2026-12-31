@@ -37,7 +37,7 @@ import {
   OrganizationAdminProvider,
   organizationAdminOperations,
 } from '@speed/admin-ui'
-import { ProductShell } from '@speed/product-shell'
+import { PRODUCT_SHELL_NAMESPACE, ProductShell } from '@speed/product-shell'
 import {
   ActionButton,
   AnnouncementRegion,
@@ -134,11 +134,9 @@ import {
 import { OAuthConsentPage } from './pages/oauth-consent-page.js'
 import { SignedOutNotFoundPage } from './pages/signed-out-not-found-page.js'
 import { SignInView } from './pages/sign-in-view.js'
-import { SessionEndedView } from './session-ended-view.js'
 import { useNavigationSessionCheck } from './navigation-session-check.js'
-import { useClearSignedOutOnSignIn } from './signed-out-mark.js'
+import { isSignedOut, useClearSignedOutOnSignIn } from './signed-out-mark.js'
 import {
-  forgetDeviceSession,
   hasDeviceSession,
   useRememberDeviceSession,
 } from './device-session-history.js'
@@ -523,25 +521,46 @@ function ColorModeSync({
   return null
 }
 
-/** The tenant area's signed-out surface: the ended screen for a device that has held a session, otherwise the sign-in card for a declared path or the not-found page. */
+// A re-login exit clears the history in an effect that runs after this first render, so its signInAgain rules it out here.
+function useDeviceSessionEnded(): boolean {
+  const snapshot = useAuthState()
+  const [ended] = useState(
+    () => hasDeviceSession() && snapshot.signInAgain === undefined,
+  )
+  return ended
+}
+
+/** The tenant area's signed-out surface before any session flip in this mount: the sign-in card with the session-ended notice for a device whose session ended elsewhere, otherwise the sign-in card for a declared path or the not-found page. */
 function SignedOutEntry(): ReactElement {
   const { path } = useLocationPath()
   const declared = useHasDeclaration(path)
-  const snapshot = useAuthState()
-  const [ended, setEnded] = useState(
-    () => hasDeviceSession() && snapshot.signInAgain === undefined,
-  )
+  const ended = useDeviceSessionEnded()
   if (ended) {
-    return (
-      <SessionEndedView
-        onSignIn={() => {
-          forgetDeviceSession()
-          setEnded(false)
-        }}
-      />
-    )
+    return <SignInView sessionEnded />
   }
   return declared ? <SignInView /> : <SignedOutNotFoundPage />
+}
+
+/** The admin area's signed-out surface before any session flip in this mount: the sign-in card, with the session-ended notice for a device whose session ended elsewhere. */
+function AdminSignedOutEntry(): ReactElement {
+  const ended = useDeviceSessionEnded()
+  return <SignInView keepLanding sessionEnded={ended} />
+}
+
+/** The sign-in card a session that ends in either area lands on: it carries the session-ended notice unless the viewer signed out from the account menu, read once at mount, and renders no main landmark because its container is one. */
+function SessionEndedSignIn({
+  keepLanding = false,
+}: {
+  readonly keepLanding?: boolean
+}): ReactElement {
+  const [signedOut] = useState(isSignedOut)
+  return (
+    <SignInView
+      keepLanding={keepLanding}
+      sessionEnded={!signedOut}
+      landmark={false}
+    />
+  )
 }
 
 function TenantFrame({
@@ -935,14 +954,7 @@ function TenantFrame({
               : undefined
           }
           signIn={<SignedOutEntry />}
-          sessionEnded={({ returnToSignIn }) => (
-            <SessionEndedView
-              onSignIn={() => {
-                forgetDeviceSession()
-                returnToSignIn()
-              }}
-            />
-          )}
+          sessionEnded={<SessionEndedSignIn />}
         >
           <NotificationPresenceProvider
             key={`${principalId}:${generation}`}
@@ -971,10 +983,8 @@ function SessionGate({
   const gate = useRef<HTMLDivElement | null>(null)
   const previousAuthenticated = useRef(authenticated)
   const ended = useRef<HTMLElement | null>(null)
-  const { t } = useTranslation(DEMO_NAMESPACE)
-  const [reachedAdmin, setReachedAdmin] = useState(
-    authenticated || hasDeviceSession(),
-  )
+  const { t } = useTranslation(PRODUCT_SHELL_NAMESPACE)
+  const [reachedAdmin, setReachedAdmin] = useState(authenticated)
   const authenticatedBefore = useRef(authenticated)
   // Reset during render: React re-renders before committing, so a re-login exit never commits the ended branch.
   if (reachedAdmin && !authenticated && snapshot.signInAgain !== undefined) {
@@ -1067,19 +1077,14 @@ function SessionGate({
       return (
         <Box ref={ended} component="main" tabIndex={-1}>
           <AnnouncementRegion
-            message={t('sessionEnded.announcement')}
+            message={t('announcements.sessionEnded')}
             sx={visuallyHiddenSx}
           />
-          <SessionEndedView
-            onSignIn={() => {
-              forgetDeviceSession()
-              setReachedAdmin(false)
-            }}
-          />
+          <SessionEndedSignIn keepLanding />
         </Box>
       )
     }
-    return <SignInView keepLanding />
+    return <AdminSignedOutEntry />
   }
   return (
     <Box ref={gate} tabIndex={-1}>
@@ -1357,7 +1362,7 @@ function OrganizationAccessRefused({
   }, [returnFocus])
   const signInAgain = (): void => {
     setLeaving(true)
-    void session.logout().catch(() => setLeaving(false))
+    void session.logout({ signInAgain: true }).catch(() => setLeaving(false))
   }
   return (
     <Box

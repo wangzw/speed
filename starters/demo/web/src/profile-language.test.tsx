@@ -1,7 +1,6 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
-import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
 import { switchLanguage, SPEED_LOCALE_STORAGE_KEY } from '@speed/i18n'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
@@ -23,12 +22,6 @@ const textI18n = createSpeedI18n({
 })
 const zhAdminNavLabel = textI18n.getFixedT('zh-CN', ADMIN_UI_NAMESPACE)(
   'shell.navLabel',
-)
-const enSessionEndedTitle = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)(
-  'sessionEnded.title',
-)
-const zhSessionEndedTitle = textI18n.getFixedT('zh-CN', AUTH_UI_NAMESPACE)(
-  'sessionEnded.title',
 )
 
 function expectNoDeviceChoice(): void {
@@ -179,7 +172,7 @@ describe('account language after sign-in on a device with no language choice', (
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: enSessionEndedTitle,
+        name: demoEnUS.signIn.heading,
       }),
     ).toBeInTheDocument()
     expect(i18n.language).toBe('en-US')
@@ -224,7 +217,7 @@ describe('account language after sign-in on a device with no language choice', (
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: zhSessionEndedTitle,
+        name: demoZhCN.signIn.heading,
       }),
     ).toBeInTheDocument()
     expect(i18n.language).toBe('zh-CN')

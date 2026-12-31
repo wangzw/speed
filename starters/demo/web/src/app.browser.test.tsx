@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
 import type { AuthDomain, AuthSession } from '@speed/auth-core'
-import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
 import type { RequestOptions } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { avatarInitials } from '@speed/layout-kit'
@@ -36,7 +35,6 @@ const i18n = createSpeedI18n({
 })
 const tAdmin = i18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
 const tAdminZh = i18n.getFixedT('zh-CN', ADMIN_UI_NAMESPACE)
-const tAuth = i18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 
 beforeEach(() => {
   window.localStorage.removeItem(DEVICE_SESSION_STORAGE_KEY)
@@ -188,7 +186,7 @@ describe('the admin session gate across a sign-in', () => {
       elsewhere.remove()
     }
   })
-  it('lands focus on the session-ended heading after the operator signs out', async () => {
+  it('lands focus on the sign-in heading, without the notice, after the operator signs out', async () => {
     await page.viewport(1100, 900)
     window.history.replaceState({}, '', '/admin/tenants')
     bindRequestFn(createBackend('data'))
@@ -211,10 +209,39 @@ describe('the admin session gate across a sign-in', () => {
 
     const heading = await screen.findByRole('heading', {
       level: 1,
-      name: tAuth('sessionEnded.title'),
+      name: demoEnUS.signIn.heading,
     })
     await waitFor(() => expect(heading).toHaveFocus())
     expect(heading.closest('main')).not.toBeNull()
+    expect(screen.queryByText(demoEnUS.signIn.sessionEnded)).toBeNull()
+  })
+
+  it('lands focus on the sign-in heading, with the notice, when the session ends without the menu', async () => {
+    await page.viewport(1100, 900)
+    window.history.replaceState({}, '', '/admin/tenants')
+    bindRequestFn(createBackend('data'))
+    const session = createTestSession(
+      authenticatedSnapshot({ system: ['tenant.read'] }),
+    )
+    renderDemoApp({ session })
+    const nav = await screen.findByRole('navigation', {
+      name: tAdmin('shell.navLabel'),
+    })
+    const exit = within(nav).getAllByRole('link')[0] as HTMLElement
+    exit.focus()
+    expect(exit).toHaveFocus()
+
+    act(() => {
+      session.set(ANONYMOUS_SNAPSHOT)
+    })
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.signIn.heading,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading.closest('main')).not.toBeNull()
+    expect(screen.getByText(demoEnUS.signIn.sessionEnded)).toBeInTheDocument()
   })
 
   it('lands focus on the sign-in heading after a re-login exit ends the session', async () => {
@@ -248,24 +275,37 @@ describe('the admin session gate across a sign-in', () => {
   })
 })
 
-describe('the admin session gate after a full page load', () => {
+describe('the tenant area across a sign-out', () => {
   afterEach(() => {
     window.history.replaceState({}, '', '/')
   })
 
-  it('lands focus on the session-ended heading when the device remembers a session', async () => {
+  it('lands focus on the sign-in heading inside the one main landmark after the viewer signs out', async () => {
     await page.viewport(1100, 900)
-    window.history.replaceState({}, '', '/admin/tenants')
-    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+    window.history.replaceState({}, '', '/')
     bindRequestFn(createBackend('data'))
-    renderDemoApp({ session: createTestSession() })
+    const session = Object.assign(createTestSession(authenticatedSnapshot()), {
+      logout: (): Promise<void> => {
+        session.set(ANONYMOUS_SNAPSHOT)
+        return Promise.resolve()
+      },
+    })
+    renderDemoApp({ session })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByTestId('user-menu-trigger'))
+    await user.click(
+      await screen.findByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    )
 
     const heading = await screen.findByRole('heading', {
       level: 1,
-      name: tAuth('sessionEnded.title'),
+      name: demoEnUS.signIn.heading,
     })
     await waitFor(() => expect(heading).toHaveFocus())
+    expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(heading.closest('main')).not.toBeNull()
+    expect(screen.queryByText(demoEnUS.signIn.sessionEnded)).toBeNull()
   })
 })
 

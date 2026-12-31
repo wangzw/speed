@@ -25,6 +25,7 @@ import {
   chooseComboboxOption,
   chooseSelectOption,
 } from '../helpers/select-option'
+import { sessionEndedNotice } from '../helpers/session-ended'
 import { enterAdmin } from '../helpers/sidebar-destinations'
 
 test.use({ seedMember: true })
@@ -714,7 +715,7 @@ test('personalize-interface: another device shows the account language after sig
       await expect(homeHeading(deviceBPage, CHOSEN_LOCALE)).toBeVisible()
     })
 
-    await test.step('step 4: signing out of the second device shows the session-ended page in the device language', async () => {
+    await test.step('step 4: signing out of the second device shows the sign-in page in the device language', async () => {
       await (await openAccountMenu(deviceBPage))
         .getByRole('menuitem', {
           name: copy('demo', 'userMenu.signOut', {}, CHOSEN_LOCALE),
@@ -724,10 +725,11 @@ test('personalize-interface: another device shows the account language after sig
       await expect(
         deviceBPage.getByRole('heading', {
           level: 1,
-          name: copy('authUi', 'sessionEnded.title'),
+          name: copy('demo', 'signIn.heading'),
           exact: true,
         }),
       ).toBeVisible()
+      await expect(sessionEndedNotice(deviceBPage)).toHaveCount(0)
     })
 
     await test.step('step 5: a reload on the second device shows the sign-in page in the device language', async () => {

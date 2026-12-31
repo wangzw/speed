@@ -849,7 +849,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
     )
     await expect(
       page.getByRole('heading', {
-        name: copy('authUi', 'sessionEnded.title'),
+        name: copy('demo', 'signIn.heading'),
         exact: true,
       }),
     ).toHaveCount(0)

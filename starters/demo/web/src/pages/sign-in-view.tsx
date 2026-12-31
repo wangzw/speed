@@ -1,3 +1,4 @@
+import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import { SignInScreen } from '@speed/auth-ui'
 import type {
@@ -33,16 +34,29 @@ function socialSignIn(returnTo: string): SocialSignInOptions {
   }
 }
 
+/**
+ * The application's sign-in card. `keepLanding` leaves out the
+ * forgot-password entry and keeps a viewer who registers through a channel
+ * other than a password at the current address. `sessionEnded` shows the
+ * session-ended notice above the form while the card is in the sign-in
+ * mode; the
+ * notice is not a live region. `landmark` false renders the frame without a
+ * main landmark of its own, for a container that is already one.
+ */
 export function SignInView({
   keepLanding = false,
   initialMode = 'sign-in',
   onBack,
   onSignedIn: onSignedInCallback,
+  sessionEnded = false,
+  landmark = true,
 }: {
   readonly keepLanding?: boolean
   readonly initialMode?: SignInMode
   readonly onBack?: () => void
   readonly onSignedIn?: () => void
+  readonly sessionEnded?: boolean
+  readonly landmark?: boolean
 } = {}): ReactElement {
   const { session } = useAppServices()
   const { t } = useTranslation(DEMO_NAMESPACE)
@@ -83,7 +97,7 @@ export function SignInView({
     navigate(ACCOUNT_PATH)
   }
   return (
-    <StandaloneFrame>
+    <StandaloneFrame landmark={landmark}>
       <AuthCard
         title={
           mode === 'register' ? t('signIn.registerHeading') : t('signIn.heading')
@@ -94,6 +108,11 @@ export function SignInView({
             : t('signIn.subtitle')
         }
       >
+        {sessionEnded && mode === 'sign-in' ? (
+          <Alert severity="info" role="none" sx={{ mb: 3 }}>
+            {t('signIn.sessionEnded')}
+          </Alert>
+        ) : null}
         <SignInScreen
           session={session}
           mode={mode}

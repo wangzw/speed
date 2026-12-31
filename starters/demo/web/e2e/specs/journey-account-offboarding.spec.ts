@@ -19,10 +19,7 @@ import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
-import {
-  expectSessionEnded,
-  sessionEndedHeading,
-} from '../helpers/session-ended'
+import { expectSessionEnded } from '../helpers/session-ended'
 import {
   enterAdmin,
   goHome,
@@ -485,25 +482,14 @@ test('account-offboarding: an operator disables a member and the member returns 
       ).toBeVisible()
     })
 
-    await test.step("step 4: the member's next request is refused and the page becomes the session-ended surface", async () => {
+    await test.step("step 4: the member's next request is refused and the page becomes the sign-in page with the session-ended notice", async () => {
       if (memberBPage === undefined) {
         throw new Error('the member page was never opened')
       }
       const memberB = memberBPage
       await goHome(memberB)
-      await expect(sessionEndedHeading(memberB)).toBeVisible()
+      await expect(signInHeading(memberB)).toBeVisible()
       await expectSessionEnded(memberB)
-      await expect(
-        memberB.getByText(copy('authUi', 'sessionEnded.description'), {
-          exact: true,
-        }),
-      ).toBeVisible()
-      await expect(
-        memberB.getByRole('button', {
-          name: copy('authUi', 'sessionEnded.signInAction'),
-          exact: true,
-        }),
-      ).toBeVisible()
 
       await expect(profileHeading(memberB)).toHaveCount(0)
       await expect(
@@ -520,12 +506,6 @@ test('account-offboarding: an operator disables a member and the member returns 
         throw new Error('the member page was never opened')
       }
       const memberB = memberBPage
-      await memberB
-        .getByRole('button', {
-          name: copy('authUi', 'sessionEnded.signInAction'),
-          exact: true,
-        })
-        .click()
       await expect(signInHeading(memberB)).toBeVisible()
 
       const failure = memberB.getByText(
