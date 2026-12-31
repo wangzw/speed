@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,12 +138,32 @@ func (f *leaseFixture) check(lease heldLease) error {
 	return f.td.d.db.WithContext(f.ctx).Transaction(func(tx *gorm.DB) error { return lease.check(tx) })
 }
 
-// waitTimer waits until the manual clock's earliest timer is due in d.
-func (f *leaseFixture) waitTimer(t *testing.T, d time.Duration) {
+// leaseCountRefusals counts, from the call on, the takes on gdb that found the
+// lease held.
+func leaseCountRefusals(t *testing.T, gdb *gorm.DB) *atomic.Int64 {
 	t.Helper()
-	leaseWaitFor(t, "a timer due in "+d.String(), func() bool {
-		next, ok := f.td.manual.NextDeadline()
-		return ok && next.Equal(f.td.manual.Now().Add(d))
+	refused := &atomic.Int64{}
+	if err := gdb.Callback().Raw().After("gorm:raw").Register("test:refused-takes", func(tx *gorm.DB) {
+		if tx.Error == nil && tx.RowsAffected == 0 && strings.Contains(tx.Statement.SQL.String(), "lease_until IS NULL OR") {
+			refused.Add(1)
+		}
+	}); err != nil {
+		t.Fatalf("registering the refusal counter: %v", err)
+	}
+	return refused
+}
+
+// leaseAwaitPause waits until n takes on gdb have found the lease held and the
+// transaction of the last one has ended, so the foreground acquire is past
+// that take.
+func leaseAwaitPause(t *testing.T, gdb *gorm.DB, refused *atomic.Int64, n int64) {
+	t.Helper()
+	pool, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("reaching the connection pool: %v", err)
+	}
+	leaseWaitFor(t, fmt.Sprintf("%d refused takes", n), func() bool {
+		return refused.Load() >= n && pool.Stats().InUse == 0
 	})
 }
 
@@ -300,27 +321,29 @@ func TestLeaseAcquireBackgroundSkipsHeld(t *testing.T) {
 }
 
 // TestLeaseAcquireForegroundWaits checks that a foreground acquire of a held
-// lease waits on the clock and takes the lease on the attempt after the other
-// holder's expiry has passed.
+// lease keeps trying while the deliverer's clock stands still, and takes the
+// lease on the attempt after the other holder's expiry has passed.
 func TestLeaseAcquireForegroundWaits(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newLeaseFixture(t, e)
 		until := f.dbNow(t) + time.Hour.Milliseconds()
 		f.seed(t, tablesTestTenant, leaseEnv, "other-holder", &until)
+		refused := leaseCountRefusals(t, f.td.d.db)
 
+		ctx, cancel := context.WithCancel(f.ctx)
+		defer cancel()
 		done := make(chan leaseAcquireResult, 1)
 		go func() {
-			lease, err := f.td.d.leases.acquire(f.ctx, leaseEnv, true)
+			lease, err := f.td.d.leases.acquire(ctx, leaseEnv, true)
 			done <- leaseAcquireResult{lease: lease, err: err}
 		}()
-		f.waitTimer(t, leaseRetryCeiling)
-		f.setLease(t, leaseEnv, "other-holder", new(int64(1)))
+		leaseAwaitPause(t, f.td.d.db, refused, 2)
 		select {
 		case r := <-done:
-			t.Fatalf("acquire returned %v, %v before the clock moved", r.lease, r.err)
+			t.Fatalf("acquire returned %v, %v while the other holder's lease ran", r.lease, r.err)
 		default:
 		}
-		f.td.manual.Advance(leaseRetryCeiling)
+		f.setLease(t, leaseEnv, "other-holder", new(int64(1)))
 
 		select {
 		case r := <-done:
@@ -337,14 +360,52 @@ func TestLeaseAcquireForegroundWaits(t *testing.T) {
 	})
 }
 
+// TestLeaseAcquireForegroundTakesReleasedLease checks that a foreground
+// acquire refused by a background holder takes the lease soon after that
+// holder releases it, while the deliverer's clock stands still.
+func TestLeaseAcquireForegroundTakesReleasedLease(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newLeaseFixture(t, e)
+		f.seed(t, tablesTestTenant, leaseEnv, "", nil)
+		refused := leaseCountRefusals(t, f.td.d.db)
+		background, err := f.td.d.leases.acquire(f.ctx, leaseEnv, false)
+		if err != nil || background == nil {
+			t.Fatalf("acquire(background) = %v, %v, want a lease", background, err)
+		}
+
+		ctx, cancel := context.WithCancel(f.ctx)
+		defer cancel()
+		done := make(chan leaseAcquireResult, 1)
+		go func() {
+			lease, acquireErr := f.td.d.leases.acquire(ctx, leaseEnv, true)
+			done <- leaseAcquireResult{lease: lease, err: acquireErr}
+		}()
+		leaseAwaitPause(t, f.td.d.db, refused, 1)
+		if err = background.release(context.Background()); err != nil {
+			t.Fatalf("releasing the background lease: %v", err)
+		}
+
+		select {
+		case r := <-done:
+			if r.err != nil || r.lease == nil {
+				t.Fatalf("acquire(foreground) = %v, %v, want a lease", r.lease, r.err)
+			}
+			t.Cleanup(func() { _ = r.lease.release(context.Background()) })
+		case <-time.After(coretest.Scale(5 * time.Second)):
+			t.Fatal("acquire(foreground) did not take the lease the background holder released")
+		}
+	})
+}
+
 // TestLeaseAcquireForegroundEndsWithContext checks that a foreground acquire
-// stops waiting when its context ends, answers an error wrapping the
-// context's error and leaves no timer armed.
+// stops waiting when its context ends and answers an error wrapping the
+// context's error.
 func TestLeaseAcquireForegroundEndsWithContext(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newLeaseFixture(t, e)
 		until := f.dbNow(t) + time.Hour.Milliseconds()
 		f.seed(t, tablesTestTenant, leaseEnv, "other-holder", &until)
+		refused := leaseCountRefusals(t, f.td.d.db)
 
 		ctx, cancel := context.WithCancel(f.ctx)
 		defer cancel()
@@ -353,7 +414,7 @@ func TestLeaseAcquireForegroundEndsWithContext(t *testing.T) {
 			lease, err := f.td.d.leases.acquire(ctx, leaseEnv, true)
 			done <- leaseAcquireResult{lease: lease, err: err}
 		}()
-		f.waitTimer(t, leaseRetryCeiling)
+		leaseAwaitPause(t, f.td.d.db, refused, 1)
 		cancel()
 
 		select {
@@ -366,9 +427,6 @@ func TestLeaseAcquireForegroundEndsWithContext(t *testing.T) {
 			}
 		case <-time.After(coretest.Scale(5 * time.Second)):
 			t.Fatal("acquire(foreground) kept waiting after its context ended")
-		}
-		if n := f.td.manual.Waiters(); n != 0 {
-			t.Errorf("%d timers stay armed after the wait ended, want 0", n)
 		}
 	})
 }
@@ -395,23 +453,21 @@ func TestLeaseAcquireMissingRowIsNotFound(t *testing.T) {
 	})
 }
 
-// TestLeaseRenewsEveryQuarter checks that a held lease is renewed every
-// quarter of its duration, each renewal pushing lease_until to the database
-// clock plus the duration.
-func TestLeaseRenewsEveryQuarter(t *testing.T) {
+// TestLeaseRenewsInRealTime checks that a held lease is renewed while the
+// deliverer's clock stands still, each renewal pushing lease_until to the
+// database clock plus the duration.
+func TestLeaseRenewsInRealTime(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newLeaseFixture(t, e)
+		f.td.tunables.LeaseDuration = 2 * time.Second
 		f.seed(t, tablesTestTenant, leaseEnv, "", nil)
 		lease := f.take(t, leaseEnv, false)
 		duration := f.td.tunables.LeaseDuration
-		quarter := duration / 4
 
 		for round := 1; round <= 2; round++ {
-			f.waitTimer(t, quarter)
 			token := f.row(t, leaseEnv).LeaseHolder
 			f.setLease(t, leaseEnv, token, new(int64(5)))
 			before := f.dbNow(t)
-			f.td.manual.Advance(quarter)
 			leaseWaitFor(t, fmt.Sprintf("renewal %d", round), func() bool {
 				until := f.row(t, leaseEnv).LeaseUntil
 				return until != nil && *until >= before+duration.Milliseconds()
@@ -429,6 +485,42 @@ func TestLeaseRenewsEveryQuarter(t *testing.T) {
 	})
 }
 
+// TestLeaseLostWhenRenewalsFail checks that a lease whose renewals keep
+// failing is lost once the failures have lasted half its duration, while the
+// deliverer's clock stands still.
+func TestLeaseLostWhenRenewalsFail(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newLeaseFixture(t, e)
+		f.wantLost = 1
+		f.td.tunables.LeaseDuration = 400 * time.Millisecond
+		rec := &sqlErrorRecorder{}
+		f.td.d.db = f.td.d.db.Session(&gorm.Session{Logger: rec})
+		errRenewal := errors.New("injected renewal failure")
+		if err := f.td.d.db.Callback().Raw().Before("gorm:raw").Register("test:fail-renewals", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "SET lease_until = ") {
+				_ = tx.AddError(errRenewal)
+			}
+		}); err != nil {
+			t.Fatalf("registering the failing renewal: %v", err)
+		}
+		f.seed(t, tablesTestTenant, leaseEnv, "", nil)
+		lease := f.take(t, leaseEnv, false)
+		leaseEnded(t, "while every renewal failed", lease.leaseContext())
+		if err := f.check(lease); !errors.Is(err, errLeaseLost) {
+			t.Errorf("check after the loss = %v, want errLeaseLost", err)
+		}
+		failed := rec.failures()
+		if len(failed) == 0 {
+			t.Error("no renewal failed")
+		}
+		for _, err := range failed {
+			if !errors.Is(err, errRenewal) {
+				t.Errorf("a statement failed with %v, want only the injected renewal failure", err)
+			}
+		}
+	})
+}
+
 // TestLeaseLostEndsContext checks that the lease context ends when a renewal
 // finds another holder's token, after which check answers errLeaseLost, and
 // that it ends with the acquiring context.
@@ -437,14 +529,12 @@ func TestLeaseLostEndsContext(t *testing.T) {
 		t.Run("token replaced", func(t *testing.T) {
 			f := newLeaseFixture(t, e)
 			f.wantLost = 1
+			f.td.tunables.LeaseDuration = 2 * time.Second
 			f.seed(t, tablesTestTenant, leaseEnv, "", nil)
 			lease := f.take(t, leaseEnv, false)
-			quarter := f.td.tunables.LeaseDuration / 4
-			f.waitTimer(t, quarter)
 			thief := f.dbNow(t) + time.Hour.Milliseconds()
 			f.setLease(t, leaseEnv, "other-holder", &thief)
 
-			f.td.manual.Advance(quarter)
 			leaseEnded(t, "after the token was replaced", lease.leaseContext())
 			if err := f.check(lease); !errors.Is(err, errLeaseLost) {
 				t.Errorf("check after the loss = %v, want errLeaseLost", err)
@@ -577,8 +667,10 @@ func TestLeaseReleaseIsConditionalAndIdempotent(t *testing.T) {
 			if lease.leaseContext().Err() == nil {
 				t.Error("the lease context did not end with release")
 			}
-			if n := f.td.manual.Waiters(); n != 0 {
-				t.Errorf("%d timers stay armed after release, want 0", n)
+			select {
+			case <-lease.(*planLease).done:
+			default:
+				t.Error("the renewals still run after release")
 			}
 			f.setLease(t, leaseEnv, "next-holder", nil)
 			if err = lease.release(f.ctx); err != nil {
@@ -610,7 +702,7 @@ func TestLeaseReleaseIsConditionalAndIdempotent(t *testing.T) {
 
 // TestLeaseDurationReadPerAcquire checks that each acquire reads
 // lease-duration anew, so a changed setting sets the next lease's expiry and
-// renewal period.
+// the duration its renewals work from.
 func TestLeaseDurationReadPerAcquire(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newLeaseFixture(t, e)
@@ -624,7 +716,9 @@ func TestLeaseDurationReadPerAcquire(t *testing.T) {
 			}
 			after := f.dbNow(t)
 			expectUntil(t, f.row(t, leaseEnv).LeaseUntil, before, after, duration)
-			f.waitTimer(t, duration/4)
+			if got := lease.(*planLease).duration; got != duration {
+				t.Errorf("the lease renews over %s, want %s", got, duration)
+			}
 			if err = lease.release(f.ctx); err != nil {
 				t.Fatalf("release = %v", err)
 			}

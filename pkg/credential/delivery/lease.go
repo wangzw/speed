@@ -85,14 +85,16 @@ func (l planLeaser) take(ctx context.Context, tenantID string, env Environment, 
 	return taken, err
 }
 
-// pause waits d on the deliverer's clock, or until ctx ends, which it answers.
-func (l planLeaser) pause(ctx context.Context, d time.Duration) error {
-	timer := l.d.clock.NewTimer(d)
+// pause waits d in real time, or until ctx ends, which it answers. The lease it
+// waits for expires on the database clock, which deliverer.clock does not
+// move, so the wait does not go through deliverer.clock.
+func (planLeaser) pause(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-timer.C():
+	case <-timer.C:
 		return nil
 	}
 }
@@ -110,8 +112,7 @@ func (l planLeaser) begin(ctx context.Context, tenantID string, env Environment,
 	}
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	interval := max(duration/4, time.Millisecond)
-	ticker := l.d.clock.NewTicker(interval)
-	go h.renewLoop(ticker, interval)
+	go h.renewLoop(time.NewTicker(interval), interval)
 	return h
 }
 
@@ -140,27 +141,29 @@ func (h *planLease) leaseContext() context.Context { return h.ctx }
 
 // renewLoop pushes lease_until back on every tick. A renewal that matches no
 // row loses the lease at once; a failing statement loses it once failures have
-// lasted half the lease duration since the last success.
-func (h *planLease) renewLoop(ticker clock.Ticker, interval time.Duration) {
+// lasted half the lease duration since the last success. The ticks, lastOK and
+// the statement's timeout run in real time: lease_until expires on the
+// database clock, which deliverer.clock does not move.
+func (h *planLease) renewLoop(ticker *time.Ticker, interval time.Duration) {
 	defer close(h.done)
 	defer ticker.Stop()
-	lastOK := h.d.clock.Now()
+	lastOK := time.Now()
 	for {
 		select {
 		case <-h.stop:
 			return
 		case <-h.ctx.Done():
 			return
-		case <-ticker.C():
+		case <-ticker.C:
 		}
 		held, err := h.renew(interval)
 		switch {
 		case err == nil && held:
-			lastOK = h.d.clock.Now()
+			lastOK = time.Now()
 		case err == nil:
 			h.lose("the plan row no longer carries the lease token")
 			return
-		case h.d.clock.Now().Sub(lastOK) >= h.duration/2:
+		case time.Since(lastOK) >= h.duration/2:
 			h.lose("renewing failed for half the lease duration: " + err.Error())
 			return
 		}
@@ -170,7 +173,7 @@ func (h *planLease) renewLoop(ticker clock.Ticker, interval time.Duration) {
 // renew extends the lease once and reports whether the row still carries the
 // token.
 func (h *planLease) renew(timeout time.Duration) (bool, error) {
-	ctx, cancel := clock.WithTimeout(context.WithoutCancel(h.ctx), h.d.clock, timeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), timeout)
 	defer cancel()
 	result := h.d.db.WithContext(tenant.CrossTenant(ctx)).Exec(`UPDATE `+plansTable+
 		` SET lease_until = `+h.d.stmts.Now+` + ? WHERE tenant_id = ? AND kind = ? AND id = ? AND lease_holder = ?`,

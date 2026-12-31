@@ -167,11 +167,12 @@ func TestSyncEndsWithContext(t *testing.T) {
 		f.seedPlan(t, filesPlan("/f"), nil, func(r *planRow) {
 			r.LeaseHolder, r.LeaseUntil = "another-holder", new(time.Now().Add(time.Hour).UnixMilli())
 		})
+		refused := leaseCountRefusals(t, f.td.d.db)
 		ctx, cancel := context.WithCancel(f.ctx)
 		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- f.td.d.Sync(ctx, convergeEnv) }()
-		startWaitFor(t, "Sync to wait for the lease", func() bool { return f.td.manual.Waiters() > 0 })
+		leaseAwaitPause(t, f.td.d.db, refused, 1)
 		cancel()
 		if err := queueReceive(t, done, "Sync to return"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Sync = %v, want an error wrapping context.Canceled", err)
