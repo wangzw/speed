@@ -273,6 +273,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 	m, err := newManager(deps{
 		DB:          database.DB(),
 		Dialect:     database.Dialect(),
+		BlindIndex:  database.BlindIndex,
 		Tunables:    newSettingsTunables(store, tunableLogger),
 		Config:      cfg,
 		Clock:       clock.Of(reg),

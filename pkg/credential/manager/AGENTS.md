@@ -79,8 +79,9 @@ registry, then the seams `newRenewer`, `newRevoker`, `newChanges`,
 `newDirStore` and `newDeleter`. Each constructor takes the `*manager` and
 returns without an error; an implementation reaches other seams and
 dependencies through that pointer when it is called, not when it is built, so a
-test double swapped in after construction takes effect. An unknown dialect and
-two modules declaring the same kind answer an error.
+test double swapped in after construction takes effect. A missing
+`deps.BlindIndex`, an unknown dialect and two modules declaring the same kind
+answer an error; the module passes `db.Database.BlindIndex`.
 
 The internal interfaces, each declared in `seams.go`:
 
@@ -269,9 +270,12 @@ nothing), `uses_value.go` (`Value`, `Refresh`), `uses_snapshot.go`
   marking a value handed out and `Release` raise nothing.
 - **Write transactions lock in one order**: credential rows by ascending ID,
   then holder rows, then use rows, then the rest. The ID order comes from the
-  locking statement's `ORDER BY id`, never from sorting in Go. A holder row
-  whose sequence rises is locked before its use rows are written. `Release`
-  locks the holder row and its use rows and only reads the credential rows.
+  locking statement's `ORDER BY id`, never from sorting in Go. That rule is
+  about credential rows. The holder rows a transaction bumps are locked by
+  `changes.bump` in the byte order of (kind, ID), which it sorts in Go after
+  dropping repeats. A holder row whose sequence rises is locked before its
+  use rows are written. `Release` locks the holder row and its use rows and
+  only reads the credential rows.
 - **`Value` and `Refresh` call `renewer.renew` every time** for a valid value
   credential, after committing `requested_at` from `m.clock`; whether a
   renewal is due is the renewer's judgment. A static credential's value is

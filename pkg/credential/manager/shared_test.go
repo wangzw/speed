@@ -82,7 +82,7 @@ func (collectorChanges) afterCommit(tx *gorm.DB, fn func()) error {
 func transactTestManager(t *testing.T, e engine, extra func(*deps)) (*manager, context.Context) {
 	t.Helper()
 	database := openCredentialDatabase(t, e)
-	d := deps{DB: database.DB(), Dialect: database.Dialect()}
+	d := deps{DB: database.DB(), Dialect: database.Dialect(), BlindIndex: database.BlindIndex}
 	if extra != nil {
 		extra(&d)
 	}
@@ -311,7 +311,7 @@ func TestAuditActionNames(t *testing.T) {
 
 func TestWriteAuditRecordsNowWithoutTransaction(t *testing.T) {
 	sink := &auditSink{}
-	m, err := newManager(deps{Dialect: db.SQLite, Audit: sink})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex, Audit: sink})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestWriteAuditRecordsNowWithoutTransaction(t *testing.T) {
 }
 
 func TestWriteAuditWithoutAudit(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.SQLite})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}
@@ -364,9 +364,10 @@ func TestWriteAuditLogsFailureAndCarriesOn(t *testing.T) {
 	var logs bytes.Buffer
 	sink := &auditSink{err: audit.ErrWriteFailed}
 	m, err := newManager(deps{
-		Dialect: db.SQLite,
-		Audit:   sink,
-		Logger:  slog.New(slog.NewTextHandler(&logs, nil)),
+		Dialect:    db.SQLite,
+		BlindIndex: testBlindIndex,
+		Audit:      sink,
+		Logger:     slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)

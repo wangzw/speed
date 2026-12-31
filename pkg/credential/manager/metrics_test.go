@@ -53,7 +53,7 @@ func collected(t *testing.T, reader *sdkmetric.ManualReader, name string) metric
 // record every metric without panicking, and that a no-op meter yields the full
 // set of instruments.
 func TestInstrumentsWithoutMeter(t *testing.T) {
-	m, err := newManager(deps{Dialect: db.SQLite})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}
@@ -139,7 +139,7 @@ func managerWithMeter(t *testing.T) (*manager, *sdkmetric.ManualReader, *clockte
 	t.Helper()
 	reader, meter := readerFor(t)
 	clk := clocktest.New(time.Unix(1_700_000_000, 0))
-	m, err := newManager(deps{Dialect: db.SQLite, Clock: clk, Meter: meter})
+	m, err := newManager(deps{Dialect: db.SQLite, BlindIndex: testBlindIndex, Clock: clk, Meter: meter})
 	if err != nil {
 		t.Fatalf("newManager: %v", err)
 	}
