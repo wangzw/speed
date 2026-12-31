@@ -46,13 +46,93 @@ type (
 )
 
 // TestFakeUsesRecordsAndScripts checks that fakeUses records every call,
-// answers ErrNotFound for a holder or an alias it does not hold, registers a
-// holder on Hold and withdraws it on Release, answers the holder table and the
-// sequence, pages through the holders, lets a function field answer instead,
-// copies what it records and may be called concurrently.
+// refuses a context without a tenant, answers ErrNotFound for a holder or an
+// alias it does not hold in the tenant of ctx, registers a holder on Hold and
+// withdraws it on Release, answers the holder table and the sequence, refuses
+// to sign for an entry that scripts no signature, pages through the holders of
+// one tenant or, under tenant.CrossTenant, of all tenants, lets a function
+// field answer instead, copies what it records and may be called
+// concurrently.
 func TestFakeUsesRecordsAndScripts(t *testing.T) {
-	ctx := t.Context()
+	bare := t.Context()
+	database := openDeliveryDatabase(t, engines[0])
+	ctx := database.enter(t, "tenant-one")
 	h := credential.Holder{Kind: "sandbox", ID: "e1"}
+
+	t.Run("a context without a tenant", func(t *testing.T) {
+		u := &fakeUses{Scope: database.DB()}
+		u.setAlias("tenant-one", h, "a", fakeAlias{
+			State:     credential.UseState{Outcome: credential.OutcomeValue},
+			Value:     credential.Value{Version: 1},
+			Directory: credential.DirRef{Path: "/d"},
+			Keys:      []credential.PublicKey{{Comment: "k"}},
+			Signature: []byte("sig"),
+		})
+		if dirs, err := u.Preview(bare, credential.HoldOptions{}, map[string]credential.Use{"a": {Credential: "c1"}}); dirs != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Preview = %v, %v, want nil and ErrNotFound", dirs, err)
+		}
+		other := credential.Holder{Kind: "sandbox", ID: "e9"}
+		if err := u.Hold(bare, other, credential.HoldOptions{}, nil); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Hold = %v, want ErrNotFound", err)
+		}
+		if v, err := u.Value(bare, h, "a"); !reflect.DeepEqual(v, credential.Value{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Value = %+v, %v, want the zero value and ErrNotFound", v, err)
+		}
+		if err := u.Refresh(bare, h); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Refresh = %v, want ErrNotFound", err)
+		}
+		if s, err := u.Snapshot(bare, h); !reflect.DeepEqual(s, credential.Snapshot{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Snapshot = %+v, %v, want the zero value and ErrNotFound", s, err)
+		}
+		if d, err := u.Directory(bare, h, "a"); d != (credential.DirRef{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Directory = %+v, %v, want the zero value and ErrNotFound", d, err)
+		}
+		if keys, err := u.Keys(bare, h, "a"); keys != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Keys = %v, %v, want nil and ErrNotFound", keys, err)
+		}
+		if sig, err := u.Sign(bare, h, "a", credential.SignRequest{}); sig != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Sign = %v, %v, want no signature and ErrNotFound", sig, err)
+		}
+		if seqs, cursor, err := u.Sequences(bare, "sandbox", "", 10); seqs != nil || cursor != "" || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Sequences = %v, %q, %v, want nil, \"\" and ErrNotFound", seqs, cursor, err)
+		}
+		if err := u.Release(bare, h); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Release = %v, want ErrNotFound", err)
+		}
+		if _, err := u.Snapshot(ctx, other); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Snapshot of the holder Hold was refused for = %v, want ErrNotFound: the refused Hold registered it", err)
+		}
+		if v, err := u.Value(ctx, h, "a"); v.Version != 1 || err != nil {
+			t.Errorf("Value in the tenant after the refused Release = %+v, %v, want the entry kept", v, err)
+		}
+		if n := u.releaseCalls.count(); n != 1 {
+			t.Errorf("Release was recorded %d times, want once", n)
+		}
+	})
+
+	t.Run("another tenant's holder is not found", func(t *testing.T) {
+		two := database.enter(t, "tenant-two")
+		u := &fakeUses{}
+		u.setAlias("tenant-one", h, "a", fakeAlias{Value: credential.Value{Version: 1}})
+		if _, err := u.Value(two, h, "a"); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Value from another tenant = %v, want ErrNotFound", err)
+		}
+		if _, err := u.Snapshot(two, h); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Snapshot from another tenant = %v, want ErrNotFound", err)
+		}
+		if err := u.Hold(two, h, credential.HoldOptions{}, nil); err != nil {
+			t.Fatalf("Hold in another tenant = %v, want nil", err)
+		}
+		if _, err := u.Value(two, h, "a"); !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Value after Hold in another tenant = %v, want ErrNotFound: the entry belongs to tenant-one", err)
+		}
+		if err := u.Release(two, h); err != nil {
+			t.Fatalf("Release in another tenant = %v, want nil", err)
+		}
+		if v, err := u.Value(ctx, h, "a"); v.Version != 1 || err != nil {
+			t.Errorf("Value in tenant-one after Release in tenant-two = %+v, %v, want the entry kept", v, err)
+		}
+	})
 
 	t.Run("a holder the table does not hold", func(t *testing.T) {
 		u := &fakeUses{}
@@ -121,7 +201,7 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 		if sig, err := u.Sign(ctx, h, "a", credential.SignRequest{}); sig != nil || !errors.Is(err, credential.ErrNotFound) {
 			t.Errorf("Sign of an alias the holder has no entry for = %v, %v, want no signature and ErrNotFound", sig, err)
 		}
-		u.setAlias(h, "a", fakeAlias{Value: credential.Value{Version: 2}})
+		u.setAlias("tenant-one", h, "a", fakeAlias{Value: credential.Value{Version: 2}})
 		if err := u.Hold(ctx, h, credential.HoldOptions{}, nil); err != nil {
 			t.Fatalf("Hold again = %v, want nil", err)
 		}
@@ -145,7 +225,7 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 		u := &fakeUses{}
 		expires := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 		token := credential.Value{Fields: map[string][]byte{"token": []byte("t0")}, Version: 3, ExpiresAt: &expires}
-		u.setAlias(h, "tok", fakeAlias{
+		u.setAlias("tenant-one", h, "tok", fakeAlias{
 			State:        credential.UseState{Outcome: credential.OutcomeValue, Value: token},
 			Value:        token,
 			Directory:    credential.DirRef{Tenant: "t1", Credential: "c1", Path: "/data/c1"},
@@ -155,7 +235,7 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 			Signature:    []byte("sig"),
 			SignErr:      credential.ErrUnknownKey,
 		})
-		u.setAlias(h, "gone", fakeAlias{
+		u.setAlias("tenant-one", h, "gone", fakeAlias{
 			State:    credential.UseState{Outcome: credential.OutcomeNone, Reason: credential.ReasonDeleted},
 			ValueErr: credential.ErrNotFound,
 		})
@@ -184,6 +264,9 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 		}
 		if sig, sErr := u.Sign(ctx, h, "tok", credential.SignRequest{}); string(sig) != "sig" || !errors.Is(sErr, credential.ErrUnknownKey) {
 			t.Errorf("Sign(tok) = %q, %v", sig, sErr)
+		}
+		if sig, sErr := u.Sign(ctx, h, "gone", credential.SignRequest{}); sig != nil || !errors.Is(sErr, credential.ErrUnknownKey) {
+			t.Errorf("Sign of an entry that scripts no signature = %q, %v, want no signature and ErrUnknownKey", sig, sErr)
 		}
 		if v, vErr := u.Value(ctx, h, "other"); !reflect.DeepEqual(v, credential.Value{}) || !errors.Is(vErr, credential.ErrNotFound) {
 			t.Errorf("Value(other) = %+v, %v, want the zero value and ErrNotFound", v, vErr)
@@ -215,35 +298,61 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 	})
 
 	t.Run("sequences page through the holders of a kind", func(t *testing.T) {
-		tenantCtx := openDeliveryDatabase(t, engines[0]).enter(t, "tenant-one")
-		u := &fakeUses{}
+		u := &fakeUses{Scope: database.DB()}
 		for _, id := range []string{"e3", "e1", "e2"} {
-			u.setAlias(credential.Holder{Kind: "sandbox", ID: id}, "a", fakeAlias{})
+			u.setAlias("tenant-one", credential.Holder{Kind: "sandbox", ID: id}, "a", fakeAlias{})
 		}
-		u.setAlias(credential.Holder{Kind: "local", ID: "e0"}, "a", fakeAlias{})
+		u.setAlias("tenant-one", credential.Holder{Kind: "local", ID: "e0"}, "a", fakeAlias{})
+		u.setAlias("tenant-two", credential.Holder{Kind: "sandbox", ID: "e0"}, "a", fakeAlias{})
+		u.setAlias("tenant-zero", credential.Holder{Kind: "sandbox", ID: "e5"}, "a", fakeAlias{})
 		u.setSequence(7)
-		at := func(id string) credential.HolderSequence {
-			return credential.HolderSequence{Tenant: "tenant-one", Holder: credential.Holder{Kind: "sandbox", ID: id}, Sequence: 7}
+		at := func(tenantID, id string) credential.HolderSequence {
+			return credential.HolderSequence{Tenant: tenantID, Holder: credential.Holder{Kind: "sandbox", ID: id}, Sequence: 7}
 		}
-		page, cursor, err := u.Sequences(tenantCtx, "sandbox", "", 2)
-		if err != nil || cursor != "e2" || !slices.Equal(page, []credential.HolderSequence{at("e1"), at("e2")}) {
-			t.Errorf("the first page = %+v, %q, %v, want e1 and e2 with the cursor e2", page, cursor, err)
+		page, cursor, err := u.Sequences(ctx, "sandbox", "", 2)
+		if err != nil || cursor == "" || !slices.Equal(page, []credential.HolderSequence{at("tenant-one", "e1"), at("tenant-one", "e2")}) {
+			t.Errorf("the first page = %+v, %q, %v, want tenant-one's e1 and e2 with a cursor", page, cursor, err)
 		}
-		page, cursor, err = u.Sequences(tenantCtx, "sandbox", cursor, 2)
-		if err != nil || cursor != "" || !slices.Equal(page, []credential.HolderSequence{at("e3")}) {
-			t.Errorf("the last page = %+v, %q, %v, want e3 with an empty cursor", page, cursor, err)
+		page, cursor, err = u.Sequences(ctx, "sandbox", cursor, 2)
+		if err != nil || cursor != "" || !slices.Equal(page, []credential.HolderSequence{at("tenant-one", "e3")}) {
+			t.Errorf("the last page = %+v, %q, %v, want tenant-one's e3 with an empty cursor", page, cursor, err)
 		}
-		if page, cursor, err = u.Sequences(tenantCtx, "sandbox", "", 0); err != nil || cursor != "" || len(page) != 3 {
-			t.Errorf("an unlimited page = %+v, %q, %v, want the three holders", page, cursor, err)
+		if page, cursor, err = u.Sequences(ctx, "sandbox", "", 0); err != nil || cursor != "" || len(page) != 3 {
+			t.Errorf("an unlimited page = %+v, %q, %v, want tenant-one's three holders", page, cursor, err)
 		}
-		if page, cursor, err = u.Sequences(tenantCtx, "remote", "", 2); page != nil || cursor != "" || err != nil {
+		if page, cursor, err = u.Sequences(ctx, "remote", "", 2); page != nil || cursor != "" || err != nil {
 			t.Errorf("a kind without holders = %+v, %q, %v, want nil, \"\", nil", page, cursor, err)
+		}
+
+		cross := tenant.CrossTenant(bare)
+		all := []credential.HolderSequence{
+			at("tenant-one", "e1"), at("tenant-one", "e2"), at("tenant-one", "e3"), at("tenant-two", "e0"), at("tenant-zero", "e5"),
+		}
+		var walked []credential.HolderSequence
+		cursor = ""
+		for range len(all) {
+			page, cursor, err = u.Sequences(cross, "sandbox", cursor, 2)
+			if err != nil {
+				t.Fatalf("Sequences across tenants: %v", err)
+			}
+			walked = append(walked, page...)
+			if cursor == "" {
+				break
+			}
+		}
+		if !slices.Equal(walked, all) {
+			t.Errorf("the pages across tenants = %+v, want %+v, ordered by tenant then ID", walked, all)
+		}
+		unscoped := &fakeUses{}
+		unscoped.setAlias("tenant-one", h, "a", fakeAlias{})
+		if page, cursor, err = unscoped.Sequences(cross, "sandbox", "", 0); page != nil || cursor != "" || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Sequences across tenants without Scope = %+v, %q, %v, want nil, \"\" and ErrNotFound", page, cursor, err)
 		}
 	})
 
 	t.Run("function fields answer instead and run after the record", func(t *testing.T) {
 		u := &fakeUses{}
-		u.setAlias(h, "a", fakeAlias{Value: credential.Value{Version: 1}})
+		u.setAlias("tenant-one", h, "a", fakeAlias{Value: credential.Value{Version: 1}})
 		seen := -1
 		u.valueFn = func(context.Context, credential.Holder, string) (credential.Value, error) {
 			seen = u.valueCalls.count()
@@ -273,34 +382,35 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 			return []byte("fn"), errFake
 		}
 
-		if v, err := u.Value(ctx, h, "a"); v.Version != 9 || !errors.Is(err, errFake) || seen != 1 {
+		// The function fields answer before the tenant of ctx is looked at.
+		if v, err := u.Value(bare, h, "a"); v.Version != 9 || !errors.Is(err, errFake) || seen != 1 {
 			t.Errorf("Value = %+v, %v (record seen by the function: %d)", v, err, seen)
 		}
-		if err := u.Hold(ctx, h, credential.HoldOptions{}, nil); !errors.Is(err, errFake) {
+		if err := u.Hold(bare, h, credential.HoldOptions{}, nil); !errors.Is(err, errFake) {
 			t.Errorf("Hold = %v", err)
 		}
-		if err := u.Refresh(ctx, h); !errors.Is(err, errFake) {
+		if err := u.Refresh(bare, h); !errors.Is(err, errFake) {
 			t.Errorf("Refresh = %v", err)
 		}
-		if s, err := u.Snapshot(ctx, h); s.Sequence != 5 || !errors.Is(err, errFake) {
+		if s, err := u.Snapshot(bare, h); s.Sequence != 5 || !errors.Is(err, errFake) {
 			t.Errorf("Snapshot = %+v, %v", s, err)
 		}
-		if d, err := u.Directory(ctx, h, "a"); d.Path != "/d" || !errors.Is(err, errFake) {
+		if d, err := u.Directory(bare, h, "a"); d.Path != "/d" || !errors.Is(err, errFake) {
 			t.Errorf("Directory = %+v, %v", d, err)
 		}
-		if err := u.Release(ctx, h); !errors.Is(err, errFake) {
+		if err := u.Release(bare, h); !errors.Is(err, errFake) {
 			t.Errorf("Release = %v", err)
 		}
-		if dirs, err := u.Preview(ctx, credential.HoldOptions{}, nil); dirs["d"].Path != "/p" || !errors.Is(err, errFake) {
+		if dirs, err := u.Preview(bare, credential.HoldOptions{}, nil); dirs["d"].Path != "/p" || !errors.Is(err, errFake) {
 			t.Errorf("Preview = %+v, %v", dirs, err)
 		}
-		if seqs, cursor, err := u.Sequences(ctx, "sandbox", "", 1); len(seqs) != 1 || cursor != "next" || !errors.Is(err, errFake) {
+		if seqs, cursor, err := u.Sequences(bare, "sandbox", "", 1); len(seqs) != 1 || cursor != "next" || !errors.Is(err, errFake) {
 			t.Errorf("Sequences = %+v, %q, %v", seqs, cursor, err)
 		}
-		if keys, err := u.Keys(ctx, h, "a"); len(keys) != 1 || keys[0].Comment != "fn" || !errors.Is(err, errFake) {
+		if keys, err := u.Keys(bare, h, "a"); len(keys) != 1 || keys[0].Comment != "fn" || !errors.Is(err, errFake) {
 			t.Errorf("Keys = %+v, %v", keys, err)
 		}
-		if sig, err := u.Sign(ctx, h, "a", credential.SignRequest{}); string(sig) != "fn" || !errors.Is(err, errFake) {
+		if sig, err := u.Sign(bare, h, "a", credential.SignRequest{}); string(sig) != "fn" || !errors.Is(err, errFake) {
 			t.Errorf("Sign = %q, %v", sig, err)
 		}
 	})
@@ -317,7 +427,7 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 			t.Errorf("Hold calls = %+v", got)
 		}
 
-		u.setAlias(h, "ssh", fakeAlias{Signature: []byte("signature")})
+		u.setAlias("tenant-one", h, "ssh", fakeAlias{Signature: []byte("signature")})
 		req := credential.SignRequest{Key: []byte("key"), Data: []byte("data"), Flags: 2, HostKey: []byte("host")}
 		if _, err := u.Sign(ctx, h, "ssh", req); err != nil {
 			t.Fatalf("Sign: %v", err)
@@ -342,7 +452,7 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 		const workers = 16
 		runConcurrently(workers, func(i int) {
 			alias := "a"
-			u.setAlias(h, alias, fakeAlias{Value: credential.Value{Version: int64(i)}})
+			u.setAlias("tenant-one", h, alias, fakeAlias{Value: credential.Value{Version: int64(i)}})
 			u.setSequence(int64(i))
 			_ = u.Hold(ctx, h, credential.HoldOptions{}, map[string]credential.Use{alias: {}})
 			_, _ = u.Value(ctx, h, alias)
@@ -469,16 +579,22 @@ func TestFakeCarrierRecordsAndScripts(t *testing.T) {
 		c := newFakeCarrier("")
 		c.Info.Running = false
 		for name, err := range map[string]error{
-			"WriteFile":    c.WriteFile(ctx, "e1", "/f", 0o600, []byte("x")),
-			"RemoveFile":   c.RemoveFile(ctx, "e1", "/f"),
-			"PlaceDir":     c.PlaceDir(ctx, "e1", ref, "/mnt"),
-			"UnplaceDir":   c.UnplaceDir(ctx, "e1", "/mnt"),
-			"PlaceSocket":  c.PlaceSocket(ctx, "e1", fakeHelper),
-			"RemoveSocket": c.RemoveSocket(ctx, "e1", fakeHelper),
+			"WriteFile":  c.WriteFile(ctx, "e1", "/f", 0o600, []byte("x")),
+			"RemoveFile": c.RemoveFile(ctx, "e1", "/f"),
+			"PlaceDir":   c.PlaceDir(ctx, "e1", ref, "/mnt"),
+			"UnplaceDir": c.UnplaceDir(ctx, "e1", "/mnt"),
 		} {
 			if !errors.Is(err, ErrNotRunning) {
 				t.Errorf("%s in an environment that is not running = %v, want ErrNotRunning", name, err)
 			}
+		}
+		// Neither socket call writes into the environment, so both succeed
+		// whether or not it is running.
+		if err := c.PlaceSocket(ctx, "e1", fakeHelper); err != nil {
+			t.Errorf("PlaceSocket in an environment that is not running = %v, want nil", err)
+		}
+		if err := c.RemoveSocket(ctx, "e1", fakeHelper); err != nil {
+			t.Errorf("RemoveSocket in an environment that is not running = %v, want nil", err)
 		}
 		if info, err := c.Stat(ctx, "e1"); info.Running || err != nil {
 			t.Errorf("Stat = %+v, %v, want an environment that is not running, nil", info, err)
@@ -760,6 +876,46 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 	})
 
 	t.Run("fakeCredentials", func(t *testing.T) {
+		bare := t.Context()
+		ctx := openDeliveryDatabase(t, engines[0]).enter(t, "tenant-one")
+
+		refusing := &fakeCredentials{}
+		refusing.setCredential(credential.Credential{ID: "c1", Kind: "token", Form: credential.FormValue})
+		if kinds, err := refusing.Kinds(bare); kinds != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Kinds without a tenant = %v, %v, want nil and ErrNotFound", kinds, err)
+		}
+		if cred, err := refusing.Get(bare, "c1"); !reflect.DeepEqual(cred, credential.Credential{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Get without a tenant = %+v, %v, want the zero value and ErrNotFound", cred, err)
+		}
+		if cred, err := refusing.Create(bare, credential.Spec{Kind: "token"}); !reflect.DeepEqual(cred, credential.Credential{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Create without a tenant = %+v, %v, want the zero value and ErrNotFound", cred, err)
+		}
+		if cred, err := refusing.Replace(bare, "c1", nil); !reflect.DeepEqual(cred, credential.Credential{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Replace without a tenant = %+v, %v, want the zero value and ErrNotFound", cred, err)
+		}
+		if cred, err := refusing.Update(bare, "c1", credential.Patch{}); !reflect.DeepEqual(cred, credential.Credential{}) || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Update without a tenant = %+v, %v, want the zero value and ErrNotFound", cred, err)
+		}
+		if list, err := refusing.List(bare, credential.ListQuery{}); list != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("List without a tenant = %v, %v, want nil and ErrNotFound", list, err)
+		}
+		if holders, err := refusing.Holders(bare, "c1"); holders != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Holders without a tenant = %v, %v, want nil and ErrNotFound", holders, err)
+		}
+		for name, err := range map[string]error{
+			"Disable": refusing.Disable(bare, "c1"), "Enable": refusing.Enable(bare, "c1"), "Delete": refusing.Delete(bare, "c1", credential.DeleteOptions{}),
+		} {
+			if !errors.Is(err, credential.ErrNotFound) {
+				t.Errorf("%s without a tenant = %v, want ErrNotFound", name, err)
+			}
+		}
+		if cred, err := refusing.Get(ctx, "c1"); err != nil || cred.Version != 0 {
+			t.Errorf("Get in a tenant after the refused calls = %+v, %v, want the credential unchanged", cred, err)
+		}
+		if refusing.getCalls.count() != 2 || refusing.kindsCalls.count() != 1 {
+			t.Errorf("Get was recorded %d times and Kinds %d times, want 2 and 1", refusing.getCalls.count(), refusing.kindsCalls.count())
+		}
+
 		c := &fakeCredentials{}
 		if kinds, err := c.Kinds(ctx); kinds != nil || err != nil {
 			t.Errorf("Kinds = %v, %v, want nil, nil", kinds, err)
@@ -854,6 +1010,21 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 	})
 
 	t.Run("fakeAuthorizer", func(t *testing.T) {
+		bare := t.Context()
+		ctx := openDeliveryDatabase(t, engines[0]).enter(t, "tenant-one")
+
+		refusing := &fakeAuthorizer{}
+		if providers, err := refusing.Providers(bare); providers != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Providers without a tenant = %v, %v, want nil and ErrNotFound", providers, err)
+		}
+		if s, err := refusing.Begin(bare, credential.AuthRequest{Provider: "github"}); !reflect.DeepEqual(s, credential.AuthSession{}) ||
+			!errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Begin without a tenant = %+v, %v, want the zero value and ErrNotFound", s, err)
+		}
+		if n := refusing.providersCalls.count(); n != 1 {
+			t.Errorf("Providers was recorded %d times, want once", n)
+		}
+
 		a := &fakeAuthorizer{}
 		if providers, err := a.Providers(ctx); providers != nil || err != nil {
 			t.Errorf("Providers = %v, %v, want nil, nil", providers, err)
@@ -888,7 +1059,7 @@ func TestFakeSeamsRecordAndScript(t *testing.T) {
 	})
 
 	t.Run("fakeLeaser", func(t *testing.T) {
-		outside := ctx
+		outside := t.Context()
 		database := openDeliveryDatabase(t, engines[0])
 		ctx := database.enter(t, "tenant-one")
 
@@ -1291,6 +1462,18 @@ func TestNewTestDeliveriesSwapsSeams(t *testing.T) {
 		}
 		if n := td.agent.answerAgentCalls.count(); n != 1 {
 			t.Errorf("answerAgent was recorded %d times, want once", n)
+		}
+		// The uses double tells a context marked by tenant.CrossTenant from one
+		// without a tenant through the delivery's database.
+		if err := td.uses.Hold(ctx, fakeEnv, credential.HoldOptions{}, nil); err != nil {
+			t.Fatalf("Hold = %v", err)
+		}
+		want := []credential.HolderSequence{{Tenant: "tenant-one", Holder: fakeEnv}}
+		if seqs, _, err := d.uses.Sequences(tenant.CrossTenant(t.Context()), fakeEnv.Kind, "", 0); err != nil || !slices.Equal(seqs, want) {
+			t.Errorf("Sequences across tenants = %+v, %v, want %+v", seqs, err, want)
+		}
+		if seqs, _, err := d.uses.Sequences(t.Context(), fakeEnv.Kind, "", 0); seqs != nil || !errors.Is(err, credential.ErrNotFound) {
+			t.Errorf("Sequences without a tenant = %+v, %v, want nil and ErrNotFound", seqs, err)
 		}
 
 		t.Run("options keep real constructors", func(t *testing.T) {

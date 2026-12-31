@@ -3,6 +3,7 @@ package delivery
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 
 	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/clock"
@@ -29,10 +31,11 @@ import (
 // The doubles below run the function field of a method when one is set.
 // Otherwise they answer only what the real implementation could answer in the
 // state the double holds: a holder, alias or credential the double has not
-// registered is not found, the converger and the leaser refuse a context
-// without a tenant and an environment without a plan row, a lease is lost once
-// released, an unscripted ssh-agent answer is the agent's failure reply, and a
-// carrier cannot write into an environment that is not running. Where a method
+// registered is not found, the doubles of package credential's interfaces
+// refuse a context without a tenant, the converger and the leaser refuse one
+// and an environment without a plan row, a lease is lost once released, an
+// unscripted ssh-agent answer is the agent's failure reply, and a carrier
+// cannot write into an environment that is not running. Where a method
 // answers zero values and nil, its double's godoc says why the real
 // implementation answers them too. Every call is recorded before the function
 // field runs. The function fields and the plain fields are set before a double
@@ -70,6 +73,40 @@ func (c *fakeCalls[T]) count() int {
 func ctxTenant(ctx context.Context) string {
 	id, _ := tenant.FromContext(ctx)
 	return string(id)
+}
+
+// fakeTenant returns the tenant ctx carries, and an error wrapping
+// credential.ErrNotFound when it carries none, as every method of package
+// credential's interfaces answers.
+func fakeTenant(ctx context.Context) (string, error) {
+	id, ok := tenant.FromContext(ctx)
+	if !ok {
+		return "", fmt.Errorf("%w: the context carries no tenant", credential.ErrNotFound)
+	}
+	return string(id), nil
+}
+
+// fakeCrossTenant reports whether ctx, which carries no tenant, is marked by
+// tenant.CrossTenant. The mark is not exported, so the tenant filter of scope
+// judges it on a statement that reads nothing: the filter passes a marked
+// context and refuses an unmarked one. The refusal is the expected answer, so
+// the statement runs without a logger. A nil scope cannot tell and answers
+// false.
+func fakeCrossTenant(ctx context.Context, scope *gorm.DB) (bool, error) {
+	if scope == nil {
+		return false, nil
+	}
+	var n int64
+	err := scope.Session(&gorm.Session{NewDB: true, Logger: logger.Discard}).WithContext(ctx).
+		Model(&planRow{}).Where("1 = 0").Count(&n).Error
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, tenant.ErrNoTenantInContext):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // fakeTunables answers each setting with the field of the same name and
@@ -177,20 +214,28 @@ type fakeSequencesCall struct {
 
 // fakeUses is a credential.Uses double. A method without a function field
 // answers from the holder table, which setAlias fills, and the change sequence
-// setSequence sets:
+// setSequence sets. Every holder belongs to a tenant, and a method sees only
+// the holders of the tenant of ctx:
+//   - Every method answers an error wrapping credential.ErrNotFound when ctx
+//     carries no tenant, Sequences under tenant.CrossTenant excepted, and then
+//     changes nothing.
 //   - Value, Directory, Keys and Sign answer the entry of the alias, and an
 //     error wrapping credential.ErrNotFound for a holder or an alias the table
-//     does not hold; Sign then answers no signature.
+//     does not hold; Sign then answers no signature. Sign answers an error
+//     wrapping credential.ErrUnknownKey for an entry that sets neither
+//     Signature nor SignErr: the entry holds no key to sign with.
 //   - Snapshot reports the sequence with the State of each entry of the holder
 //     and Refresh answers nil; both answer an error wrapping
 //     credential.ErrNotFound for a holder the table does not hold.
 //   - Hold registers the holder, keeping its entries, and Release withdraws it
 //     with its entries. Both answer nil, as the real ones do for a set they
 //     accept and for a holder that may or may not exist.
-//   - Sequences pages through the holders of the kind ordered by ID, each with
-//     the tenant of ctx and the sequence. A page that leaves holders out
-//     carries the ID of its last holder as the cursor; the last page carries
-//     an empty one.
+//   - Sequences pages through the holders of the kind ordered by tenant then
+//     ID, each with its own tenant and the sequence: those of the tenant of
+//     ctx, or of every tenant under tenant.CrossTenant, which Scope tells
+//     apart from a context without a tenant. A page that leaves holders out
+//     carries a cursor naming its last holder; the last page carries an empty
+//     one.
 //   - Preview answers no directories and nil, as the real one does for uses
 //     that name no directory credential; a test whose uses name one scripts
 //     previewFn.
@@ -217,30 +262,54 @@ type fakeUses struct {
 	keysCalls      fakeCalls[fakeAliasCall]
 	signCalls      fakeCalls[fakeSignCall]
 
+	// Scope is the database whose tenant filter tells a context marked by
+	// tenant.CrossTenant from one without a tenant; nil means Sequences
+	// refuses both.
+	Scope *gorm.DB
+
 	mu sync.Mutex
 	// holders maps each registered holder to its entries by alias.
-	holders  map[credential.Holder]map[string]fakeAlias
+	holders  map[fakeHolderKey]map[string]fakeAlias
 	sequence int64
+}
+
+// fakeHolderKey names a holder of a fakeUses within its tenant.
+type fakeHolderKey struct {
+	Tenant string
+	Holder credential.Holder
 }
 
 var _ credential.Uses = (*fakeUses)(nil)
 
-// setAlias registers h and sets what the double answers for its alias.
-func (u *fakeUses) setAlias(h credential.Holder, alias string, a fakeAlias) {
+// setAlias registers h in the tenant tenantID and sets what the double answers
+// for its alias.
+func (u *fakeUses) setAlias(tenantID string, h credential.Holder, alias string, a fakeAlias) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.registerLocked(h)
-	u.holders[h][alias] = a
+	k := fakeHolderKey{Tenant: tenantID, Holder: h}
+	u.registerLocked(k)
+	u.holders[k][alias] = a
 }
 
-// registerLocked registers h, keeping its entries. u.mu is held.
-func (u *fakeUses) registerLocked(h credential.Holder) {
+// registerLocked registers the holder k names, keeping its entries. u.mu is
+// held.
+func (u *fakeUses) registerLocked(k fakeHolderKey) {
 	if u.holders == nil {
-		u.holders = map[credential.Holder]map[string]fakeAlias{}
+		u.holders = map[fakeHolderKey]map[string]fakeAlias{}
 	}
-	if u.holders[h] == nil {
-		u.holders[h] = map[string]fakeAlias{}
+	if u.holders[k] == nil {
+		u.holders[k] = map[string]fakeAlias{}
 	}
+}
+
+// holderKey names h within the tenant of ctx, and answers an error wrapping
+// credential.ErrNotFound when ctx carries no tenant.
+func holderKey(ctx context.Context, h credential.Holder) (fakeHolderKey, error) {
+	tenantID, err := fakeTenant(ctx)
+	if err != nil {
+		return fakeHolderKey{}, err
+	}
+	return fakeHolderKey{Tenant: tenantID, Holder: h}, nil
 }
 
 // setSequence sets the change sequence Snapshot reports.
@@ -250,15 +319,20 @@ func (u *fakeUses) setSequence(n int64) {
 	u.sequence = n
 }
 
-// entry returns the entry of h's alias, and an error wrapping
-// credential.ErrNotFound when the table holds no such holder or alias.
-func (u *fakeUses) entry(h credential.Holder, alias string) (fakeAlias, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if err := u.heldLocked(h); err != nil {
+// entry returns the entry of h's alias in the tenant of ctx, and an error
+// wrapping credential.ErrNotFound when ctx carries no tenant or the table holds
+// no such holder or alias.
+func (u *fakeUses) entry(ctx context.Context, h credential.Holder, alias string) (fakeAlias, error) {
+	k, err := holderKey(ctx, h)
+	if err != nil {
 		return fakeAlias{}, err
 	}
-	a, ok := u.holders[h][alias]
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err = u.heldLocked(k); err != nil {
+		return fakeAlias{}, err
+	}
+	a, ok := u.holders[k][alias]
 	if !ok {
 		return fakeAlias{}, fmt.Errorf("%w: holder %s:%s has no alias %q", credential.ErrNotFound, h.Kind, h.ID, alias)
 	}
@@ -266,20 +340,23 @@ func (u *fakeUses) entry(h credential.Holder, alias string) (fakeAlias, error) {
 }
 
 // heldLocked answers an error wrapping credential.ErrNotFound when the table
-// holds no such holder. u.mu is held.
-func (u *fakeUses) heldLocked(h credential.Holder) error {
-	if _, ok := u.holders[h]; !ok {
-		return fmt.Errorf("%w: holder %s:%s", credential.ErrNotFound, h.Kind, h.ID)
+// holds no holder named k. u.mu is held.
+func (u *fakeUses) heldLocked(k fakeHolderKey) error {
+	if _, ok := u.holders[k]; !ok {
+		return fmt.Errorf("%w: holder %s:%s", credential.ErrNotFound, k.Holder.Kind, k.Holder.ID)
 	}
 	return nil
 }
 
 func (u *fakeUses) Preview(ctx context.Context, o credential.HoldOptions, uses map[string]credential.Use) (map[string]credential.DirRef, error) {
 	u.previewCalls.record(fakePreviewCall{Options: o, Uses: maps.Clone(uses)})
-	if u.previewFn == nil {
-		return nil, nil
+	if u.previewFn != nil {
+		return u.previewFn(ctx, o, uses)
 	}
-	return u.previewFn(ctx, o, uses)
+	if _, err := fakeTenant(ctx); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 func (u *fakeUses) Hold(ctx context.Context, h credential.Holder, o credential.HoldOptions, uses map[string]credential.Use) error {
@@ -287,9 +364,13 @@ func (u *fakeUses) Hold(ctx context.Context, h credential.Holder, o credential.H
 	if u.holdFn != nil {
 		return u.holdFn(ctx, h, o, uses)
 	}
+	k, err := holderKey(ctx, h)
+	if err != nil {
+		return err
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.registerLocked(h)
+	u.registerLocked(k)
 	return nil
 }
 
@@ -298,7 +379,7 @@ func (u *fakeUses) Value(ctx context.Context, h credential.Holder, alias string)
 	if u.valueFn != nil {
 		return u.valueFn(ctx, h, alias)
 	}
-	a, err := u.entry(h, alias)
+	a, err := u.entry(ctx, h, alias)
 	if err != nil {
 		return credential.Value{}, err
 	}
@@ -310,9 +391,13 @@ func (u *fakeUses) Refresh(ctx context.Context, h credential.Holder) error {
 	if u.refreshFn != nil {
 		return u.refreshFn(ctx, h)
 	}
+	k, err := holderKey(ctx, h)
+	if err != nil {
+		return err
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.heldLocked(h)
+	return u.heldLocked(k)
 }
 
 func (u *fakeUses) Snapshot(ctx context.Context, h credential.Holder) (credential.Snapshot, error) {
@@ -320,13 +405,17 @@ func (u *fakeUses) Snapshot(ctx context.Context, h credential.Holder) (credentia
 	if u.snapshotFn != nil {
 		return u.snapshotFn(ctx, h)
 	}
+	k, err := holderKey(ctx, h)
+	if err != nil {
+		return credential.Snapshot{}, err
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if err := u.heldLocked(h); err != nil {
+	if err = u.heldLocked(k); err != nil {
 		return credential.Snapshot{}, err
 	}
 	s := credential.Snapshot{Sequence: u.sequence}
-	if aliases := u.holders[h]; len(aliases) > 0 {
+	if aliases := u.holders[k]; len(aliases) > 0 {
 		s.Uses = make(map[string]credential.UseState, len(aliases))
 		for name, a := range aliases {
 			s.Uses[name] = a.State
@@ -340,7 +429,7 @@ func (u *fakeUses) Directory(ctx context.Context, h credential.Holder, alias str
 	if u.directoryFn != nil {
 		return u.directoryFn(ctx, h, alias)
 	}
-	a, err := u.entry(h, alias)
+	a, err := u.entry(ctx, h, alias)
 	if err != nil {
 		return credential.DirRef{}, err
 	}
@@ -352,9 +441,13 @@ func (u *fakeUses) Release(ctx context.Context, h credential.Holder) error {
 	if u.releaseFn != nil {
 		return u.releaseFn(ctx, h)
 	}
+	k, err := holderKey(ctx, h)
+	if err != nil {
+		return err
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	delete(u.holders, h)
+	delete(u.holders, k)
 	return nil
 }
 
@@ -363,18 +456,38 @@ func (u *fakeUses) Sequences(ctx context.Context, kind string, after credential.
 	if u.sequencesFn != nil {
 		return u.sequencesFn(ctx, kind, after, limit)
 	}
+	tenantID, err := fakeTenant(ctx)
+	cross := false
+	if err != nil {
+		var probeErr error
+		if cross, probeErr = fakeCrossTenant(ctx, u.Scope); probeErr != nil {
+			return nil, "", probeErr
+		}
+		if !cross {
+			return nil, "", err
+		}
+	}
+	afterTenant, afterID, _ := strings.Cut(string(after), " ")
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	var page []credential.HolderSequence
-	for h := range u.holders {
-		if h.Kind == kind && h.ID > string(after) {
-			page = append(page, credential.HolderSequence{Tenant: ctxTenant(ctx), Holder: h, Sequence: u.sequence})
+	for k := range u.holders {
+		if k.Holder.Kind != kind || !cross && k.Tenant != tenantID {
+			continue
+		}
+		if cmp.Or(strings.Compare(k.Tenant, afterTenant), strings.Compare(k.Holder.ID, afterID)) > 0 {
+			page = append(page, credential.HolderSequence{Tenant: k.Tenant, Holder: k.Holder, Sequence: u.sequence})
 		}
 	}
-	slices.SortFunc(page, func(a, b credential.HolderSequence) int { return strings.Compare(a.Holder.ID, b.Holder.ID) })
+	slices.SortFunc(page, func(a, b credential.HolderSequence) int {
+		return cmp.Or(strings.Compare(a.Tenant, b.Tenant), strings.Compare(a.Holder.ID, b.Holder.ID))
+	})
 	if limit > 0 && len(page) > limit {
 		page = page[:limit]
-		return page, credential.Cursor(page[limit-1].Holder.ID), nil
+		last := page[limit-1]
+		// A tenant identifier holds no blank, so the cursor splits back at the
+		// first one.
+		return page, credential.Cursor(last.Tenant + " " + last.Holder.ID), nil
 	}
 	return page, "", nil
 }
@@ -384,7 +497,7 @@ func (u *fakeUses) Keys(ctx context.Context, h credential.Holder, alias string) 
 	if u.keysFn != nil {
 		return u.keysFn(ctx, h, alias)
 	}
-	a, err := u.entry(h, alias)
+	a, err := u.entry(ctx, h, alias)
 	if err != nil {
 		return nil, err
 	}
@@ -398,9 +511,12 @@ func (u *fakeUses) Sign(ctx context.Context, h credential.Holder, alias string, 
 	if u.signFn != nil {
 		return u.signFn(ctx, h, alias, r)
 	}
-	a, err := u.entry(h, alias)
+	a, err := u.entry(ctx, h, alias)
 	if err != nil {
 		return nil, err
+	}
+	if a.Signature == nil && a.SignErr == nil {
+		return nil, fmt.Errorf("%w: holder %s:%s alias %q holds no key to sign with", credential.ErrUnknownKey, h.Kind, h.ID, alias)
 	}
 	return a.Signature, a.SignErr
 }
@@ -415,6 +531,8 @@ func cloneSignRequest(r credential.SignRequest) credential.SignRequest {
 // fakeCredentials is a credential.Credentials double of which the delivery
 // layer reads Kinds and Get; only those two record their calls. Without a
 // function field:
+//   - Every method answers an error wrapping credential.ErrNotFound when ctx
+//     carries no tenant, and then changes nothing.
 //   - Kinds answers no kinds and nil, as the real one does when no enabled
 //     module declares a kind.
 //   - Get answers the credential setCredential registered under the ID, and an
@@ -466,10 +584,13 @@ func (c *fakeCredentials) lookupLocked(id string) (credential.Credential, error)
 
 func (c *fakeCredentials) Kinds(ctx context.Context) ([]credential.KindInfo, error) {
 	c.kindsCalls.record(struct{}{})
-	if c.kindsFn == nil {
-		return nil, nil
+	if c.kindsFn != nil {
+		return c.kindsFn(ctx)
 	}
-	return c.kindsFn(ctx)
+	if _, err := fakeTenant(ctx); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 func (c *fakeCredentials) Get(ctx context.Context, id string) (credential.Credential, error) {
@@ -477,16 +598,25 @@ func (c *fakeCredentials) Get(ctx context.Context, id string) (credential.Creden
 	if c.getFn != nil {
 		return c.getFn(ctx, id)
 	}
+	if _, err := fakeTenant(ctx); err != nil {
+		return credential.Credential{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.lookupLocked(id)
 }
 
-func (*fakeCredentials) Create(_ context.Context, s credential.Spec) (credential.Credential, error) {
+func (*fakeCredentials) Create(ctx context.Context, s credential.Spec) (credential.Credential, error) {
+	if _, err := fakeTenant(ctx); err != nil {
+		return credential.Credential{}, err
+	}
 	return credential.Credential{}, fmt.Errorf("%w: %q", credential.ErrUnknownKind, s.Kind)
 }
 
-func (c *fakeCredentials) Replace(_ context.Context, id string, _ map[string][]byte) (credential.Credential, error) {
+func (c *fakeCredentials) Replace(ctx context.Context, id string, _ map[string][]byte) (credential.Credential, error) {
+	if _, err := fakeTenant(ctx); err != nil {
+		return credential.Credential{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cred, err := c.lookupLocked(id)
@@ -499,7 +629,10 @@ func (c *fakeCredentials) Replace(_ context.Context, id string, _ map[string][]b
 	return cred, nil
 }
 
-func (c *fakeCredentials) Update(_ context.Context, id string, p credential.Patch) (credential.Credential, error) {
+func (c *fakeCredentials) Update(ctx context.Context, id string, p credential.Patch) (credential.Credential, error) {
+	if _, err := fakeTenant(ctx); err != nil {
+		return credential.Credential{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cred, err := c.lookupLocked(id)
@@ -519,11 +652,14 @@ func (c *fakeCredentials) Update(_ context.Context, id string, p credential.Patc
 	return cred, nil
 }
 
-func (c *fakeCredentials) Disable(_ context.Context, id string) error { return c.known(id) }
+func (c *fakeCredentials) Disable(ctx context.Context, id string) error { return c.known(ctx, id) }
 
-func (c *fakeCredentials) Enable(_ context.Context, id string) error { return c.known(id) }
+func (c *fakeCredentials) Enable(ctx context.Context, id string) error { return c.known(ctx, id) }
 
-func (c *fakeCredentials) List(_ context.Context, q credential.ListQuery) ([]credential.Credential, error) {
+func (c *fakeCredentials) List(ctx context.Context, q credential.ListQuery) ([]credential.Credential, error) {
+	if _, err := fakeTenant(ctx); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var list []credential.Credential
@@ -536,11 +672,14 @@ func (c *fakeCredentials) List(_ context.Context, q credential.ListQuery) ([]cre
 	return list, nil
 }
 
-func (c *fakeCredentials) Holders(_ context.Context, id string) ([]credential.Holder, error) {
-	return nil, c.known(id)
+func (c *fakeCredentials) Holders(ctx context.Context, id string) ([]credential.Holder, error) {
+	return nil, c.known(ctx, id)
 }
 
-func (c *fakeCredentials) Delete(_ context.Context, id string, _ credential.DeleteOptions) error {
+func (c *fakeCredentials) Delete(ctx context.Context, id string, _ credential.DeleteOptions) error {
+	if _, err := fakeTenant(ctx); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, err := c.lookupLocked(id); err != nil {
@@ -550,9 +689,12 @@ func (c *fakeCredentials) Delete(_ context.Context, id string, _ credential.Dele
 	return nil
 }
 
-// known answers an error wrapping credential.ErrNotFound when nothing is
-// registered under id.
-func (c *fakeCredentials) known(id string) error {
+// known answers an error wrapping credential.ErrNotFound when ctx carries no
+// tenant or nothing is registered under id.
+func (c *fakeCredentials) known(ctx context.Context, id string) error {
+	if _, err := fakeTenant(ctx); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_, err := c.lookupLocked(id)
@@ -560,7 +702,9 @@ func (c *fakeCredentials) known(id string) error {
 }
 
 // fakeAuthorizer is a credential.Authorizer double of which the delivery layer
-// reads Providers; only Providers records its calls. Without a function field
+// reads Providers; only Providers records its calls. Every method answers an
+// error wrapping credential.ErrNotFound when ctx carries no tenant and
+// providersFn does not answer instead. Otherwise, without a function field
 // Providers answers no providers and nil, as the real one does when none is
 // configured. The double holds no provider and no session: Begin answers an
 // error wrapping credential.ErrInvalidSpec, whatever providersFn answers, and
@@ -576,13 +720,19 @@ var _ credential.Authorizer = (*fakeAuthorizer)(nil)
 
 func (a *fakeAuthorizer) Providers(ctx context.Context) ([]string, error) {
 	a.providersCalls.record(struct{}{})
-	if a.providersFn == nil {
-		return nil, nil
+	if a.providersFn != nil {
+		return a.providersFn(ctx)
 	}
-	return a.providersFn(ctx)
+	if _, err := fakeTenant(ctx); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
-func (*fakeAuthorizer) Begin(_ context.Context, r credential.AuthRequest) (credential.AuthSession, error) {
+func (*fakeAuthorizer) Begin(ctx context.Context, r credential.AuthRequest) (credential.AuthSession, error) {
+	if _, err := fakeTenant(ctx); err != nil {
+		return credential.AuthSession{}, err
+	}
 	return credential.AuthSession{}, fmt.Errorf("%w: provider %q is not configured", credential.ErrInvalidSpec, r.Provider)
 }
 
@@ -658,10 +808,12 @@ type fakeSocketCall struct {
 // function field:
 //   - Stat answers Info, SocketAddress answers Address and HelperChannel
 //     answers a copy of Channel, each with nil.
-//   - WriteFile, RemoveFile, PlaceDir, UnplaceDir, PlaceSocket and
-//     RemoveSocket answer nil while Info.Running is set, as the real ones do
-//     after a write that succeeds, and an error wrapping ErrNotRunning
-//     otherwise.
+//   - WriteFile, RemoveFile, PlaceDir and UnplaceDir answer nil while
+//     Info.Running is set, as the real ones do after a write that succeeds,
+//     and an error wrapping ErrNotRunning otherwise.
+//   - PlaceSocket and RemoveSocket answer nil whether or not the environment
+//     is running: neither writes into it, and RemoveSocket succeeds when
+//     there is nothing to remove.
 //   - DeclareDir answers nil and nil, as the real one does when the
 //     environment needs nothing at creation, and CheckDir answers nil, as the
 //     real one does when the environment can take the directory.
@@ -797,7 +949,7 @@ func (c *fakeCarrier) SocketAddress(ctx context.Context, id string, helper Helpe
 func (c *fakeCarrier) PlaceSocket(ctx context.Context, id string, helper HelperTarget) error {
 	c.placeSocketCalls.record(fakeSocketCall{ID: id, Helper: helper})
 	if c.placeSocketFn == nil {
-		return c.writable(id)
+		return nil
 	}
 	return c.placeSocketFn(ctx, id, helper)
 }
@@ -805,7 +957,7 @@ func (c *fakeCarrier) PlaceSocket(ctx context.Context, id string, helper HelperT
 func (c *fakeCarrier) RemoveSocket(ctx context.Context, id string, helper HelperTarget) error {
 	c.removeSocketCalls.record(fakeSocketCall{ID: id, Helper: helper})
 	if c.removeSocketFn == nil {
-		return c.writable(id)
+		return nil
 	}
 	return c.removeSocketFn(ctx, id, helper)
 }
@@ -1312,7 +1464,7 @@ func newTestDeliveries(t *testing.T, e engine, opts ...testOption) *testDeliveri
 	}
 	td.tunables, _ = setup.tunables.(*fakeTunables)
 	if setup.uses == nil {
-		setup.uses = &fakeUses{}
+		setup.uses = &fakeUses{Scope: database.DB()}
 	}
 	td.uses, _ = setup.uses.(*fakeUses)
 	if setup.creds == nil {
