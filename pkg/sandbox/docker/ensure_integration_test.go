@@ -120,13 +120,11 @@ func (b *ensureBed) run(t *testing.T, id string, argv ...string) (string, int) {
 func (b *ensureBed) background(t *testing.T, id, name string, argv ...string) {
 	t.Helper()
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), coretest.Scale(2*time.Minute))
 		defer cancel()
 		_, _ = b.rt.Exec(ctx, id, sandbox.ExecRequest{Argv: argv})
-	}()
+	})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), coretest.Scale(time.Minute))
 		defer cancel()
