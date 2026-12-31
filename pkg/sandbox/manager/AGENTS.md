@@ -54,6 +54,9 @@ file records what a contributor to the package needs and does not restate it.
 | `create.go` | the `Create` method, its limit defaults, idempotency-key handling and the undo of a failed start |
 | `commands.go` | the helpers the command files share: `visibleCommand`, `headerOnlySend`, `simpleReplyRecv`, `replyCodeErr` |
 | `caller.go` | `newSupervisorCaller` |
+| `calls_lease.go` | the calls mark: `callsMarkExpired`, `acquireCallsMark`, `renewCallsMark`, `releaseCallsMark` |
+| `calls_dispatch.go` | `dispatchCall`: the answer to one outbound request |
+| `calls_task.go` | `newCallsServer` and the `serve-calls` task: `callsTasks`, `callsConn`, `maxInFlightCalls` |
 | `refresh.go` | `newCommandRefresher` |
 | `run.go` | the `Run` method |
 | `command_query.go` | the `Command` and `Commands` methods |
@@ -312,6 +315,87 @@ another area does not collide with it.
   does not answer `not-found`, so that code, like an unknown one, is
   malformed.
 
+## Serving outbound calls
+
+`calls_lease.go`, `calls_dispatch.go` and `calls_task.go` implement
+`callsServer`: the `serve-calls` connection that carries the requests a sandbox
+sends to the host.
+
+- **`serve-calls` is one more `supervisorCaller` call.** The task makes it with
+  `Sub: serve-calls`, `Streaming: true` and `Serve: true`, and `FrameLimit` set
+  to `wire.CallFrameLimit(limit)`. `Serve` marks a call that lasts as long as
+  the connection: no end frame is expected, so a reply stream that ends without
+  one is a normal end and not `truncated`, and no `exec` runtime duration is
+  recorded for it. A caller that sets `Serve` sets `Streaming` as well, which
+  keeps the `exec-timeout` off the call. `FrameLimit`, when positive, replaces
+  the fixed limit on the payload of a reply frame, because a request frame may
+  carry a body up to the call limit; the smaller limits on data and
+  acknowledgement frames stay. `limit` is `call-limit` capped at
+  `wire.MaxCallLimit`, read once when the connection opens, and it is also the
+  `CallLimit` of the header frame.
+- **The calls mark is not the lease.** `calls_holder` and `calls_lease_until`
+  say which replica serves a sandbox. Taking, renewing and clearing them are
+  single conditional statements on the database clock, and none of them reads
+  or changes `generation` or `lease_until`: a held lease does not stop
+  `serve-calls` from starting, and `serve-calls` takes no lease.
+  `statements.callsMarkExpired` is the one predicate for "the mark is free to
+  take" (`calls`, `running`, expiry reached), shared by the acquisition and by
+  step 12 of reconciliation. A renewal and a release name the holder, so a mark
+  that has changed hands is never touched.
+- **`HandleCall` runs under the sandbox's tenant through
+  `Catalog.EnterRegistered`.** A tenant identifier may be written into a context
+  only by the resolving layer and by the roster's two entries (see
+  `pkg/tenant/AGENTS.md`), so the manager cannot set it on its own. `Enter`
+  refuses a disabled or deleted tenant, and the sandbox of such a tenant must
+  still be served; `EnterRegistered` lets any state through and refuses only an
+  identifier the roster does not have, which is answered with code 1. The
+  handler gets the sandbox of the connection, never an identifier from the
+  request body. A request body is checked against the smaller of the
+  connection's `CallLimit` and the current `call-limit`, a reply against the
+  connection's `CallLimit`.
+- **The answer is always a reply.** A service no handler takes is code 68;
+  everything else that goes wrong is code 1 with a cause cut to
+  `wire.MaxCallCause` at a character boundary: an oversize request or reply, a
+  timeout (`call-timeout`), an error from the handler (its `Error()` text), a
+  panic (a fixed text, and the log carries the panic value but not the request)
+  and too many requests in progress.
+- **At most `maxInFlightCalls` (32) requests of one sandbox are in progress at
+  once.** Any process in the sandbox can send requests, so a request past the
+  limit is answered with code 1 without reaching a handler.
+- **Replies wait for `Send` only while it runs.** Up to `maxInFlightCalls`
+  replies queue for `Send`. Once the attempt's `Send` has returned, a reply that
+  finds the queue full is dropped, so a sandbox that stops reading standard
+  input while it keeps sending requests cannot hold `Recv`, and with it the
+  call, open after the connection has ended.
+- **The task hangs on no caller's context.** `start(tenant, sandboxID)` returns
+  at once. The task runs under a root context that `callsTasks` owns, never
+  under the context of the `Create`, `Resume` or reconciliation round that
+  called it, since those end while the connection lives on. `start` does
+  nothing for a sandbox this replica already serves, and nothing after
+  `stopAll`. A task that is still winding down counts as serving, so a `start`
+  for its sandbox in that time is ignored; step 12 of reconciliation starts the
+  next task once the old one has cleared the mark. The task takes the mark
+  first and ends quietly when it is not free.
+- **A task gives up for one of four reasons**: the call returns (the
+  connection closed, `Exec` failed, or a frame arrived that is not a request
+  or does not decode), the renewal fails or finds the mark lost, the sandbox
+  leaves `running` (the renewal is conditional on `running`, so it is the
+  renewal that finds out), or `stopAll`. It then cancels the context in-flight
+  handlers run under, waits for them, clears the mark with `cleanupContext` and
+  leaves the table. It does not reconnect; step 12 of reconciliation starts
+  the next task. The renewal runs every quarter of `lease-duration` on the
+  manager's clock.
+- **`stopAll(ctx)` cancels the root context and waits** for every task to finish
+  its clean-up or for `ctx` to end, whichever comes first; the tasks left are
+  ended by the process exit. It can be called when `start` never ran and more
+  than once.
+- **Logs.** A task that ends without an error, or because the module stops,
+  logs at Debug; any other end is one `Warn` with `sandbox_id` and `cause`. A
+  mark that cannot be cleared adds one more `Warn` (`sandbox calls mark not
+  cleared`, with `sandbox_id` and `cause`), whichever way the task ended. A
+  panic of a handler is logged at `Error` with the panic value; logs never
+  carry a request or reply body.
+
 ## Reconciliation
 
 `reconcileOnce` runs one round; the steps are in the "对账" section of
@@ -327,6 +411,7 @@ second, and it works under `tenant.CrossTenant`.
 | `reconcile_destroy.go` | steps 7 and 8: sandboxes of deleted tenants and tombstones |
 | `reconcile_running.go` | step 10: command states, the missing published address and a pending resume |
 | `reconcile_slots.go` | step 11: the slot count check |
+| `reconcile_calls.go` | step 12: `serve-calls` for running sandboxes that nobody serves |
 | `reconcile_gauges.go` | `registerGauges`, the `sandbox.sandboxes` gauge |
 
 Step 4 stages the suspended event, with reason `SuspendInstanceLost`, in the
@@ -359,11 +444,12 @@ warning "对账的一次处置失败" (`sandbox_id`, `operation`, `cause`):
 | 9 | `remove-orphan` |
 | 10, publishing the address or completing a resume | `ensure-published` |
 | 11 | `slots-corrected` |
+| 12 | `serve-calls` |
 
 The `operation` is `refresh-commands` when step 10 fails to ask for the state of
 a command. Commands that step 4 marks `lost` along with the sandbox are not
 counted again as `commands-lost`. A sandbox whose tenant is deleted takes
-step 7 only. A busy or missing sandbox, a row whose `generation` or state
+step 7 only among the dispositions. A busy or missing sandbox, a row whose `generation` or state
 changed since it was read, and a command refresh that finds the row no longer
 running (`ErrStateConflict`) are skipped without a log line. A round whose context
 has ended logs at Debug instead of Warn.
@@ -374,9 +460,31 @@ and returns to zero when a removal succeeds. A failure after the round's
 context has ended (the module is stopping) logs at Debug, does not count and
 logs no such warning.
 
+Step 12 is not a disposition. After the dispositions have finished, the round
+goes through the rows it read in step 1 once more and calls
+`callsServer.start` for each row that is `running`, has `Calls` set, has a
+calls mark that has expired on the database clock (read by the same statement
+as step 1, through `statements.callsMarkExpired`) and whose compute instance
+step 2 observed running. The last condition is not in the design: a `running`
+row without a running instance is suspended by step 4 in the same round, and a
+`serve-calls` started for it would only fail. The step ignores the lease, since
+the mark and the lease are independent, so a sandbox that has another
+disposition, or whose lease is held, still gets `serve-calls`. It also does not
+look at the tenant: a sandbox of a deleted tenant that is still `running`
+(step 7 failed or skipped it) is served until it is destroyed. At most one
+`start` is called for a sandbox in a round, and the step does not wait for it.
+
+The `serve-calls` counter counts the calls to `start`, not the marks taken,
+because `start` returns nothing. A row whose mark another replica takes in the
+meantime, or whose sandbox step 7 has just destroyed (the acquisition needs a
+`running` row), is counted all the same, and replicas that see the same expired
+mark each count one.
+
 To test it, build the manager with `newTestManager` and call `reconcileOnce`
 directly. Case names start with `TestReconcileOnce`, `TestClassifyForReconcile`
-or `TestRegisterGauges`. Run the touched cases by name as described under
+or `TestRegisterGauges`; those of step 12 are `TestReconcileServes*` and
+`TestReconcileSkipsHeldCalls`, and they record the `start` calls on a
+`fakeCallsServer`. Run the touched cases by name as described under
 Tests, including against the compose PostgreSQL with the `integration` tag.
 
 ## Tests
