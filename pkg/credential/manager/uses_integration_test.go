@@ -82,6 +82,7 @@ func TestHoldReinsertsHolderReleasedBeforeItsLock(t *testing.T) {
 		t.Fatal("the integration build lists no postgres engine")
 	}
 	tm, ctx := newHoldCaseManager(t, engines[i])
+	ctx = holdConcurrentContext(t, ctx)
 	useSeed(t, tm,
 		holdCaseCredential("c1", "static", credential.FormValue, 1),
 		holdCaseCredential("c2", "static", credential.FormValue, 1),
