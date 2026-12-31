@@ -451,7 +451,7 @@ func (k *dirKeeper) lockKind(ctx context.Context, tenantID, id string) func() {
 	nothing := func() {}
 	row, found, err := k.row(ctx, tenantID, id, "id", "kind")
 	if err != nil {
-		k.warnUnlocked(id, dirCauseDatabase)
+		k.warnUnlocked(ctx, id, dirCauseDatabase)
 		return nothing
 	}
 	if !found {
@@ -463,7 +463,7 @@ func (k *dirKeeper) lockKind(ctx context.Context, tenantID, id string) func() {
 	}
 	handle, closeDir, err := openDir(k.hostPath(tenantID, id))
 	if err != nil {
-		k.warnUnlocked(id, dirCauseUnreadable)
+		k.warnUnlocked(ctx, id, dirCauseUnreadable)
 		return nothing
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, k.m.tunables.renewTimeout(ctx))
@@ -475,7 +475,7 @@ func (k *dirKeeper) lockKind(ctx context.Context, tenantID, id string) func() {
 		if errors.Is(err, context.DeadlineExceeded) {
 			cause = dirCauseLockTimeout
 		}
-		k.warnUnlocked(id, cause)
+		k.warnUnlocked(ctx, id, cause)
 		return nothing
 	}
 	return func() {
@@ -485,8 +485,9 @@ func (k *dirKeeper) lockKind(ctx context.Context, tenantID, id string) func() {
 	}
 }
 
-func (k *dirKeeper) warnUnlocked(id, cause string) {
-	k.m.logger.Warn("credential.manager: clearing a credential directory without the kind's lock",
+func (k *dirKeeper) warnUnlocked(ctx context.Context, id, cause string) {
+	k.m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn),
+		"credential.manager: clearing a credential directory without the kind's lock",
 		slog.String("credential_id", id), slog.String("cause", cause))
 }
 

@@ -955,8 +955,17 @@ type Signer interface {
 | 内容超过 `snapshot-limit` 而没有保存快照 | `Warn` | `credential_id`、`bytes` |
 | 向第三方撤销失败 | `Warn` | `credential_id`、`cause` |
 | 一份须撤销的取值到了尝试的上限而放弃 | `Error` | `credential_id` |
+| 续期循环处理不了一行 | `Error` | `tenant_id`、`credential_id`、`cause` |
+| 删除时清空或删除目录失败，留给目录扫描 | `Warn` | `tenant`、`credential_id`、`cause` |
+| 没拿到工具的锁就清空目录 | `Warn` | `credential_id`、`cause` |
+| `Runner.Sweep` 失败 | `Warn` | `cause` |
+| 进不去一个租户，它的待回收行这一轮不处理 | `Warn` | `tenant_id`、`cause` |
+| 一条待回收行处理不了 | `Warn` | `credential_id`、`tenant_id`、`cause` |
+| 核对读不出一个用户的成员关系或账户 | `Warn` | `tenant_id`、`user` |
 | 跳过已停用或已删除的租户 | `Debug` | `tenant_id` |
 | 续期循环的一轮结束 | `Debug` | `duration_ms`、`renewed`、`failed` |
+
+模块正在停止时这几类失败只记 `Debug`：续期循环处理不了一行、删除时清空或删除目录失败、没拿到工具的锁就清空目录、`Runner.Sweep` 失败、待回收行处理不了、核对读不出成员关系或账户。判断看所在的 `ctx` 是否已被取消，期限已过不算。
 
 接口各方法返回给调用方的错误不另写日志。
 

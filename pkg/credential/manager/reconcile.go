@@ -154,7 +154,7 @@ func (m *manager) reconcilePairs(ctx context.Context, pageSize int) error {
 func (m *manager) reconcileUser(ctx context.Context, tenantID string, user authn.AccountID) error {
 	member, found, err := m.memberships.Membership(ctx, tenantID, user)
 	if err != nil {
-		m.reconcileUnreadable(tenantID, user)
+		m.reconcileUnreadable(ctx, tenantID, user)
 		return nil
 	}
 	if !found {
@@ -165,7 +165,7 @@ func (m *manager) reconcileUser(ctx context.Context, tenantID string, user authn
 	switch {
 	case errors.Is(err, authn.ErrAccountNotFound):
 	case err != nil:
-		m.reconcileUnreadable(tenantID, user)
+		m.reconcileUnreadable(ctx, tenantID, user)
 		return nil
 	case account.Status == authn.StatusDisabled:
 		marks.accountDisabled = new(true)
@@ -178,7 +178,8 @@ func (m *manager) reconcileUser(ctx context.Context, tenantID string, user authn
 
 // reconcileUnreadable logs that the state of a pair could not be read. It names
 // the identifiers only.
-func (m *manager) reconcileUnreadable(tenantID string, user authn.AccountID) {
-	m.logger.Warn("credential.manager: the membership or account of a user could not be read; it is left as it is",
+func (m *manager) reconcileUnreadable(ctx context.Context, tenantID string, user authn.AccountID) {
+	m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn),
+		"credential.manager: the membership or account of a user could not be read; it is left as it is",
 		slog.String("tenant_id", tenantID), slog.String("user", string(user)))
 }

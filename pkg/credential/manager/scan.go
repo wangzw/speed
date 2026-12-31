@@ -39,7 +39,8 @@ func (m *manager) scanRound(ctx context.Context) error {
 	}
 	if m.runner != nil {
 		if err := m.runner.Sweep(ctx); err != nil {
-			m.logger.Warn("credential.manager: sweeping the runner failed", slog.String("cause", scanCauseSweep))
+			m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn), "credential.manager: sweeping the runner failed",
+				slog.String("cause", scanCauseSweep))
 		}
 	}
 	return errors.Join(roundErr, m.reclaimRound(ctx))

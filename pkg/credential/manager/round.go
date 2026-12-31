@@ -292,7 +292,7 @@ func (m *manager) renewRoundCollect(ctx context.Context, now time.Time) (*renewR
 			}
 			due, err := m.renewRoundSharedDue(ctx, c, w)
 			if err != nil {
-				m.renewRoundFailed("read the uses of a credential", c.TenantID, c.ID, err)
+				m.renewRoundFailed(ctx, "read the uses of a credential", c.TenantID, c.ID, err)
 			}
 			return due
 		})
@@ -423,7 +423,7 @@ func (m *manager) renewRoundState(ctx context.Context, w *renewRoundWork, tenant
 	switch {
 	case err != nil:
 		s.skip = true
-		m.renewRoundFailed("read the tenant", tenantID, "", err)
+		m.renewRoundFailed(ctx, "read the tenant", tenantID, "", err)
 	case !found || t.Status == tenant.StatusDeleted:
 		s.skip = true
 		m.logger.Debug("credential.manager: the renewal round skips a deleted tenant", slog.String("tenant_id", tenantID))
@@ -447,7 +447,7 @@ func (m *manager) renewRoundTenant(ctx context.Context, tenantID string, w *rene
 	}
 	entered, err := m.catalog.EnterRegistered(ctx, tenant.ID(tenantID))
 	if err != nil {
-		m.renewRoundFailed("enter the tenant", tenantID, "", err)
+		m.renewRoundFailed(ctx, "enter the tenant", tenantID, "", err)
 		return
 	}
 	active := state.active
@@ -460,7 +460,7 @@ func (m *manager) renewRoundTenant(ctx context.Context, tenantID string, w *rene
 			return
 		}
 		if err = m.deleter.deleteCredential(entered, tenantID, id, deleteRequestedForce); err != nil {
-			m.renewRoundFailed("carry on a deletion", tenantID, id, err)
+			m.renewRoundFailed(ctx, "carry on a deletion", tenantID, id, err)
 		}
 	}
 	if active {
@@ -469,7 +469,7 @@ func (m *manager) renewRoundTenant(ctx context.Context, tenantID string, w *rene
 				return
 			}
 			if err = m.renewRoundExpire(entered, e, w); err != nil {
-				m.renewRoundFailed("check a deadline", tenantID, e.ID, err)
+				m.renewRoundFailed(ctx, "check a deadline", tenantID, e.ID, err)
 			}
 		}
 	}
@@ -478,14 +478,15 @@ func (m *manager) renewRoundTenant(ctx context.Context, tenantID string, w *rene
 			Where("tenant_id = ? AND id IN ? AND expires_at <= "+m.stmts.Now, tenantID, ids).
 			Delete(&authSessionRow{}).Error
 		if err != nil {
-			m.renewRoundFailed("purge the expired authorization sessions", tenantID, "", err)
+			m.renewRoundFailed(ctx, "purge the expired authorization sessions", tenantID, "", err)
 		}
 	}
 }
 
-// renewRoundFailed logs a row of the round that could not be handled.
-func (m *manager) renewRoundFailed(what, tenantID, credentialID string, err error) {
-	m.logger.Error("credential.manager: the renewal round could not "+what,
+// renewRoundFailed logs a row of the round that could not be handled, at Error,
+// or at Debug once the round's context ctx is canceled.
+func (m *manager) renewRoundFailed(ctx context.Context, what, tenantID, credentialID string, err error) {
+	m.logger.Log(ctx, stopLevel(ctx, slog.LevelError), "credential.manager: the renewal round could not "+what,
 		slog.String("tenant_id", tenantID), slog.String("credential_id", credentialID),
 		slog.String("cause", err.Error()))
 }
@@ -564,7 +565,7 @@ func (m *manager) renewRoundSharedDue(ctx context.Context, c renewRoundShared, w
 func (m *manager) renewRoundRenew(ctx context.Context, target renewTarget, before renewRoundMark, tally *renewRoundTally) {
 	if err := m.renewer.renew(ctx, target, renewBackground); err != nil {
 		tally.failed++
-		m.renewRoundFailed("renew a credential", target.tenant, target.credentialID, err)
+		m.renewRoundFailed(ctx, "renew a credential", target.tenant, target.credentialID, err)
 		return
 	}
 	q := m.renewRoundSession(ctx).Model(&credentialRow{}).Where("tenant_id = ? AND id = ?", target.tenant, target.credentialID)
@@ -574,7 +575,7 @@ func (m *manager) renewRoundRenew(ctx context.Context, target renewTarget, befor
 	}
 	var after []renewRoundMark
 	if err := q.Select("renewed_at", "attempts").Limit(1).Scan(&after).Error; err != nil {
-		m.renewRoundFailed("read a renewal back", target.tenant, target.credentialID, err)
+		m.renewRoundFailed(ctx, "read a renewal back", target.tenant, target.credentialID, err)
 		return
 	}
 	switch {
@@ -597,7 +598,7 @@ func (m *manager) renewRoundRevocations(ctx, entered context.Context, tenantID s
 			return
 		}
 		if err := m.revoker.revokeMarked(ctx, tenantID, revokeSelector{credentialID: id}); err != nil {
-			m.renewRoundFailed("revoke", tenantID, id, err)
+			m.renewRoundFailed(ctx, "revoke", tenantID, id, err)
 		}
 	}
 	if ids := w.expired[tenantID]; len(ids) > 0 {
@@ -606,7 +607,7 @@ func (m *manager) renewRoundRevocations(ctx, entered context.Context, tenantID s
 				tenantID, ids, false, w.now.UnixMilli()).
 			Delete(&revocationRow{}).Error
 		if err != nil {
-			m.renewRoundFailed("delete the expired revocations", tenantID, "", err)
+			m.renewRoundFailed(ctx, "delete the expired revocations", tenantID, "", err)
 		}
 	}
 }

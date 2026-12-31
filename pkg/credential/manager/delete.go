@@ -200,8 +200,8 @@ func (m *manager) credentialDeleteDirectory(ctx, crossed context.Context, tenant
 		return false, err
 	}
 	warn := func(msg string, err error) {
-		m.logger.Warn("credential.manager: "+msg, slog.String("tenant", tenantID),
-			slog.String("credential_id", row.ID), slog.String("cause", err.Error()))
+		m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn), "credential.manager: "+msg,
+			slog.String("tenant", tenantID), slog.String("credential_id", row.ID), slog.String("cause", err.Error()))
 	}
 	if err = m.dirs.clear(ctx, tenantID, row.ID); err != nil {
 		warn("the directory of a deleted credential could not be cleared; the directory scan clears it again", err)

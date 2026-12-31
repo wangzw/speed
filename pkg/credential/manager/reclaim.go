@@ -70,7 +70,7 @@ func (m *manager) reclaimEnter(ctx context.Context, tenantID string) context.Con
 			return entered
 		}
 	}
-	m.logger.Warn("credential.manager: reclaim rows of a tenant could not be worked off",
+	m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn), "credential.manager: reclaim rows of a tenant could not be worked off",
 		slog.String("tenant_id", tenantID), slog.String("cause", reclaimCauseTenant))
 	return nil
 }
@@ -80,7 +80,7 @@ func (m *manager) reclaimEnter(ctx context.Context, tenantID string) context.Con
 // the tenant.
 func (m *manager) reclaimOne(ctx context.Context, tenantID, id string) {
 	fail := func(cause string) {
-		m.logger.Warn("credential.manager: a reclaim row could not be worked off",
+		m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn), "credential.manager: a reclaim row could not be worked off",
 			slog.String("credential_id", id), slog.String("tenant_id", tenantID),
 			slog.String("cause", cause))
 	}

@@ -63,7 +63,7 @@ status of each part is in the design's implementation status table.
 | `auth_complete.go` | `Complete` and `Poll`: the claim, the token exchange or the single device poll, the classification of a provider's failure, the account read and the transaction that stores a new credential or writes a reauthorization back |
 | `oauth.go` | `newOAuthRenewer`, the `credential.Renewer` of the built-in `oauth` kind, with the keys of its original state and shared value |
 | `metrics.go` | `instruments`, `newInstruments`, `recordRenewal`, `recordRefresh`, `recordSignature`, the metric names |
-| `shared.go` | `tenantOf`; `transact`, through which every transaction of the package opens, with the collector behind `registerCommitAction` that runs the functions `changes.afterCommit` registered once the transaction commits and drops them on a rollback; `writeAudit`, which writes one audit row, after the commit when given a transaction and at once when not, with `recordAudit`, `auditEntry` and the constants of the audit actions; `validAgentName`, which says whether a name is a legal ssh-agent entry name |
+| `shared.go` | `tenantOf`; `transact`, through which every transaction of the package opens, with the collector behind `registerCommitAction` that runs the functions `changes.afterCommit` registered once the transaction commits and drops them on a rollback; `writeAudit`, which writes one audit row, after the commit when given a transaction and at once when not, with `recordAudit`, `auditEntry` and the constants of the audit actions; `validAgentName`, which says whether a name is a legal ssh-agent entry name; `stopLevel`, which gives the level of a failure, Debug once its context is canceled |
 | `models.go` | the row types, their views, the column encoding, `migrations` |
 | `statements.go` | `statements`, `statementsFor` |
 | `signing.go` | `Keys`, `Sign` and what the built-in signing kinds share |
@@ -211,8 +211,9 @@ a row carries the old state, then deletes the unmarked rows whose value has
 expired; a marked row is deleted by the revoker once its revocation succeeds.
 It then carries on unfinished deletions with `deleteRequestedForce`, checks the
 deadlines of valid credentials not being deleted, and purges the expired
-authorization sessions. A row that fails is logged at Error and the round goes
-on; the round answers an error only when it cannot read its rows or `ctx` ends.
+authorization sessions. A row that fails is logged at Error, or at Debug once
+`ctx` is canceled, and the round goes on; the round answers an error only when
+it cannot read its rows or `ctx` ends.
 
 `registerGauges` counts the rows of every tenant afresh at each collection and
 keeps nothing on the manager. The value and directory credentials are counted

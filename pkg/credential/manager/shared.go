@@ -191,3 +191,13 @@ func (m *manager) recordAudit(ctx context.Context, e auditEntry) {
 			slog.String("action", e.Action), slog.String("cause", err.Error()))
 	}
 }
+
+// stopLevel returns the level of a failure logged under ctx: slog.LevelDebug
+// once ctx is canceled, as Stop cancels a loop's round, and level otherwise. A
+// passed deadline keeps level.
+func stopLevel(ctx context.Context, level slog.Level) slog.Level {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return slog.LevelDebug
+	}
+	return level
+}
