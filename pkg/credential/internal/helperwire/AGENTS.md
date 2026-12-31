@@ -10,8 +10,10 @@ platform and the helper program; it is not a public API.
 - **The JSON messages.** `Conf` is the content of the helper's `.conf` file,
   `Channel` is the route a carrier gives to reach the platform, and `Request`
   and `Reply` are one call and its answer. `MaxRequest` and `MaxReply` bound
-  what the decoders read and what the encoders write; `ReadConf` reads at most
-  64 KiB.
+  the size of an object the decoders accept and the encoders write; `ReadConf`
+  accepts at most 64 KiB. An object is over its limit when the object itself
+  is longer than the limit; a decoder reads one byte beyond the limit only to
+  tell such an object from a truncated one.
 - **The codecs.** `ReadConf`, `WriteConf`, `EncodeChannel`, `DecodeChannel`,
   `EncodeRequest`, `DecodeRequest`, `EncodeReply` and `DecodeReply`.
 - **`ErrMalformed`.** Every decoding, parsing and over-limit error wraps it.
@@ -37,9 +39,23 @@ signature it carries.
   program is deployed with the business program, but an older `serve` that is
   still running may receive an answer from a newer platform, and an older
   helper may read a `.conf` a newer platform wrote. Keep the format
-  compatible in both directions: a new field is always optional, a decoder
-  ignores a key it does not know, and the only decoding error is a missing
-  required field. Never make a decoder strict about unknown keys.
+  compatible in both directions: a new field is always optional and a decoder
+  ignores a key it does not know. Never make a decoder strict about unknown
+  keys.
+- **The decoding errors are these, and each wraps `ErrMalformed`.** Text that
+  is not a JSON object of the expected shape; a missing required field (the
+  conf's `path`, `channel` and `retry_for`, the channel's `kind`, `path` and,
+  for `call`, `service`, a request's `path`, a reply's `exit_code`); a channel
+  `kind` other than `call` or `unix`; a conf `retry_for` that
+  `time.ParseDuration` cannot parse or that is negative; an object over its
+  limit. `WriteConf` and `EncodeChannel` refuse a value the decoder would
+  reject, `EncodeRequest` refuses an empty `path`, and each encoder refuses an
+  object over its limit. A failure of the underlying reader or writer is
+  returned wrapped with a prefix naming the object (`errors.Is` still finds
+  the underlying error) and does not wrap `ErrMalformed`.
+- **A new channel kind is not backward compatible.** An older helper program
+  and an older `serve` that read a conf naming it reject the whole conf, so a
+  carrier gives a new kind only to helper programs of a release that knows it.
 - **A required field is told apart from a zero value.** A `Reply` whose
   `exit_code` is 0 and one that has no `exit_code` are different messages;
   the second is an error.
