@@ -487,3 +487,151 @@ func TestQueueConcurrentPushAndDrain(t *testing.T) {
 		}
 	})
 }
+
+// seedFilePlan inserts the plan row of env in tablesTestTenant holding a file
+// at /f from alias gh's token, at plan_version 1, with edit applied last.
+func (f *queueFixture) seedFilePlan(t *testing.T, env Environment, edit func(*planRow)) {
+	t.Helper()
+	row := tablesBarePlanRow(tablesTestTenant, env.Kind, env.ID)
+	text, err := encodePlan(filesPlan("/f"))
+	row.Plan = tablesMustEncode(t, text, err)
+	row.PlanVersion = 1
+	if edit != nil {
+		edit(&row)
+	}
+	tablesMustCreate(t, f.td.database, "the plan row of "+env.ID, &row)
+}
+
+// convergedAt reads the converged column of env's plan row in
+// tablesTestTenant.
+func (f *queueFixture) convergedAt(t *testing.T, env Environment) *int64 {
+	t.Helper()
+	var row planRow
+	if err := f.td.database.session(t).Where("tenant_id = ? AND kind = ? AND id = ?", tablesTestTenant, env.Kind, env.ID).
+		Take(&row).Error; err != nil {
+		t.Fatalf("reading the plan row of %s: %v", env.ID, err)
+	}
+	return row.Converged
+}
+
+// TestOwnNotificationDoesNotBlockOrRepeat checks, with the real converger, the
+// notification an Apply causes: the core raises the sequence and notifies, the
+// plan row is written with converged NULL and Apply converges in the
+// foreground. Drained after that convergence, the queue finds nothing to do and
+// does not reach the carrier; drained while Apply still holds the lease, it
+// drops the environment, and Apply's convergence completes afterwards.
+func TestOwnNotificationDoesNotBlockOrRepeat(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		apply := func(t *testing.T) (*queueFixture, context.Context, Environment) {
+			t.Helper()
+			f := newQueueFixture(t, e, "newConverger", "newLeaser")
+			ctx := f.td.enter(t, string(tablesTestTenant))
+			env := queueEnv("env-1")
+			f.td.uses.setAlias(env, "gh", fakeAlias{State: tokenState("t", 1)})
+			f.td.uses.setSequence(1)
+			f.td.d.HolderChanged(ctx, string(tablesTestTenant), env)
+			f.seedFilePlan(t, env, nil)
+			return f, ctx, env
+		}
+		expectConverged := func(t *testing.T, f *queueFixture, env Environment) {
+			t.Helper()
+			if at := f.convergedAt(t, env); at == nil || *at != 1 {
+				t.Errorf("converged = %v, want 1", at)
+			}
+			if n := f.td.carrier.writeFileCalls.count(); n != 1 {
+				t.Errorf("WriteFile was called %d times, want once", n)
+			}
+			if n := f.td.uses.holdCalls.count(); n != 0 {
+				t.Errorf("Hold was called %d times, want never", n)
+			}
+		}
+
+		t.Run("drained after Apply converged", func(t *testing.T) {
+			f, ctx, env := apply(t)
+			if err := f.td.d.converger.converge(ctx, env, true); err != nil {
+				t.Fatalf("Apply's convergence = %v", err)
+			}
+			before := carrierCallCount(f.td.carrier)
+			f.drain(t)
+			if n := carrierCallCount(f.td.carrier) - before; n != 0 {
+				t.Errorf("the drained convergence made %d carrier calls, want none", n)
+			}
+			expectConverged(t, f, env)
+		})
+		t.Run("drained while Apply holds the lease", func(t *testing.T) {
+			f, ctx, env := apply(t)
+			lease, err := f.td.d.leases.acquire(ctx, env, true)
+			if err != nil || lease == nil {
+				t.Fatalf("Apply's lease = %v, %v", lease, err)
+			}
+			f.drain(t)
+			if n := f.td.carrier.writeFileCalls.count(); n != 0 {
+				t.Errorf("the drained convergence wrote %d files under Apply's lease, want none", n)
+			}
+			if err = lease.release(ctx); err != nil {
+				t.Fatalf("releasing Apply's lease: %v", err)
+			}
+			if err = f.td.d.converger.converge(ctx, env, true); err != nil {
+				t.Fatalf("Apply's convergence = %v", err)
+			}
+			f.drain(t)
+			expectConverged(t, f, env)
+		})
+	})
+}
+
+// TestRenewalNotificationConvergesOnce checks that a renewal the convergence's
+// own Refresh brings about, which raises the sequence and notifies, leads to
+// exactly one more convergence that writes, after which the notification it
+// queued finds nothing to do.
+func TestRenewalNotificationConvergesOnce(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newQueueFixture(t, e, "newConverger", "newLeaser")
+		ctx := f.td.enter(t, string(tablesTestTenant))
+		env := queueEnv("env-1")
+		expiring := f.td.clock.Now().Add(time.Minute)
+		f.td.uses.setAlias(env, "gh", fakeAlias{State: credential.UseState{
+			Outcome: credential.OutcomeValue, Value: convergeValue(map[string]string{"token": "old"}, 1, &expiring),
+		}})
+		f.td.uses.setSequence(1)
+		digest, err := f.td.d.configDigest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.seedFilePlan(t, env, func(r *planRow) {
+			r.Converged, r.ConfigDigest = new(int64(1)), digest
+			r.ConvergeAt = new(f.td.clock.Now().UnixMilli())
+		})
+		written := tablesBareDeliveryRow(tablesTestTenant, env.Kind, env.ID, classFile, "/f")
+		written.DesiredDigest, written.WrittenDigest = fileDigest("old"), fileDigest("old")
+		tablesMustCreate(t, f.td.database, "the row of /f", &written)
+
+		var renewed atomic.Bool
+		f.td.uses.refreshFn = func(context.Context, credential.Holder) error {
+			if renewed.CompareAndSwap(false, true) {
+				f.td.uses.setAlias(env, "gh", fakeAlias{State: tokenState("new", 2)})
+				f.td.uses.setSequence(2)
+				f.td.d.HolderChanged(ctx, string(tablesTestTenant), env)
+			}
+			return nil
+		}
+
+		f.td.d.HolderChanged(ctx, string(tablesTestTenant), env)
+		for range 3 {
+			f.drain(t)
+		}
+		calls := f.td.carrier.writeFileCalls.all()
+		if len(calls) != 1 || calls[0].Path != "/f" || string(calls[0].Content) != "new" {
+			t.Errorf("WriteFile calls = %+v, want one writing the renewed value", calls)
+		}
+		if n := f.td.uses.refreshCalls.count(); n != 1 {
+			t.Errorf("Refresh was called %d times, want once", n)
+		}
+		if n := f.wakes.Load(); n != 2 {
+			t.Errorf("wakeQueue was called %d times, want twice: the first notice and the renewal's", n)
+		}
+		if at := f.convergedAt(t, env); at == nil || *at != 2 {
+			t.Errorf("converged = %v, want 2", at)
+		}
+	})
+}
