@@ -33,12 +33,33 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
   naming `isolated-network`. An existing source volume bound to another
   directory is removed and made again; one a container still uses cannot be
   removed, and the start fails naming the source and the volume.
+- **The call program at `sandbox.CallPath`.** Every `Ensure` puts the
+  supervisor program for the image's architecture there, in all three cases: a
+  container just made, one started again and one that is running. A copy that
+  is a regular file owned by root that others can read and execute, that the
+  run identity cannot write (not checked for uid 0) and that equals the program
+  in content is left alone; any other regular file is replaced by the same
+  program, put with mode `0755`. A path that holds something other than a
+  regular file fails `Ensure` with `sandbox.ErrImageUnusable`.
+- **The scratch directory at `sandbox.ScratchDir`.** Before each start, for a
+  container just made and one started again, `Ensure` puts the directory owned
+  by the run identity with mode `0700` and keeps its content when it already
+  exists. A running container does not get it until its next start. A path that
+  holds something other than a directory fails `Ensure` with
+  `sandbox.ErrImageUnusable`, before anything is put into the container. A
+  mount target that resolves to `sandbox.ScratchDir`, inside it or above it is
+  refused with `sandbox.ErrMountNotAllowed`.
+- **A long `Exec`.** One call may stay open for as long as the container runs.
+  The backend sets no time limit on it and sends nothing to keep the
+  connection alive. When the container is stopped or removed the stream ends
+  and `Exec` returns, with the exit code when the daemon can still report one
+  and otherwise with an error wrapping `sandbox.ErrRuntimeUnavailable`.
 
 ## Boundaries
 
 - **The Docker client (`github.com/moby/`) and the error categories
   (`github.com/containerd/errdefs`) are imported by this package and by
-  `pkg/sandbox/internal/dockertest` only.** No type of either appears in the
+  `pkg/internal/dockertest` only.** No type of either appears in the
   types of `sandbox.Runtime`. `deps_test.go` holds this.
 - **Names, labels and the mount resolution record are a persistent format**:
   containers and volumes made by an earlier release are found by them. They do

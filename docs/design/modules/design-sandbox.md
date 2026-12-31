@@ -547,9 +547,9 @@ const (
 | `pkg/observability` | `sandbox.manager`：可选的 `observability.MeterProvider`，缺席时不报指标 |
 | `pkg/log` | 工厂取可选的 logger 交给后端；`sandbox.manager` 记诊断 |
 | `pkg/internal/literal` | 工厂登记后端凭据的日志脱敏匹配器 |
-| Docker 的 Go 客户端 | 非测试代码里只被 `pkg/sandbox/docker` 与只供测试 import 的测试装置 `pkg/sandbox/internal/dockertest` import |
+| Docker 的 Go 客户端 | 非测试代码里只被 `pkg/sandbox/docker` 与只供测试 import 的测试装置 `pkg/internal/dockertest` import |
 
-根包依赖 `pkg/core`、`pkg/config`、`pkg/internal/literal` 与可选的 `pkg/log`，不 import 任何容器客户端，也不 import `pkg/db`、`pkg/tenant`、`pkg/http` 或 `pkg/authz`。`sandbox.manager` 不 import 任何后端实现子包，只经根包的 `Runtime` 触达后端。`sandbox.docker` 绑 Docker 的 Go 客户端 `github.com/moby/moby/client`（[REF-moby](../../references.md)），经它调用 Docker Engine API（[REF-docker-engine-api](../../references.md)）；这个库在非测试代码里只进这一个实现子包，只供测试 import 的测试装置 `pkg/sandbox/internal/dockertest` 也用它连守护进程（[architecture](../architecture.md) 不变量 11）。`Runtime` 的类型里不出现任何 Docker 类型。监督程序与 `sandbox.manager` 共用的调用约定放在 `pkg/sandbox` 之下的一个 internal 包里，监督程序除该包外不 import 本仓库的其他包，它的源文件带只在 Linux 上构建的约束。
+根包依赖 `pkg/core`、`pkg/config`、`pkg/internal/literal` 与可选的 `pkg/log`，不 import 任何容器客户端，也不 import `pkg/db`、`pkg/tenant`、`pkg/http` 或 `pkg/authz`。`sandbox.manager` 不 import 任何后端实现子包，只经根包的 `Runtime` 触达后端。`sandbox.docker` 绑 Docker 的 Go 客户端 `github.com/moby/moby/client`（[REF-moby](../../references.md)），经它调用 Docker Engine API（[REF-docker-engine-api](../../references.md)）；这个库在非测试代码里只进这一个实现子包，只供测试 import 的测试装置 `pkg/internal/dockertest` 也用它连守护进程（[architecture](../architecture.md) 不变量 11）。`Runtime` 的类型里不出现任何 Docker 类型。监督程序与 `sandbox.manager` 共用的调用约定放在 `pkg/sandbox` 之下的一个 internal 包里，监督程序除该包外不 import 本仓库的其他包，它的源文件带只在 Linux 上构建的约束。
 
 ## UML 图
 
