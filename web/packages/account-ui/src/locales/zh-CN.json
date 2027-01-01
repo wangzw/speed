@@ -97,6 +97,7 @@
     "error": {
       "title": "无法加载转移请求",
       "description": "内容没有加载出来，请稍后重试。",
+      "notFoundTitle": "转移请求不存在",
       "notFound": "这条转移请求已不存在。",
       "expired": "这条转移请求已到期，所有权没有改变。",
       "notPending": "这条转移请求已不在待确认状态。",

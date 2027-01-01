@@ -26,6 +26,7 @@ import {
   ActionButton,
   ActionRow,
   ConfirmDialog,
+  EmptyState,
   errorCodeOf,
   httpStatusOf,
   PageLayout,
@@ -148,7 +149,13 @@ export function OwnerTransferRequestsPage({
         ]
       : undefined
 
-  const section = (headingLevel: 'h2' | 'h3') => (
+  const missing =
+    showDetail &&
+    !pending &&
+    payload === undefined &&
+    httpStatusOf(error) === 404
+
+  const asyncSection = (headingLevel: 'h2' | 'h3') => (
     <AccountAsyncSection
       pending={pending}
       payload={payload}
@@ -193,6 +200,18 @@ export function OwnerTransferRequestsPage({
       }
     </AccountAsyncSection>
   )
+
+  const section = (headingLevel: 'h2' | 'h3') =>
+    missing ? (
+      <EmptyState
+        variant="empty"
+        title={t('transferRequests.error.notFoundTitle')}
+        description={t('transferRequests.error.notFound')}
+        headingLevel={headingLevel}
+      />
+    ) : (
+      asyncSection(headingLevel)
+    )
 
   return (
     <PageLayout

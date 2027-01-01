@@ -240,6 +240,61 @@ describe('OwnerTransferRequestsPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows the missing state without a retry when the detail read answers 404', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        return errorResponse(404, 'transfer.not_found')
+      },
+      <OwnerTransferRequestsPage request="transfer-missing" />,
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.transferRequests.error.notFoundTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.transferRequests.error.notFound),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        name: zhCN.transferRequests.error.title,
+      }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.transferRequests.retry }),
+    ).toBeNull()
+  })
+
+  it('keeps the retryable failure when the detail read fails otherwise', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        return errorResponse(500, 'internal')
+      },
+      <OwnerTransferRequestsPage request="transfer-1" />,
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.transferRequests.error.title,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.transferRequests.retry }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        name: zhCN.transferRequests.error.notFoundTitle,
+      }),
+    ).toBeNull()
+  })
+
   it('titles the detail with the organization under a breadcrumb back to the list', async () => {
     mountPage(
       (call) => {

@@ -97,6 +97,7 @@
     "error": {
       "title": "The transfer request could not be loaded",
       "description": "This content didn't load. Try again shortly.",
+      "notFoundTitle": "Transfer request not found",
       "notFound": "This transfer request no longer exists.",
       "expired": "This transfer request has expired. Ownership has not changed.",
       "notPending": "This transfer request is no longer pending.",
