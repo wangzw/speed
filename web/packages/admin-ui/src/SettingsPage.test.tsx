@@ -2204,6 +2204,25 @@ describe('SettingsPage organization layer', () => {
     )
   }
 
+  it('sets the organization prompt inside an outlined card that the refresh still points at', async () => {
+    const user = userEvent.setup()
+    const store = layered({ [GLOBAL]: { 'mail.retry': '5' } })
+    renderLayered(store.backend)
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('5'))
+
+    await openTenantLayer(user)
+    const prompt = await screen.findByText(zhCN.settings.tenantLayer.needTenant.description)
+    expect(
+      screen
+        .getByText(zhCN.settings.tenantLayer.needTenant.title)
+        .closest('.MuiCard-root.MuiPaper-outlined'),
+      'outlined card around the organization prompt',
+    ).not.toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.common.refresh }).getAttribute('aria-describedby'),
+    ).toBe(prompt.id)
+  })
+
   it("reads the global layer first and the chosen organization's layer once one is chosen", async () => {
     const user = userEvent.setup()
     const store = layered({ [GLOBAL]: { 'mail.retry': '5' }, acme: { 'mail.retry': '7' } })

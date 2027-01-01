@@ -241,6 +241,21 @@ describe('SsoPage', () => {
     expect(screen.getByText(zhCN.sso.needTenant.title)).toBeInTheDocument()
   })
 
+  it('sets the tenant prompt inside an outlined card', () => {
+    const operations = withProviders()
+    renderWithProviders(<SsoPage />, { operations })
+
+    const title = screen.getByText(zhCN.sso.needTenant.title)
+    expect(
+      title.closest('.MuiCard-root.MuiPaper-outlined'),
+      'outlined card around the tenant prompt',
+    ).not.toBeNull()
+    expect(screen.getByText(zhCN.sso.needTenant.description)).toHaveAttribute(
+      'id',
+      'sso-tenant-hint',
+    )
+  })
+
   it('does not read an empty tenant scope', async () => {
     const listSsoProviders = vi.fn(() => Promise.resolve([]))
     const operations = withProviders({ listSsoProviders })

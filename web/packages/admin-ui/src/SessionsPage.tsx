@@ -406,15 +406,17 @@ export function SessionsPage() {
       </SectionCard>
 
       {account === '' ? (
-        <EmptyState
-          headingLevel="h2"
-          title={t('sessions.needAccount.title')}
-          description={
-            <span id={ACCOUNT_HINT_ID}>
-              {t('sessions.needAccount.description')}
-            </span>
-          }
-        />
+        <SectionCard>
+          <EmptyState
+            headingLevel="h2"
+            title={t('sessions.needAccount.title')}
+            description={
+              <span id={ACCOUNT_HINT_ID}>
+                {t('sessions.needAccount.description')}
+              </span>
+            }
+          />
+        </SectionCard>
       ) : (
         <>
           <SectionCard

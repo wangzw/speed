@@ -592,15 +592,17 @@ export function InvitationsPage({
       </SectionCard>
 
       {tenant === '' ? (
-        <EmptyState
-          headingLevel="h2"
-          title={t('invitations.needTenant.title')}
-          description={
-            <span id={TENANT_HINT_ID}>
-              {t('invitations.needTenant.description')}
-            </span>
-          }
-        />
+        <SectionCard>
+          <EmptyState
+            headingLevel="h2"
+            title={t('invitations.needTenant.title')}
+            description={
+              <span id={TENANT_HINT_ID}>
+                {t('invitations.needTenant.description')}
+              </span>
+            }
+          />
+        </SectionCard>
       ) : (
         <>
           <MemberSection

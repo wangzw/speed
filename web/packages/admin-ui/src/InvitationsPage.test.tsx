@@ -251,6 +251,23 @@ describe('InvitationsPage', () => {
     expect(screen.queryByText(zhCN.members.add.title)).toBeNull()
   })
 
+  it('sets the tenant prompt inside an outlined card that the refresh still points at', () => {
+    const operations = withTenant()
+    renderWithProviders(<InvitationsPage />, { operations })
+
+    const title = screen.getByText(zhCN.invitations.needTenant.title)
+    expect(
+      title.closest('.MuiCard-root.MuiPaper-outlined'),
+      'outlined card around the tenant prompt',
+    ).not.toBeNull()
+    const describedBy = screen
+      .getByRole('button', { name: zhCN.common.refresh })
+      .getAttribute('aria-describedby')
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(
+      zhCN.invitations.needTenant.description,
+    )
+  })
+
   it('does not read an empty tenant scope on refresh', async () => {
     const listInvitations = vi.fn(() =>
       Promise.resolve({ invitations: [], next_cursor: '' }),

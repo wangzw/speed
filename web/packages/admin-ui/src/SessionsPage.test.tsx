@@ -156,6 +156,23 @@ describe('SessionsPage', () => {
     expect(screen.getByText(zhCN.sessions.needAccount.title)).toBeInTheDocument()
   })
 
+  it('sets the account prompt inside an outlined card that the refresh still points at', () => {
+    const operations = withSessions()
+    renderWithProviders(<SessionsPage />, { operations })
+
+    const title = screen.getByText(zhCN.sessions.needAccount.title)
+    expect(
+      title.closest('.MuiCard-root.MuiPaper-outlined'),
+      'outlined card around the account prompt',
+    ).not.toBeNull()
+    const describedBy = screen
+      .getByRole('button', { name: zhCN.common.refresh })
+      .getAttribute('aria-describedby')
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(
+      zhCN.sessions.needAccount.description,
+    )
+  })
+
   it('puts the empty list placeholder below the list section heading', async () => {
     const user = userEvent.setup()
     const operations = withSessions({

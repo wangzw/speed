@@ -1168,15 +1168,17 @@ function PermissionsPageBody({
       </SectionCard>
 
       {tenant === '' ? (
-        <EmptyState
-          headingLevel="h2"
-          title={t('permissions.needTenant.title')}
-          description={
-            <span id={TENANT_HINT_ID}>
-              {t('permissions.needTenant.description')}
-            </span>
-          }
-        />
+        <SectionCard>
+          <EmptyState
+            headingLevel="h2"
+            title={t('permissions.needTenant.title')}
+            description={
+              <span id={TENANT_HINT_ID}>
+                {t('permissions.needTenant.description')}
+              </span>
+            }
+          />
+        </SectionCard>
       ) : (
         <>
           <SectionCard

@@ -1091,15 +1091,17 @@ function SettingsPageBody({
       <Box>
         {header}
         {layerChoice}
-        <EmptyState
-          headingLevel="h2"
-          title={t('settings.tenantLayer.needTenant.title')}
-          description={
-            <span id={TENANT_HINT_ID}>
-              {t('settings.tenantLayer.needTenant.description')}
-            </span>
-          }
-        />
+        <SectionCard>
+          <EmptyState
+            headingLevel="h2"
+            title={t('settings.tenantLayer.needTenant.title')}
+            description={
+              <span id={TENANT_HINT_ID}>
+                {t('settings.tenantLayer.needTenant.description')}
+              </span>
+            }
+          />
+        </SectionCard>
         <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />
       </Box>
     )

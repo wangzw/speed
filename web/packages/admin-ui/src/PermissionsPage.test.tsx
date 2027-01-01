@@ -251,6 +251,23 @@ describe('PermissionsPage', () => {
     expect(listRoles).not.toHaveBeenCalled()
   })
 
+  it('sets the tenant prompt inside an outlined card that the refresh still points at', () => {
+    const operations = withAuthz()
+    renderWithProviders(<PermissionsPage />, { operations })
+
+    const title = screen.getByText(zhCN.permissions.needTenant.title)
+    expect(
+      title.closest('.MuiCard-root.MuiPaper-outlined'),
+      'outlined card around the tenant prompt',
+    ).not.toBeNull()
+    const describedBy = screen
+      .getByRole('button', { name: zhCN.common.refresh })
+      .getAttribute('aria-describedby')
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(
+      zhCN.permissions.needTenant.description,
+    )
+  })
+
   it('disables the refresh while the role scope is in flight', async () => {
     const user = userEvent.setup()
     const pending = deferred<void>()

@@ -417,15 +417,17 @@ export function SsoPage({
       )}
 
       {tenant === '' ? (
-        <EmptyState
-          headingLevel="h2"
-          title={t('sso.needTenant.title')}
-          description={
-            <span id={TENANT_HINT_ID}>
-              {t('sso.needTenant.description')}
-            </span>
-          }
-        />
+        <SectionCard>
+          <EmptyState
+            headingLevel="h2"
+            title={t('sso.needTenant.title')}
+            description={
+              <span id={TENANT_HINT_ID}>
+                {t('sso.needTenant.description')}
+              </span>
+            }
+          />
+        </SectionCard>
       ) : (
         <>
           <SectionCard flushContent sx={{ mb: 3 }}>
