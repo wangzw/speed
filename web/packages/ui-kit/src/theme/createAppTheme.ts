@@ -17,6 +17,7 @@ import {
   type SpeedTokens,
   type TokensOverride,
 } from '@speed/tokens'
+import { avatarComponents } from './avatar.js'
 import { baselineComponents } from './baseline.js'
 import { controlBorderComponents } from './control-borders.js'
 import { dividerComponents } from './divider.js'
@@ -322,6 +323,7 @@ function tokensToThemeOptions(
       dividerComponents(tokens.color.dividerDark !== undefined),
       reducedMotionComponents,
       unavailableComponents,
+      avatarComponents,
       baselineComponents(tokens, mode),
     ),
   }

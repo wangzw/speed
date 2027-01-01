@@ -422,6 +422,8 @@ sequenceDiagram
 
 **描边 Chip 的边界取 `currentColor`。** MUI 的描边 Chip 根以 `grey[400]`（浅色）或 `grey[700]`（深色）画 1px 边框，彩色角色改用主色的 70% 透明度；前者在预设的表面上低于 WCAG 1.4.11 对边界要求的 3:1。主题的 `MuiChip` 描边槽把 `borderColor` 设为 `currentColor`，描边与标签同色；标签色取 `palette.text.primary` 或语义角色的 `main`／`light`，预设的对比度测试保证它在每个表面角色上不低于 4.5:1，描边因此同时保持 3:1 以上的边界并随角色保留色相。
 
+**首字母头像取主色。** MUI 的 `Avatar` 没有图片时以 `palette.grey` 的 400（深色 600）作底、`palette.background.default` 作字色，在随包预设上不到 2.5:1。主题的 `MuiAvatar` 覆写在 `colorDefault` 槽改取 `palette.primary.main` 作底、`palette.primary.contrastText` 作字色：这一对与实心按钮的底色与标签相同，theme-presets 的测试保证它在每个随包预设、两种模式下不低于 4.5:1。带图片的头像不受影响。
+
 **降级动效。** 主题设 `motion.reducedMotion: 'system'`，MUI 自己的过渡（Collapse、Fade、Grow、Slide、Zoom 与菜单、抽屉等）按操作系统的减少动态偏好关闭或缩短。以写死关键帧实现的动画不在该设置的作用范围内（`Skeleton` 的 pulse 与 wave），它们在同样的媒体查询条件下停止动画。既有的 JS 滚动位置判断保持不变：它们读的是滚动位置而不是动画时长。
 
 **动效不承载状态。** 任何过渡被关闭时，控件的状态、层级与可读性不变；动效只改变到达状态的过程。
@@ -610,6 +612,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 关闭态开关的圆钮与轨道边界取 `text.secondary`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents` |
 | 禁用色取 token 的 `color.action`，不可用与原生禁用的开关共用一套外观 | 已实现 | `web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme`；`web/packages/ui-kit/src/theme/unavailable.ts` `unavailableComponents`；`web/packages/tokens/src/color.ts` `colorTokens` |
 | 描边 Chip 的边界取 `currentColor`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents` |
+| 首字母头像取主色与它的标签色 | 已实现 | `web/packages/ui-kit/src/theme/avatar.ts` `avatarComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 降级动效 | 已实现 | `web/packages/ui-kit/src/theme/reduced-motion.ts` `reducedMotionComponents`、`REDUCED_MOTION_QUERY`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 主题provider、本地化联动与颜色模式 | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`useAppThemeMode`、`AppThemeModeControl` |
 | 三态颜色模式偏好与系统偏好解析 | 已实现 | `web/packages/ui-kit/src/theme/createAppTheme.ts` `AppThemeModePreference`；`web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`AppThemeModeControl`；`web/packages/ui-kit/src/theme/system-color-mode.ts` `useSystemColorMode` |
