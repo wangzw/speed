@@ -1335,7 +1335,8 @@ function SignupProvidedEmail({
           py: 1.5,
           border: 1,
           borderColor: 'divider',
-          borderRadius: '8px',
+          // A string, because sx multiplies a numeric radius by shape.borderRadius.
+          borderRadius: (theme) => `${theme.shape.controlRadius}px`,
           backgroundColor: 'action.hover',
           overflowWrap: 'anywhere',
           userSelect: 'text',

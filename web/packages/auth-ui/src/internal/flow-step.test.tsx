@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ThemeProvider } from '@mui/material/styles'
 import type { AuthnField, AuthnHumanGate, AuthnStep } from '@speed/auth-core'
+import { glassThemePreset } from '@speed/theme-presets'
 import { createAppTheme } from '@speed/ui-kit'
 import { makeHarness } from '@speed/test-utils/session-harness'
 import { installFakeTurnstile } from '@speed/test-utils/turnstile'
@@ -483,6 +485,24 @@ describe('FlowStepFields social account-opening face', () => {
     ).toBeInTheDocument()
     address.focus()
     expect(address).toHaveFocus()
+  })
+
+  it('rounds the read-only address box at the glass control radius', () => {
+    const { theme } = createAppTheme(glassThemePreset.tokens)
+    renderWithProviders(
+      <ThemeProvider theme={theme}>
+        <FlowStepFields
+          step={socialStep({ method: 'google', email: 'ada@example.com' })}
+          busy={false}
+          onAnswer={vi.fn()}
+          onUnsupported={vi.fn()}
+          failure={null}
+        />
+      </ThemeProvider>,
+    )
+
+    const address = screen.getByRole('textbox', { name: emailLabel })
+    expect(getComputedStyle(address).borderRadius).toBe('12px')
   })
 
   it('keeps a long provider address whole, wrapping instead of truncating', () => {
