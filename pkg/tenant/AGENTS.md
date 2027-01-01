@@ -38,15 +38,18 @@ before writing a scoped model.
   other package out of it. Exporting a writer — or moving the key into this
   package — removes the enforcement without removing the claim, and the claim
   is the whole point: a tenant is written into a context only after the roster
-  has been read. There are two writers and both read it first: the resolving
-  layer, once per request, and the roster's two entries, `Catalog.Enter` and
-  `Catalog.EnterRegistered`, for a path with no request behind it
-  (`catalog/enter_test.go`). A third writer, or one that skips the
-  roster, puts into a context a tenant the roster may not carry or serve, and
-  the filter, which reads no roster, would act on it. Both writers go through
-  `tenantctx.Bind`, which binds the identifier on the context's logger too —
-  replacing one bound before — and leaves beside it the way to take it off,
-  which `CrossTenant` uses.
+  has been read. There are two writers in production code and both read it
+  first: the resolving layer, once per request, and the roster's two entries,
+  `Catalog.Enter` and `Catalog.EnterRegistered`, for a path with no request
+  behind it or for a request path the resolving layer does not guard, with a
+  tenant the process verified rather than one the caller named (the tenant
+  design's section on entering on a request path; `catalog/enter_test.go`).
+  A third production writer, or one that skips the roster, puts into a
+  context a tenant the roster may not carry or serve, and the filter, which
+  reads no roster, would act on it. Both writers go through `tenantctx.Bind`,
+  which binds the identifier on the context's logger too — replacing one
+  bound before — and leaves beside it the way to take it off, which
+  `CrossTenant` uses.
 - **`tenanttest.Enter` is the one writer that skips the roster, and it is for
   tests only.** It writes through `tenantctx.Bind` as the roster's entries do.
   `testing.TB` in its signature is no barrier, so `tenanttest/deps_test.go`
