@@ -256,7 +256,7 @@ function boundProblemKey(problem: BoundProblem): string {
  * is the query page's matched path; a row's action links to the record's
  * detail page below it, and absent leaves the action as plain text. */
 export function AuditPage({ basePath }: { readonly basePath?: string }) {
-  const { t } = useAdminUiTranslation()
+  const { t, i18n } = useAdminUiTranslation()
   const operations = useAdminOperations()
   const formatTime = useFormatInstant()
   const displayTimeZone = useResolvedTimeZone()
@@ -738,7 +738,10 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
                 label={t('audit.filters.since')}
                 error={invalid}
                 helperText={errorMessage === null ? undefined : t(errorMessage)}
-                slotProps={{ inputLabel: { shrink: true } }}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { lang: i18n.language },
+                }}
               />
             )}
           />
@@ -758,7 +761,10 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
                 label={t('audit.filters.until')}
                 error={invalid}
                 helperText={errorMessage === null ? undefined : t(errorMessage)}
-                slotProps={{ inputLabel: { shrink: true } }}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { lang: i18n.language },
+                }}
               />
             )}
           />

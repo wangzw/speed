@@ -947,6 +947,22 @@ describe('ServiceAccountSecretsSection fix-round blocking cases', () => {
     )
   })
 
+  it('presents the expiry input in the interface language', async () => {
+    const { i18n } = renderSection({
+      listServiceSecrets: () => Promise.resolve([]),
+    })
+    expect(
+      screen.getByLabelText(zhCN.serviceAccounts.secrets.expiryLabel),
+    ).toHaveAttribute('lang', 'zh-CN')
+
+    await act(async () => {
+      await i18n.changeLanguage('en-US')
+    })
+    expect(
+      screen.getByLabelText(enUS.serviceAccounts.secrets.expiryLabel),
+    ).toHaveAttribute('lang', 'en-US')
+  })
+
   it('uses a datetime-local expiry input with distinct out-of-range and gap messages', async () => {
     const user = userEvent.setup()
     const first = renderSection(

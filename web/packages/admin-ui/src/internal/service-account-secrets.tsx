@@ -168,7 +168,7 @@ export function ServiceAccountSecretsSection({
   onCloseOneTime,
   readEnabled = true,
 }: ServiceAccountSecretsSectionProps) {
-  const { t } = useAdminUiTranslation()
+  const { t, i18n } = useAdminUiTranslation()
   const formatTime = useFormatInstant()
   const displayTimeZone = useResolvedTimeZone()
   const expiryFieldId = useId()
@@ -498,6 +498,7 @@ export function ServiceAccountSecretsSection({
           slotProps={{
             input: { readOnly: feedback.pending },
             inputLabel: { shrink: true },
+            htmlInput: { lang: i18n.language },
           }}
         />
         <ActionButton

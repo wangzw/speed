@@ -459,6 +459,31 @@ describe('AuditPage', () => {
     expect(until).not.toHaveFocus()
   })
 
+  it('presents the since and until inputs in the interface language', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    const { i18n } = renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+
+    const since = screen.getByLabelText(zhCN.audit.filters.since)
+    const until = screen.getByLabelText(zhCN.audit.filters.until)
+    expect(since).toHaveAttribute('lang', 'zh-CN')
+    expect(until).toHaveAttribute('lang', 'zh-CN')
+
+    await act(async () => {
+      await i18n.changeLanguage('en-US')
+    })
+    expect(screen.getByLabelText(enUS.audit.filters.since)).toHaveAttribute(
+      'lang',
+      'en-US',
+    )
+    expect(screen.getByLabelText(enUS.audit.filters.until)).toHaveAttribute(
+      'lang',
+      'en-US',
+    )
+  })
+
   it('translates a field refusal when it renders, not when it is set', async () => {
     const user = userEvent.setup()
     const operations = createAdminOperations(
