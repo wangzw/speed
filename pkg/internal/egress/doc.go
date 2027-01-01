@@ -15,12 +15,16 @@
 //     [ErrDestinationDenied].
 //   - Only https is spoken. Any other scheme fails with [ErrSchemeNotHTTPS]
 //     before a connection is opened.
-//   - A redirect is not followed: the 3xx response comes back as it is and no
-//     second request is made.
-//   - A response body is capped at [MaxBodyBytes], whatever its status. Reading
-//     past the cap fails with [ErrBodyTooLarge]; the body is never silently
-//     truncated. The header block is capped at 64 KiB, and a response over it
-//     fails the call.
+//   - By default a redirect is not followed: the 3xx response comes back as it
+//     is and no second request is made. [RedirectSameOrigin] follows one that
+//     keeps the origin of the call's first request, at most ten in a call, and
+//     fails the call with [ErrRedirectRefused] on one that leaves the origin
+//     or goes past the tenth.
+//   - A response body is capped at [Options].MaxBodyBytes, or at
+//     [MaxBodyBytes] when that is zero, whatever its status. Reading past the
+//     cap fails with [ErrBodyTooLarge]; the body is never silently truncated.
+//     The header block is capped at 64 KiB, and a response over it fails the
+//     call.
 //   - No proxy is used. Through a proxy the connection goes to the proxy, so the
 //     address the judgement sees is the proxy's and says nothing about the
 //     destination.

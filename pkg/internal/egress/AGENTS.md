@@ -5,10 +5,11 @@ destination an outside party chooses goes through it: the URL a tenant
 administrator typed in, the addresses a discovery document or a metadata file
 leads to, the endpoints of a configured provider. Such a request is the shape
 of server-side request forgery, so the client judges every connection attempt
-on the address actually connected to, speaks https only, follows no redirect,
-caps a response body, uses no proxy and never switches certificate verification
-off. The package documentation (`doc.go`) carries the rules and the
-special-purpose blocks; this file carries the boundaries.
+on the address actually connected to, speaks https only, follows no redirect
+unless told to follow same-origin ones, caps a response body, uses no proxy and
+never switches certificate verification off. The package documentation
+(`doc.go`) carries the rules and the special-purpose blocks; this file carries
+the boundaries.
 
 It registers no module, delivers no capability and takes part in no lifecycle
 stage.
@@ -29,6 +30,14 @@ stage.
   changes none of them.
 - **The default is the production client.** The zero `Options` refuses every
   address that is not public unicast, loopback and private ranges included.
+- **The body cap and the redirect policy keep that client at their zero
+  values.** A zero `MaxBodyBytes` caps a body at 1 MiB and the zero `Redirect`
+  follows nothing. `RedirectSameOrigin` follows a redirect only within the
+  origin of the call's first request (the scheme; the host, its ASCII letters
+  compared without regard to case and every other byte as it is; the port, a
+  missing one read as the scheme's default), at most ten in a call; every
+  request it makes meets the same dial judgement, scheme check and cap. A
+  negative cap or an undeclared policy panics in `New`.
 - **`AllowLoopback` opens loopback and nothing else.** It admits `127.0.0.0/8`
   and `::1`, for development against a provider on the same machine.
 - **`AllowPrivate` opens the private ranges, and only those.** It admits
@@ -89,9 +98,9 @@ stage.
   `AllowPrivate`; `AllowPrivate` is for a credential provider declared to live
   on an internal network. A caller maps its own configuration onto the option
   and never widens it for a request it was not declared for.
-- **The three sentinels are part of the contract.** `ErrDestinationDenied`,
-  `ErrSchemeNotHTTPS` and `ErrBodyTooLarge` are visible to every caller, and
-  each caller decides how to answer them.
+- **The four sentinels are part of the contract.** `ErrDestinationDenied`,
+  `ErrSchemeNotHTTPS`, `ErrBodyTooLarge` and `ErrRedirectRefused` are visible
+  to every caller, and each caller decides how to answer them.
 
 ## Running it
 
@@ -103,10 +112,12 @@ env -C pkg golangci-lint run ./internal/egress/...
 go -C pkg test ./internal/egress/ -run '^(TestAllowPrivatePermitsPrivateRanges|TestAllowPrivateStillRefusesLinkLocal|TestAllowPrivateStillRefusesKnownCloudMetadataHosts|TestAllowPrivateStillRefusesTheRestOfTheSpecialBlocks|TestAllowPrivateOffByDefault|TestAllowPrivateReachesLoopbackThroughNew)$'
 go -C pkg test ./internal/egress/ -run '^(TestPermittedAgainstTheAddressTable|TestTheLoopbackSwitchAdmitsLoopbackAndNothingElse|TestTheLoopbackSwitchChangesNothingButLoopback|TestTheDevelopmentSwitchDoesNotOpenAnythingButLoopback|TestTheConnectionTimeJudgement)$'
 go -C pkg test ./internal/egress/ -run '^(TestPermittedByFollowsTheConnectionJudgement|TestPermittedByRefusesMetadataHosts)$'
+go -C pkg test ./internal/egress/ -run '^(TestTheBodyCapFollowsTheOption|TestCappedBodyTakesTheLargestLimit|TestInvalidOptionsPanic|TestRedirectPolicies|TestTheOriginComparison|TestASameOriginHopIsJudgedAtItsConnection)$'
 ```
 
 The first test command covers `AllowPrivate`, the second the loopback switch and
-`Permitted`, the third `PermittedBy`. The package's own cases need nothing beyond the Go toolchain: the
+`Permitted`, the third `PermittedBy`, the fourth the body cap and the redirect
+policy. The package's own cases need nothing beyond the Go toolchain: the
 servers are `httptest` servers on the loopback interface, and an address that is
 not loopback is read through the connection-time hook without a connection
 being made.

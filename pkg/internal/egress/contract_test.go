@@ -211,8 +211,7 @@ func TestTheDefaultResolverResolvesNames(t *testing.T) {
 	t.Run("reached with the switch", func(t *testing.T) {
 		client := New(Options{AllowLoopback: true, RootCAs: pool})
 		_, err := get(client, "https://localhost:"+port+"/")
-		var hostname x509.HostnameError
-		if !errors.As(err, &hostname) {
+		if _, ok := errors.AsType[x509.HostnameError](err); !ok {
 			t.Errorf("err = %v, want the handshake to have run and rejected the name", err)
 		}
 	})
@@ -243,8 +242,7 @@ func TestASuppliedPoolStillVerifiesTheCertificate(t *testing.T) {
 	srvB, _ := tlsServer(t, hits.handler(ok))
 	t.Run("a certificate outside the pool", func(t *testing.T) {
 		_, err := get(New(Options{AllowLoopback: true, RootCAs: x509.NewCertPool()}), srvB.URL)
-		var unknown x509.UnknownAuthorityError
-		if !errors.As(err, &unknown) {
+		if _, ok := errors.AsType[x509.UnknownAuthorityError](err); !ok {
 			t.Errorf("err = %v, want an unknown-authority error", err)
 		}
 	})
@@ -253,8 +251,7 @@ func TestASuppliedPoolStillVerifiesTheCertificate(t *testing.T) {
 		names := &fixedLookup{table: map[string][]string{"other.example": {"127.0.0.1"}}}
 		client := build(Options{AllowLoopback: true, RootCAs: pool}, hooks{lookup: names.lookup})
 		_, err := get(client, "https://other.example:"+portOf(t, srv)+"/")
-		var hostname x509.HostnameError
-		if !errors.As(err, &hostname) {
+		if _, ok := errors.AsType[x509.HostnameError](err); !ok {
 			t.Errorf("err = %v, want a hostname error", err)
 		}
 	})

@@ -116,7 +116,8 @@ func get(client *http.Client, url string) (*http.Response, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		// A refused redirect returns its response, body closed, with err.
+		return resp, err
 	}
 	// The deadline goes with the function, so the body is read before it.
 	body, err := io.ReadAll(resp.Body)
@@ -221,8 +222,7 @@ func TestACertificateTheRootsDoNotTrustIsRefused(t *testing.T) {
 
 	_, err := get(client, srv.URL)
 
-	var unknown x509.UnknownAuthorityError
-	if !errors.As(err, &unknown) {
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); !ok {
 		t.Fatalf("err = %v, want an unknown-authority error", err)
 	}
 	if n := hits.n.Load(); n != 0 {

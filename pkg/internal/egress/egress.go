@@ -10,12 +10,17 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"syscall"
 	"time"
 )
 
-// MaxBodyBytes is the most a response body may carry: 1 MiB.
+// MaxBodyBytes is the response body cap of a client whose
+// [Options].MaxBodyBytes is zero: 1 MiB.
 const MaxBodyBytes = 1 << 20
+
+// maxRedirects is the most redirects [RedirectSameOrigin] follows in one call.
+const maxRedirects = 10
 
 // maxHeaderBytes is the most a response's header block may carry.
 const maxHeaderBytes = 64 << 10
@@ -31,8 +36,30 @@ var (
 	ErrSchemeNotHTTPS = errors.New("egress: only https requests are permitted")
 
 	// ErrBodyTooLarge is the read error of a response body that carries more
-	// than [MaxBodyBytes].
+	// than the client's cap.
 	ErrBodyTooLarge = errors.New("egress: response body exceeds the size limit")
+
+	// ErrRedirectRefused is the failure of a call under [RedirectSameOrigin]
+	// whose redirect leads to another origin or past the tenth redirect. The
+	// call returns the redirect response, its body closed, with the error.
+	ErrRedirectRefused = errors.New("egress: redirect not followed")
+)
+
+// Redirect is what a client does with a redirect response.
+type Redirect int
+
+const (
+	// RedirectNone hands the redirect response back as it is and makes no
+	// second request. It is the zero value.
+	RedirectNone Redirect = iota
+
+	// RedirectSameOrigin follows a redirect whose target has the origin of
+	// the call's first request: the same scheme, the same host with its ASCII
+	// letters compared without regard to case and every other byte as it is,
+	// and the same port, a missing one counting as the scheme's default. It
+	// follows at most ten in one call, and each request it makes is judged
+	// like the first.
+	RedirectSameOrigin
 )
 
 // Options configures [New]. The zero value is the production client.
@@ -58,6 +85,14 @@ type Options struct {
 	// the transport's default of the system roots; nil means the system roots,
 	// [RootCAsFromFile] appends to them, and verification is never switched off.
 	RootCAs *x509.CertPool
+
+	// MaxBodyBytes is the most a response body may carry, whatever its
+	// status; zero means [MaxBodyBytes]. [New] panics on a negative value.
+	MaxBodyBytes int64
+
+	// Redirect is what the client does with a redirect; the zero value is
+	// [RedirectNone]. [New] panics on a value that is not declared.
+	Redirect Redirect
 }
 
 // New returns the restricted client; see the package documentation for what it
@@ -78,6 +113,8 @@ type hooks struct {
 type controlFunc = func(network, address string, c syscall.RawConn) error
 
 func build(o Options, h hooks) *http.Client {
+	limit := bodyLimit(o.MaxBodyBytes)
+	checkRedirect := redirectCheck(o.Redirect)
 	lookup := h.lookup
 	if lookup == nil {
 		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -106,11 +143,71 @@ func build(o Options, h hooks) *http.Client {
 	}
 
 	return &http.Client{
-		Transport: &guarded{next: transport},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Transport:     &guarded{next: transport, limit: limit},
+		CheckRedirect: checkRedirect,
 	}
+}
+
+func bodyLimit(n int64) int64 {
+	switch {
+	case n < 0:
+		panic(fmt.Sprintf("egress: Options.MaxBodyBytes is negative: %d", n))
+	case n == 0:
+		return MaxBodyBytes
+	}
+	return n
+}
+
+func redirectCheck(r Redirect) func(*http.Request, []*http.Request) error {
+	switch r {
+	case RedirectNone:
+		return func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	case RedirectSameOrigin:
+		return followSameOrigin
+	}
+	panic(fmt.Sprintf("egress: Options.Redirect is not a declared policy: %d", r))
+}
+
+func followSameOrigin(req *http.Request, via []*http.Request) error {
+	if len(via) > maxRedirects {
+		return fmt.Errorf("%w: more than %d redirects", ErrRedirectRefused, maxRedirects)
+	}
+	if !sameOrigin(via[0].URL, req.URL) {
+		return fmt.Errorf("%w: the target is not the origin of the first request", ErrRedirectRefused)
+	}
+	return nil
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && asciiFoldEqual(a.Hostname(), b.Hostname()) && effectivePort(a) == effectivePort(b)
+}
+
+// asciiFoldEqual folds ASCII letters only: Unicode folding would equate hosts
+// such as xσ.example and xς.example that IDNA maps to different names.
+func asciiFoldEqual(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if lowerASCII(a[i]) != lowerASCII(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" || u.Scheme != "https" {
+		return p
+	}
+	return "443"
 }
 
 // judgeFor is the connection-time check for the switches of o. The address it
@@ -218,7 +315,8 @@ func shareOfDeadline(ctx context.Context, remaining int) (context.Context, conte
 }
 
 type guarded struct {
-	next http.RoundTripper
+	next  http.RoundTripper
+	limit int64
 }
 
 func (g *guarded) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -234,7 +332,7 @@ func (g *guarded) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp.Body = &cappedBody{body: resp.Body, left: MaxBodyBytes}
+	resp.Body = &cappedBody{body: resp.Body, left: g.limit}
 	return resp, nil
 }
 
@@ -246,7 +344,7 @@ func (g *guarded) CloseIdleConnections() {
 	}
 }
 
-// cappedBody fails the read that would deliver byte MaxBodyBytes+1. The bytes
+// cappedBody fails the read that would deliver the byte past its cap. The bytes
 // up to the cap are delivered first, so a reader sees the error only after the
 // permitted part and never a silently shortened body.
 type cappedBody struct {
@@ -260,8 +358,9 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 		return 0, b.err
 	}
 	// One byte beyond what is left is read, to tell a body that ends at the
-	// cap from one that goes past it.
-	if int64(len(p)) > b.left+1 {
+	// cap from one that goes past it; the comparison is written so that a cap
+	// of math.MaxInt64 does not overflow.
+	if int64(len(p))-1 > b.left {
 		p = p[:b.left+1]
 	}
 	n, err := b.body.Read(p)
