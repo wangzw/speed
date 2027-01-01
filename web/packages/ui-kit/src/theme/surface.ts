@@ -1,5 +1,8 @@
 /** The surface system at the theme layer: role resolution, `theme.surface` and the component overrides. */
 
+import { alertClasses } from '@mui/material/Alert'
+import type { AlertProps } from '@mui/material/Alert'
+import { alpha } from '@mui/material/styles'
 import type { CSSObject, Theme, ThemeOptions } from '@mui/material/styles'
 import { deepMerge } from '@speed/tokens'
 import type { SpeedTokens, SurfaceRoleTokens } from '@speed/tokens'
@@ -330,6 +333,44 @@ function overlayPaperStyle(theme: Theme): CSSObject {
   }
 }
 
+/**
+ * The role tint a standard alert lays over the container fill, per mode. The
+ * dark alpha keeps the role tone readable at 4.5:1 on the tinted container
+ * and overlay of every shipped preset.
+ */
+const ALERT_TINT_ALPHA = { light: 0.1, dark: 0.08 } as const
+
+const ALERT_RING_ALPHA = 0.4
+
+/**
+ * A standard alert: the container surface with a role tint over it and a
+ * role-colored ring. It takes the container's blur and solid fallback, not
+ * its sheen, and inside a raised surface it paints the tint alone, so no
+ * second fill or blur stacks in the outer one. Dark mode sets the text and
+ * icon in the role tone; light mode keeps MUI's.
+ */
+function alertStandardStyle({
+  theme,
+  ownerState,
+}: {
+  theme: Theme
+  ownerState: AlertProps
+}): CSSObject {
+  const { mode } = theme.palette
+  const { main } = theme.palette[ownerState.color ?? ownerState.severity ?? 'success']
+  const container = theme.surface.container
+  const tint = alpha(main, ALERT_TINT_ALPHA[mode])
+  return {
+    backgroundColor: container.fill,
+    backgroundImage: `linear-gradient(${tint}, ${tint})`,
+    boxShadow: `inset 0 0 0 1px ${alpha(main, ALERT_RING_ALPHA)}`,
+    ...(container.backdropFilter === undefined ? {} : { backdropFilter: container.backdropFilter }),
+    ...(mode === 'dark' ? { color: main, [`& .${alertClasses.icon}`]: { color: main } } : {}),
+    ...reducedStyle(container, theme, false),
+    [NESTED_SELECTOR]: { backgroundColor: 'transparent', backdropFilter: 'none' },
+  }
+}
+
 /** The theme's surface overrides: the component slots each surface role paints, and the visible modal backdrop. */
 export const surfaceComponents: ThemeOptions['components'] = {
   MuiCard: {
@@ -407,6 +448,9 @@ export const surfaceComponents: ThemeOptions['components'] = {
         }
       },
     },
+  },
+  MuiAlert: {
+    styleOverrides: { standard: alertStandardStyle },
   },
   MuiTooltip: {
     styleOverrides: {

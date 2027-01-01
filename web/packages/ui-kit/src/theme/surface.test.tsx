@@ -1,9 +1,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { createTheme, ThemeProvider } from '@mui/material/styles'
+import { alpha, createTheme, ThemeProvider } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
 import { enUS } from '@mui/material/locale'
+import Alert from '@mui/material/Alert'
+import type { AlertColor } from '@mui/material/Alert'
 import AppBar from '@mui/material/AppBar'
 import { backdropClasses } from '@mui/material/Backdrop'
 import Card from '@mui/material/Card'
@@ -1124,4 +1126,90 @@ describe('component map merge', () => {
     )
     expect(merged?.MuiCard?.variants).toHaveLength(2)
   })
+})
+
+/** The standard alert style the theme paints for `severity`, evaluated for `theme`. */
+function alertStandardStyle(theme: Theme, severity: AlertColor): Record<string, unknown> {
+  const standard = theme.components?.MuiAlert?.styleOverrides?.standard
+  const ownerState = { severity, variant: 'standard' }
+  return (
+    typeof standard === 'function' ? standard({ theme, ownerState } as never) : (standard ?? {})
+  ) as Record<string, unknown>
+}
+
+describe('standard alert', () => {
+  const SEVERITIES = ['error', 'warning', 'info', 'success'] as const
+
+  it('lays a role tint over the container fill and rings it in the role, in both modes', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { theme } = createAppTheme(undefined, undefined, mode)
+      const { main } = theme.palette.error
+      const tint = alpha(main, mode === 'light' ? 0.1 : 0.08)
+      const style = alertStandardStyle(theme, 'error')
+      expect(style.backgroundColor, mode).toBe(theme.surface.container.fill)
+      expect(style.backgroundImage, mode).toBe(`linear-gradient(${tint}, ${tint})`)
+      expect(style.boxShadow, mode).toBe(`inset 0 0 0 1px ${alpha(main, 0.4)}`)
+    }
+  })
+
+  it('sets dark-mode text and icon in the role tone and leaves light-mode text to MUI', () => {
+    const dark = createAppTheme(undefined, undefined, 'dark').theme
+    expect(alertStandardStyle(dark, 'info')).toMatchObject({
+      color: dark.palette.info.main,
+      '& .MuiAlert-icon': { color: dark.palette.info.main },
+    })
+    const light = alertStandardStyle(createAppTheme().theme, 'info')
+    expect('color' in light).toBe(false)
+    expect('& .MuiAlert-icon' in light).toBe(false)
+  })
+
+  it('replaces MUI’s near-black dark fill with the container surface', () => {
+    const { theme } = createAppTheme(undefined, undefined, 'dark')
+    render(
+      <ThemeProvider theme={theme}>
+        <Alert severity="info">banner</Alert>
+      </ThemeProvider>,
+    )
+    const alert = screen.getByRole('alert')
+    expect(getComputedStyle(alert).backgroundColor).toBe(normalizedColor(theme.surface.container.fill))
+  })
+
+  it('takes the container blur and solid fallback, and drops fill and blur inside a raised surface', () => {
+    const glass = themePresets.find(({ id }) => id === 'glass')
+    const { theme } = createAppTheme(glass?.tokens)
+    const style = alertStandardStyle(theme, 'warning')
+    expect(style.backdropFilter).toBe(theme.surface.container.backdropFilter)
+    expect(style[REDUCED]).toEqual({
+      backgroundColor: theme.surface.container.solidFill,
+      backdropFilter: 'none',
+    })
+    expect(style[NESTED_SELECTOR]).toEqual({ backgroundColor: 'transparent', backdropFilter: 'none' })
+    const plain = alertStandardStyle(createAppTheme().theme, 'warning')
+    expect('backdropFilter' in plain).toBe(false)
+    expect(REDUCED in plain).toBe(false)
+  })
+
+  for (const preset of themePresets) {
+    it(`keeps dark-mode alert text at 4.5:1 on the tinted container and overlay (${preset.id})`, () => {
+      const { theme } = createAppTheme(preset.tokens, undefined, 'dark')
+      const canvas = deepMerge(defaultTokens, preset.tokens).color.background.canvas
+      const backdrops = [
+        parseColor(theme.surface.page.fill),
+        ...(canvas === undefined ? [] : [parseColor(canvas.dark.from), parseColor(canvas.dark.to)]),
+      ]
+      const surfaces = [theme.surface.container.fill, theme.surface.overlay.fill].flatMap((fill) =>
+        backdrops.map((backdrop) => compositeOver(parseColor(fill), backdrop)),
+      )
+      for (const severity of SEVERITIES) {
+        const style = alertStandardStyle(theme, severity)
+        const text = parseColor(String(style.color))
+        const tintColor = /^linear-gradient\((rgba?\([^)]*\))/.exec(String(style.backgroundImage))
+        const tint = parseColor(tintColor?.[1] ?? String(style.backgroundImage))
+        const worst = Math.min(
+          ...surfaces.map((surface) => contrastRatio(text, compositeOver(tint, surface))),
+        )
+        expect(worst, `${preset.id}: ${severity}`).toBeGreaterThanOrEqual(MIN_BODY_CONTRAST)
+      }
+    })
+  }
 })

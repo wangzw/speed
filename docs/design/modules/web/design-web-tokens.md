@@ -163,7 +163,7 @@ classDiagram
 
 | 段 | 结构 |
 |---|---|
-| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText` 与可选的 `lightDark`：`main` 是浅色表面上的色调、`light` 是浅色调（浅色模式下 MUI 的提示组件由它派生底色、字色与描边）、`lightDark` 是深色模式的角色色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶，`neutralDark` 可选，是深色模式读取的色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}`，每种模式可另带光斑列表 `spots` |
+| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText` 与可选的 `lightDark`：`main` 是浅色表面上的色调、`light` 是浅色调（浅色模式下提示组件的文字色与描边变体的描边由它派生）、`lightDark` 是深色模式的角色色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶，`neutralDark` 可选，是深色模式读取的色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}`，每种模式可另带光斑列表 `spots` |
 | `typography` | `fontFamily.sans`/`mono`（拉丁优先、附 CJK 回退）、`fontSize` 命名步、`fontWeight` 命名权重、`lineHeight`、`letterSpacing`；可选 `textGlow`（正文 `text-shadow` 值） |
 | `spacing` | `unit`，布局间隙为它的整数倍 |
 | `shape` | `borderRadius` 单一半径 |
