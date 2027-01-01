@@ -1561,6 +1561,7 @@ function ResetMfaControl({
     <Box>
       <ActionButton
         type="button"
+        tone="danger"
         busy={feedback.pending}
         onClick={() =>
           confirm.ask({
@@ -2472,7 +2473,7 @@ function AccountDetailWrites({
   const stackSx = {
     display: 'flex',
     flexDirection: 'column',
-    rowGap: 1.5,
+    rowGap: 2.5,
   } as const
 
   const showSecuritySection =
@@ -2544,6 +2545,7 @@ function AccountDetailWrites({
                           </TextField>
                           <ActionButton
                             type="button"
+                            emphasis="primary"
                             busy={feedback.status.pending}
                             unavailable={statusUnchanged}
                             unavailableReason={t('accounts.status.unchanged')}
@@ -2581,6 +2583,7 @@ function AccountDetailWrites({
                       </TextField>
                       <ActionButton
                         type="button"
+                        emphasis="primary"
                         busy={feedback.mfa.pending}
                         unavailable={mfaUnchanged}
                         unavailableReason={t('accounts.mfa.unchanged')}
@@ -2605,6 +2608,7 @@ function AccountDetailWrites({
                       />
                       <ActionButton
                         type="button"
+                        emphasis="primary"
                         busy={feedback.password.pending}
                         unavailable={tempPassword === ''}
                         unavailableReason={t('accounts.password.unavailable')}
@@ -2694,6 +2698,7 @@ function AccountDetailWrites({
           <Box>
             <ActionButton
               type="button"
+              emphasis="primary"
               busy={feedback.patch.pending}
               unavailable={attributesInvalid || patchUnchanged}
               {...(attributesInvalid
@@ -2847,6 +2852,7 @@ function AccountDetailWrites({
               />
               <ActionButton
                 type="button"
+                emphasis="primary"
                 busy={feedback.addIdentifier.pending}
                 unavailable={identifierValue === ''}
                 unavailableReason={t('accounts.addIdentifier.unavailable')}

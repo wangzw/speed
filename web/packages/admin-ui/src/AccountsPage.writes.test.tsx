@@ -77,6 +77,35 @@ describe('AccountsPage', () => {
     ).toHaveAccessibleDescription(zhCN.accounts.addIdentifier.unavailable)
   })
 
+  it('draws each write submit solid, the JSON disclosure as text and the MFA reset as danger', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AccountsPage />, { operations: withAccounts() })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    for (const name of [
+      zhCN.accounts.status.submit,
+      zhCN.accounts.mfa.submit,
+      zhCN.accounts.password.submit,
+      zhCN.accounts.patch.submit,
+      zhCN.accounts.addIdentifier.submit,
+    ]) {
+      expect(
+        await within(panel).findByRole('button', { name }),
+        name,
+      ).toHaveClass(buttonClasses.contained)
+    }
+    const json = within(panel).getByRole('button', {
+      name: zhCN.accounts.attributes.advanced,
+    })
+    expect(json).toHaveClass(buttonClasses.text)
+    expect(json).not.toHaveClass(buttonClasses.outlined)
+    const resetMfa = within(panel).getByRole('button', {
+      name: zhCN.accounts.resetMFA,
+    })
+    expect(resetMfa).toHaveClass(buttonClasses.outlined)
+    expect(resetMfa).toHaveClass(buttonClasses.colorError)
+  })
+
   it('points the patch control at the field error instead of repeating it', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AccountsPage />, { operations: withAccounts() })

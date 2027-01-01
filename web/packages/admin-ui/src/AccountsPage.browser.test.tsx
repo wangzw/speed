@@ -268,6 +268,61 @@ describe('AccountsPage create panel layout in Chromium', () => {
   })
 })
 
+describe('AccountsPage detail panel layout in Chromium', () => {
+  it('keeps the MFA requirement label a spacing unit below the row above it at 1512×982', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: ACCOUNTS, next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(
+      <>
+        <AccountsPage />
+        <Box
+          data-testid="spacing-probe"
+          sx={(theme) => ({
+            height: theme.spacing(1),
+            position: 'absolute',
+            visibility: 'hidden',
+          })}
+        />
+      </>,
+      { operations, language: 'en-US' },
+    )
+    await screen.findByText('Ada Lovelace')
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: enUS.accounts.manageAria.replace('{{name}}', 'Ada Lovelace'),
+      }),
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByRole('button', { name: enUS.accounts.mfa.submit })
+    const labels = Array.from(
+      panel.querySelectorAll<HTMLElement>('.MuiInputLabel-root'),
+    )
+    expect(labels.map((element) => element.textContent)).toContain(
+      enUS.accounts.mfa.label,
+    )
+    const label = labels.find(
+      (element) => element.textContent === enUS.accounts.mfa.label,
+    ) as HTMLElement
+    const control = label.closest('.MuiFormControl-root') as HTMLElement
+    const group = control.parentElement?.parentElement as HTMLElement
+    const above = group.previousElementSibling as HTMLElement
+    const unit = screen.getByTestId('spacing-probe').getBoundingClientRect()
+      .height
+    const gap =
+      label.getBoundingClientRect().top - above.getBoundingClientRect().bottom
+    expect(unit).toBeGreaterThan(0)
+    expect(
+      gap,
+      `the MFA requirement label sits ${gap}px below the row above it`,
+    ).toBeGreaterThanOrEqual(unit)
+  })
+})
+
 describe('AccountsPage horizontal overflow in Chromium', () => {
   for (const width of FLOOR_WIDTHS) {
     it(`keeps the account table inside a ${width}px viewport`, async () => {

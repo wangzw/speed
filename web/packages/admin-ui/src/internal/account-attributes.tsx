@@ -5,7 +5,6 @@
 
 import { useId, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import { ActionButton } from '@speed/ui-kit'
@@ -323,18 +322,17 @@ export function AccountAttributesEditor({
         </Typography>
       )}
       <Box sx={{ mt: 1 }}>
-        <Button
+        <ActionButton
           type="button"
           size="small"
-          variant="outlined"
           aria-expanded={jsonOpen}
           aria-controls={jsonOpen ? jsonRegionId : undefined}
-          aria-disabled={error !== null ? true : undefined}
-          aria-describedby={error !== null ? invalidId : undefined}
+          unavailable={error !== null}
+          unavailableDescribedBy={invalidId}
           onClick={toggleJson}
         >
           {t('accounts.attributes.advanced')}
-        </Button>
+        </ActionButton>
       </Box>
     </Box>
   )
