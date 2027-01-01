@@ -670,3 +670,45 @@ func TestAnswerRecordsHelperRequests(t *testing.T) {
 		}
 	})
 }
+
+// TestAnswerAfterApplyDropsTheHelperItem checks that once an Apply has replaced
+// a plan with one that no longer holds a helper item, Answer for that item's
+// path answers ErrNotFound with the zero reply, for the value conventions and
+// for ssh-agent alike, without asking the core, auditing or counting.
+func TestAnswerAfterApplyDropsTheHelperItem(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		reader, meter := readerFor(t)
+		td, ctx := applyDeliveries(t, e, withMeter(meter))
+		mustApply(t, td, ctx, validPlan())
+		_, held, _ := applyStored(t, td, applyEnv)
+		if len(held.Items) != len(validPlan().Items) {
+			t.Fatalf("the first plan holds %d items, want %d", len(held.Items), len(validPlan().Items))
+		}
+
+		mustApply(t, td, ctx, withItems(validPlan(), envItem("TOKEN", marked("${tok.token}"))))
+		_, kept, _ := applyStored(t, td, applyEnv)
+		if len(kept.Items) != 1 {
+			t.Fatalf("the second plan holds %d items, want 1", len(kept.Items))
+		}
+
+		reads := td.uses.snapshotCalls.count() + td.uses.valueCalls.count()
+		for _, path := range []string{planHelperPath, planAgentPath} {
+			reply, err := td.d.Answer(ctx, applyEnv, HelperRequest{Path: path, Args: []string{"get"}})
+			if !errors.Is(err, ErrNotFound) {
+				t.Errorf("Answer(%q) = %v, want ErrNotFound", path, err)
+			}
+			if !reflect.DeepEqual(reply, HelperReply{}) {
+				t.Errorf("Answer(%q) replied %d bytes with exit %d, want the zero reply", path, len(reply.Stdout), reply.ExitCode)
+			}
+		}
+		if n := td.uses.snapshotCalls.count() + td.uses.valueCalls.count(); n != reads {
+			t.Errorf("the core was called %d more times", n-reads)
+		}
+		if rows := answerEntries(td.audit); len(rows) != 0 {
+			t.Errorf("%d answer audit rows were written", len(rows))
+		}
+		if got := answerRequestCounts(t, reader); len(got) != 0 {
+			t.Errorf("helper requests were counted: %v", got)
+		}
+	})
+}

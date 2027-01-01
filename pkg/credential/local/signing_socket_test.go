@@ -704,6 +704,27 @@ func TestSigningInteropWithAgentClient(t *testing.T) {
 	})
 }
 
+// TestSigningAnswerNotFoundKeepsConnection checks that an Answer that reports
+// no helper item in the plan, as it does once a plan without the agent has been
+// applied, is written back as SSH_AGENT_FAILURE with the connection kept.
+func TestSigningAnswerNotFoundKeepsConnection(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newSigningFixture(t, e)
+		f.logger = slog.New(slog.NewTextHandler(&signingLog{}, nil))
+		f.helpers.AnswerFunc = func(context.Context, delivery.Environment, delivery.HelperRequest) (delivery.HelperReply, error) {
+			return delivery.HelperReply{}, fmt.Errorf("the plan has no such helper: %w", delivery.ErrNotFound)
+		}
+		f.place(t)
+
+		conn := signingDial(t, f.address)
+		for i := range 2 {
+			if reply := signingAsk(t, conn, []byte{1}); !bytes.Equal(reply, helperwire.Failure()) {
+				t.Errorf("reply %d is %v, want SSH_AGENT_FAILURE", i, reply)
+			}
+		}
+	})
+}
+
 // TestSigningFailureKeepsConnection checks that an Answer error and an empty
 // answer are written back as SSH_AGENT_FAILURE with the connection kept, and
 // that a message that cannot be read closes the connection without Answer

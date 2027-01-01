@@ -487,6 +487,32 @@ func TestHelperAnswerErrorClosesWithoutReply(t *testing.T) {
 	})
 }
 
+// TestHelperAnswerNotFoundClosesWithoutReply checks that an Answer that reports
+// no helper item in the plan, as it does once a plan without the item has been
+// applied, closes the connection with no reply like any other Answer error.
+func TestHelperAnswerNotFoundClosesWithoutReply(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		tc, _ := helperSockSetup(t, e)
+		helperSockCaptureLog(tc.carrier)
+		ctx := tc.database.enter(t, "ten-one")
+		tc.helpers.AnswerFunc = func(context.Context, delivery.Environment, delivery.HelperRequest) (delivery.HelperReply, error) {
+			return delivery.HelperReply{}, fmt.Errorf("the plan has no such helper: %w", delivery.ErrNotFound)
+		}
+		path, _ := helperSockStart(t, tc.carrier, ctx, "env-x")
+
+		raw, err := helperSockExchange(path, helperSockPayload(t, helperwire.Request{Path: "/p"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) != 0 {
+			t.Errorf("the connection carried the reply %q, want none", raw)
+		}
+		if calls := tc.helpers.Calls(); len(calls) != 1 {
+			t.Errorf("Answer was called %d times, want once", len(calls))
+		}
+	})
+}
+
 // TestHelperFailureUnderACancelledAnswerIsLoggedAtDebug checks that a tenant
 // that cannot be entered and an Answer that fails because the socket's answer
 // context was cancelled, by a removal that abandons the answers or, past the
