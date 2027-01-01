@@ -70,6 +70,7 @@ func (m *manager) signingRecord(ctx context.Context, target signingTarget, r cre
 		Action:       auditSignatureMade,
 		Outcome:      auditOutcome,
 		CredentialID: target.row.ID,
+		Object:       target.holder.Kind + ":" + target.holder.ID,
 		Detail:       detail,
 	})
 }

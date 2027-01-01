@@ -168,6 +168,9 @@ func TestSignAuditsEachCall(t *testing.T) {
 			if row.Purpose != "" {
 				t.Errorf("%s: Purpose = %q, want none", step.name, row.Purpose)
 			}
+			if row.Object != "sandbox:sbx-1" {
+				t.Errorf("%s: Object = %q, want the holder as kind:id, sandbox:sbx-1", step.name, row.Object)
+			}
 			if want := signingAuditDetail(fingerprint, step.result); !maps.Equal(row.Detail, want) {
 				t.Errorf("%s: Detail = %v, want %v", step.name, row.Detail, want)
 			}

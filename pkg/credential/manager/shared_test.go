@@ -401,6 +401,9 @@ func TestWriteAuditInTransactionRecordsAfterCommit(t *testing.T) {
 		if got := sink.taken(); len(got) != 1 || got[0].Action != auditValueRenewed {
 			t.Fatalf("after the commit the sink holds %+v, want one value.renewed row", got)
 		}
+		if got := sink.taken(); got[0].Object != "" {
+			t.Errorf("the value.renewed row has Object %q, want none: only a signature row names its holder", got[0].Object)
+		}
 
 		boom := errors.New("boom")
 		err = m.transact(ctx, func(tx *gorm.DB) error {

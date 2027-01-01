@@ -283,7 +283,9 @@ key have one too.
 `writeAudit` for every `Sign` that reached a signing credential, whatever it
 answered. The outcome is `ok`, `unavailable`, `unknown-key`, `upstream` or
 `failed`, classified from the error. The credential's ID goes into
-`auditEntry.CredentialID`; the detail holds `holder_kind`, `holder_id`,
+`auditEntry.CredentialID`, and the holder as `kind:id` into `auditEntry.Object`,
+the same form as the object of the delivery module's answer row; no other
+manager row sets an object. The detail holds `holder_kind`, `holder_id`,
 `key_fingerprint`, `result` and, when the request carries a host key,
 `host_key_fingerprint`. No detail key may be one the audit module masks
 (`password`, `secret`, `token`, `credential`, `authorization`) or reserves

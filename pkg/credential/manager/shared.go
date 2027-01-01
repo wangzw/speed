@@ -143,6 +143,9 @@ type auditEntry struct {
 	// Outcome is audit.OutcomeSuccess when empty.
 	Outcome      string
 	CredentialID string
+	// Object is the audit row's object; it stays empty for a row that names
+	// no one.
+	Object string
 	// Detail holds identifiers only; it never carries a field value.
 	Detail map[string]string
 }
@@ -184,6 +187,7 @@ func (m *manager) recordAudit(ctx context.Context, e auditEntry) {
 	err := m.audit.Record(context.WithoutCancel(ctx), audit.Entry{
 		Action:  e.Action,
 		Outcome: outcome,
+		Object:  e.Object,
 		Detail:  detail,
 	})
 	if err != nil {
