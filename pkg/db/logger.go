@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -90,7 +91,8 @@ func (l statementLogger) Trace(ctx context.Context, begin time.Time, fc func() (
 		message string
 	)
 	switch {
-	case err != nil && !onlyRecordNotFound(err) && !onlyContextCanceled(err) && l.level >= logger.Error:
+	case err != nil && !onlyRecordNotFound(err) && !onlyContextCanceled(err) &&
+		!onlyTxDoneOnCanceledContext(ctx, err) && l.level >= logger.Error:
 		level, message = slog.LevelError, "statement failed"
 	case l.slow > 0 && elapsed > l.slow && l.level >= logger.Warn:
 		level, message = slog.LevelWarn, "slow statement"
@@ -163,6 +165,16 @@ func onlyRecordNotFound(err error) bool {
 func onlyContextCanceled(err error) bool {
 	return errors.Is(err, context.Canceled) &&
 		failureClasses(err) == context.Canceled.Error()
+}
+
+// database/sql checks the statement's context before it checks whether the transaction has ended,
+// and rolls the transaction back as soon as the context is cancelled, so a statement that lost
+// that race returns sql.ErrTxDone although its context is what ended it. The text is compared
+// because GORM joins a later error to an earlier one with %v, which leaves the earlier failure
+// only in the text.
+func onlyTxDoneOnCanceledContext(ctx context.Context, err error) bool {
+	return errors.Is(err, sql.ErrTxDone) && err.Error() == sql.ErrTxDone.Error() &&
+		ctx != nil && errors.Is(ctx.Err(), context.Canceled)
 }
 
 func failureClasses(err error) string {

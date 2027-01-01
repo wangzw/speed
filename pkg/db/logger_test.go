@@ -2242,6 +2242,114 @@ func TestACancelledStatementChainedWithAnotherClassIsStillAFailedStatement(t *te
 	}
 }
 
+// The TxDone cases below build the error and the context by hand: the race that produces
+// sql.ErrTxDone on a cancelled context sits between two checks inside database/sql, whose hooks are
+// not exported, so no deterministic ordering can be reproduced from here.
+
+// TestATxDoneStatementOnACancelledContextIsLoggedAsAStatementWithNoError checks that a statement
+// ending with sql.ErrTxDone on a context cancelled by its caller is written as a statement with no
+// error, the same as a statement that ended with context.Canceled.
+func TestATxDoneStatementOnACancelledContextIsLoggedAsAStatementWithNoError(t *testing.T) {
+	cases := []struct {
+		name    string
+		level   logger.LogLevel
+		took    time.Duration
+		message string
+		atLevel slog.Level
+	}{
+		{"slow under Warn", logger.Warn, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Error", logger.Error, emissionTook, "", slog.LevelInfo},
+		{"fast under Info", logger.Info, briefly, "statement", slog.LevelInfo},
+		{"fast under Error", logger.Error, briefly, "", slog.LevelInfo},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			rec := &recordingHandler{}
+			directLogger(rec, c.level, emissionThreshold).Trace(ctx, began(c.took),
+				rec.statement("SELECT ?", -1), sql.ErrTxDone)
+
+			records := rec.written()
+			if c.message == "" {
+				if len(records) != 0 {
+					t.Fatalf("the statement was written as %d records, want none:\n%s", len(records),
+						everythingOf(records))
+				}
+				return
+			}
+			if len(records) != 1 {
+				t.Fatalf("the statement was written as %d records, want one:\n%s", len(records),
+					everythingOf(records))
+			}
+			if records[0].Level != c.atLevel {
+				t.Errorf("the %q record is written at %s, want %s", c.message, records[0].Level, c.atLevel)
+			}
+			attrs := expectRecord(t, records[0], c.message, 0)
+			if classes, carried := textOf(attrs, "classes"); carried {
+				t.Errorf("the %q record carries the classes %q, want none", c.message, classes)
+			}
+		})
+	}
+}
+
+// TestATxDoneStatementWithoutACancelledContextIsStillAFailedStatement checks that sql.ErrTxDone
+// stays an Error statement failed record when the context was not cancelled, when the error also
+// carries another class, and when the error is more than sql.ErrTxDone itself: wrapped with %w, or
+// joined to an earlier failure whose chain GORM kept only as text.
+func TestATxDoneStatementWithoutACancelledContextIsStillAFailedStatement(t *testing.T) {
+	cancelled := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		return ctx
+	}
+	cases := []struct {
+		name    string
+		ctx     func(t *testing.T) context.Context
+		err     error
+		classes string
+	}{
+		{"a live context", func(t *testing.T) context.Context { return t.Context() }, sql.ErrTxDone, ""},
+		{
+			"an exceeded deadline",
+			func(t *testing.T) context.Context {
+				ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return ctx
+			},
+			sql.ErrTxDone, "",
+		},
+		{
+			"a cancelled context and a duplicated key", cancelled,
+			fmt.Errorf("%w: %w", sql.ErrTxDone, gorm.ErrDuplicatedKey), "duplicated key not allowed",
+		},
+		{
+			"a cancelled context and a wrapped finished transaction", cancelled,
+			fmt.Errorf("reading %s: %w", failedValue, sql.ErrTxDone), "",
+		},
+		{
+			"a cancelled context and an earlier failure kept as text", cancelled,
+			fmt.Errorf("%s; %w", errors.New("the audit row was refused").Error(), sql.ErrTxDone), "",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Warn, emissionThreshold).Trace(c.ctx(t), began(briefly),
+				rec.statement("SELECT ?", -1), c.err)
+
+			records := rec.written()
+			if len(records) != 1 {
+				t.Fatalf("the failure was written as %d records, want one:\n%s", len(records), everythingOf(records))
+			}
+			attrs := expectRecord(t, records[0], "statement failed", 0)
+			if classes, _ := textOf(attrs, "classes"); classes != c.classes {
+				t.Errorf("the failure is written with the classes %q, want %q", classes, c.classes)
+			}
+		})
+	}
+}
+
 // TestAnExceededDeadlineIsStillWrittenAsAFailure checks that a statement whose only failure class
 // is an exceeded deadline stays an Error statement failed record, direct or wrapped with %w.
 func TestAnExceededDeadlineIsStillWrittenAsAFailure(t *testing.T) {
