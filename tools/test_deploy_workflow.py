@@ -491,11 +491,16 @@ class TestPlaywrightInstallsAreBounded(unittest.TestCase):
     def test_scheduled_workflows_keep_their_job_timeouts(self) -> None:
         """Test that scheduled workflows keep their job timeouts."""
         expected = {
+            "integration.yml": {"integration-local-macos": 30},
+            "browser.yml": {},
+            "e2e.yml": {},
+        }
+        default_minutes = {
             "integration.yml": 240,
             "browser.yml": 45,
             "e2e.yml": 90,
         }
-        for filename, minutes in expected.items():
+        for filename, overrides in expected.items():
             with self.subTest(workflow=filename):
                 text = (ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
                 jobs = re.search(r"(?ms)^jobs:\n(.*)", text)
@@ -504,16 +509,26 @@ class TestPlaywrightInstallsAreBounded(unittest.TestCase):
                 tier_jobs = jobs.group(1)
                 if filename in ("browser.yml", "e2e.yml"):
                     tier_jobs = re.split(r"(?m)^  report-failure:\n", tier_jobs)[0]
-                timeouts = [
-                    int(value)
-                    for value in re.findall(
-                        r"(?m)^    timeout-minutes: (\d+)$", tier_jobs
+                sections = re.split(r"(?m)^  (?=[A-Za-z0-9_-]+:\n)", tier_jobs)[1:]
+                self.assertTrue(sections, f"{filename} declares no job")
+                seen = set()
+                for section in sections:
+                    name = section.split(":", 1)[0]
+                    seen.add(name)
+                    timeouts = [
+                        int(value)
+                        for value in re.findall(
+                            r"(?m)^    timeout-minutes: (\d+)$", section
+                        )
+                    ]
+                    minutes = overrides.get(name, default_minutes[filename])
+                    self.assertEqual(
+                        [minutes],
+                        timeouts,
+                        f"{filename} job {name} timeouts are {timeouts}, expected {minutes}",
                     )
-                ]
-                self.assertTrue(timeouts, f"{filename} declares no job timeout")
-                self.assertTrue(
-                    all(timeout == minutes for timeout in timeouts),
-                    f"{filename} job timeouts are {timeouts}, expected every job to use {minutes}",
+                self.assertLessEqual(
+                    set(overrides), seen, f"{filename} lacks a job named in the overrides"
                 )
 
 

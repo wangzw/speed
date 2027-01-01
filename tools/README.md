@@ -199,9 +199,9 @@ Makefile to export. The root `Makefile` reaches it through `make deps-up`,
 
 The Go module cache (`GOMODCACHE`) is stored once per dependency state under
 `go-mod-<runner.os>-<hash of go.work, every go.sum and .mise.toml>` and is
-restored by every Go job: the five Go jobs in `ci.yml`, the four
+restored by every Go job: the five Go jobs in `ci.yml`, the five
 integration jobs in `integration.yml` and the `e2e` job in `e2e.yml`,
-ten Go jobs in all. Only `go-test` saves it, on a manual dispatch on `main` when
+eleven Go jobs in all. Only `go-test` saves it, on a manual dispatch on `main` when
 the exact key missed; `restore-keys` falls back to `go-mod-<runner.os>-`
 across a dependency change. Each Go build cache (`GOCACHE`) is stored
 separately under a fixed per-job key, `go-build-go-test-<runner.os>-v1`,
@@ -225,8 +225,11 @@ the build cache its leg uses: `integration-pkg` and `integration-demo` restore
 `go-build-go-test-<runner.os>-v1`; `integration-race-pkg` restores
 `go-build-go-race-pkg-<runner.os>-v2-1` and
 `go-build-go-race-pkg-<runner.os>-v2-2` in two restore steps, each falling
-back to `go-build-go-race-pkg-<runner.os>-v1` while that entry exists; and
-`integration-race-demo` restores `go-build-go-race-demo-<runner.os>-v1`.
+back to `go-build-go-race-pkg-<runner.os>-v1` while that entry exists;
+`integration-race-demo` restores `go-build-go-race-demo-<runner.os>-v1`;
+and `integration-local-macos`, which runs on `macos-26`, restores the same
+`go-build-go-test-<runner.os>-v1` as `integration-pkg`, which resolves to
+the macOS entry because `runner.os` is part of the key.
 Their Go cache restores set
 `continue-on-error: true`, so a cache service error falls back to a cold
 build instead of failing the job, while the `ci.yml` restores stay strict.
@@ -437,7 +440,8 @@ go/build's `internal/syslist`, or one of the GOOS values go/build sets
 sets are wider than the ports `go tool dist list` prints) is not a tag a leg
 passes but the platform a run executes on: the gate reads the platforms from
 the `runs-on` of every job under `.github/workflows`, maps each runner label
-through its `RUNNER_PLATFORMS` table, adds the pairs the root `Makefile`'s
+through its `RUNNER_PLATFORMS` table (`macos-26` is `darwin/arm64`, the
+runner of `integration-local-macos`), adds the pairs the root `Makefile`'s
 `CROSS_PLATFORMS` variable lists, which the `build` leg vets every module
 for, and fails a file no such platform and no choice of the legs' tags
 compiles, so a Linux-only test passes and a Windows-only one is a finding. The

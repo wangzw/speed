@@ -847,6 +847,7 @@ INTEGRATION_JOBS = (
     "integration-demo",
     "integration-race-pkg",
     "integration-race-demo",
+    "integration-local-macos",
 )
 INTEGRATION_TIMEOUT_MINUTES = 240
 EXPECTED_INTEGRATION_COMMANDS = {
@@ -908,6 +909,7 @@ EXPECTED_BUILD_RESTORES = {
     ("integration.yml", "integration-demo"): ("go-test",),
     ("integration.yml", "integration-race-pkg"): ("go-race-pkg-1", "go-race-pkg-2"),
     ("integration.yml", "integration-race-demo"): ("go-race-demo",),
+    ("integration.yml", "integration-local-macos"): ("go-test",),
     ("e2e.yml", "e2e"): ("go-test",),
 }
 EXPECTED_CI_JOBS = (

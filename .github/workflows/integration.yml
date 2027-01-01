@@ -279,3 +279,83 @@ jobs:
       - name: Take the backends down
         if: always()
         run: make deps-down
+
+  integration-local-macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the toolchain
+        uses: ./.github/actions/setup
+        with:
+          tools: go
+
+      - name: Resolve the Go cache directories
+        id: go-cache
+        run: |
+          echo "modcache=$(go env GOMODCACHE)" >> "${GITHUB_OUTPUT}"
+          echo "buildcache=$(go env GOCACHE)" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore the Go module cache
+        id: mod-cache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+
+      - name: Restore the Go build cache
+        id: build-cache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-test-${{ runner.os }}-v1
+          restore-keys: |
+            go-build-go-test-${{ runner.os }}-
+
+      - name: Start PostgreSQL
+        run: |
+          brew install postgresql@17
+          pgbin="$(brew --prefix postgresql@17)/bin"
+          pgdata="${RUNNER_TEMP}/pgdata"
+          pwfile="${RUNNER_TEMP}/pgpass"
+          printf 'speed\n' > "${pwfile}"
+          "${pgbin}/initdb" --username=speed --pwfile="${pwfile}" --auth=scram-sha-256 -D "${pgdata}"
+          "${pgbin}/pg_ctl" start -D "${pgdata}" -l "${RUNNER_TEMP}/postgres.log" -w \
+            -o "-c max_connections=500 -c listen_addresses=127.0.0.1"
+          PGPASSWORD=speed "${pgbin}/createdb" -h 127.0.0.1 -p 5432 -U speed speed
+          {
+            echo "PGBIN=${pgbin}"
+            echo "PGDATA=${pgdata}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Run the credential local end-to-end cases
+        env:
+          GATE_JOBS: "3"
+        run: |
+          GOMAXPROCS="${GATE_JOBS}" SPEED_TEST_PG_ADDR=127.0.0.1:5432 \
+            go -C pkg test -p="${GATE_JOBS}" -parallel="${GATE_JOBS}" -count=1 \
+            -tags=integration -timeout 20m ./credential/internal/e2e/local/...
+
+      - name: Dump the PostgreSQL log
+        if: failure()
+        run: |
+          if [ -f "${RUNNER_TEMP}/postgres.log" ]; then
+            cat "${RUNNER_TEMP}/postgres.log"
+          else
+            echo "::notice::no PostgreSQL log at ${RUNNER_TEMP}/postgres.log: the server was never started"
+          fi
+
+      - name: Stop PostgreSQL
+        if: always()
+        run: |
+          if [ -n "${PGBIN:-}" ] && [ -d "${PGDATA:-}" ]; then
+            "${PGBIN}/pg_ctl" stop -D "${PGDATA}" -m fast
+          fi

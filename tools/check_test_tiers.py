@@ -57,6 +57,7 @@ RUNNER_PLATFORMS = {
     "ubuntu-26.04-arm": ("linux", "arm64"),
     "ubuntu-24.04-arm": ("linux", "arm64"),
     "ubuntu-22.04-arm": ("linux", "arm64"),
+    "macos-26": ("darwin", "arm64"),
 }
 
 # A job's runner line in a workflow file, with its trailing comment.
