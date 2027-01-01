@@ -62,6 +62,25 @@ describe('the theme preset choice', () => {
     expect(initialThemePreset('sepia')).toBe('default')
   })
 
+  it.each(['classic', 'modern', 'compact'])(
+    'falls back past a stored %s, which no shipped preset carries',
+    (id) => {
+      const entries = installStorageDouble()
+      entries.set(THEME_PRESET_STORAGE_KEY, id)
+      expect(readStoredThemePreset()).toBeNull()
+      expect(initialThemePreset('glass')).toBe('glass')
+      expect(initialThemePreset()).toBe('default')
+    },
+  )
+
+  it.each(['classic', 'modern', 'compact'])(
+    'starts on the default preset when the deployment names %s, which no shipped preset carries',
+    (id) => {
+      installStorageDouble()
+      expect(initialThemePreset(id)).toBe('default')
+    },
+  )
+
   it('survives a storage that refuses reads and writes', () => {
     vi.stubGlobal('localStorage', {
       getItem: () => {
