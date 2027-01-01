@@ -9,6 +9,7 @@ export { deepMerge } from './merge.js'
 export type { BreakpointKey, BreakpointTokens, BreakpointValues } from './breakpoints.js'
 export type {
   CanvasGradientTokens,
+  CanvasSpotTokens,
   CanvasTokens,
   ColorTokens,
   NeutralScale,

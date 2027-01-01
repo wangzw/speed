@@ -146,18 +146,37 @@ export const compactThemePreset: ThemePreset = createPreset('compact', {
 
 /**
  * Glass: liquid glass -- large radii, translucent surfaces over a canvas
- * gradient, blur and saturation. Light raised surfaces declare opacity but no
- * fill and inherit the white paper; dark ones declare a translucent light fill
- * that sits above the darker canvas, so the inherited dark paper never merges
- * into it. Dark mode keeps a slate ramp of its own: over the default dark page
- * the translucent tiers would drop secondary and error text below 4.5:1.
+ * gradient with soft light spots, blur and saturation. Light raised surfaces
+ * declare opacity but no fill and inherit the white paper; dark ones declare
+ * a translucent light fill that sits above the darker canvas, so the
+ * inherited dark paper never merges into it. Dark mode keeps a slate ramp of
+ * its own: over the default dark page the translucent tiers would drop
+ * secondary and error text below 4.5:1.
  */
 export const glassThemePreset: ThemePreset = createPreset('glass', {
   color: {
     background: {
+      // Spots reach past the stops only where text contrast rises: lighter
+      // in light mode, darker in dark mode, more saturated in both.
       canvas: {
-        light: { from: '#D5E9E5', to: '#BEDCE7' },
-        dark: { from: '#0F2B2D', to: '#0A1916' },
+        light: {
+          from: '#D5E9E5',
+          to: '#BEDCE7',
+          spots: [
+            { color: '#E2FFF6', x: 78, y: 82, radius: 44 },
+            { color: '#8CE9DB', x: 14, y: 16, radius: 40 },
+            { color: '#ABE2FA', x: 90, y: 8, radius: 34 },
+          ],
+        },
+        dark: {
+          from: '#0F2B2D',
+          to: '#0A1916',
+          spots: [
+            { color: '#010E0C', x: 14, y: 16, radius: 40 },
+            { color: '#002C29', x: 78, y: 82, radius: 44 },
+            { color: '#042836', x: 90, y: 8, radius: 34 },
+          ],
+        },
       },
     },
     text: {

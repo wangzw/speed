@@ -73,6 +73,46 @@ describe('page baseline', () => {
     expect(bodyStyle(dark).backgroundAttachment).toBe('fixed')
   })
 
+  it('paints the active mode spots as radial layers over the gradient, the first on top', () => {
+    const canvas = {
+      light: {
+        from: '#F8FAFC',
+        to: '#DBEAFE',
+        spots: [
+          { color: '#FFFFFF', x: 10, y: 20, radius: 40 },
+          { color: 'rgba(0, 128, 128, 0.5)', x: 90, y: 75.5, radius: 32 },
+        ],
+      },
+      dark: { from: '#020617', to: '#0F172A', spots: [{ color: '#000000', x: 50, y: 0, radius: 60 }] },
+    }
+    const light = createAppTheme({ color: { background: { canvas } } }).theme
+    expect(bodyStyle(light).backgroundImage).toBe(
+      'radial-gradient(circle 40vmax at 10% 20%, #FFFFFF, transparent), ' +
+        'radial-gradient(circle 32vmax at 90% 75.5%, rgba(0, 128, 128, 0.5), transparent), ' +
+        'linear-gradient(160deg, #F8FAFC, #DBEAFE)',
+    )
+    expect(bodyStyle(light).backgroundAttachment).toBe('fixed')
+    const dark = createAppTheme({ color: { background: { canvas } } }, undefined, 'dark').theme
+    expect(bodyStyle(dark).backgroundImage).toBe(
+      'radial-gradient(circle 60vmax at 50% 0%, #000000, transparent), linear-gradient(160deg, #020617, #0F172A)',
+    )
+  })
+
+  it('paints only the gradient, byte for byte, for an empty spot list', () => {
+    const canvas = {
+      light: { from: '#F8FAFC', to: '#DBEAFE', spots: [] },
+      dark: { from: '#020617', to: '#0F172A' },
+    }
+    const { theme } = createAppTheme({ color: { background: { canvas } } })
+    const body = bodyStyle(theme)
+    expect(body.backgroundImage).toBe('linear-gradient(160deg, #F8FAFC, #DBEAFE)')
+    expect(Object.keys(body).sort()).toEqual([
+      'backgroundAttachment',
+      'backgroundColor',
+      'backgroundImage',
+    ])
+  })
+
   it('emits the body declarations through the rendered baseline', () => {
     const glow = '0 0 6px #4ADE80'
     const canvas = {

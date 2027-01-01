@@ -1,10 +1,19 @@
-/** The page-level baseline at the theme layer: page fill, text glow, canvas gradient and the programmatic-landing outline rule. */
+/** The page-level baseline at the theme layer: page fill, text glow, canvas gradient and spots, and the programmatic-landing outline rule. */
 
 import type { CSSObject, Theme, ThemeOptions } from '@mui/material/styles'
-import type { SpeedTokens } from '@speed/tokens'
+import type { CanvasGradientTokens, SpeedTokens } from '@speed/tokens'
 
 const PROGRAMMATIC_LANDING_SELECTOR =
   '[tabindex="-1"]:not(.MuiButtonBase-root):not(a[href], button, input, select, textarea, summary):focus'
+
+/** The canvas background layers, spots first so each paints over the ones after it. */
+function canvasImage(canvas: CanvasGradientTokens): string {
+  const spots = (canvas.spots ?? []).map(
+    ({ color, x, y, radius }) =>
+      `radial-gradient(circle ${radius}vmax at ${x}% ${y}%, ${color}, transparent)`,
+  )
+  return [...spots, `linear-gradient(160deg, ${canvas.from}, ${canvas.to})`].join(', ')
+}
 
 /**
  * The theme's page baseline overrides. An absent optional token emits no
@@ -26,7 +35,7 @@ export function baselineComponents(
           ...(canvas === undefined
             ? {}
             : {
-                backgroundImage: `linear-gradient(160deg, ${canvas.from}, ${canvas.to})`,
+                backgroundImage: canvasImage(canvas),
                 backgroundAttachment: 'fixed',
               }),
         },

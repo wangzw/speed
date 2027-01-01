@@ -35,13 +35,30 @@ export type NeutralTone =
 /** The neutral ramp, darkest at 950. */
 export type NeutralScale = { readonly [Tone in NeutralTone]: string }
 
-/** One color mode's page canvas gradient stops. */
+/**
+ * A soft light spot over the page canvas: its color at the center, fading to
+ * transparent at its radius.
+ */
+export interface CanvasSpotTokens {
+  /** The CSS color at the spot's center. */
+  readonly color: string
+  /** The center's horizontal position, in percent of the viewport width. */
+  readonly x: number
+  /** The center's vertical position, in percent of the viewport height. */
+  readonly y: number
+  /** The radius, in percent of the viewport's longer side. */
+  readonly radius: number
+}
+
+/** One color mode's page canvas: the gradient stops and the light spots over them. */
 export interface CanvasGradientTokens {
   readonly from: string
   readonly to: string
+  /** Light spots painted over the gradient, the first on top; absent or empty, the gradient alone. */
+  readonly spots?: readonly CanvasSpotTokens[]
 }
 
-/** The page canvas gradient, one stop pair per color mode. */
+/** The page canvas, one gradient per color mode. */
 export interface CanvasTokens {
   readonly light: CanvasGradientTokens
   readonly dark: CanvasGradientTokens

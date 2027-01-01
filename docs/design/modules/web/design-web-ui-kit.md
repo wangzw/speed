@@ -80,7 +80,7 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 
 **主题层同时承载表面映射。** token 的 `surface` 段经工厂解析为 `theme.surface.<角色>`，再经 `theme.components` 落到具体槽位；样式与 `useTheme()` 读同一个值，不会不一致。解析先按模式选字段：深色模式下 `fill`、`opacity`、`borderColor`、`backdropFilter` 各先取 token 的 `fillDark`、`opacityDark`、`borderColorDark`、`backdropFilterDark`，缺席时取共用字段；浅色模式只读共用字段。选出的字段再按继承契约把缺省换成主题已有的槽：`page` 取 `background.default`，`container` 与 `overlay` 取 `background.paper`，边框取 `divider`，`header` 浅色取中性色阶的 50、深色取深色色阶的 900。选出的 alpha 小于 1 时，解析器把已解析的填充色按它转成 `rgba(...)`；填充不是 `#RRGGBB` 时原样保留。token 给出 `surface.backdrop` 时，解析结果另带 `backdrop`：按同一次序选出的遮罩颜色与背景滤镜，选不出的项缺席；token 缺席时 `theme.surface.backdrop` 也缺席。`theme.surface` 与组件覆写读的是同一个解析结果，不会漂移。`SurfaceTheme` 是该值的类型，`backdrop` 是其上的可选字段，读取方须处理缺席；按对外接口一节的分类，新增这个可选字段是源码兼容的。类型增强声明在主题工厂模块 `theme/createAppTheme.ts`（与等宽字体栈的增强同处），不放在内部模块 `theme/surface.ts`：按产物声明编译的宿主只加载包入口 `.d.ts` 图可达的模块，增强声明落在内部模块时对该类宿主不可见，`theme.surface` 会被读成未知属性。组件覆写为：`MuiCard` 的 `variant="outlined"` 取 container；`MuiDialog`、`MuiMenu`、`MuiPopover` 的 paper、`MuiTooltip` 的 tooltip 与 temporary `MuiDrawer` 的 paper 取 overlay，`MuiTooltip` 的 tooltip 另把文字色设为 `palette.text.primary`；permanent 与 persistent 抽屉的 paper 取 container；`MuiTableCell.head` 取 header；`MuiBackdrop` 的根在遮罩可见（`invisible` 为假）时取 `theme.surface.backdrop`。给了 `fillDark` 的角色不叠 MUI 的 elevation 提亮，槽位见“表面到 theme.components 的映射”一节。`MuiPaper.root` 不设覆写，`MuiTableContainer` 不设表面。主题组件表按 `Mui*` 槽深合并：触摸目标下限、表面覆写与页面基线落在同一个组件上时，各组声明都保留。
 
-**页面基线绘制 `page` 表面、文字辉光与画布。** `MuiCssBaseline` 的 body 取 `theme.surface.page.fill` 为背景色；`typography.textGlow` 给出时取同一 body 的 `textShadow`；`color.background.canvas` 给出时按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `background-attachment: fixed`。缺省的页填充等于 `palette.background.default`，另两项缺席时不发声明，故未设置它们的宿主逐字节不变。**绘制次序：背景图在背景色之上**，不透明的画布会盖住页填充；需要页填充参与合成时画布止色自带透明度，以画布作为页面底色的预设不设 `surface.page` 填充。三项与触摸目标、焦点环、表面覆写、分隔线一起经 `mergeThemeComponents` 按槽深合并。
+**页面基线绘制 `page` 表面、文字辉光与画布。** `MuiCssBaseline` 的 body 取 `theme.surface.page.fill` 为背景色；`typography.textGlow` 给出时取同一 body 的 `textShadow`；`color.background.canvas` 给出时按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `background-attachment: fixed`；该模式带 `spots` 时，每个光斑渲染为一层 `radial-gradient(circle <radius>vmax at <x>% <y>%, <color>, transparent)`，按列表次序叠在线性渐变之上，光斑缺席或为空时 `background-image` 仍只有那一层线性渐变。缺省的页填充等于 `palette.background.default`，另两项缺席时不发声明，故未设置它们的宿主逐字节不变。**绘制次序：背景图在背景色之上**，不透明的画布会盖住页填充；需要页填充参与合成时画布止色自带透明度，以画布作为页面底色的预设不设 `surface.page` 填充。三项与触摸目标、焦点环、表面覆写、分隔线一起经 `mergeThemeComponents` 按槽深合并。
 
 **原生控件随颜色模式取深浅。** `AppThemeProvider` 渲染的 `CssBaseline` 打开 `enableColorScheme`，文档根的 `color-scheme` 随已解析的模式取 `light` 或 `dark`，偏好为 `'system'` 时随系统偏好切换。日期时间框的日历图标、滚动条这类由浏览器绘制的部分因此与页面同一深浅，深色模式下不再保留浅色的原生外观。这条声明与主题预设正交，六个预设的深色由同一条声明覆盖。
 
@@ -322,7 +322,7 @@ sequenceDiagram
 | `surface` 角色 | `theme.surface` 与 `theme.components` | 深色模式先取 `…Dark` 字段，缺席取共用字段；缺省字段按继承契约从 palette 槽解析；选出的 alpha 乘在已解析的 `#RRGGBB` 填充上；解析结果落在 `theme.surface`，组件覆写读它（见“表面到 theme.components 的映射”） |
 | `surface.backdrop` | `theme.surface.backdrop` 与 `MuiBackdrop` 的根 | 按模式选出颜色与背景滤镜；只作用于可见遮罩，`invisible` 的遮罩不受影响；token 缺席时不发声明 |
 | `typography.textGlow` | `MuiCssBaseline` 的 body `textShadow` | 给出时落到 body，缺席不发声明 |
-| `color.background.canvas` | `MuiCssBaseline` 的 body `backgroundImage` | 按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `backgroundAttachment: fixed`；缺席不发声明 |
+| `color.background.canvas` | `MuiCssBaseline` 的 body `backgroundImage` | 按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `backgroundAttachment: fixed`；该模式的每个光斑是叠在其上的一层 `radial-gradient`；缺席不发声明 |
 | 触摸目标下限 | `theme.components.*.styleOverrides` | 粗指针下基础控件与可点击 `Chip` 的最小宽高为 44×44；细指针下不产生任何声明 |
 
 阴影斜坡是把 token 的高度槽铺成 MUI 的 25 项数组的确定性做法：`ELEVATION_SLOTS` 按升序，逐高度推进到不高于当前高度的最近槽。MUI 9 接受任意长度的数组，25 项是有意为之，使使用方像对任何原生 MUI 主题一样按下标取 `theme.shadows`。
@@ -599,7 +599,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 主题预设层与切换（`presets`/`defaultPreset`、`useAppThemePreset`） | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`AppThemePresetControl`、`useAppThemePreset` |
 | 表面填充 `opacity` 的解析 | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`withOpacity` |
 | 表面角色深色对应字段的解析、深色提亮的去留与可见遮罩的覆写（`theme.surface.backdrop`、`MuiBackdrop`） | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`SurfaceThemeRole.elevationOverlay`、`SurfaceThemeBackdrop`、`surfaceComponents` |
-| 页面基线（页填充、文字辉光、画布渐变） | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
+| 页面基线（页填充、文字辉光、画布渐变与光斑） | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 程序落点不画轮廓 | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents` |
 | 原生控件随颜色模式取深浅（文档根的 `color-scheme`） | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider` |
 | 键盘焦点不叠焦点涟漪（按钮类组件的 `disableFocusRipple`） | 已实现 | `web/packages/ui-kit/src/theme/focus-ring.ts` `focusRingComponents` |

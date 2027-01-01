@@ -205,7 +205,7 @@ interface PaintedSurface {
  * menus and popovers 8, the temporary drawer 16, the dialog 24.
  */
 function paintedSurfaces(tokens: SpeedTokens, mode: ColorMode): PaintedSurface[] {
-  const canvas = tokens.color.background.canvas
+  const canvas = canvasColors(tokens, mode)
   const pageLayer = backdropStops(tokens, mode)
   const container = layered(tokens, mode, 'container', pageLayer)
   const floatingBases = [...pageLayer, ...container]
@@ -218,10 +218,7 @@ function paintedSurfaces(tokens: SpeedTokens, mode: ColorMode): PaintedSurface[]
     ...tinted(tokens, mode, 'overlay', modal, 24),
   ]
   return [
-    {
-      label: 'page',
-      bodies: canvas === undefined ? pageLayer : [parseHex(canvas[mode].from), parseHex(canvas[mode].to)],
-    },
+    { label: 'page', bodies: canvas ?? pageLayer },
     {
       label: 'container',
       bodies: [...container, ...tinted(tokens, mode, 'container', container, 4)],
@@ -269,13 +266,26 @@ function pageColor(tokens: SpeedTokens, mode: ColorMode): Rgb {
   return opacity === undefined || opacity >= 1 ? color : composite(color, opacity, slot)
 }
 
-function backdropStops(tokens: SpeedTokens, mode: ColorMode): Rgb[] {
-  const page = pageColor(tokens, mode)
-  const canvas = tokens.color.background.canvas
+/**
+ * The mode's canvas colors: both gradient stops, then each spot's center, the
+ * point farthest from the gradient, composited over both stops when it is
+ * translucent. Undefined without a canvas.
+ */
+function canvasColors(tokens: SpeedTokens, mode: ColorMode): Rgb[] | undefined {
+  const canvas = tokens.color.background.canvas?.[mode]
   if (canvas === undefined) {
-    return [page]
+    return undefined
   }
-  return [parseHex(canvas[mode].from), parseHex(canvas[mode].to), page]
+  const stops = [parseHex(canvas.from), parseHex(canvas.to)]
+  const spots = (canvas.spots ?? []).flatMap((spot) => {
+    const { r, g, b, a } = parseColor(spot.color)
+    return a >= 1 ? [{ r, g, b }] : stops.map((stop) => compositeRgba({ r, g, b, a }, stop))
+  })
+  return [...stops, ...spots]
+}
+
+function backdropStops(tokens: SpeedTokens, mode: ColorMode): Rgb[] {
+  return [...(canvasColors(tokens, mode) ?? []), pageColor(tokens, mode)]
 }
 
 function splitLayers(value: string): string[] {
@@ -455,6 +465,28 @@ describe('glass', () => {
     }
   })
 
+  it('spreads the canvas spots past the stops only where text contrast rises, and more saturated', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    const chroma = (color: Rgb): number =>
+      Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b)
+    for (const mode of ['light', 'dark'] as const) {
+      const canvas = tokens.color.background.canvas?.[mode]
+      const stops = [parseHex(canvas?.from ?? ''), parseHex(canvas?.to ?? '')]
+      const spots = (canvas?.spots ?? []).map((spot) => parseHex(spot.color))
+      expect(spots.length, mode).toBeGreaterThanOrEqual(2)
+      const stopLight = stops.map(luminance)
+      const spotLight = spots.map(luminance)
+      if (mode === 'light') {
+        expect(Math.min(...spotLight), mode).toBeGreaterThanOrEqual(Math.min(...stopLight))
+        expect(Math.max(...spotLight), mode).toBeGreaterThanOrEqual(Math.max(...stopLight) + 0.1)
+      } else {
+        expect(Math.max(...spotLight), mode).toBeLessThanOrEqual(Math.max(...stopLight))
+        expect(Math.min(...spotLight), mode).toBeLessThanOrEqual(Math.min(...stopLight) / 2)
+      }
+      expect(Math.max(...spots.map(chroma)), mode).toBeGreaterThan(Math.max(...stops.map(chroma)))
+    }
+  })
+
   it('keeps the canvas, the primary role and the light backdrop in one teal hue band', () => {
     const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
     const canvas = tokens.color.background.canvas
@@ -464,6 +496,9 @@ describe('glass', () => {
       ['light canvas to', canvas?.light.to],
       ['dark canvas from', canvas?.dark.from],
       ['dark canvas to', canvas?.dark.to],
+      ...(['light', 'dark'] as const).flatMap((mode) =>
+        (canvas?.[mode].spots ?? []).map((spot, index) => [`${mode} canvas spot ${index}`, spot.color] as const),
+      ),
       ['primary main', primary.main],
       ['primary dark', primary.dark],
       ['primary light', primary.light],
@@ -615,6 +650,44 @@ describe('the contrast model', () => {
     expect(page?.bodies).toEqual([white])
     expect(backdropStops(tokens, 'dark')).toEqual([white])
     expect(backdropStops(tokens, 'light')).toEqual([parseHex(defaultTokens.color.background.default)])
+  })
+
+  it('counts each canvas spot center as a page-layer color, a translucent one over both stops', () => {
+    const from = '#102030'
+    const to = '#203040'
+    const shade: Rgba = { r: 0, g: 0, b: 0, a: 0.5 }
+    const tokens = deepMerge(defaultTokens, {
+      color: {
+        background: {
+          canvas: {
+            light: {
+              from,
+              to,
+              spots: [
+                { color: '#FFFFFF', x: 10, y: 10, radius: 30 },
+                { color: 'rgba(0, 0, 0, 0.5)', x: 90, y: 90, radius: 30 },
+              ],
+            },
+            dark: { from, to },
+          },
+        },
+      },
+    })
+    const canvas = [
+      parseHex(from),
+      parseHex(to),
+      parseHex('#FFFFFF'),
+      compositeRgba(shade, parseHex(from)),
+      compositeRgba(shade, parseHex(to)),
+    ]
+    const page = paintedSurfaces(tokens, 'light').find(({ label }) => label === 'page')
+    expect(page?.bodies).toEqual(canvas)
+    expect(backdropStops(tokens, 'light')).toEqual([...canvas, pageColor(tokens, 'light')])
+    expect(backdropStops(tokens, 'dark')).toEqual([
+      parseHex(from),
+      parseHex(to),
+      pageColor(tokens, 'dark'),
+    ])
   })
 
   it('composites a translucent page fill over its slot and falls back to the slot for a transparent one', () => {

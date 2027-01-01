@@ -44,7 +44,8 @@ the provider wiring.
 3. Make sure the shipped value still meets the contrast contract: body text
    on every surface, in both color modes, at least 4.5:1. A translucent
    fill is composited, component by component, over every base it lands
-   on (both stops of that mode's canvas and the page slot, a container
+   on (both stops of that mode's canvas, each canvas spot's center color
+   and the page slot, a container
    beneath a menu, the modal backdrop beneath a dialog or temporary
    drawer) and the worst composite is the one that counts. MUI's dark
    elevation tint counts wherever the theme keeps it, on a role without
@@ -69,7 +70,9 @@ two branches with `defaultTokens`), every preset merging into a complete
 token tree, the visible distinction among classic/modern/compact, the
 default family's light page at least 1.08:1 from the paper with its
 divider at least 1.35:1 on the paper, glass's
-translucent and blurred roles with a two-mode canvas, its canvas stops,
+translucent and blurred roles with a two-mode canvas, its canvas spots
+reaching past the two stops only in the direction that raises text
+contrast, its canvas stops and spots,
 primary role and light backdrop held in one teal hue band, its info and
 secondary tones at least 20 degrees of hue apart in both modes, its dark fills
 above the canvas, its light overlay more opaque than the container, its

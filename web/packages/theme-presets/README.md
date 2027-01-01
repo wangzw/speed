@@ -15,7 +15,7 @@ preset's `tokens` through `deepMerge`.
 | `classicThemePreset` | Traditional admin console: 4px radius, hard rules and shadows, tight leading, a deeper primary |
 | `modernThemePreset` | Fashion-forward product look: 14px radius, soft wide shadows, loose leading, a brighter accent |
 | `compactThemePreset` | Information density: a smaller type scale, tight leading, a 6px spacing base |
-| `glassThemePreset` | Liquid glass: large radius, translucent surfaces (white paper in light mode, a light fill above a dark canvas in dark mode), backdrop blur and saturation, a tinted modal backdrop, a two-mode canvas gradient, soft shadows with an inset top highlight on the floating tiers |
+| `glassThemePreset` | Liquid glass: large radius, translucent surfaces (white paper in light mode, a light fill above a dark canvas in dark mode), backdrop blur and saturation, a tinted modal backdrop, a two-mode canvas gradient with lake teal, sky and mint light spots, soft shadows with an inset top highlight on the floating tiers |
 | `asciiThemePreset` | ASCII terminal: one monospaced face (with CJK fallbacks), zero radius, near-black surfaces with hard green rules, green/amber roles, no shadows, a green text glow |
 | `themePresets` | The shipped shelf, `default` first |
 
@@ -84,7 +84,8 @@ Glass and ASCII are expressed through the surface system from
   dialogs and temporary drawers, with dark-mode counterparts; menus keep
   their invisible backdrop.
 - `color.background.canvas.{light,dark}` supplies the page gradient the
-  adapter paints as the body's background image. It paints above
+  adapter paints as the body's background image, with each mode's
+  optional `spots` painted over it as soft radial light. It paints above
   `surface.page.fill`, so the glass preset uses the canvas as the page
   and sets no page fill; a page fill would be invisible beneath an
   opaque gradient.
