@@ -239,7 +239,12 @@ func (p *product) reject(ctx context.Context, idpID, outcome string, cause error
 	if idpID != "" && p.audit != nil {
 		err := p.audit.Record(ctx, audit.Entry{Action: actionReject, Object: idpID, Outcome: outcome})
 		if err != nil {
-			p.logger.Warn(ModuleName+": an SSO reject audit row could not be written", slog.String("cause", err.Error()))
+			level := slog.LevelError
+			if errors.Is(ctx.Err(), context.Canceled) {
+				level = slog.LevelDebug
+			}
+			p.logger.LogAttrs(ctx, level, ModuleName+": an SSO reject audit row could not be written",
+				slog.String("idp", idpID), slog.String("cause", err.Error()))
 		}
 	}
 	p.logRefusal(ctx, idpID, outcome, cause)

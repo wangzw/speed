@@ -2,6 +2,7 @@ package saml
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -102,9 +103,17 @@ func (p *product) auditReject(ctx context.Context, idpID, outcome string) {
 	if p.audit == nil {
 		return
 	}
-	_ = p.audit.Record(ctx, audit.Entry{
+	err := p.audit.Record(ctx, audit.Entry{
 		Action:  actionSSOReject,
 		Object:  idpID,
 		Outcome: outcome,
 	})
+	if err != nil {
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		p.logger.LogAttrs(ctx, level, ModuleName+": an SSO reject audit row could not be written",
+			slog.String("idp", idpID), slog.String("cause", err.Error()))
+	}
 }
