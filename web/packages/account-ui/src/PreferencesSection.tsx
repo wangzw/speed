@@ -272,7 +272,7 @@ export function PreferencesSection() {
                         className={autocompleteClasses.groupLabel}
                         // -8 cancels the listbox's fixed 8px top padding, which
                         // is not a theme spacing step, so a stuck title sits flush.
-                        sx={{ bgcolor: 'background.paper', top: -8 }}
+                        sx={{ top: -8 }}
                       >
                         {params.group}
                       </ListSubheader>
