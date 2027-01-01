@@ -336,7 +336,7 @@ type AccountOwnsOrganizationError struct{ Tenant string }
 | event | 发布 | 记 Warn，不阻塞业务 | 放：事件是提示 |
 | outbox | 发件箱路径的 `Stage` | `Stage` 失败令该动作失败 | 拒 |
 | audit | 强制档动作 | 先写审计、写成功才动作；写失败 503，动作不执行 | 拒 |
-| audit | 尽力档动作 | 记 Error 与 `authn.audit.write-failures`，业务继续 | 放：审计缺失，写入非保证 |
+| audit | 尽力档动作 | 记 Error，业务继续；模块文档写明计数的写入点另记 `authn.audit.write-failures`，见 [design-authn-events](design-authn-events.md#尽力档) | 放：审计缺失，写入非保证 |
 | 账户生命周期钩子 | 停用、删除之后的清理 | 账户状态已在本模块事务里生效；钩子失败返回 `ErrCleanupIncomplete`（503），重试幂等；发件箱在场时事件补偿；`valid_after` 与账户状态检查兜底 | 拒：状态已生效，清理待补 |
 | 短信发送方 | 登录、因素与匿名口令重置的短信 | 异步工作池记 Warn 与指标，用户收不到；`sms.ErrUncertain` 不盲目重发；入队时队列满 503 | 拒：不发 |
 | 邮箱重置的发送 | 匿名口令重置的邮箱渠道 | 有界工作池记 Warn 与指标，用户收不到；应答在入队时已返回 202，用户按重发间隔重试；队列满时在写记录之前 503 | 拒：不发 |
@@ -364,7 +364,7 @@ type AccountOwnsOrganizationError struct{ Tenant string }
 ### 其他失败语义
 
 - **panic。** 登录引擎对每个方法与因素的调用 `recover`，把 panic 当作该方法的故障（503），记 Error 与调用栈。网关沿用 `recover`：网关自己的 panic 收口 500、不进收口计数的桶；后端的 panic 在调用点被接住，收口 503，记在该后端名下并带调用栈。管理面与自助处理器的 panic 落到入口模块的兜底层（500）；兜底层会带出已设的 `Set-Cookie`，所以处理器把 cookie 写在最后。
-- **上下文。** 每个对外调用（db、kv、IdP、短信）都带请求上下文并受预算约束；后台协程自带时限；`Stop` 与 `Close` 的上下文去掉了取消（见 [design-core](../design-core.md)）。事件订阅者收到的上下文因取消而结束（`context.Canceled`，事件总线 `Stop` 的宽限期耗尽时即是）时，在这个上下文上没做成的工作不算失败：只记调试日志，不计 `authn.audit.write-failures`，放宽监视写不成 `authn.settings.relaxed` 审计记录时即按此处理。清扫协程与短信发送池的工作上下文被 `Stop` 取消时同样如此：这一轮清扫就此结束，不报告失败，没清完的行留给下一轮；发送池里被打断、结果未知的发送不记结果，也不退款（见 [design-authn-sms](design-authn-sms.md#发送工作池与失败归类)）。判据与分发层处理订阅者错误的相同（见 [design-event](../event/design-event.md#投递承诺的下界)），只看这个上下文，不看错误本身：期限已过，或上下文仍有效而错误里包着取消，照常按失败处理，订阅者记 Error 并计数。错过之后不会再有人补做的收尾写入不随调用方上下文的结束而中断，在去掉取消、另以 2 秒为界的上下文上执行，失败照常记 Warn：待确认因素行删除之后清该因素自带的数据（请求路径与清扫路径相同），与短信发送池在厂商确定失败之后的退款，即是这类写入。
+- **上下文。** 每个对外调用（db、kv、IdP、短信）都带请求上下文并受预算约束；后台协程自带时限；`Stop` 与 `Close` 的上下文去掉了取消（见 [design-core](../design-core.md)）。事件订阅者收到的上下文因取消而结束（`context.Canceled`，事件总线 `Stop` 的宽限期耗尽时即是）时，在这个上下文上没做成的工作不算失败：只记调试日志，不计 `authn.audit.write-failures`，放宽监视写不成 `authn.settings.relaxed` 审计记录时即按此处理。清扫协程与短信发送池的工作上下文被 `Stop` 取消时同样如此：这一轮清扫就此结束，不报告失败，没清完的行留给下一轮；发送池里被打断、结果未知的发送不记结果，也不退款（见 [design-authn-sms](design-authn-sms.md#发送工作池与失败归类)）。判据与分发层处理订阅者错误的相同（见 [design-event](../event/design-event.md#投递承诺的下界)），只看这个上下文，不看错误本身：期限已过，或上下文仍有效而错误里包着取消，照常按失败处理，订阅者记 Error，模块文档写明计数的写入点照常计数（见 [design-authn-events](design-authn-events.md#尽力档)）。错过之后不会再有人补做的收尾写入不随调用方上下文的结束而中断，在去掉取消、另以 2 秒为界的上下文上执行，失败照常记 Warn：待确认因素行删除之后清该因素自带的数据（请求路径与清扫路径相同），与短信发送池在厂商确定失败之后的退款，即是这类写入。
 - **幂等。** 下列操作幂等（例举，不是封闭集；各模块文档写各自的幂等项）：`Revoke`、`DELETE flows/current`、`POST token/revoke`、`AccountLifecycle` 各方法与在 `ErrCleanupIncomplete` 之后重试同一调用。登录完成靠流程记录的比较并交换保证只成功一次；管理面写入靠唯一约束与条件更新保证幂等与互斥。
 - **启动顺序。** `New` 里不读写自己的表，因为首次启动时表还没建，`Migrate` 在 `New` 之后；需要读表的初始化（自检、清扫协程）放 `Start`。
 - **不盲目重试。** 网关不重试后端调用；`sms.ErrUncertain` 不得盲目重发。
