@@ -57,7 +57,20 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.DescriptionKey != key+".description" {
 			t.Errorf("%s has description key %q, want %q", key, item.DescriptionKey, key+".description")
 		}
-		for _, text := range []string{item.TitleKey, item.DescriptionKey} {
+		texts := []string{item.TitleKey, item.DescriptionKey}
+		if key == objectTTLPath {
+			if item.Domain.Kind() != settings.RuleText || item.RuleKey != key+".rule" {
+				t.Errorf("%s declares the rule %q with rule key %q, want a text rule keyed %q",
+					key, item.Domain.Kind(), item.RuleKey, key+".rule")
+			}
+		} else if item.Domain.Kind() == settings.RuleText || item.RuleKey != "" {
+			t.Errorf("%s declares the rule %q with rule key %q, want a structured rule and no rule key",
+				key, item.Domain.Kind(), item.RuleKey)
+		}
+		if item.RuleKey != "" {
+			texts = append(texts, item.RuleKey)
+		}
+		for _, text := range texts {
 			if en[text] == "" {
 				t.Errorf("the English catalog carries no non-empty entry for %q", text)
 			}

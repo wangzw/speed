@@ -47,7 +47,7 @@ func settingsSchema() settings.Schema {
 				Description: "how long a declared object stays open for upload, which must be at " +
 					"least one millisecond; an upload past the window is refused, and the sweep " +
 					"tombstones a pending object whose window has closed",
-				Domain: settings.DomainOf("the durations of at least one millisecond", uploadWindowInDomain),
+				Domain: settings.DurationsAtLeast(time.Millisecond, uploadWindowInDomain),
 			},
 			objectTTLPath: {
 				TitleKey:       objectTTLPath + ".title",
@@ -55,7 +55,8 @@ func settingsSchema() settings.Schema {
 				Description: "how long a completed object lives before the sweep tombstones it, " +
 					"which is either zero or at least one millisecond; zero leaves a completed " +
 					"object without an expiry",
-				Domain: settings.DomainOf("zero or the durations of at least one millisecond", objectTTLInDomain),
+				Domain:  settings.DomainOf("zero or the durations of at least one millisecond", objectTTLInDomain),
+				RuleKey: objectTTLPath + ".rule",
 			},
 			urlTTLPath: {
 				TitleKey:       urlTTLPath + ".title",
@@ -63,7 +64,7 @@ func settingsSchema() settings.Schema {
 				Description: "how long a minted direct-access address lives, from one second to seven " +
 					"days; the actual address is clamped again to the object's remaining life or its " +
 					"upload window",
-				Domain: settings.DomainOf("the durations from one second to seven days", urlTTLInDomain),
+				Domain: settings.DurationsBetween(time.Second, maxURLTTL, urlTTLInDomain),
 			},
 		},
 	}

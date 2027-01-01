@@ -82,6 +82,16 @@ func TestTheModuleDeclaresExactlyItsRuntimeTunables(t *testing.T) {
 			t.Errorf("%s is not declared as a setting", key)
 		}
 	}
+	window := declared[uploadWindowSetting].Domain
+	if lo, hi := window.Bounds(); window.Kind() != settings.RuleDurationsAtLeast || lo != time.Millisecond || hi != nil {
+		t.Errorf("upload-window declares the rule %q with bounds (%v, %v), want durations of at least 1ms",
+			window.Kind(), lo, hi)
+	}
+	urls := declared[urlTTLSetting].Domain
+	if lo, hi := urls.Bounds(); urls.Kind() != settings.RuleDurationsBetween || lo != time.Second || hi != maxURLTTL {
+		t.Errorf("url-ttl declares the rule %q with bounds (%v, %v), want durations from 1s to %v",
+			urls.Kind(), lo, hi, maxURLTTL)
+	}
 	for key := range declared {
 		if key != uploadWindowSetting && key != objectTTLSetting && key != urlTTLSetting {
 			t.Errorf("%s is declared as a setting, but only the upload window, the object lifetime and "+
@@ -211,6 +221,24 @@ func TestASubMillisecondMetadataTunableIsRefused(t *testing.T) {
 				})
 			})
 		})
+	}
+}
+
+// TestTheObjectTTLDomainAdmitsZeroOrAtLeastOneMillisecond pins the bound the
+// object-ttl rule text names as 1 millisecond.
+func TestTheObjectTTLDomainAdmitsZeroOrAtLeastOneMillisecond(t *testing.T) {
+	for _, c := range []struct {
+		value time.Duration
+		ok    bool
+	}{
+		{0, true},
+		{time.Millisecond, true},
+		{time.Millisecond - time.Nanosecond, false},
+		{time.Nanosecond, false},
+	} {
+		if got := objectTTLInDomain(c.value); got != c.ok {
+			t.Errorf("objectTTLInDomain(%s) = %v, want %v", c.value, got, c.ok)
+		}
 	}
 }
 
