@@ -3,6 +3,8 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -398,6 +400,37 @@ func TestReconcileOnceTombstoneFailureWhileStoppingIsQuiet(t *testing.T) {
 			t.Errorf("attempts after the next failed round = %v, want [1 2]", got)
 		}
 	})
+}
+
+// TestReconcileTombstoneFailureIsQuietOnlyUnderACancelledRound checks that a
+// failed tombstone removal is a Debug failure line when the round's context was
+// cancelled, while a passed deadline, a removal failing on its own and a
+// cancellation error under a live context are still the counted tombstone
+// warning.
+func TestReconcileTombstoneFailureIsQuietOnlyUnderACancelledRound(t *testing.T) {
+	check := func(ctx context.Context, err error, msg, level string) {
+		t.Helper()
+		logs := &reconcileLogs{}
+		r := &reconcileRound{m: &manager{
+			logger:    slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			destroyer: &fakeDestroyer{destroyFn: func(context.Context, sandboxRef) error { return err }},
+		}}
+		if got := r.removeTombstone(ctx, reconcileRow{TenantID: string(tablesTestTenant), ID: "tomb-a", State: rowStateDestroyed}); got != nil {
+			t.Fatalf("removeTombstone = %v, want nil: it reports its own failure", got)
+		}
+		lines := logs.lines(t)
+		if len(lines) != 1 || lines[0].Msg != msg || lines[0].Level != level || lines[0].Fields["sandbox_id"] != "tomb-a" {
+			t.Errorf("with %v and %v the lines are %+v, want one %s line %q for tomb-a", ctx.Err(), err, lines, level, msg)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, context.Canceled, reconcileFailureMessage, "DEBUG")
+	check(expired, context.DeadlineExceeded, reconcileTombstoneMessage, "WARN")
+	check(t.Context(), errors.New("daemon refused"), reconcileTombstoneMessage, "WARN")
+	check(t.Context(), fmt.Errorf("remove: %w", context.Canceled), reconcileTombstoneMessage, "WARN")
 }
 
 // TestReconcileOnceReportsFailedDestroyOfDeletedTenant checks that a failed

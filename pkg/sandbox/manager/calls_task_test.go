@@ -3,7 +3,9 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -892,4 +894,29 @@ func TestStopCallsStopAllAfterReconcileLoop(t *testing.T) {
 			t.Errorf("calls holder = %q after stop, want it cleared", row.CallsHolder)
 		}
 	})
+}
+
+// TestCallsTaskEndIsDebugOnlyUnderACancelledContext checks that a task ending
+// with an error logs at Debug when its context was cancelled, while a passed
+// deadline, a failure under a live context and a cancellation error under a
+// live context are still the Warn that the task gave up.
+func TestCallsTaskEndIsDebugOnlyUnderACancelledContext(t *testing.T) {
+	check := func(ctx context.Context, err error, msg, level string) {
+		t.Helper()
+		logs := &reconcileLogs{}
+		s := &callsTasks{m: &manager{logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}}
+		s.logEnd(ctx, sandboxRef{TenantID: string(tablesTestTenant), ID: "sbx-1"}, err)
+		lines := logs.lines(t)
+		if len(lines) != 1 || lines[0].Msg != msg || lines[0].Level != level || lines[0].Fields["sandbox_id"] != "sbx-1" {
+			t.Errorf("with %v and %v the lines are %+v, want one %s line %q", ctx.Err(), err, lines, level, msg)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, context.Canceled, "sandbox serve-calls ended", "DEBUG")
+	check(expired, context.DeadlineExceeded, "sandbox serve-calls given up", "WARN")
+	check(t.Context(), errCallsMarkLost, "sandbox serve-calls given up", "WARN")
+	check(t.Context(), fmt.Errorf("renewing the calls mark: %w", context.Canceled), "sandbox serve-calls given up", "WARN")
 }

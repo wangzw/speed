@@ -681,6 +681,74 @@ func TestReconcileOnceLogsAtDebugWhileStopping(t *testing.T) {
 	})
 }
 
+// TestReconcileFailureIsDebugOnlyUnderACancelledRound checks that a failed
+// disposition is logged at Debug when the round's context was cancelled, while
+// a passed deadline, an action failing on its own and a cancellation error
+// under a live context are still logged as a warning.
+func TestReconcileFailureIsDebugOnlyUnderACancelledRound(t *testing.T) {
+	check := func(ctx context.Context, err error, level string) {
+		t.Helper()
+		logs := &reconcileLogs{}
+		r := &reconcileRound{m: &manager{logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}}
+		r.failed(ctx, "orphan-a", reconcileStepRemoveOrphan, err)
+		lines := logs.lines(t)
+		if len(lines) != 1 || lines[0].Msg != reconcileFailureMessage || lines[0].Level != level {
+			t.Errorf("with %v and %v the lines are %+v, want one %s failure line", ctx.Err(), err, lines, level)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, context.Canceled, "DEBUG")
+	check(expired, context.DeadlineExceeded, "WARN")
+	check(t.Context(), errors.New("boom"), "WARN")
+	check(t.Context(), fmt.Errorf("remove: %w", context.Canceled), "WARN")
+}
+
+// TestReconcileSlotsLeftUncheckedOnlyUnderACancelledRound checks that step 11
+// is skipped, or its failure logged at Debug, only when the round's context was
+// cancelled, while a passed deadline, a failing slot table and a cancellation
+// error under a live context still fail the step.
+func TestReconcileSlotsLeftUncheckedOnlyUnderACancelledRound(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		check := func(ctx context.Context, fail func() error, runs bool, want error, debugs int) {
+			t.Helper()
+			h := newReconcileHarness(t, e)
+			h.m.db = h.m.db.Session(&gorm.Session{Logger: &reconcileSQLErrors{}})
+			listed := false
+			if err := h.m.db.Callback().Query().Before("gorm:query").Register("test:slot-listing", func(tx *gorm.DB) {
+				if tx.Statement.Table == slotsTable {
+					listed = true
+					if fail != nil {
+						_ = tx.AddError(fail())
+					}
+				}
+			}); err != nil {
+				t.Fatalf("registering the slot listing callback: %v", err)
+			}
+			err := (&reconcileRound{m: h.m}).correctSlots(ctx)
+			stopped := h.logs.withMessage(t, reconcileSlotsStopped)
+			if listed != runs || !errors.Is(err, want) || len(stopped) != debugs || (debugs > 0 && stopped[0].Level != "DEBUG") {
+				t.Errorf("with %v: listed %v, correctSlots = %v, stopped lines %+v; want listed %v, %v and %d Debug line(s)",
+					ctx.Err(), listed, err, stopped, runs, want, debugs)
+			}
+		}
+		cancelled, cancel := context.WithCancel(t.Context())
+		cancel()
+		stopping, stop := context.WithCancel(t.Context())
+		defer stop()
+		expired, release := context.WithDeadline(t.Context(), time.Unix(0, 0))
+		defer release()
+		boom := errors.New("slot table unreadable")
+		check(cancelled, nil, false, nil, 0)
+		check(stopping, func() error { stop(); return stopping.Err() }, true, nil, 1)
+		check(expired, nil, true, context.DeadlineExceeded, 0)
+		check(t.Context(), func() error { return boom }, true, boom, 0)
+		check(t.Context(), func() error { return fmt.Errorf("listing: %w", context.Canceled) }, true, context.Canceled, 0)
+	})
+}
+
 // TestReconcileOnceRecordsRoundEnd checks that a finished round records its
 // duration in the histogram and logs a debug line with the duration, the
 // sandbox count and the number of actions taken.

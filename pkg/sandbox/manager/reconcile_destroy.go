@@ -76,7 +76,7 @@ func (r *reconcileRound) removeTombstone(ctx context.Context, row reconcileRow) 
 		r.did(ctx, reconcileStepRemoveTombstone, 1)
 		return nil
 	}
-	if ctx.Err() != nil || errors.Is(err, sandbox.ErrSandboxBusy) || errors.Is(err, sandbox.ErrSandboxNotFound) ||
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, sandbox.ErrSandboxBusy) || errors.Is(err, sandbox.ErrSandboxNotFound) ||
 		errors.Is(err, errReconcileRowChanged) {
 		r.failed(ctx, row.ID, reconcileStepRemoveTombstone, err)
 		return nil

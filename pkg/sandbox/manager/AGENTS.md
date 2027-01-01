@@ -419,8 +419,10 @@ sends to the host.
   its clean-up or for `ctx` to end, whichever comes first; the tasks left are
   ended by the process exit. It can be called when `start` never ran and more
   than once.
-- **Logs.** A task that ends without an error, or because the module stops,
-  logs at Debug; any other end is one `Warn` with `sandbox_id` and `cause`. A
+- **Logs.** A task that ends without an error, or whose context is canceled
+  because the module stops, logs at Debug; any other end, a passed deadline
+  included, is one `Warn` with `sandbox_id` and `cause`
+  (`TestCallsTaskEndIsDebugOnlyUnderACancelledContext`). A
   mark that cannot be cleared adds one more `Warn` (`sandbox calls mark not
   cleared`, with `sandbox_id` and `cause`), whichever way the task ended. A
   panic of a handler is logged at `Error` with the panic value; logs never
@@ -456,9 +458,10 @@ is held is left to the next round. At most 16 dispositions run at the same
 time, and the round returns after all of them finish. One sandbox failing does
 not stop the others and does not make `reconcileOnce` return an error. Three
 things do: a failed read of the rows (step 1), a failed `Observe` (step 2) and a
-failed step 11. When the round's context has ended (the module is stopping),
-step 11 is skipped, and an error it meets because the context ended is logged
-at Debug and not returned.
+failed step 11. When the round's context is canceled (the module is stopping),
+step 11 is skipped, and an error it meets once the context is canceled is
+logged at Debug and not returned; after a passed deadline the step runs and
+its failure is returned (`TestReconcileSlotsLeftUncheckedOnlyUnderACancelledRound`).
 
 Each step has an action name. It is the `action` of the
 `sandbox.reconcile.actions` counter, and it is the `operation` field of the
@@ -484,13 +487,16 @@ changed since it was read, and a command refresh that finds the row no longer
 running (`ErrStateConflict`) are skipped without a log line. A failed refresh
 rereads the row for this: a row that is gone or no longer `running` counts as
 no longer running, and one that still runs logs the warning. A round whose context
-has ended logs at Debug instead of Warn.
+is canceled logs at Debug instead of Warn; a passed deadline, or a cancellation
+error under a live context, still logs the warning
+(`TestReconcileFailureIsDebugOnlyUnderACancelledRound`).
 
 A tombstone that cannot be removed logs "墓碑的计算实例连续删不掉" on every
 failure. Its `attempts` is the number of consecutive failures in this process
 and returns to zero when a removal succeeds. A failure after the round's
-context has ended (the module is stopping) logs at Debug, does not count and
-logs no such warning.
+context is canceled (the module is stopping) logs at Debug, does not count and
+logs no such warning; after a passed deadline it counts and logs the warning
+(`TestReconcileTombstoneFailureIsQuietOnlyUnderACancelledRound`).
 
 Step 12 is not a disposition. After the dispositions have finished, the round
 goes through the rows it read in step 1 once more and calls

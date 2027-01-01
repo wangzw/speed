@@ -108,10 +108,11 @@ func (s *callsTasks) run(ctx context.Context, ref sandboxRef, task *callsTask) {
 	s.logEnd(ctx, ref, err)
 }
 
-// logEnd logs how a task ended. A task that ends because the server stops, or
-// because the connection closed, is not a failure.
+// logEnd logs how a task ended. A task that ends because the server stops, so
+// its context is cancelled, or because the connection closed, is not a
+// failure; a passed deadline is.
 func (s *callsTasks) logEnd(ctx context.Context, ref sandboxRef, err error) {
-	if err == nil || ctx.Err() != nil {
+	if err == nil || errors.Is(ctx.Err(), context.Canceled) {
 		s.m.logger.DebugContext(ctx, "sandbox serve-calls ended", "sandbox_id", ref.ID)
 		return
 	}

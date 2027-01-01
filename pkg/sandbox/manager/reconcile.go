@@ -248,15 +248,15 @@ func (r *reconcileRound) did(ctx context.Context, action string, n int64) {
 
 // failed reports one failed disposition. A busy or missing sandbox and a row
 // whose state changed, since the read or under a lease, are left for the next
-// round without a line; an ended round context means the module is stopping
-// and logs at Debug.
+// round without a line; a cancelled round context means the module is stopping
+// and logs at Debug, while a passed deadline is still a warning.
 func (r *reconcileRound) failed(ctx context.Context, sandboxID, operation string, err error) {
 	if errors.Is(err, sandbox.ErrSandboxBusy) || errors.Is(err, sandbox.ErrSandboxNotFound) ||
 		errors.Is(err, sandbox.ErrStateConflict) || errors.Is(err, errReconcileRowChanged) {
 		return
 	}
 	level := slog.LevelWarn
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		level = slog.LevelDebug
 	}
 	r.m.logger.Log(ctx, level, reconcileFailureMessage,

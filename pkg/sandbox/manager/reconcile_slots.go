@@ -19,15 +19,16 @@ const (
 // slot count is checked against the running rows. A scope without a row in
 // sandbox_slots is left alone, because occupying creates it. A scope that fails
 // does not keep the others from being checked; the failures are returned
-// together. An ended round context means the module is stopping: the step is
-// skipped, and what failed because the context ended is logged at Debug
-// instead of being returned.
+// together. A cancelled round context means the module is stopping: the step is
+// skipped, and what failed once the context was cancelled is logged at Debug
+// instead of being returned. A passed deadline is not a stop: the step runs and
+// its failure is returned.
 func (r *reconcileRound) correctSlots(ctx context.Context) error {
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}
 	err := r.checkSlotScopes(ctx)
-	if err != nil && ctx.Err() != nil {
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
 		r.m.logger.DebugContext(ctx, reconcileSlotsStopped, slog.String("cause", err.Error()))
 		return nil
 	}
