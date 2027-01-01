@@ -13,6 +13,8 @@ import (
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
+
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // TestBeginStatementReadsTheLocatorTheWayTheDriverDocumentsIt pins the mode a transaction on each
@@ -662,7 +664,9 @@ func TestABeginEndedByTheContextLeavesNoTransactionBehind(t *testing.T) {
 		t.Fatalf("creating the table: %v", createErr)
 	}
 
-	holder, err := sql.Open(driverName, file+"?_pragma=busy_timeout(2000)")
+	// The holder takes the lock through the bare driver, outside the write gate,
+	// so the BEGIN waits in SQLite's busy handler and can meet the context's end.
+	holder, err := sql.Open(sqlitedialect.DriverName, file+"?_pragma=busy_timeout(2000)")
 	if err != nil {
 		t.Fatalf("opening the holder pool: %v", err)
 	}

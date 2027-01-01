@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -47,13 +49,16 @@ func (d transactionDriver) Open(name string) (driver.Conn, error) {
 		return nil, errors.Join(fmt.Errorf("db: the SQLite driver's connection %T runs no statement "+
 			"under a context", conn), conn.Close())
 	}
-	locator, _ := readLocator(name)
+	locator, parsed := readLocator(name)
 	if _, err := beginStatement(locator, false); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
 	c := &transactionConn{Conn: conn, execer: execer, locator: locator, invalid: new(atomic.Bool)}
 	if hooker, ok := conn.(rollbackHooker); ok {
 		hooker.RegisterRollbackHook(c.sqliteRolledBack)
+	}
+	if key, queued := writeGateKey(name, locator, parsed); queued {
+		c.gate, c.gateKey = holdWriteGate(key), key
 	}
 	return c, nil
 }
@@ -85,6 +90,12 @@ type transactionConn struct {
 	// ownRollback suppresses the rollback hook while this module sends
 	// ROLLBACK itself.
 	ownRollback bool
+	// gate, registered under gateKey, queues the connection's writes behind
+	// the other writers on its database; nil for a connection that queues none.
+	gate    *writeGate
+	gateKey string
+	// gateHeld records that the connection holds gate.
+	gateHeld bool
 }
 
 var errTransactionEndedBySQLite = errors.New("db: the transaction was ended by SQLite")
@@ -113,6 +124,8 @@ func (c *transactionConn) statementEnded(err error) {
 	if !c.txOpen || c.txEnded != nil {
 		return
 	}
+	// SQLite gave the write lock up with the transaction.
+	c.releaseGate()
 	if err == nil {
 		c.txEnded = errTransactionEndedBySQLite
 		return
@@ -138,6 +151,16 @@ func (c *transactionConn) clearTransaction() {
 	c.txOpen = false
 	c.txEnded = nil
 	c.rollbackHooked = false
+	c.releaseGate()
+}
+
+// releaseGate lets the next writer through when the connection holds its
+// write gate; it may be called more than once.
+func (c *transactionConn) releaseGate() {
+	if c.gateHeld {
+		c.gateHeld = false
+		c.gate.release()
+	}
 }
 
 func (c *transactionConn) finishTransaction() error {
@@ -161,6 +184,20 @@ func (c *transactionConn) IsValid() bool {
 	return c.invalid == nil || !c.invalid.Load()
 }
 
+// Close closes the connection, which rolls back a transaction left open, then
+// lets the next writer through and drops the connection's write gate, whatever
+// closing returned.
+func (c *transactionConn) Close() error {
+	defer func() {
+		c.releaseGate()
+		if c.gate != nil {
+			dropWriteGate(c.gateKey, c.gate)
+			c.gate = nil
+		}
+	}()
+	return c.Conn.Close()
+}
+
 // Begin is required by driver.Conn; it takes the same path as BeginTx.
 func (c *transactionConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
@@ -172,7 +209,8 @@ func (c *transactionConn) Begin() (driver.Tx, error) {
 // query_only is on refuses every BEGIN but a deferred one, so that refusal is
 // retried as DEFERRED whatever mode the locator names, unless the context has
 // ended. A read-only transaction turns query_only on when the connection's is
-// off and restores it at Commit or Rollback.
+// off and restores it at Commit or Rollback. A transaction that does not begin
+// DEFERRED first waits for its turn at the write gate and holds it until it ends.
 func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	statement, err := beginStatement(c.locator, opts.ReadOnly)
 	if err != nil {
@@ -181,8 +219,25 @@ func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (d
 	if c.invalid == nil {
 		c.invalid = new(atomic.Bool)
 	}
+	restore := restoreNothing
+	if statement != deferredBegin {
+		if restore, err = c.queueWrite(ctx); err != nil {
+			return nil, err
+		}
+	}
+	begun := false
+	defer func() {
+		if !begun {
+			c.endTurn(restore)
+		}
+	}()
 	tx := transaction{conn: c}
-	if err := tx.begin(ctx, statement); err != nil {
+	err = tx.begin(ctx, statement)
+	if restoreErr := restore(); restoreErr != nil {
+		return nil, tx.abandonBegin(err, restoreErr)
+	}
+	if err != nil {
+		c.releaseGate()
 		if statement == deferredBegin || ctx.Err() != nil || !c.queryOnly() {
 			return nil, err
 		}
@@ -209,6 +264,7 @@ func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (d
 		}
 		c.restoreQueryOnly = true
 	}
+	begun = true
 	return tx, nil
 }
 
@@ -239,6 +295,129 @@ func (c *transactionConn) setQueryOnly(on bool) error {
 	}
 	_, err := c.execer.ExecContext(context.Background(), statement, nil)
 	return err
+}
+
+func restoreNothing() error { return nil }
+
+// queueWrite waits for the connection's turn at its write gate within ctx and
+// the connection's busy timeout. When it had to wait, it leaves the busy timeout
+// at what remains of it and returns the function that puts it back, which may
+// be called more than once and keeps a busy timeout the statement set itself.
+// An ended context returns its error unwrapped.
+func (c *transactionConn) queueWrite(ctx context.Context) (func() error, error) {
+	if c.gate == nil {
+		return restoreNothing, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	w, free := c.gate.enter()
+	if free {
+		c.gateHeld = true
+		return restoreNothing, nil
+	}
+	// Until the turn is settled, a failure or a panic gives up what the
+	// connection has at that point: its place in the queue, or the gate once
+	// handed to it. A panic goes on to the caller.
+	waiting, settled := true, false
+	defer func() {
+		if settled {
+			return
+		}
+		if waiting {
+			c.gate.leave(w)
+		}
+		c.releaseGate()
+	}()
+	started := time.Now()
+	original, err := c.busyTimeout()
+	if err != nil {
+		return nil, fmt.Errorf("db: reading the busy timeout to queue a write: %w", err)
+	}
+	acquired, err := c.gate.wait(ctx, w, original)
+	waiting = false
+	if err != nil {
+		return nil, err
+	}
+	// A turn that never came leaves zero, so SQLite itself refuses the statement
+	// with its own SQLITE_BUSY while the lock is held.
+	var remaining time.Duration
+	if acquired {
+		c.gateHeld = true
+		remaining = max(original-time.Since(started), 0)
+	}
+	if err := c.setBusyTimeout(remaining); err != nil {
+		return nil, fmt.Errorf("db: setting the busy timeout of a queued write: %w", err)
+	}
+	settled = true
+	restored := false
+	return func() error {
+		if restored {
+			return nil
+		}
+		restored = true
+		if current, err := c.busyTimeout(); err == nil && current.Milliseconds() != remaining.Milliseconds() {
+			return nil
+		}
+		if err := c.setBusyTimeout(original); err != nil {
+			if c.invalid != nil {
+				c.invalid.Store(true)
+			}
+			return fmt.Errorf("db: restoring the busy timeout after a queued write: %w", err)
+		}
+		return nil
+	}, nil
+}
+
+// busyTimeout is read at every wait rather than kept from Open: a statement can
+// change one connection's busy timeout.
+func (c *transactionConn) busyTimeout() (time.Duration, error) {
+	queryer, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return 0, fmt.Errorf("the SQLite driver's connection %T runs no query", c.Conn)
+	}
+	rows, err := queryer.QueryContext(context.Background(), "PRAGMA busy_timeout", nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	value := make([]driver.Value, 1)
+	if err := rows.Next(value); err != nil {
+		return 0, err
+	}
+	milliseconds, ok := value[0].(int64)
+	if !ok {
+		return 0, fmt.Errorf("PRAGMA busy_timeout answered %v", value[0])
+	}
+	return time.Duration(milliseconds) * time.Millisecond, nil
+}
+
+func (c *transactionConn) setBusyTimeout(timeout time.Duration) error {
+	_, err := c.execer.ExecContext(context.Background(),
+		"PRAGMA busy_timeout = "+strconv.FormatInt(timeout.Milliseconds(), 10), nil)
+	return err
+}
+
+// queueStatement queues a statement sent outside an explicit transaction and
+// returns the function that ends its turn once it has run. A busy timeout that
+// cannot be put back then marks the connection invalid and leaves the
+// statement's result alone, since the statement has run and may have committed.
+func (c *transactionConn) queueStatement(ctx context.Context) (done func(), err error) {
+	if c.txOpen {
+		return func() {}, nil
+	}
+	restore, err := c.queueWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func() { c.endTurn(restore) }, nil
+}
+
+// endTurn puts the busy timeout back, a failure having marked the connection
+// invalid, and lets the next writer through.
+func (c *transactionConn) endTurn(restore func() error) {
+	_ = restore()
+	c.releaseGate()
 }
 
 func (c *transactionConn) Prepare(query string) (driver.Stmt, error) {
@@ -292,6 +471,11 @@ func (s zeroResultStmt) ExecContext(ctx context.Context, args []driver.NamedValu
 	if err := s.conn.refuseEndedTransaction(); err != nil {
 		return nil, err
 	}
+	done, err := s.conn.queueStatement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	s.conn.statementStarted()
 	result, err := s.statementWithContext.ExecContext(ctx, args)
 	s.conn.statementEnded(err)
@@ -326,6 +510,11 @@ func (c *transactionConn) ExecContext(ctx context.Context, query string, args []
 	if err := c.refuseEndedTransaction(); err != nil {
 		return nil, err
 	}
+	done, err := c.queueStatement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	c.statementStarted()
 	result, err := c.execer.ExecContext(ctx, query, args)
 	c.statementEnded(err)
@@ -486,6 +675,20 @@ func (t transaction) begin(ctx context.Context, statement string) error {
 		}
 	}
 	return err
+}
+
+// abandonBegin settles a BEGIN after which the busy timeout could not be put
+// back: the connection is not reused, so a transaction the BEGIN opened is
+// rolled back, and the errors are returned joined.
+func (t transaction) abandonBegin(beginErr, restoreErr error) error {
+	if beginErr != nil {
+		return errors.Join(beginErr, restoreErr)
+	}
+	if rollbackErr := t.rollbackStatement(); rollbackErr != nil {
+		return errors.Join(restoreErr,
+			fmt.Errorf("db: rolling back after the busy timeout could not be restored: %w", rollbackErr))
+	}
+	return restoreErr
 }
 
 // noTransactionToRollBack reports whether err is SQLite's refusal to roll back

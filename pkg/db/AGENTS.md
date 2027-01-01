@@ -275,6 +275,35 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   and does not fall back to DEFERRED when `query_only` refuses the begin.
   `transactions_test.go` holds the mode to the lock a second connection
   observes.
+- **The SQLite subpackage lets the writers on one database file through its
+  write gate one at a time, in the order they arrive** (`writegate.go`,
+  `transactionConn.queueWrite`, `BeginTx`, `ExecContext`,
+  `zeroResultStmt.ExecContext`). A transaction begun IMMEDIATE or EXCLUSIVE
+  queues before its BEGIN and holds the gate until it ends; a statement sent
+  through Exec outside a transaction, prepared or not, holds it while it runs.
+  Queries, transactions begun read-only or DEFERRED, and statements inside a
+  transaction do not queue. The order is the gate's own waiter list: neither
+  `sync.Mutex` nor a channel wakes its waiters in arrival order. Every way a
+  turn ends lets the next writer through — commit, rollback, the rollback after
+  a refused commit, a failed BEGIN, SQLite ending the transaction itself and
+  `transactionConn.Close`, on a panic too; a path that misses one leaves every
+  writer on the file waiting out its busy timeout. The wait ends with the
+  statement's context or the connection's busy timeout, read at each contended
+  wait because a statement can change it. A statement that waited runs with
+  the busy timeout lowered to what is left, so the queue and SQLite's lock wait
+  share one busy timeout, and gets it back once it returns unless it set
+  another one itself; a connection where that fails is reported invalid. A
+  turn that never comes sends the statement with a busy timeout of zero so
+  that SQLite refuses it itself: an error made here would leave the driver's
+  error off the chain, and `dbsuite.BusyRefusals` requires the driver's own
+  text. The pragmas go through the inner connection, never `ExecContext`,
+  which would queue behind itself. Writes sent through the query path
+  (`UPDATE … RETURNING` read through `Rows` or `Scan`) and a transaction begun
+  by an Exec of `BEGIN` are outside the queue.
+  `writerqueue_test.go` holds the order to the commit order a table records,
+  a turn that never comes to `ErrBusy` and the release when SQLite ends a
+  transaction; `writegate_test.go` holds the gate, the pragmas around a queued
+  statement and the other release paths.
 - **A transaction begun read-only refuses writes until it ends.** `BeginTx`
   with `ReadOnly` set turns the connection's `query_only` on after the BEGIN
   when it was off, and `Commit` and `Rollback` turn it back off, so a data

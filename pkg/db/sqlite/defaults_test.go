@@ -206,15 +206,6 @@ const (
 
 func checkCommittedTxlock(t *testing.T, ctx context.Context, conns []*sql.Conn, i int) {
 	t.Helper()
-	tx, beginErr := conns[i].BeginTx(ctx, nil)
-	if beginErr != nil {
-		t.Fatalf("connection %d beginning a transaction: %v", i, beginErr)
-	}
-	defer func() {
-		if rollbackErr := tx.Rollback(); rollbackErr != nil {
-			t.Errorf("connection %d rolling the transaction back: %v", i, rollbackErr)
-		}
-	}()
 	otherIndex := (i + 1) % len(conns)
 	other := conns[otherIndex]
 	if _, err := other.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
@@ -223,6 +214,15 @@ func checkCommittedTxlock(t *testing.T, ctx context.Context, conns []*sql.Conn, 
 	defer func() {
 		if _, err := other.ExecContext(ctx, "PRAGMA busy_timeout = 7000"); err != nil {
 			t.Errorf("connection %d restoring busy_timeout: %v", otherIndex, err)
+		}
+	}()
+	tx, beginErr := conns[i].BeginTx(ctx, nil)
+	if beginErr != nil {
+		t.Fatalf("connection %d beginning a transaction: %v", i, beginErr)
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Errorf("connection %d rolling the transaction back: %v", i, rollbackErr)
 		}
 	}()
 	_, writeErr := other.ExecContext(ctx, "INSERT INTO contract_txlock (id) VALUES (?)", i+1)
