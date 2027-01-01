@@ -75,18 +75,35 @@ func (p *product) work(runCtx context.Context) {
 	for {
 		select {
 		case m := <-p.pool.queue:
-			p.deliverOne(runCtx, m)
+			// select picks at random when the stop and a queued message are both ready.
+			if runCtx.Err() == nil {
+				p.deliverOne(runCtx, m)
+				continue
+			}
+			p.drain(&m)
 		case <-runCtx.Done():
-			drainCtx, cancel := context.WithTimeout(p.pool.parent, p.stopBound)
-			p.drainQueue(drainCtx)
-			cancel()
-			return
+			p.drain(nil)
 		}
+		return
 	}
+}
+
+// drain sends what the stop left in the queue under the drain's own bound,
+// starting with a message the worker took after the stop.
+func (p *product) drain(taken *sms.Resolved) {
+	ctx, cancel := context.WithTimeout(p.pool.parent, p.stopBound)
+	defer cancel()
+	if taken != nil {
+		p.deliverOne(ctx, *taken)
+	}
+	p.drainQueue(ctx)
 }
 
 func (p *product) drainQueue(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case m := <-p.pool.queue:
 			p.deliverOne(ctx, m)

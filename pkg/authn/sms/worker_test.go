@@ -376,3 +376,86 @@ func TestACertainFailureAtTheStopIsStillRefunded(t *testing.T) {
 		}
 	}
 }
+
+// endUnseen is a context whose Err reports its end while its Done channel stays
+// open, so a select in the pool finds only the queue ready. It holds the pool
+// where select's random choice between a queued message and a closed Done
+// channel can leave it: with a message taken after its context has ended.
+type endUnseen struct {
+	context.Context
+	err error
+}
+
+func (c endUnseen) Err() error { return c.err }
+
+type contextSender struct {
+	*fakeSender
+	seen func(context.Context)
+}
+
+func (s contextSender) Send(ctx context.Context, m sms.Resolved) (sms.Receipt, error) {
+	s.seen(ctx)
+	return s.fakeSender.Send(ctx, m)
+}
+
+// TestEveryMessageQueuedAtTheStopIsSentByTheDrain checks that once the stop has
+// arrived the worker sends nothing under its cancelled run context: every
+// message still queued, the one it takes first included, is sent under the
+// drain's live, bounded context.
+func TestEveryMessageQueuedAtTheStopIsSentByTheDrain(t *testing.T) {
+	r := newRigSQLite(t)
+	const queued = 3
+	for i := range queued {
+		r.p.pool.queue <- sms.Resolved{To: phone, DedupeID: fmt.Sprintf("queued-%d", i)}
+	}
+	sends := make(chan string, queued)
+	r.p.sender = contextSender{fakeSender: r.sender, seen: func(ctx context.Context) {
+		if deadline, bounded := ctx.Deadline(); ctx.Err() != nil || !bounded || time.Until(deadline) > r.p.stopBound {
+			sends <- fmt.Sprintf("sent under a context that had ended with %v and has the deadline %v (set: %v)", ctx.Err(), deadline, bounded)
+			return
+		}
+		sends <- ""
+	}}
+	r.p.pool.parent = context.Background()
+	open, release := context.WithCancel(context.Background())
+	defer release()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.p.work(endUnseen{open, context.Canceled})
+	}()
+	for i := range queued {
+		select {
+		case wrong := <-sends:
+			if wrong != "" {
+				t.Errorf("message %d was %s, want the drain's live one within %v", i, wrong, r.p.stopBound)
+			}
+		case <-time.After(coretest.Scale(5 * time.Second)):
+			t.Fatalf("the worker sent %d of the %d queued messages", i, queued)
+		}
+	}
+	release()
+	select {
+	case <-done:
+	case <-time.After(coretest.Scale(5 * time.Second)):
+		t.Fatal("the worker did not return once the queue was drained")
+	}
+}
+
+// TestADrainPastItsDeadlineDropsWhatIsLeft checks that once the drain's deadline
+// has passed, the messages still queued are dropped: none is sent under the
+// expired context, and none records an outcome or a Warn.
+func TestADrainPastItsDeadlineDropsWhatIsLeft(t *testing.T) {
+	r := newRigSQLite(t)
+	const queued = 3
+	for i := range queued {
+		r.p.pool.queue <- sms.Resolved{To: phone, DedupeID: fmt.Sprintf("queued-%d", i)}
+	}
+	r.p.drainQueue(endUnseen{t.Context(), context.DeadlineExceeded})
+	sent, warned := r.sender.count(), len(r.logs.lines("level=WARN", "was not sent"))
+	if recorded := r.counter(sendsName); sent != 0 || recorded != 0 || warned != 0 {
+		t.Errorf("the drain past its deadline sent %d of the %d queued messages, recorded %d outcome(s) and warned %d time(s), "+
+			"want every message dropped unrecorded", sent, queued, recorded, warned)
+	}
+}

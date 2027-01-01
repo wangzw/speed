@@ -184,9 +184,14 @@ compatibility break for a dashboard written against it.
   resolves the message against the registry, writes the row and returns without
   waiting for the carrier; the pool sends the resolved message off the request
   path, records one of the ten outcomes and refunds a certain failure's row.
-  `Stop` drains the queue within its own bound
+  `Stop` drains the queue within its own bound, and a message the worker takes
+  once the stop has arrived is sent by the drain, never under the cancelled run
+  context; what is still queued when that bound passes is dropped unrecorded
   (`pool`, `TestTheWorkersDrainQueuedMessagesOffTheRequestPath`,
-  `TestStopDrainsTheQueueWithinItsBound`, `TestEveryOutcomeIsRecorded`). A send
+  `TestStopDrainsTheQueueWithinItsBound`,
+  `TestEveryMessageQueuedAtTheStopIsSentByTheDrain`,
+  `TestADrainPastItsDeadlineDropsWhatIsLeft`,
+  `TestEveryOutcomeIsRecorded`). A send
   `Stop` cancels before the carrier's outcome is known records no outcome, no
   `Warn` and no refund, only a `Debug` line, because the message may have gone
   out; a certain failure answered then is recorded as usual, and its refund runs
