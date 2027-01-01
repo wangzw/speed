@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import Box from '@mui/material/Box'
 import { page, userEvent } from 'vitest/browser'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   jsonResponse,
   makeRealClientRigWithoutSession,
@@ -76,6 +77,65 @@ describe('NotificationPreferences column headers at 375 in Chromium', () => {
       Math.round(rect.top),
     )
     expect(new Set(tops).size).toBe(1)
+  })
+
+  it('leaves the type column the width to set a type name and its note on one line each', async () => {
+    await page.viewport(375, 900)
+    const title = '所有权转移已确认'
+    const lockedResponder: RealResponder = (call: RealCall) => {
+      if (call.path === TYPES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          types: [
+            {
+              key: 'tenant.ownership.transfer.confirmed',
+              group: 'tenant',
+              title,
+              default_channels: ['in_app'],
+              unsubscribable: false,
+              recipient_visible_params: [],
+            },
+          ],
+        })
+      }
+      if (call.path === PREFERENCES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          preferences: [
+            {
+              type_key: 'tenant.ownership.transfer.confirmed',
+              group: 'tenant',
+              channels: ['in_app'],
+              explicit: false,
+            },
+          ],
+        })
+      }
+      return jsonResponse(404, { code: 'notification.bad_request' })
+    }
+    const rig = makeRealClientRigWithoutSession(lockedResponder)
+    rig.store.set('access-1')
+    renderWithProviders(
+      <Box sx={{ p: 3 }}>
+        <NotificationPresenceProvider preferences channels={['email', 'sms']}>
+          <NotificationPreferences />
+        </NotificationPresenceProvider>
+      </Box>,
+    )
+
+    const label = await screen.findByText(title)
+    const note = await screen.findByText(zhCN.preferences.unsubscribableNote)
+    await document.fonts.ready
+
+    for (const element of [label, note]) {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const tops = new Set(
+        Array.from(range.getClientRects()).map((rect) => Math.round(rect.top)),
+      )
+      expect(
+        tops.size,
+        `"${element.textContent ?? ''}" spans ${tops.size} line(s)`,
+      ).toBe(1)
+    }
   })
 })
 

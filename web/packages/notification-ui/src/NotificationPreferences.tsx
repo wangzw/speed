@@ -14,6 +14,7 @@ import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import Typography from '@mui/material/Typography'
+import type { SxProps, Theme } from '@mui/material/styles'
 import type { NotificationPreference } from '@speed/api-sdk'
 import { isTenantAdmissionRefusal } from '@speed/auth-core'
 import { SESSION_LIFECYCLE_ERROR_CODES } from '@speed/i18n'
@@ -34,6 +35,10 @@ import {
 import { useNotificationUiTranslation } from './internal/translation.js'
 
 const CHANNELS = ['in_app', 'email', 'sms'] as const
+
+const CHANNEL_CELL_SX: SxProps<Theme> = (theme) => ({
+  [theme.breakpoints.down('sm')]: { width: '1%', whiteSpace: 'nowrap', px: 1 },
+})
 
 const SESSION_ERROR_CODES: ReadonlySet<string> = new Set(
   SESSION_LIFECYCLE_ERROR_CODES,
@@ -234,7 +239,7 @@ export function NotificationPreferences({
             pendingTarget.typeKey === preference.type_key &&
             pendingTarget.channel === channel
           return (
-            <TableCell key={channel} align="center">
+            <TableCell key={channel} align="center" sx={CHANNEL_CELL_SX}>
               <PreferenceCell
                 checked={hasChannel(preference, channel)}
                 busy={writePending && initiating}
@@ -298,7 +303,11 @@ export function NotificationPreferences({
                   <TableRow>
                     <TableCell>{t('preferences.column.type')}</TableCell>
                     {columns.map((channel) => (
-                      <TableCell key={channel} align="center">
+                      <TableCell
+                        key={channel}
+                        align="center"
+                        sx={CHANNEL_CELL_SX}
+                      >
                         {t(`preferences.channel.${channel}`)}
                       </TableCell>
                     ))}

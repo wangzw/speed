@@ -232,6 +232,8 @@ graph TD
 
 矩阵的行来自偏好读（每个在册类型一行），渠道列是 `in_app` 加 `NotificationPresenceProvider` 给出的、特性在场的可选渠道，按平台封闭渠道词表（`in_app`、`email`、`sms`）的次序排列，勾选态取该行的有效集。宿主列出可选渠道的次序不参与列序。没有 provider 时可选渠道为空，矩阵只有 `in_app` 一列；单独挂载的矩阵按同一规则渲染。类型分类法给出每类型的 `unsubscribable`：为 false 的类型，其各渠道复选框呈不可用（仍可聚焦，带 `aria-disabled`），不可用的原因经 `aria-describedby` 取自该行标注的“不可退订”说明（一次写入会被拒 409）；分类法尚未到时按未知处理、保持可勾。一次勾选写上该渠道的目标态并回读，勾选态因而是最近一次成功读到的服务端应答；一次写只带被勾的那个渠道。
 
+sm 以下，渠道列的表头格与单元格取内容所需的最小宽度、不折行，其余宽度归类型列，类型名与“不可退订”说明因而少折行；sm 起各列按表格的自动布局分宽。
+
 **隐藏一个渠道列不改变偏好的取值。** 偏好按（类型，渠道）逐格写入，隐藏列的已存值不受影响，渠道的取值集也不因装配增减（[notification-preferences](../notification/design-notification-preferences.md)、[ADR-notification-channels](../../../adr/adr-notification-channels.md)）；渠道列只决定矩阵渲染哪些格。
 
 ### 偏好界面按特性在场渲染
