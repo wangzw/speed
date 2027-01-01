@@ -567,14 +567,12 @@ func TestTimeFormRendersConcurrently(t *testing.T) {
 	instant := time.Date(2026, time.January, 2, 15, 4, 5, 0, time.UTC)
 	zones := []string{"UTC", "Asia/Shanghai", "America/New_York", "Europe/Paris"}
 	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		zone := zones[i%len(zones)]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			ctx := i18n.WithTimeZone(context.Background(), zone)
 			_ = e.Localize(ctx, "app.when", i18n.Args{"at": i18n.Time(instant)})
-		}()
+		})
 	}
 	wg.Wait()
 }
