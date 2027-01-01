@@ -62,8 +62,7 @@ func (m *manager) Begin(ctx context.Context, r credential.AuthRequest) (credenti
 			return credential.AuthSession{}, lookupErr
 		}
 		if inUse {
-			return credential.AuthSession{}, fmt.Errorf("%w: the credential ID %q is in use in the tenant",
-				credential.ErrInvalidSpec, r.NewID)
+			return credential.AuthSession{}, createIDTaken(r.NewID)
 		}
 	}
 

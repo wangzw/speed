@@ -14,9 +14,10 @@ import (
 // credential.manager module. Every method works inside the tenant of ctx; a
 // ctx without a tenant answers ErrNotFound. No method returns a secret.
 type Credentials interface {
-	// Create registers a credential from s. It answers ErrNameTaken,
+	// Create registers a credential from s. It answers ErrNameTaken, ErrIDTaken,
 	// ErrUnknownKind, ErrQuotaExceeded, ErrUnsupported or ErrInvalidSpec when s
-	// cannot be accepted.
+	// cannot be accepted. ErrIDTaken also satisfies ErrInvalidSpec, so a caller
+	// that tells them apart tests ErrIDTaken first.
 	Create(ctx context.Context, s Spec) (Credential, error)
 	// Replace swaps the original of a value or signing credential for fields.
 	Replace(ctx context.Context, id string, fields map[string][]byte) (Credential, error)
@@ -41,7 +42,7 @@ type Credentials interface {
 
 // Spec declares a credential to create.
 type Spec struct {
-	// ID is optional; when given it must not have been used in the tenant.
+	// ID is optional; when given it must not be referenced in the tenant.
 	ID          string
 	Name        string
 	Description string

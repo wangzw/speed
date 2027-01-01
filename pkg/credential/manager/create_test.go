@@ -115,6 +115,17 @@ func createExpect(t *testing.T, what string, err, want error) {
 	}
 }
 
+// createExpectIDTaken checks that err wraps both credential.ErrIDTaken and
+// credential.ErrInvalidSpec, and no other sentinel of the capability.
+func createExpectIDTaken(t *testing.T, what string, err error) {
+	t.Helper()
+	createExpect(t, what, err, credential.ErrIDTaken)
+	createExpect(t, what, err, credential.ErrInvalidSpec)
+	if errors.Is(err, credential.ErrNameTaken) {
+		t.Errorf("%s: %v wraps ErrNameTaken", what, err)
+	}
+}
+
 // createMembershipsFake is an authn.Memberships double that answers
 // Membership from a table keyed by tenant and account; every other method
 // panics.
@@ -484,11 +495,16 @@ func TestCreateGivenIDRules(t *testing.T) {
 			t.Fatalf("Create with a given ID = %+v, %v", got, err)
 		}
 		_, err = tm.m.Create(acme, withID("given-1", "second"))
-		createExpect(t, "the ID of an existing credential", err, credential.ErrInvalidSpec)
+		createExpectIDTaken(t, "the ID of an existing credential", err)
 		_, err = tm.m.Create(acme, withID("given-1", "first"))
-		createExpect(t, "the ID and the name of an existing credential", err, credential.ErrInvalidSpec)
+		createExpectIDTaken(t, "the ID and the name of an existing credential", err)
 		raced := tablesBareCredentialRow("acme", "given-1", "", "raced")
-		createExpect(t, "inserting a row whose ID was taken after the check", tm.m.createInsert(acme, &raced), credential.ErrInvalidSpec)
+		createExpectIDTaken(t, "inserting a row whose ID was taken after the check", tm.m.createInsert(acme, &raced))
+		going := tablesBareCredentialRow("acme", "going", "", "going")
+		going.Deleting = true
+		tablesMustCreate(t, tm.database, "a row being deleted", &going)
+		_, err = tm.m.Create(acme, withID("going", "going-again"))
+		createExpectIDTaken(t, "the ID of a credential being deleted", err)
 		raced = tablesBareCredentialRow("acme", "given-2", "", "first")
 		createExpect(t, "inserting a row whose name was taken after the check", tm.m.createInsert(acme, &raced), credential.ErrNameTaken)
 
@@ -498,9 +514,9 @@ func TestCreateGivenIDRules(t *testing.T) {
 		use.CredentialID, use.CredentialDeleted = "used", true
 		tablesMustCreate(t, tm.database, "a use row", &use)
 		_, err = tm.m.Create(acme, withID("reclaimed", "third"))
-		createExpect(t, "the ID of a reclaim row", err, credential.ErrInvalidSpec)
+		createExpectIDTaken(t, "the ID of a reclaim row", err)
 		_, err = tm.m.Create(acme, withID("used", "fourth"))
-		createExpect(t, "the ID a use points at", err, credential.ErrInvalidSpec)
+		createExpectIDTaken(t, "the ID a use points at", err)
 		for _, id := range []string{"given-1", "reclaimed", "used"} {
 			_, err = tm.m.Create(globex, withID(id, "in-globex-"+id))
 			createExpect(t, "the ID "+id+" in another tenant", err, nil)
@@ -509,13 +525,33 @@ func TestCreateGivenIDRules(t *testing.T) {
 		for _, id := range []string{".", "..", ".hidden", "a/b", `a\b`, "a b", "ü", strings.Repeat("a", 129), "a\x00b"} {
 			_, err = tm.m.Create(acme, withID(id, "bad"))
 			createExpect(t, fmt.Sprintf("the malformed ID %q", id), err, credential.ErrInvalidSpec)
+			if errors.Is(err, credential.ErrIDTaken) {
+				t.Errorf("the malformed ID %q: %v satisfies ErrIDTaken", id, err)
+			}
+		}
+
+		// Once the holders release an ID, the same ID is created again.
+		database := tm.database.session(t)
+		for what, result := range map[string]*gorm.DB{
+			"the credential":        database.Where("tenant_id = ? AND id = ?", "acme", "given-1").Delete(&credentialRow{}),
+			"the row being deleted": database.Where("tenant_id = ? AND id = ?", "acme", "going").Delete(&credentialRow{}),
+			"the reclaim row":       database.Where("tenant_id = ? AND credential_id = ?", "acme", "reclaimed").Delete(&reclaimRow{}),
+			"the use":               database.Where("tenant_id = ? AND credential_id = ?", "acme", "used").Delete(&useRow{}),
+		} {
+			if result.Error != nil || result.RowsAffected != 1 {
+				t.Fatalf("releasing %s: %d rows, %v", what, result.RowsAffected, result.Error)
+			}
+		}
+		for i, id := range []string{"given-1", "going", "reclaimed", "used"} {
+			_, err = tm.m.Create(acme, withID(id, fmt.Sprintf("again-%d", i)))
+			createExpect(t, "the released ID "+id, err, nil)
 		}
 		for i, id := range []string{"A-b_c.9", strings.Repeat("z", 128)} {
 			_, err = tm.m.Create(acme, withID(id, fmt.Sprintf("good-%d", i)))
 			createExpect(t, fmt.Sprintf("the well-formed ID %q", id), err, nil)
 		}
-		if got := len(createRows(t, tm, "acme")); got != 3 {
-			t.Errorf("acme holds %d rows, want 3", got)
+		if got := len(createRows(t, tm, "acme")); got != 6 {
+			t.Errorf("acme holds %d rows, want 6", got)
 		}
 	})
 }

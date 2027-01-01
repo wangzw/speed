@@ -25,7 +25,8 @@ const (
 // wraps one of them is passed to the caller as it is.
 var credentialSentinels = []error{
 	credential.ErrNotFound, credential.ErrInvalidUse, credential.ErrInvalidSpec, credential.ErrNameTaken,
-	credential.ErrUnknownKind, credential.ErrNotPermitted, credential.ErrUnavailable, credential.ErrInUse,
+	credential.ErrIDTaken, credential.ErrUnknownKind, credential.ErrNotPermitted, credential.ErrUnavailable,
+	credential.ErrInUse,
 	credential.ErrQuotaExceeded, credential.ErrAccountChange, credential.ErrUnsupported, credential.ErrPending,
 	credential.ErrAuthFailed, credential.ErrUpstream, credential.ErrAddressNotAllowed, credential.ErrUnknownKey,
 	credential.ErrRejected, credential.ErrBadParams,

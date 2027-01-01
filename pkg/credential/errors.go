@@ -14,6 +14,12 @@ var (
 	ErrInvalidSpec = errors.New("credential: invalid spec")
 	// ErrNameTaken means the owner already has a credential of this name.
 	ErrNameTaken = errors.New("credential: name taken")
+	// ErrIDTaken means the given ID is still referenced by a credential row, a
+	// reclaim row or a use. The caller waits for the holder to release it or
+	// picks another ID. The error also satisfies ErrInvalidSpec, so callers
+	// that match only ErrInvalidSpec keep working; a caller that tells the two
+	// apart tests ErrIDTaken first.
+	ErrIDTaken = errors.New("credential: id taken")
 	// ErrUnknownKind means the kind is not declared by an enabled module.
 	ErrUnknownKind = errors.New("credential: unknown kind")
 	// ErrNotPermitted means a user-owned credential may not be used this way.

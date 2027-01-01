@@ -456,7 +456,7 @@ func TestBeginReauthorizationChecks(t *testing.T) {
 }
 
 // TestBeginNewIDConflict checks that a NewID naming a credential, a reclaimed
-// credential or one a use points at answers ErrInvalidSpec without a session,
+// credential or one a use points at answers ErrIDTaken (also an ErrInvalidSpec) without a session,
 // and that a free one is kept on the session.
 func TestBeginNewIDConflict(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
@@ -478,8 +478,9 @@ func TestBeginNewIDConflict(t *testing.T) {
 		for _, id := range []string{"c-taken", "c-reclaimed", "c-used"} {
 			r := authRequest(credential.FlowCode, "alice")
 			r.NewID = id
-			if _, err := f.tm.m.Begin(f.ctx, r); !errors.Is(err, credential.ErrInvalidSpec) {
-				t.Errorf("NewID %s: Begin = %v, want ErrInvalidSpec", id, err)
+			_, err := f.tm.m.Begin(f.ctx, r)
+			if !errors.Is(err, credential.ErrIDTaken) || !errors.Is(err, credential.ErrInvalidSpec) {
+				t.Errorf("NewID %s: Begin = %v, want ErrIDTaken and ErrInvalidSpec", id, err)
 			}
 		}
 		if got := len(f.sessions(t)); got != 0 {

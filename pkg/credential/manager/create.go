@@ -19,9 +19,11 @@ import (
 // answers an error wrapping credential.ErrNotFound when ctx carries no tenant,
 // ErrUnknownKind for a kind no enabled module declares, ErrUnsupported for a
 // directory kind without a directory root, ErrNameTaken when the owner already
-// has a credential of that name, ErrQuotaExceeded when the owner is at its
-// limit and ErrInvalidSpec for any other spec it refuses; when the directory
-// of a directory credential cannot be made it removes the row again and
+// has a credential of that name, ErrIDTaken when a given ID is still
+// referenced (the error satisfies ErrInvalidSpec too), ErrQuotaExceeded when
+// the owner is at its limit and ErrInvalidSpec for any other spec it refuses;
+// when the directory of a directory credential cannot be made it removes the
+// row again and
 // answers the directory store's error. Any other error is internal and wraps
 // no sentinel.
 func (m *manager) Create(ctx context.Context, s credential.Spec) (credential.Credential, error) {
@@ -158,9 +160,16 @@ func (m *manager) createOwnerState(ctx context.Context, tenantID string, owner c
 	return suspended, accountDisabled, nil
 }
 
-// createCheckIDUnused answers an error wrapping credential.ErrInvalidSpec
-// when id names a credential or a reclaim row of the tenant, or a use points
-// at it.
+// createIDTaken returns the error for an ID the tenant still references. It
+// wraps credential.ErrIDTaken and, for callers that predate that sentinel,
+// credential.ErrInvalidSpec.
+func createIDTaken(id string) error {
+	return fmt.Errorf("%w: the ID %s is still referenced in the tenant: %w", credential.ErrIDTaken, id, credential.ErrInvalidSpec)
+}
+
+// createCheckIDUnused answers an error wrapping credential.ErrIDTaken and
+// credential.ErrInvalidSpec when id names a credential or a reclaim row of the
+// tenant, or a use points at it.
 func (m *manager) createCheckIDUnused(ctx context.Context, tenantID, id string) error {
 	for _, probe := range []struct{ table, column string }{
 		{credentialsTable, "id"},
@@ -174,7 +183,7 @@ func (m *manager) createCheckIDUnused(ctx context.Context, tenantID, id string) 
 			return fmt.Errorf("credential %s: reading %s: %w", id, probe.table, err)
 		}
 		if n > 0 {
-			return fmt.Errorf("%w: the ID %s has been used in the tenant", credential.ErrInvalidSpec, id)
+			return createIDTaken(id)
 		}
 	}
 	return nil
@@ -206,7 +215,7 @@ func (m *manager) createCheckQuota(ctx context.Context, tenantID string, owner c
 }
 
 // createInsert stores row. A unique key it would violate answers an error
-// wrapping credential.ErrInvalidSpec when the ID is taken and
+// wrapping credential.ErrIDTaken (and ErrInvalidSpec) when the ID is taken and
 // credential.ErrNameTaken otherwise.
 func (m *manager) createInsert(ctx context.Context, row *credentialRow) error {
 	var inserted int64
@@ -228,7 +237,7 @@ func (m *manager) createInsert(ctx context.Context, row *credentialRow) error {
 		return fmt.Errorf("credential %s: reading the row after a duplicate key: %w", row.ID, readErr)
 	}
 	if n > 0 {
-		return fmt.Errorf("%w: the ID %s has been used in the tenant", credential.ErrInvalidSpec, row.ID)
+		return createIDTaken(row.ID)
 	}
 	return fmt.Errorf("%w: the owner already has a credential named %q", credential.ErrNameTaken, row.Name)
 }

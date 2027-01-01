@@ -69,7 +69,7 @@ func TestValueConstants(t *testing.T) {
 	}
 }
 
-// TestSentinelsAreDistinct checks that the eighteen sentinels are non-nil,
+// TestSentinelsAreDistinct checks that the nineteen sentinels are non-nil,
 // carry the package prefix and distinct messages, and never match each other
 // under errors.Is.
 func TestSentinelsAreDistinct(t *testing.T) {
@@ -78,6 +78,7 @@ func TestSentinelsAreDistinct(t *testing.T) {
 		"ErrInvalidUse":        credential.ErrInvalidUse,
 		"ErrInvalidSpec":       credential.ErrInvalidSpec,
 		"ErrNameTaken":         credential.ErrNameTaken,
+		"ErrIDTaken":           credential.ErrIDTaken,
 		"ErrUnknownKind":       credential.ErrUnknownKind,
 		"ErrNotPermitted":      credential.ErrNotPermitted,
 		"ErrUnavailable":       credential.ErrUnavailable,
@@ -93,8 +94,8 @@ func TestSentinelsAreDistinct(t *testing.T) {
 		"ErrRejected":          credential.ErrRejected,
 		"ErrBadParams":         credential.ErrBadParams,
 	}
-	if len(sentinels) != 18 {
-		t.Fatalf("the table lists %d sentinels, want 18", len(sentinels))
+	if len(sentinels) != 19 {
+		t.Fatalf("the table lists %d sentinels, want 19", len(sentinels))
 	}
 
 	messages := map[string]string{}

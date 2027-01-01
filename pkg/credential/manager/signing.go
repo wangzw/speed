@@ -19,7 +19,8 @@ import (
 // answers that wraps one of them reaches the caller unchanged.
 var signingSentinels = []error{
 	credential.ErrNotFound, credential.ErrInvalidUse, credential.ErrInvalidSpec, credential.ErrNameTaken,
-	credential.ErrUnknownKind, credential.ErrNotPermitted, credential.ErrUnavailable, credential.ErrInUse,
+	credential.ErrIDTaken, credential.ErrUnknownKind, credential.ErrNotPermitted, credential.ErrUnavailable,
+	credential.ErrInUse,
 	credential.ErrQuotaExceeded, credential.ErrAccountChange, credential.ErrUnsupported, credential.ErrPending,
 	credential.ErrAuthFailed, credential.ErrUpstream, credential.ErrAddressNotAllowed, credential.ErrUnknownKey,
 	credential.ErrRejected, credential.ErrBadParams,
