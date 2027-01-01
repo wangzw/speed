@@ -248,33 +248,67 @@ describe('ImpersonationsPage start form order in Chromium', () => {
   })
 })
 
-describe('ImpersonationsPage unselected state layout in Chromium', () => {
-  it('places the tenant hint beside the unavailable submit button at 1512px', async () => {
-    await page.viewport(1512, 982)
-    bindRequestFn(idleCallerSession)
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listTenants: () => Promise.resolve(TENANTS),
-      }),
-    )
-    renderWithProviders(<ImpersonationsPage />, { operations })
+const singleFactorCallerSession: RequestFn = <T,>(
+  path: string,
+  options?: RequestOptions,
+) => {
+  if (path === '/api/v1/auth/session' && (options?.method ?? 'GET') === 'GET') {
+    return Promise.resolve({
+      authenticated: true,
+      assurance: 'single',
+      methods: ['pwd'],
+      auth_time: new Date().toISOString(),
+    } as T)
+  }
+  return idleCallerSession<T>(path, options)
+}
 
-    await screen.findByText(zhCN.impersonations.current.none)
-    const submit = screen.getByRole('button', {
-      name: zhCN.impersonations.start.submit,
+describe('ImpersonationsPage unselected state layout in Chromium', () => {
+  for (const { width, height } of [
+    { width: 1512, height: 982 },
+    { width: 390, height: 844 },
+  ] as const) {
+    it(`stacks both start hints above the submit button at the form left edge at ${width}px`, async () => {
+      await page.viewport(width, height)
+      bindRequestFn(singleFactorCallerSession)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listTenants: () => Promise.resolve(TENANTS),
+        }),
+      )
+      renderWithProviders(<ImpersonationsPage />, { operations })
+
+      await screen.findByText(zhCN.impersonations.current.none)
+      const reverify = await screen.findByText(
+        zhCN.impersonations.start.reverifyNeeded,
+      )
+      const tenantHint = screen.getByText(zhCN.impersonations.start.tenantHint)
+      const submit = screen.getByRole('button', {
+        name: zhCN.impersonations.start.submit,
+      })
+      const formLeft = (submit.closest('form') as HTMLElement)
+        .getBoundingClientRect().left
+      const tenantRect = tenantHint.getBoundingClientRect()
+      const reverifyRect = reverify.getBoundingClientRect()
+      const submitRect = submit.getBoundingClientRect()
+      expect(
+        Math.abs(tenantRect.left - formLeft),
+        'the tenant hint should start at the form left edge',
+      ).toBeLessThanOrEqual(1)
+      expect(
+        Math.abs(reverifyRect.left - formLeft),
+        'the re-verification hint should start at the form left edge',
+      ).toBeLessThanOrEqual(1)
+      expect(
+        tenantRect.bottom,
+        'the tenant hint should sit above the re-verification hint',
+      ).toBeLessThanOrEqual(reverifyRect.top + 1)
+      expect(
+        reverifyRect.bottom,
+        'the hints should sit above the submit button',
+      ).toBeLessThanOrEqual(submitRect.top + 1)
     })
-    const hint = screen.getByText(zhCN.impersonations.start.tenantHint)
-    const submitRect = submit.getBoundingClientRect()
-    const hintRect = hint.getBoundingClientRect()
-    expect(
-      Math.abs(
-        (hintRect.top + hintRect.bottom) / 2 -
-          (submitRect.top + submitRect.bottom) / 2,
-      ),
-    ).toBeLessThanOrEqual(4)
-    expect(hintRect.right).toBeLessThanOrEqual(submitRect.left + 1)
-    expect(submitRect.left - hintRect.right).toBeLessThanOrEqual(24)
-  })
+  }
 })
 
 describe('ImpersonationsPage columns at laptop width in Chromium', () => {

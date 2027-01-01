@@ -969,36 +969,16 @@ function StartImpersonationForm({
         onSubmit={guardedSubmit}
         maxWidth={false}
         actions={
-          <>
-            {tenant === '' && (
-              <Typography
-                id={tenantHintId}
-                variant="body2"
-                color="text.secondary"
-              >
-                {t('impersonations.start.tenantHint')}
-              </Typography>
-            )}
-            {reverifyNeeded && (
-              <Typography
-                id={reverifyId}
-                variant="body2"
-                color="text.secondary"
-              >
-                {t('impersonations.start.reverifyNeeded')}
-              </Typography>
-            )}
-            <ActionButton
-              type="submit"
-              emphasis="primary"
-              busy={feedback.pending}
-              unavailable={account === null || tenant === ''}
-              aria-describedby={reverifyNeeded ? reverifyId : undefined}
-              {...submitExplanation}
-            >
-              {t('impersonations.start.submit')}
-            </ActionButton>
-          </>
+          <ActionButton
+            type="submit"
+            emphasis="primary"
+            busy={feedback.pending}
+            unavailable={account === null || tenant === ''}
+            aria-describedby={reverifyNeeded ? reverifyId : undefined}
+            {...submitExplanation}
+          >
+            {t('impersonations.start.submit')}
+          </ActionButton>
         }
       >
         <Typography variant="body2" color="text.secondary">
@@ -1109,6 +1089,28 @@ function StartImpersonationForm({
             </TextField>
           )}
         />
+        {(tenant === '' || reverifyNeeded) && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', rowGap: 0.5 }}>
+            {tenant === '' && (
+              <Typography
+                id={tenantHintId}
+                variant="body2"
+                color="text.secondary"
+              >
+                {t('impersonations.start.tenantHint')}
+              </Typography>
+            )}
+            {reverifyNeeded && (
+              <Typography
+                id={reverifyId}
+                variant="body2"
+                color="text.secondary"
+              >
+                {t('impersonations.start.reverifyNeeded')}
+              </Typography>
+            )}
+          </Box>
+        )}
       </FormLayout>
     </Box>
   )
