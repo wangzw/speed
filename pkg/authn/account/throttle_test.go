@@ -115,7 +115,7 @@ func TestTheCountReturnsToZeroAfterTheWindow(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, h *harness) {
 		ctx := context.Background()
 		const key = "drifter"
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			if _, err := h.p.Fail(ctx, authn.ScopeClient, key); err != nil {
 				t.Fatalf("failing: %v", err)
 			}
@@ -147,14 +147,12 @@ func TestConcurrentFailuresAreAllCounted(t *testing.T) {
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for range callers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				if _, err := h.p.Fail(ctx, authn.ScopeFactor, "rush"); err != nil {
 					t.Errorf("a concurrent failure returned %v", err)
 				}
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

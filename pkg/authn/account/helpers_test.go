@@ -157,7 +157,7 @@ func (l *logBuffer) String() string {
 
 func (l *logBuffer) lines(fragments ...string) []string {
 	var out []string
-	for _, line := range strings.Split(l.String(), "\n") {
+	for line := range strings.SplitSeq(l.String(), "\n") {
 		matches := line != ""
 		for _, f := range fragments {
 			matches = matches && strings.Contains(line, f)

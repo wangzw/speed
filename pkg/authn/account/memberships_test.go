@@ -62,14 +62,12 @@ func TestPutIsIdempotent(t *testing.T) {
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for range callers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				if err := h.p.Put(ctx, m); err != nil {
 					t.Errorf("a concurrent Put returned %v", err)
 				}
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
@@ -116,11 +114,11 @@ func TestMembersPagesByAccount(t *testing.T) {
 				t.Fatalf("joining %s: %v", name, err)
 			}
 		}
-		first, err := h.p.Members(ctx, "acme", authn.MemberQuery{Page: authn.Page{Limit: 2}})
+		first, err := h.p.Members(ctx, "acme", authn.MemberQuery{Limit: 2})
 		if err != nil || len(first) != 2 {
 			t.Fatalf("the first page is %d rows (%v), want two", len(first), err)
 		}
-		second, err := h.p.Members(ctx, "acme", authn.MemberQuery{Page: authn.Page{After: first[len(first)-1].Account.String(), Limit: 2}})
+		second, err := h.p.Members(ctx, "acme", authn.MemberQuery{After: first[len(first)-1].Account.String(), Limit: 2})
 		if err != nil || len(second) != 1 {
 			t.Fatalf("the second page is %d rows (%v), want one", len(second), err)
 		}
@@ -223,18 +221,18 @@ func TestMembersFiltersByAccountKind(t *testing.T) {
 
 		// The accounts are interleaved by kind, so a limit applied before the
 		// kind filter would return short pages here.
-		first, err := h.p.Members(ctx, "acme", authn.MemberQuery{Page: authn.Page{Limit: 1}, Kind: authn.KindUser})
+		first, err := h.p.Members(ctx, "acme", authn.MemberQuery{Limit: 1, Kind: authn.KindUser})
 		if err != nil || !slices.Equal(idsOf(first), []authn.AccountID{userAlpha}) {
 			t.Fatalf("the first filtered page = %v (%v), want %v", idsOf(first), err, []authn.AccountID{userAlpha})
 		}
 		second, err := h.p.Members(ctx, "acme", authn.MemberQuery{
-			Page: authn.Page{After: first[0].Account.String(), Limit: 1}, Kind: authn.KindUser,
+			After: first[0].Account.String(), Limit: 1, Kind: authn.KindUser,
 		})
 		if err != nil || !slices.Equal(idsOf(second), []authn.AccountID{userBeta}) {
 			t.Fatalf("the second filtered page = %v (%v), want %v", idsOf(second), err, []authn.AccountID{userBeta})
 		}
 		third, err := h.p.Members(ctx, "acme", authn.MemberQuery{
-			Page: authn.Page{After: second[0].Account.String(), Limit: 1}, Kind: authn.KindUser,
+			After: second[0].Account.String(), Limit: 1, Kind: authn.KindUser,
 		})
 		if err != nil || len(third) != 0 {
 			t.Errorf("the page after the last user account is %d rows (%v), want none", len(third), err)

@@ -2,6 +2,7 @@ package account
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
@@ -61,12 +62,7 @@ func TestTheDescriptorStatesWhatTheDesignStates(t *testing.T) {
 }
 
 func containsToken(tokens []core.Token, want core.Token) bool {
-	for _, token := range tokens {
-		if token == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tokens, want)
 }
 
 // The instance the descriptor builds is the one product asserted against all eight capabilities.

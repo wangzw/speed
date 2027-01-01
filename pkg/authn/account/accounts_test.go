@@ -293,13 +293,11 @@ func TestTwoCreatesOfOneEmailLeaveOneAccount(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make([]error, callers)
 		for i := range callers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				_, errs[i] = h.p.Create(context.Background(), authn.CreateAccount{
 					Username: fmt.Sprintf("racer%d", i), Email: "same@example.com", EmailVerifiedVia: admin,
 				})
-			}()
+			})
 		}
 		wg.Wait()
 		won := 0
@@ -1215,11 +1213,9 @@ func TestTwoAccountsLinkingOneExternalIdentityLeaveOneBinding(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make([]error, callers)
 		for i := range callers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs[i] = h.p.LinkExternal(context.Background(), accounts[i], authn.ExternalLink{Provider: "github", Subject: "42"})
-			}()
+			})
 		}
 		wg.Wait()
 		won := 0
@@ -1335,11 +1331,9 @@ func TestTwoUnlinksOfAnAccountsTwoBindingsLeaveOne(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make([]error, len(bound))
 		for i, b := range bound {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs[i] = h.p.UnlinkExternal(ctx, account.ID, b.ID)
-			}()
+			})
 		}
 		wg.Wait()
 		refused := 0

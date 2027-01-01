@@ -234,14 +234,12 @@ func TestAWeakEntryIsRewrittenOnceUnderConcurrentChecks(t *testing.T) {
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for range callers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				if _, _, err := h.p.Verify(ctx, "weak", "correct horse battery"); err != nil {
 					t.Errorf("a concurrent verify returned %v", err)
 				}
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
