@@ -307,6 +307,31 @@ describe('TenantDetailPage', () => {
     ).toBeTruthy()
   })
 
+  it('puts the back link in the related-pages card when the host adds no aside', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderDetail(
+      <TenantDetailPage
+        name="acme"
+        parentHref="/admin/tenants"
+        rootHref="/admin"
+      />,
+      { operations },
+    )
+    await screen.findAllByText('Acme')
+
+    const related = screen.getByRole('region', {
+      name: zhCN.tenantDetail.related.title,
+    })
+    const back = screen.getByRole('link', { name: zhCN.tenantDetail.back })
+    expect(back.closest('section')).toBe(related)
+    const lastRelated = within(related).getByRole('link', {
+      name: zhCN.tenantDetail.related.impersonations,
+    })
+    expect(
+      lastRelated.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('raises its refresh action to the 44px floor under a coarse pointer', async () => {
     const operations = createAdminOperations(makeAdminBackend())
     renderWithProviders(<TenantDetailPage name="acme" />, { operations })

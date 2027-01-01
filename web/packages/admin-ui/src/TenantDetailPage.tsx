@@ -424,6 +424,7 @@ export function TenantDetailPage({
     }
   }
 
+  const hasHostSide = rows !== undefined && aside !== undefined
   const relatedCard =
     rows !== undefined && rows.status !== 'deleted' && related.length > 0 ? (
       <SectionCard title={t('tenantDetail.related.title')}>
@@ -444,13 +445,17 @@ export function TenantDetailPage({
             </Box>
           ))}
         </Box>
+        {!hasHostSide && parentHref !== undefined && (
+          <Box sx={{ mt: 2 }}>
+            <AdminLink href={parentHref}>{t('tenantDetail.back')}</AdminLink>
+          </Box>
+        )}
       </SectionCard>
     ) : null
-  const hasHostSide = rows !== undefined && aside !== undefined
   const side = (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
       {relatedCard}
-      {(hasHostSide || parentHref !== undefined) && (
+      {(hasHostSide || (parentHref !== undefined && relatedCard === null)) && (
         <SectionCard>
           {rows !== undefined && aside !== undefined ? aside(rows) : null}
           {parentHref !== undefined && (
