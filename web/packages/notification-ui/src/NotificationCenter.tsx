@@ -4,7 +4,6 @@
  */
 
 import Box from '@mui/material/Box'
-import Divider from '@mui/material/Divider'
 import { NotificationInbox } from './NotificationInbox.js'
 import type { NotificationInboxProps } from './NotificationInbox.js'
 import { NotificationPreferences } from './NotificationPreferences.js'
@@ -28,13 +27,10 @@ export function NotificationCenter({
 }: NotificationCenterProps = {}) {
   const presence = useNotificationPresence()
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
       <NotificationInbox {...inbox} />
       {presence.preferences ? (
-        <>
-          <Divider />
-          <NotificationPreferences {...preferences} />
-        </>
+        <NotificationPreferences {...preferences} />
       ) : null}
     </Box>
   )

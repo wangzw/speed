@@ -87,6 +87,17 @@ describe('NotificationCenter', () => {
     await expectNoAxeViolations()
   })
 
+  it('draws no separator between the inbox and the preference matrix', async () => {
+    const { container } = mount(
+      <NotificationPresenceProvider preferences channels={[]}>
+        <NotificationCenter />
+      </NotificationPresenceProvider>,
+    )
+    expect(await screen.findByText('demo.thing.happened')).toBeInTheDocument()
+    expect(screen.queryByRole('separator')).toBeNull()
+    expect(container.querySelector('hr')).toBeNull()
+  })
+
   it('renders the optional channels the presence provider serves, and only those', async () => {
     mount(
       <NotificationPresenceProvider preferences channels={['email']}>

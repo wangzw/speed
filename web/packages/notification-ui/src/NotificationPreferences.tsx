@@ -325,7 +325,7 @@ export function NotificationPreferences({
             <WriteFeedbackRegion
               outcome={feedback.outcome}
               resolve={resolveFeedback}
-              sx={{ px: 3, py: 2 }}
+              sx={feedback.outcome === null ? undefined : { px: 3, py: 2 }}
             />
           </Fragment>
         )}

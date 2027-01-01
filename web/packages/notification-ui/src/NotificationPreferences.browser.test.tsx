@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import Box from '@mui/material/Box'
 import { page, userEvent } from 'vitest/browser'
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -76,6 +76,35 @@ describe('NotificationPreferences column headers at 375 in Chromium', () => {
       Math.round(rect.top),
     )
     expect(new Set(tops).size).toBe(1)
+  })
+})
+
+describe('NotificationPreferences card bottom at 1512 in Chromium', () => {
+  it('ends the card at the last row while no write result stands', async () => {
+    await page.viewport(1512, 982)
+    const rig = makeRealClientRigWithoutSession(responder)
+    rig.store.set('access-1')
+    renderWithProviders(
+      <NotificationPresenceProvider preferences channels={['email', 'sms']}>
+        <NotificationPreferences />
+      </NotificationPresenceProvider>,
+      { language: 'en-US' },
+    )
+
+    const table = await screen.findByRole('table')
+    await within(table).findAllByRole('checkbox')
+    const rows = within(table).getAllByRole('row')
+    const lastRow = rows[rows.length - 1] as HTMLElement
+    const card = table.closest('section') as HTMLElement
+    const border = Number.parseFloat(getComputedStyle(card).borderBottomWidth)
+    const gap =
+      card.getBoundingClientRect().bottom -
+      border -
+      lastRow.getBoundingClientRect().bottom
+    expect(
+      gap,
+      `${gap}px between the last row and the card's bottom border`,
+    ).toBeLessThanOrEqual(1)
   })
 })
 
