@@ -11,6 +11,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/clock"
+	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -42,6 +43,7 @@ func (p *product) ProvisionAccount(ctx context.Context, tx *gorm.DB, facts provi
 	}
 	now := clock.NowUTC(p.clock)
 
+	var afters []func(context.Context) error
 	after, err := p.txRoster.CreateTx(ctx, tx, tenant.Tenant{
 		ID:           personalID,
 		Name:         name,
@@ -51,8 +53,7 @@ func (p *product) ProvisionAccount(ctx context.Context, tx *gorm.DB, facts provi
 	})
 	switch {
 	case err == nil:
-		provisioning.AfterCommitOf(ctx).Add(after)
-		provisioning.AfterCommitOf(ctx).Add(func(ctx context.Context) error {
+		afters = append(afters, after, func(ctx context.Context) error {
 			return p.audit.Record(ctx, personalAudit(personalCreateAction, account, name, newPersonalActionID()))
 		})
 	case errors.Is(err, tenant.ErrTenantExists):
@@ -70,7 +71,7 @@ func (p *product) ProvisionAccount(ctx context.Context, tx *gorm.DB, facts provi
 	}); err != nil {
 		return fmt.Errorf("writing the personal membership in the account's transaction: %w", err)
 	}
-	provisioning.AfterCommitOf(ctx).Add(after)
+	afters = append(afters, after)
 
 	if after, err = p.txManager.PutRoleTx(ctx, tx, authz.RoleRecord{
 		Tenant:         string(personalID),
@@ -80,14 +81,14 @@ func (p *product) ProvisionAccount(ctx context.Context, tx *gorm.DB, facts provi
 	}); err != nil {
 		return fmt.Errorf("writing the personal tenant's tenant-admin role in the account's transaction: %w", err)
 	}
-	provisioning.AfterCommitOf(ctx).Add(after)
+	afters = append(afters, after)
 
 	_, after, err = p.txManager.SeedGrantsTx(ctx, tx, string(personalID), personalTenantAdminRole,
 		p.personalAdminGrants())
 	if err != nil {
 		return fmt.Errorf("seeding the personal tenant's tenant-admin grants in the account's transaction: %w", err)
 	}
-	provisioning.AfterCommitOf(ctx).Add(after)
+	afters = append(afters, after)
 
 	if after, err = p.txManager.PutBindingTx(ctx, tx, authz.Binding{
 		Tenant:    string(personalID),
@@ -97,8 +98,7 @@ func (p *product) ProvisionAccount(ctx context.Context, tx *gorm.DB, facts provi
 	}); err != nil {
 		return fmt.Errorf("binding the account to the personal tenant-admin role in the account's transaction: %w", err)
 	}
-	provisioning.AfterCommitOf(ctx).Add(after)
-	return nil
+	return p.registerAfterCommit(ctx, append(afters, after)...)
 }
 
 // ProvisionAccountDeletion ends what ProvisionAccount wrote, inside the
@@ -114,10 +114,11 @@ func (p *product) ProvisionAccountDeletion(ctx context.Context, tx *gorm.DB, fac
 	}
 	personalID := TenantID(account)
 
+	var afters []func(context.Context) error
 	if after, clearErr := p.txManager.ClearAccountBindingsTx(ctx, tx, string(personalID), facts.ID); clearErr != nil {
 		return fmt.Errorf("clearing the deleted account's bindings in its personal tenant: %w", clearErr)
 	} else {
-		provisioning.AfterCommitOf(ctx).Add(after)
+		afters = append(afters, after)
 	}
 
 	if after, deleteErr := p.txManager.DeleteRoleTx(ctx, tx, string(personalID), personalTenantAdminRole); deleteErr != nil {
@@ -125,7 +126,7 @@ func (p *product) ProvisionAccountDeletion(ctx context.Context, tx *gorm.DB, fac
 			return fmt.Errorf("deleting the personal tenant's tenant-admin role: %w", deleteErr)
 		}
 	} else {
-		provisioning.AfterCommitOf(ctx).Add(after)
+		afters = append(afters, after)
 	}
 
 	held, found, readErr := p.txRoster.GetTx(ctx, tx, personalID)
@@ -139,13 +140,33 @@ func (p *product) ProvisionAccountDeletion(ctx context.Context, tx *gorm.DB, fac
 	after, err := p.txRoster.DeleteTx(ctx, tx, personalID)
 	switch {
 	case err == nil:
-		provisioning.AfterCommitOf(ctx).Add(after)
-		provisioning.AfterCommitOf(ctx).Add(func(ctx context.Context) error {
+		afters = append(afters, after, func(ctx context.Context) error {
 			return p.audit.Record(ctx, personalAudit(personalDeleteAction, account, name, newPersonalActionID()))
 		})
 	case errors.Is(err, tenant.ErrInvalidTenant):
 	default:
 		return fmt.Errorf("writing the personal tenant's tombstone in the account's transaction: %w", err)
+	}
+	return p.registerAfterCommit(ctx, afters...)
+}
+
+// registerAfterCommit hands each closure, in order, to the after-commit scope ctx
+// carries, logging the failure of one that fails after the commit. Without a
+// scope it returns an error wrapping db.ErrNoAfterCommit.
+func (p *product) registerAfterCommit(ctx context.Context, afters ...func(context.Context) error) error {
+	for _, after := range afters {
+		if after == nil {
+			continue
+		}
+		err := db.AfterCommit(ctx, func(ctx context.Context) {
+			if failure := after(ctx); failure != nil {
+				p.logger.Warn(ModuleName+": the work left for after the account's commit failed; this process "+
+					"may serve a snapshot older than the write", "cause", failure.Error())
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("registering the work left for after the account's commit: %w", err)
+		}
 	}
 	return nil
 }

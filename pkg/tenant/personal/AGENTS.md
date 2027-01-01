@@ -15,8 +15,9 @@ The tenant capability's personal-tenant module: it implements
 - **The module writes five pieces, in this order: the tenant row, the creator's
   membership, the `tenant-admin` role, its grants and the creator's binding.**
   Every transaction-aware write returns after-commit work, and every closure is
-  handed to `provisioning.AfterCommitOf(ctx)`. The account module runs them once
-  its transaction has committed.
+  registered with `db.AfterCommit` on the account module's scope, which runs
+  them once its transaction has committed; this module logs a closure's failure.
+  Without a scope the provisioning method fails and the account rolls back.
 - **A service account owns no organization.** Both provisioning methods return
   nil for `kind=service` and write nothing.
 - **The personal `tenant-admin` allowlist excludes management permissions.**
@@ -75,8 +76,10 @@ go -C pkg vet ./tenant/personal/...
 ```
 
 `provisioning_test.go` pins the five transaction-aware writes, the service-account
-no-op, the replay, the empty-username refusal, the name sentinel and the
-after-commit collector. `lifecycle_test.go` pins the create, disable, enable and
+no-op, the replay, the empty-username refusal, the name sentinel, the closures
+registered with the after-commit scope, the failure without a scope
+(`TestProvisionAccountWithoutAnAfterCommitScopeFails`) and the warning a closure
+failing after the commit logs. `lifecycle_test.go` pins the create, disable, enable and
 deletion hooks, their order and their idempotence. `ensure_test.go` pins the
 post-commit completion, the username refusal and the kind resolver.
 `events_test.go` pins the compensation. `integration_test.go` drives
