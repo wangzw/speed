@@ -89,12 +89,9 @@ func (r *store) Read(tx *gorm.DB, stream string, after int64, limit int) (change
 	if !r.streams.declared(stream) {
 		return changelog.Page{}, unknownStream(stream)
 	}
-	if limit < 1 {
-		return changelog.Page{}, fmt.Errorf("%s: Read was handed limit %d for stream %q, and a limit is at "+
-			"least 1", ModuleName, limit, stream)
-	}
-	if limit > maxReadLimit {
-		limit = maxReadLimit
+	limit, err = pageLimit("Read", stream, limit)
+	if err != nil {
+		return changelog.Page{}, err
 	}
 	if after < 0 {
 		after = 0
@@ -104,7 +101,7 @@ func (r *store) Read(tx *gorm.DB, stream string, after int64, limit int) (change
 		return changelog.Page{}, err
 	}
 	if after < floor-1 {
-		return beforeFloor(stream, after, floor)
+		return beforeFloor("Read", stream, after, floor)
 	}
 	if r.beforeReadEntries != nil {
 		r.beforeReadEntries()
@@ -118,7 +115,7 @@ func (r *store) Read(tx *gorm.DB, stream string, after int64, limit int) (change
 		if ferr != nil {
 			return changelog.Page{}, ferr
 		}
-		return beforeFloor(stream, after, current)
+		return beforeFloor("Read", stream, after, current)
 	}
 	next := after
 	if len(entries) > 0 {
@@ -155,8 +152,9 @@ func (r *store) Changed(stream string) <-chan struct{} {
 
 // session checks the handle a method was handed and returns a clean session on
 // the same connection and context. requireTransaction demands a transaction
-// session for Append, Claim and Commit; Read and Latest accept a handle or a
-// derived session outside one.
+// session for the methods that write, Append, StartAfter, Claim and Commit;
+// every method that only reads accepts a handle or a derived session outside
+// one.
 func (r *store) session(tx *gorm.DB, requireTransaction bool) (*gorm.DB, error) {
 	if tx == nil || tx.Statement == nil {
 		return nil, fmt.Errorf("%w: %s was handed no session, and a session has to name the database the "+
@@ -199,6 +197,10 @@ func validateRecordText(stream string, rec changelog.Record) error {
 				"contains a NUL byte", ModuleName, stream, field.name)
 		}
 	}
+	if len(rec.Key) > maxKeyBytes {
+		return fmt.Errorf("%s: the record appended to stream %q carries a Key of %d bytes, over the %d-byte "+
+			"limit", ModuleName, stream, len(rec.Key), maxKeyBytes)
+	}
 	return nil
 }
 
@@ -226,13 +228,39 @@ func (r *store) readFloor(session *gorm.DB, stream string) (int64, error) {
 	return floor, nil
 }
 
+func pageLimit(method, stream string, limit int) (int, error) {
+	if limit < 1 {
+		return 0, fmt.Errorf("%s: %s was handed limit %d for stream %q, and a limit is at least 1", ModuleName,
+			method, limit, stream)
+	}
+	return min(limit, maxReadLimit), nil
+}
+
 func (r *store) readEntries(session *gorm.DB, stream string, after int64, limit int) ([]changelog.Entry, bool, error) {
-	rows, err := session.Raw(r.sql.readEntries, stream, after, limit+1).Rows()
+	entries, err := scanEntries(session, stream, fmt.Sprintf("after position %d", after), limit+1,
+		r.sql.readEntries, stream, after, limit+1)
 	if err != nil {
-		return nil, false, fmt.Errorf("%s: reading stream %q after position %d: %w", ModuleName, stream, after, err)
+		return nil, false, err
+	}
+	entries, more := cutPage(entries, limit)
+	return entries, more, nil
+}
+
+func cutPage(entries []changelog.Entry, limit int) ([]changelog.Entry, bool) {
+	if len(entries) > limit {
+		return entries[:limit], true
+	}
+	return entries, false
+}
+
+func scanEntries(session *gorm.DB, stream, what string, capacity int, query string, args ...any,
+) ([]changelog.Entry, error) {
+	rows, err := session.Raw(query, args...).Rows()
+	if err != nil {
+		return nil, fmt.Errorf("%s: reading stream %q %s: %w", ModuleName, stream, what, err)
 	}
 	defer func() { _ = rows.Close() }()
-	entries := make([]changelog.Entry, 0, limit)
+	entries := make([]changelog.Entry, 0, capacity)
 	for rows.Next() {
 		var (
 			entry changelog.Entry
@@ -240,7 +268,7 @@ func (r *store) readEntries(session *gorm.DB, stream string, after int64, limit 
 			atMS  int64
 		)
 		if err := rows.Scan(&entry.Position, &entry.Kind, &entry.Key, &entry.Tenant, &data, &atMS); err != nil {
-			return nil, false, fmt.Errorf("%s: reading an entry of stream %q: %w", ModuleName, stream, err)
+			return nil, fmt.Errorf("%s: reading an entry of stream %q: %w", ModuleName, stream, err)
 		}
 		entry.Stream = stream
 		entry.Data = json.RawMessage(data)
@@ -248,18 +276,14 @@ func (r *store) readEntries(session *gorm.DB, stream string, after int64, limit 
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, fmt.Errorf("%s: reading stream %q after position %d: %w", ModuleName, stream, after, err)
+		return nil, fmt.Errorf("%s: reading stream %q %s: %w", ModuleName, stream, what, err)
 	}
-	more := len(entries) > limit
-	if more {
-		entries = entries[:limit]
-	}
-	return entries, more, nil
+	return entries, nil
 }
 
-func beforeFloor(stream string, after, floor int64) (changelog.Page, error) {
-	return changelog.Page{Floor: floor}, fmt.Errorf("%w: Read of stream %q asked for entries after position "+
-		"%d, and the lowest position still kept is %d", changelog.ErrBeforeFloor, stream, after, floor)
+func beforeFloor(method, stream string, after, floor int64) (changelog.Page, error) {
+	return changelog.Page{Floor: floor}, fmt.Errorf("%w: %s of stream %q asked for entries after position "+
+		"%d, and the lowest position still kept is %d", changelog.ErrBeforeFloor, method, stream, after, floor)
 }
 
 func isNilPointer(v any) bool {

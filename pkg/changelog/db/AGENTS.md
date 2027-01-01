@@ -4,8 +4,8 @@ The change log's implementation: it registers `changelog.db`, keeps the streams
 other modules declare in three tables of the delivered database, appends and
 reads entries and reader positions inside the caller's transaction, deletes
 entries past their stream's retention, and wakes readers after a commit. It
-delivers `changelog.Log`, `changelog.Positions` and `changelog.Starter`, all
-exclusively.
+delivers `changelog.Log`, `changelog.Positions`, `changelog.Starter` and
+`changelog.KeyReader`, all exclusively.
 
 The API is the godoc of `pkg/changelog` and of this package. The design is
 `docs/design/modules/changelog/design-changelog-db.md`.
@@ -40,13 +40,16 @@ The API is the godoc of `pkg/changelog` and of this package. The design is
 - **The sweep deletes only a prefix of a stream.** Deleting by timestamp alone
   leaves holes, because the time is taken at append and the order at commit;
   `Read` relies on contiguity to detect that it fell below the floor between
-  its two statements.
+  its two statements. `ReadByKey` does not rely on contiguity, since the
+  positions it returns skip the other keys: it reads the floor again after its
+  entries and reports `ErrBeforeFloor` when `after` is below that floor minus
+  one.
 - **`Append`, `StartAfter`, `Claim` and `Commit` refuse a session outside a
   transaction, and every method refuses a session on another connection
   pool.** The pool is
   compared, not the database a connection reaches; the rule is the outbox
-  relay's. `Read` and `Latest` accept a session outside a transaction,
-  `db.Connection`'s pinned session included.
+  relay's. `Read`, `Latest`, `ReadByKey` and `NewestByKey` accept a session
+  outside a transaction, `db.Connection`'s pinned session included.
 - **Instants come from the database's clock**, so replicas whose clocks differ
   agree on what the retention cut-off is.
 - **A bad or repeated `Stream` declaration fails startup.** The error wraps

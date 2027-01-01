@@ -3,8 +3,8 @@
 // delivered database, appends and reads entries and consumer positions inside
 // the caller's transaction, deletes entries past their stream's retention, and
 // wakes readers after a commit. It delivers changelog.Log,
-// changelog.Positions and changelog.Starter, all exclusively, from one
-// instance.
+// changelog.Positions, changelog.Starter and changelog.KeyReader, all
+// exclusively, from one instance.
 package db
 
 import (
@@ -55,10 +55,11 @@ var (
 	_ changelog.Log       = (*store)(nil)
 	_ changelog.Positions = (*store)(nil)
 	_ changelog.Starter   = (*store)(nil)
+	_ changelog.KeyReader = (*store)(nil)
 )
 
 // Module is the descriptor a host registers. The database capability is
-// required and the logger is optional; all three capabilities are delivered
+// required and the logger is optional; every capability is delivered
 // exclusively by the one instance.
 func Module() core.Module {
 	return core.Module{
@@ -71,6 +72,7 @@ func Module() core.Module {
 			{Token: (*changelog.Log)(nil), Exclusive: true},
 			{Token: (*changelog.Positions)(nil), Exclusive: true},
 			{Token: (*changelog.Starter)(nil), Exclusive: true},
+			{Token: (*changelog.KeyReader)(nil), Exclusive: true},
 		},
 		Resources: []any{schema(), db.Migrations{FS: migrationsFS}},
 

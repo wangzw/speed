@@ -12,7 +12,12 @@ import (
 	"github.com/vislake/speed/pkg/core"
 )
 
-const maxStreamNameBytes = 200
+const (
+	maxStreamNameBytes = 200
+	// maxKeyBytes bounds a Key so that a row of the (stream, entry_key, pos) index stays well below
+	// the 2704 bytes PostgreSQL allows a btree row.
+	maxKeyBytes = 1024
+)
 
 var (
 	// ErrInvalidStream reports a Stream declaration whose name is empty, longer

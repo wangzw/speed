@@ -6,13 +6,13 @@ in commit order, keeping how far they have read in the same transaction as
 their own writes. It sits beside the event bus and the transactional outbox and
 goes through neither.
 
-This package is the interface: `Log`, `Positions` and `Starter`, the `Stream`
-resource a writing module declares, the `Record`, `Entry` and `Page` data
-types, and the five sentinels `ErrNoTransaction`, `ErrOtherDatabase`,
-`ErrUnknownStream`, `ErrBeforeFloor` and `ErrStarted`. It registers no module.
-The module `changelog.db`, in the `db` subpackage, delivers all three
-capabilities exclusively; the `eventsource` subpackage builds an MCP event
-source over one stream.
+This package is the interface: `Log`, `Positions`, `Starter` and `KeyReader`,
+the `Stream` resource a writing module declares, the `Record`, `Entry` and
+`Page` data types, and the five sentinels `ErrNoTransaction`,
+`ErrOtherDatabase`, `ErrUnknownStream`, `ErrBeforeFloor` and `ErrStarted`. It
+registers no module. The module `changelog.db`, in the `db` subpackage,
+delivers every capability exclusively; the `eventsource` subpackage builds an
+MCP event source over one stream.
 `docs/design/modules/changelog/design-changelog.md` gives the semantics, and its
 Implementation status section says what exists in this tree.
 
@@ -33,15 +33,15 @@ The API is the package's godoc.
   breaks it (ADR-changelog-commit-order). There is no order across streams.
 - **`Append`, `StartAfter`, `Claim` and `Commit` refuse a nil session and one
   that is not in a transaction** (`ErrNoTransaction`): an append on the bare
-  handle commits at once, whether or not the write it records does. `Read` and
-  `Latest` accept a session inside or outside a transaction, a read-only one
-  included, and refuse only nil. **`Append`, `StartAfter`, `Read`, `Latest`,
-  `Claim` and `Commit` refuse a session from another connection pool**
+  handle commits at once, whether or not the write it records does. `Read`,
+  `Latest`, `ReadByKey` and `NewestByKey` accept a session inside or outside a
+  transaction, a read-only one included, and refuse only nil. **Every method
+  that takes a session refuses one from another connection pool**
   (`ErrOtherDatabase`).
 - **A stream is declared once in the assembly**, by the module that writes it,
   as a `Stream` in its descriptor's `Resources`. Readers do not declare the
-  streams they read. `Append`, `StartAfter`, `Read`, `Latest`, `Claim` and
-  `Commit` refuse an undeclared stream (`ErrUnknownStream`), and `Changed`
+  streams they read. Every method that returns an error refuses an undeclared
+  stream (`ErrUnknownStream`), and `Changed`
   returns an already closed channel for one, so the reader's next `Read`
   reports it.
 - **A stream starts after an existing number only before it has ever been
@@ -55,7 +55,13 @@ The API is the package's godoc.
 - **`Read` past removed entries is an error, not a silent skip.** When
   `after < Floor - 1` it wraps `ErrBeforeFloor` and still sets `Page.Floor`, so
   the reader knows where the kept entries start; `after == Floor - 1` reads
-  normally.
+  normally. `ReadByKey` decides it on the stream's floor too, so it reports
+  removed entries of any key, including when none carried the key it reads.
+- **A read by key compares `Key` byte for byte and nothing else.** It does
+  not interpret `Key` and is not a tenant filter: the empty key matches the
+  entries whose `Key` is empty, and a reader that splits by tenant puts the
+  tenant in the `Key` convention it shares with the writer or looks at
+  `Entry.Tenant`.
 - **`Changed` is a hint.** A lost signal delays a reader and loses nothing;
   a reader reads now and then without one.
 - **Every exported identifier here is an interface between modules.** A new

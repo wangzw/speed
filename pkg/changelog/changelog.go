@@ -2,7 +2,7 @@
 // facts to a named stream inside the transaction that makes its write, and
 // other modules read them back by position, in commit order, keeping how far
 // they have read in the same transaction as their own writes. The db
-// subpackage delivers Log, Positions and Starter exclusively.
+// subpackage delivers Log, Positions, Starter and KeyReader exclusively.
 package changelog
 
 import (
@@ -29,7 +29,10 @@ type Stream struct {
 // Record is what a writer appends. Kind and Key are the writer's
 // classification and subject; the log does not interpret them.
 type Record struct {
-	Kind   string
+	Kind string
+	// Key is at most 1024 bytes, so that the index the reads by key scan can
+	// hold it on every engine; Append refuses a longer one with an error
+	// wrapping no sentinel.
 	Key    string
 	Tenant string          // empty where the writer has no tenant model
 	Data   json.RawMessage // a JSON object; nil and zero-length are stored as {}
@@ -51,10 +54,12 @@ type Page struct {
 	Entries []Entry
 	// Next is the position the next Read passes as after: the last returned
 	// position, or after as read when the page is empty (0 for a negative
-	// after).
+	// after). A ReadByKey page works the same way, so an empty one leaves Next
+	// below Latest when entries with other keys follow.
 	Next int64
 	// More reports whether entries follow Next in what the transaction sees,
-	// its own appends included.
+	// its own appends included; on a ReadByKey page only entries with its key
+	// count.
 	More bool
 	// Floor is the lowest position still kept: Latest+1 once every entry has
 	// been removed, 1 when nothing was ever appended or started (Starter). Kept
@@ -152,21 +157,56 @@ type Starter interface {
 	StartAfter(tx *gorm.DB, stream string, after int64) error
 }
 
+// KeyReader is the capability changelog.db delivers, exclusively, for readers
+// that follow the entries of one Key in a stream. Its methods are safe for
+// concurrent use from multiple goroutines.
+//
+// ReadByKey and NewestByKey accept a session inside or outside a transaction,
+// a read-only one included, and reject nil with ErrNoTransaction, a session on
+// another connection pool (compared by pool, not by database) with
+// ErrOtherDatabase, and an undeclared stream with ErrUnknownStream. They
+// compare key with Key byte for byte and interpret neither: the empty key
+// matches the entries whose Key is empty, and a key that is not valid UTF-8,
+// contains a NUL byte or is longer than 1024 bytes, which Append never
+// stores, is refused with an error wrapping no sentinel. limit below 1 is
+// refused with an error wrapping no sentinel and nothing is read; above 1000
+// is taken as 1000.
+type KeyReader interface {
+	// ReadByKey returns the entries of stream whose Key equals key and whose
+	// position is after after, oldest first, at most limit; after below 0 is
+	// taken as 0. Positions are the stream's, so the returned ones need not be
+	// contiguous. Next is the last returned position, or after as read when the
+	// page is empty: an empty page does not move Next to Latest. More reports
+	// whether entries with key follow Next. Floor is the stream's and is set on
+	// every answer. When after < Floor-1, ReadByKey returns no entries and an
+	// error wrapping ErrBeforeFloor, with only Floor set on the returned Page,
+	// even when none of the removed entries carried key. A ReadByKey sees what
+	// its transaction sees, the entries that transaction appended included.
+	ReadByKey(tx *gorm.DB, stream, key string, after int64, limit int) (Page, error)
+	// NewestByKey returns the newest entries of stream whose Key equals key,
+	// newest first, at most limit, and an empty slice when none matches. It
+	// returns only kept entries and never ErrBeforeFloor. It sees what its
+	// transaction sees, the entries that transaction appended included.
+	NewestByKey(tx *gorm.DB, stream, key string, limit int) ([]Entry, error)
+}
+
 var (
 	// ErrNoTransaction is returned by Append, StartAfter, Claim and Commit for
-	// a nil session or one not in a transaction, and by Read and Latest for a
-	// nil session.
+	// a nil session or one not in a transaction, and by Read, Latest,
+	// ReadByKey and NewestByKey for a nil session.
 	ErrNoTransaction = errors.New("changelog: the session is not in a transaction")
-	// ErrOtherDatabase is returned for a session on a connection pool other
-	// than the one changelog.db was delivered on. Pools are compared, not the
-	// database a connection reaches: another pool on the same SQLite file is
-	// refused too.
+	// ErrOtherDatabase is returned by every method that takes a session for a
+	// session on a connection pool other than the one changelog.db was
+	// delivered on. Pools are compared, not the database a connection reaches:
+	// another pool on the same SQLite file is refused too.
 	ErrOtherDatabase = errors.New("changelog: the session is not on the delivered database")
-	// ErrUnknownStream is returned for a stream not declared in the assembly.
+	// ErrUnknownStream is returned by every method that returns an error for a
+	// stream not declared in the assembly.
 	ErrUnknownStream = errors.New("changelog: the stream is not declared")
-	// ErrBeforeFloor is returned by Read when after is below Floor-1, so an
-	// entry after it was removed by retention; the returned Page has only Floor
-	// set, which says where the kept entries start.
+	// ErrBeforeFloor is returned by Read and ReadByKey when after is below
+	// Floor-1, so an entry after it was removed by retention (for ReadByKey, an
+	// entry with any Key); the returned Page has only Floor set, which says
+	// where the kept entries start.
 	ErrBeforeFloor = errors.New("changelog: the position is before the retained entries")
 	// ErrStarted is returned by StartAfter for a stream whose Latest is not 0,
 	// because it was appended to or started before, when the position asked

@@ -23,8 +23,8 @@ changelog 是[变更日志](../../../glossary.md)：一个模块在自己的数�
 - **不跨流排序。** 日志位置只在一个流内比较，两个流的条目之间没有先后。需要一个总的先后的事实放进同一个流。
 - **不跨库追加。** 条目只写在数据库功能交付的那个库里，别的连接池上的会话一律拒绝。
 - **不开事务。** 事务由调用方用 GORM（[REF-gorm](../../../references.md)）的 API 开启，本模块在调用方交来的会话上执行语句。
-- **不解释条目。** `Kind`、`Key` 与 `Data` 的含义是写入方与读者之间的约定，本模块只要求 `Data` 是一个 JSON 对象。
-- **不按租户过滤，不认识租户模块。** `Tenant` 是一列字符串，没有租户模型的写入方留空；按它分流归读者。
+- **不解释条目。** `Kind`、`Key` 与 `Data` 的含义是写入方与读者之间的约定，本模块只要求 `Data` 是一个 JSON 对象。按 `Key` 的读取只逐字节比较是否相等，同样不解释它。
+- **不按租户过滤，不认识租户模块。** `Tenant` 是一列字符串，没有租户模型的写入方留空；按它分流归读者。按 `Key` 过滤不是按租户过滤：要按租户分流的读者，或者与写入方约定把租户写进 `Key`，或者在返回的条目上看 `Tenant`。
 - **不经总线，不发布事件。** 追加不在总线上产生事件；要让总线的订阅方也得知的写入方，另行发布，或经事务发件箱暂存。
 - **不替不用读者位置的读者去重。** 只用 `Read`、自己保存位置的读者，位置与结果不在同一个事务里提交时，重读到的条目由它自己处理。
 
@@ -45,7 +45,7 @@ changelog 是[变更日志](../../../glossary.md)：一个模块在自己的数�
 | 登记单元 | 模块名 | 交付 | 构造期依赖 |
 |---|---|---|---|
 | 接口包 `pkg/changelog` | 不登记 | 功能接口、日志流的声明类型、数据类型与哨兵错误 | — |
-| 实现子包 `pkg/changelog/db` | `changelog.db` | 排他地交付 `Log`、`Positions` 与 `Starter`，三者是同一个实例 | `(*db.Database)(nil)`，`(*log.Logger)(nil)` 可选 |
+| 实现子包 `pkg/changelog/db` | `changelog.db` | 排他地交付 `Log`、`Positions`、`Starter` 与 `KeyReader`，都是同一个实例 | `(*db.Database)(nil)`，`(*log.Logger)(nil)` 可选 |
 
 `changelog.db` 的配置命名空间取模块名，有两个输入项：`changelog.db.poll-interval` 是唤醒的轮询间隔，默认 1 秒；`changelog.db.retire-every` 是保留清理的间隔，默认 1 小时。两项都必须为正，否则启动失败并点名该项。
 
@@ -71,6 +71,12 @@ type Starter interface {
     StartAfter(tx *gorm.DB, stream string, after int64) error
 }
 
+// 功能标识为 (*changelog.KeyReader)(nil)。
+type KeyReader interface {
+    ReadByKey(tx *gorm.DB, stream, key string, after int64, limit int) (Page, error)
+    NewestByKey(tx *gorm.DB, stream, key string, limit int) ([]Entry, error)
+}
+
 var ErrNoTransaction error // 会话为 nil，或要求事务的方法拿到的会话不在事务中
 var ErrOtherDatabase error // 会话不在交付的连接池上
 var ErrUnknownStream error // 日志流不在本次运行收集到的声明里
@@ -78,18 +84,18 @@ var ErrBeforeFloor   error // after 小于保留下限减一，其后有条目�
 var ErrStarted       error // 设起点时流已追加过或设过起点，且 Latest 不等于 after
 ```
 
-取用写作 `core.Resolve[changelog.Log](reg)`、`core.Resolve[changelog.Positions](reg)` 与 `core.Resolve[changelog.Starter](reg)`，依赖声明写作 `core.Requirement{Token: (*changelog.Log)(nil)}`、`core.Requirement{Token: (*changelog.Positions)(nil)}` 与 `core.Requirement{Token: (*changelog.Starter)(nil)}`。
+取用写作 `core.Resolve[changelog.Log](reg)`、`core.Resolve[changelog.Positions](reg)`、`core.Resolve[changelog.Starter](reg)` 与 `core.Resolve[changelog.KeyReader](reg)`，依赖声明写作 `core.Requirement{Token: (*changelog.Log)(nil)}`、`core.Requirement{Token: (*changelog.Positions)(nil)}`、`core.Requirement{Token: (*changelog.Starter)(nil)}` 与 `core.Requirement{Token: (*changelog.KeyReader)(nil)}`。只按键读取的模块只声明 `KeyReader`，不必同时声明 `Log`。
 
 **会话的判断与事务发件箱相同。** 是否在事务中，按 GORM 自己的判断；是不是交付的库，按会话出自的连接池判断，而不是按它连到哪个库（见 [outbox](../event/design-event-outbox.md) 的交付的功能）。
 
-| 交给的会话 | `Append`、`StartAfter`、`Claim`、`Commit` | `Read`、`Latest` |
+| 交给的会话 | `Append`、`StartAfter`、`Claim`、`Commit` | `Read`、`Latest`、`ReadByKey`、`NewestByKey` |
 |---|---|---|
 | 交付句柄上的一个事务，只读的事务也算 | 在这个事务里执行 | 在这个事务里执行 |
 | 交付句柄本身，或由它派生、不在事务中的会话 | `ErrNoTransaction`，什么都不写 | 在这个会话上执行 |
 | `nil` | `ErrNoTransaction` | `ErrNoTransaction` |
 | `Open` 自建的连接、宿主自建的句柄、别的装配的句柄上的会话 | `ErrOtherDatabase`，什么都不写 | `ErrOtherDatabase` |
 
-**`Append` 在 `tx` 所在的事务里向 `stream` 追加 `r`，返回它的日志位置。** 条目在事务提交时对别的会话可见，回滚时消失；回滚的追加占过的日志位置可以由下一次追加取用。`r.Data` 为 nil 时记作空对象 `{}`，不是 JSON 对象时返回错误、什么都不写。条目的 `At` 取数据库的时钟，以 UTC 表示。PostgreSQL 上追加持有该流计数行的锁直到事务结束，同一个流的其他追加者等到这个事务结束才取到下一个日志位置。
+**`Append` 在 `tx` 所在的事务里向 `stream` 追加 `r`，返回它的日志位置。** 条目在事务提交时对别的会话可见，回滚时消失；回滚的追加占过的日志位置可以由下一次追加取用。`r.Data` 为 nil 时记作空对象 `{}`，不是 JSON 对象时返回错误、什么都不写。`r.Key` 至多 1024 字节，更长时返回不包装哨兵的错误、什么都不写，两种引擎一致；上限的依据见 [changelog.db](design-changelog-db.md) 的核心数据结构。条目的 `At` 取数据库的时钟，以 UTC 表示。PostgreSQL 上追加持有该流计数行的锁直到事务结束，同一个流的其他追加者等到这个事务结束才取到下一个日志位置。
 
 **`Read` 返回 `stream` 里日志位置大于 `after` 的条目，从旧到新，至多 `limit` 条。** `limit` 小于 1 时返回错误，大于 1000 时按 1000 取；`after` 小于 0 时按 0 处理，空页的 `Next` 也就是 0。返回的 `Page`：
 
@@ -102,6 +108,10 @@ var ErrStarted       error // 设起点时流已追加过或设过起点，且 L
 
 `after` 小于 `Floor - 1` 时，至少有一个日志位置大于 `after` 的条目已被删去：`Read` 返回包装 `ErrBeforeFloor` 的错误，同时返回只填了 `Floor` 的 `Page`，不返回条目；读者从 `Floor - 1` 起读剩下的部分，或按自己的规矩重建。`after` 等于 `Floor - 1` 时照常读取。`Read` 读到的是 `tx` 看得见的条目：在读者自己的事务里，它也看得见这个事务自己追加的条目。
 
+**`ReadByKey` 返回 `stream` 里 `Key` 等于 `key`、日志位置大于 `after` 的条目，从旧到新，至多 `limit` 条。** `key` 与 `Key` 逐字节比较；空串 `key` 匹配 `Key` 为空的条目，不表示不过滤，不过滤的读取用 `Read`。`key` 含 NUL、不是合法 UTF-8 或超过 1024 字节时返回不包装哨兵的错误，`Append` 也不接受这样的 `Key`。`limit` 与 `after` 的规则同 `Read`。日志位置仍是整个流的日志位置：过滤只挑条目，不重新编号，读者位置与按提交顺序可见的保证都不受影响，返回的日志位置可以不连续。返回的 `Page` 里，`Next` 是最后一条的日志位置，没有条目时等于 `after`，不推到 `Latest`，读者下次仍从原处读，推不推进由读者决定；`More` 只数 `Key` 匹配的条目，`Next` 之后只剩别的 `Key` 的条目时为假；`Floor` 是整个流的保留下限，每一次应答都给出。`ErrBeforeFloor` 也按整个流的保留下限判定：`after` 小于 `Floor - 1` 就报，删去的条目里没有这个 `Key` 的也照报，返回只填了 `Floor` 的 `Page`。删去的条目已不在库里，无从判断其中有没有这个 `Key` 的条目，所以这个错误可能早于实际的丢失。`ReadByKey` 读到的是 `tx` 看得见的条目，本事务追加的也在内。
+
+**`NewestByKey` 返回 `stream` 里 `Key` 等于 `key` 的最新的条目，从新到旧，至多 `limit` 条。** `key` 的规则同 `ReadByKey`；`limit` 小于 1 时返回错误，大于 1000 时按 1000 取。它没有 `after`，不报 `ErrBeforeFloor`：返回的是仍保留的条目里最新的几条，保留清理删去的不在其中；没有匹配的条目时返回长度为 0 的切片。它同样读 `tx` 看得见的条目。
+
 **`Latest` 返回所在事务看得见的 `stream` 最高日志位置**，本事务追加的条目也算在内，没有追加过的事务里就是提交过的最高日志位置；从未追加过、也没有设过起点时为 0，设过起点而没有追加过时是起点。保留清理删去条目不让它变小。
 
 **`Changed` 返回一个通道，在某次向 `stream` 追加的事务提交之后关闭。** 读者在 `Read` 之前取它，在 `Read` 与等待之间提交的条目因此不会错过；通道关闭之后再取，得到一个新的通道。PostgreSQL 上追加在事务里经 `pg_notify` 发出通知，提交时送达每一个副本；SQLite 上由本进程在提交之后关闭；每个副本还每隔 `poll-interval` 检查一次各流的 `Latest`，看到变大也关闭。信号丢失只推迟读者，不丢条目；读者也应当不凭信号定期再读。未声明的流得到一个已经关闭的通道，读者随后的 `Read` 得到 `ErrUnknownStream`。
@@ -112,7 +122,7 @@ var ErrStarted       error // 设起点时流已追加过或设过起点，且 L
 
 **`StartAfter` 在 `tx` 里把 `stream` 的起点设为 `after`。** 它只在流从未追加过、也没有设过起点（`Latest` 为 0）时改动：事务提交之后，`Latest` 是 `after`，保留下限是 `after` 加一，下一次 `Append` 得到 `after` 加一，与追加过 `after` 条、随后由保留清理全部删去的流相同；`after` 小于保留下限减一的读取因此得到 `ErrBeforeFloor`。`Latest` 等于 `after` 时它什么都不改，返回 nil，宿主在追加之前重跑同一次迁移不会出错。其余情形，包括流里有条目、已被保留清理清空或已设过起点，且 `after` 不等于 `Latest`，都以包装 `ErrStarted` 的错误拒绝，什么都不改；读者已经读到的位置因此不会因为设起点而遇到 `ErrBeforeFloor`。`after` 为负时返回不包装哨兵的错误。起点在调用方的事务里设定，事务提交时生效，回滚时撤销；它与追加取同一行计数，PostgreSQL 上持有这一行的锁直到事务结束，同一个流上的设起点与追加因此依次排队，与两次追加一样。它不发出唤醒的通知。依赖 `changelog.db` 的模块可以在自己的 `Migrate` 里调用 `StartAfter` 与 `Latest`，不必等它启动，见 [changelog.db](design-changelog-db.md) 的交付的功能。
 
-`Append`、`StartAfter`、`Read`、`Latest`、`Claim` 与 `Commit` 对未声明的流一律返回 `ErrUnknownStream`。数据库自己的错误包着返回，错误链完好；PostgreSQL 上这之后事务提交不了，由调用方回滚。
+`Append`、`StartAfter`、`Read`、`Latest`、`ReadByKey`、`NewestByKey`、`Claim` 与 `Commit` 对未声明的流一律返回 `ErrUnknownStream`。数据库自己的错误包着返回，错误链完好；PostgreSQL 上这之后事务提交不了，由调用方回滚。
 
 ### 日志流的声明
 
@@ -133,7 +143,7 @@ type Stream struct {
 
 ### 对外接口
 
-- `Log`、`Positions`、`Starter`、`Stream`、`Record`、`Entry`、`Page` 与五个哨兵错误是本模块与其他模块之间的接口，上文的语义同属接口。启动失败时的两个哨兵 `ErrInvalidStream` 与 `ErrDuplicateStream` 由 `pkg/changelog/db` 导出。
+- `Log`、`Positions`、`Starter`、`KeyReader`、`Stream`、`Record`、`Entry`、`Page` 与五个哨兵错误是本模块与其他模块之间的接口，上文的语义同属接口。启动失败时的两个哨兵 `ErrInvalidStream` 与 `ErrDuplicateStream` 由 `pkg/changelog/db` 导出。
 - `*gorm.DB` 出现在接口上，GORM 的不兼容升级直达写入方与读者，与数据库功能相同（[ADR-module-packaging](../../../adr/adr-module-packaging.md)）。
 - 本模块的表属于本模块，宿主不读写它们。
 
@@ -313,8 +323,9 @@ PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流�
 | 会话不在交付的连接池上 | `ErrOtherDatabase`，什么都不写 |
 | 日志流未声明 | `ErrUnknownStream` |
 | `after` 小于保留下限减一 | 包装 `ErrBeforeFloor` 的错误，`Page.Floor` 给出保留下限 |
+| `ReadByKey` 的 `after` 小于保留下限减一，删去的条目里没有这个 `Key` 的 | 也是包装 `ErrBeforeFloor` 的错误，`Page.Floor` 给出保留下限 |
 | 设起点时流已追加过或设过起点，且 `Latest` 不等于要设的起点（条目全被保留清理删去的流也在内） | 包装 `ErrStarted` 的错误，什么都不改 |
-| `Data` 不是 JSON 对象，`limit` 小于 1，`consumer` 为空，`pos` 为负，起点为负或等于 int64 的最大值 | 错误，什么都不写；不包装哨兵，属于调用方的缺陷 |
+| `Data` 不是 JSON 对象，`limit` 小于 1，`Key` 或 `key` 超过 1024 字节，`key` 含 NUL 或不是合法 UTF-8，`consumer` 为空，`pos` 为负，起点为负或等于 int64 的最大值 | 错误，什么都不写；不包装哨兵，属于调用方的缺陷 |
 | 数据库的错误（表不在、权限不够、事务已经失败） | 包着数据库错误的错误；PostgreSQL 上此后事务提交不了，由调用方回滚 |
 | 等计数行或读者行的锁 | 等到锁释放；调用方的上下文结束或数据库的锁等待设置到期时，以相应的错误失败 |
 | 声明不成形、流名重复 | 启动失败，错误包装 `ErrInvalidStream` 或 `ErrDuplicateStream` |
@@ -327,13 +338,14 @@ PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流�
 - **读者位置超过 `Latest` 时不报错。** 库从备份恢复之后，读者位置可能大于流里提交过的最高日志位置；`Read` 返回空页，直到新条目的日志位置越过它，本模块不判定这种情形。
 - **恢复之后日志位置会重复使用，经适配器订阅的客户端可能漏掉新条目。** 库从较早的备份恢复或者重建成空库之后，新条目从恢复时的 `Latest` 加一起编号。客户端的事件位置 c 大于恢复时的 `Latest` 时：在新条目的日志位置达到 c 之前读取，适配器读不到条目而 c 大于 `Latest`，这一页置 `Truncated`，客户端从保留下限之前重新读起；新条目达到 c 之后才读取，c 不再大于 `Latest`，适配器从 c 之后照常读，恢复时的 `Latest` 加一到 c 的新条目当作已经读过，不再给出。适配器分不出这两种情形。宿主不能丢这些事件时，在恢复之后让客户端从头或者从某个时刻起重新订阅。
 - **`At` 不是排序的依据。** 它取数据库的时钟，日志位置较大的条目可以带着较早的 `At`。
+- **`ReadByKey` 的 `ErrBeforeFloor` 可能早于实际的丢失。** 它按整个流的保留下限判定，删去的条目里没有这个 `Key` 的也报；读者据此重建时，可能重建了其实没有缺失的部分。
 
 ## 并发与事务边界
 
 - **追加、设起点、认领与提交读者位置在调用方的事务里、调用方的连接上进行**，不另取连接。
 - **PostgreSQL 上同一个流的追加者与设起点者依次排队，同一个读者的认领者依次排队**；不同的流、不同的读者之间互不等待。
 - PostgreSQL 上 `Append` 要求调用方事务为 READ COMMITTED：在 REPEATABLE READ 或 SERIALIZABLE 下，同一流的并发追加以序列化失败报错。
-- **`Log`、`Positions` 与 `Starter` 的方法可被多个协程并发调用**，`Changed` 交出的通道可被多个协程同时等待。
+- **`Log`、`Positions`、`Starter` 与 `KeyReader` 的方法可被多个协程并发调用**，`Changed` 交出的通道可被多个协程同时等待。
 - **本模块自己发出的写入只有保留清理**，每条删除语句自成一个事务；监听连接不在任何事务里。
 
 ## 实现状态
@@ -341,5 +353,6 @@ PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流�
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 功能接口、日志流的声明类型、数据类型与哨兵错误 | 已实现 | `pkg/changelog/changelog.go` `Log`、`Positions`、`Starter`、`Stream`、`Record`、`Entry`、`Page`、`ErrNoTransaction`、`ErrOtherDatabase`、`ErrUnknownStream`、`ErrBeforeFloor`、`ErrStarted` |
+| 按 `Key` 过滤的读取 | 已实现 | `pkg/changelog/changelog.go` `KeyReader` |
 | 适配器：把日志的一个流做成 MCP 事件的来源 | 已实现 | `pkg/changelog/eventsource` `New` |
 | 适配器按订阅给出的立即核对、写出回执与释放 | 已实现 | `pkg/changelog/eventsource` `Subscription` |

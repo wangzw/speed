@@ -131,6 +131,7 @@ type liveAssembly struct {
 	log       changelog.Log
 	positions changelog.Positions
 	starter   changelog.Starter
+	keyReader changelog.KeyReader
 	database  db.Database
 }
 
@@ -157,11 +158,17 @@ func startAssembly(t *testing.T, spec assemblySpec) *liveAssembly {
 				if err != nil {
 					return err
 				}
+				keyCap, err := core.Resolve[changelog.KeyReader](reg)
+				if err != nil {
+					return err
+				}
 				dbCap, err := core.Resolve[db.Database](reg)
 				if err != nil {
 					return err
 				}
-				delivered <- &liveAssembly{log: logCap, positions: posCap, starter: starterCap, database: dbCap}
+				delivered <- &liveAssembly{
+					log: logCap, positions: posCap, starter: starterCap, keyReader: keyCap, database: dbCap,
+				}
 				<-release
 				return nil
 			},
