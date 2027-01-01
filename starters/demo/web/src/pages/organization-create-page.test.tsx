@@ -92,9 +92,9 @@ function sessionFor(displayName: string) {
 async function createOrganization(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
-  await user.type(await screen.findByLabelText(orgEn.fields.name), 'team')
+  await user.type(await screen.findByRole('textbox', { name: orgEn.fields.name }), 'team')
   await user.type(
-    screen.getByLabelText(orgEn.fields.displayName),
+    screen.getByRole('textbox', { name: orgEn.fields.displayName }),
     CREATED_NAME,
   )
   await user.click(screen.getByRole('button', { name: orgEn.submit }))

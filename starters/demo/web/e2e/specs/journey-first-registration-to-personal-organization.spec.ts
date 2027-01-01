@@ -231,7 +231,8 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       }),
     ).toBeVisible()
 
-    const nameField = page.getByLabel(copy('orgCreateUi', 'fields.name'), {
+    const nameField = page.getByRole('textbox', {
+      name: copy('orgCreateUi', 'fields.name'),
       exact: true,
     })
     const submit = page.getByRole('button', {
@@ -240,7 +241,10 @@ test('first-registration: a new visitor reaches a personal organization, and occ
     })
     await nameField.fill('acme')
     await page
-      .getByLabel(copy('orgCreateUi', 'fields.displayName'), { exact: true })
+      .getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.displayName'),
+        exact: true,
+      })
       .fill(ORGANIZATION_DISPLAY_NAME)
     await submit.click()
 

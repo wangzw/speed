@@ -2940,10 +2940,16 @@ async function createOrganization(
     }),
   ).toBeVisible()
   await page
-    .getByLabel(copy('orgCreateUi', 'fields.name'), { exact: true })
+    .getByRole('textbox', {
+      name: copy('orgCreateUi', 'fields.name'),
+      exact: true,
+    })
     .fill(input.name)
   await page
-    .getByLabel(copy('orgCreateUi', 'fields.displayName'), { exact: true })
+    .getByRole('textbox', {
+      name: copy('orgCreateUi', 'fields.displayName'),
+      exact: true,
+    })
     .fill(input.displayName)
   if (input.description !== undefined) {
     await page
@@ -3712,10 +3718,16 @@ test.describe('the organization profile page belongs to its owner', () => {
       }),
     ).toBeVisible()
     await page
-      .getByLabel(copy('orgCreateUi', 'fields.name'), { exact: true })
+      .getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.name'),
+        exact: true,
+      })
       .fill(OWNED_NAME)
     await page
-      .getByLabel(copy('orgCreateUi', 'fields.displayName'), { exact: true })
+      .getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.displayName'),
+        exact: true,
+      })
       .fill(OWNED_DISPLAY_NAME)
     await page
       .getByRole('button', { name: copy('orgCreateUi', 'submit'), exact: true })

@@ -351,14 +351,14 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       ).toBeVisible()
 
       const form = createSection(page)
-      const nameField = form.getByLabel(
-        copy('orgCreateUi', 'fields.name'),
-        { exact: true },
-      )
-      const displayNameField = form.getByLabel(
-        copy('orgCreateUi', 'fields.displayName'),
-        { exact: true },
-      )
+      const nameField = form.getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.name'),
+        exact: true,
+      })
+      const displayNameField = form.getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.displayName'),
+        exact: true,
+      })
       const descriptionField = form.getByLabel(
         copy('orgCreateUi', 'fields.description'),
         { exact: true },
@@ -1651,10 +1651,16 @@ test.describe('the platform lifecycle delete', () => {
     const form = createSection(page)
     await expect(form.getByLabel(/identifier/i)).toHaveCount(0)
     await form
-      .getByLabel(copy('orgCreateUi', 'fields.name'), { exact: true })
+      .getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.name'),
+        exact: true,
+      })
       .fill(LIFECYCLE_TENANT_NAME)
     await form
-      .getByLabel(copy('orgCreateUi', 'fields.displayName'), { exact: true })
+      .getByRole('textbox', {
+        name: copy('orgCreateUi', 'fields.displayName'),
+        exact: true,
+      })
       .fill(LIFECYCLE_TENANT_DISPLAY_NAME)
     await form
       .getByLabel(copy('orgCreateUi', 'fields.description'), { exact: true })
@@ -1888,13 +1894,14 @@ test.describe('the platform lifecycle delete', () => {
       }),
     ).toBeVisible()
     const again = createSection(page)
-    const nameField = again.getByLabel(copy('orgCreateUi', 'fields.name'), {
+    const nameField = again.getByRole('textbox', {
+      name: copy('orgCreateUi', 'fields.name'),
       exact: true,
     })
-    const displayNameField = again.getByLabel(
-      copy('orgCreateUi', 'fields.displayName'),
-      { exact: true },
-    )
+    const displayNameField = again.getByRole('textbox', {
+      name: copy('orgCreateUi', 'fields.displayName'),
+      exact: true,
+    })
     const submit = again.getByRole('button', {
       name: copy('adminUi', 'tenants.create.submit'),
       exact: true,

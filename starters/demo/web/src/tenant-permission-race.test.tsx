@@ -180,9 +180,9 @@ describe('the tenant permission set across a selection switch', () => {
       expect(screen.getByTestId('read-state')).toHaveTextContent('settled')
     })
 
-    await user.type(screen.getByLabelText(orgEn.fields.name), 'team')
+    await user.type(screen.getByRole('textbox', { name: orgEn.fields.name }), 'team')
     await user.type(
-      screen.getByLabelText(orgEn.fields.displayName),
+      screen.getByRole('textbox', { name: orgEn.fields.displayName }),
       'E2E Team',
     )
     await user.click(screen.getByRole('button', { name: orgEn.submit }))
