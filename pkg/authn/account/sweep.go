@@ -168,6 +168,10 @@ func (p *product) sweepUnverified(ctx context.Context) (int64, error) {
 		for _, id := range ids {
 			deleted, err := p.deleteUnverified(ctx, authn.AccountID(id), horizon)
 			if err != nil {
+				// The hooks run under a context the stop does not cancel, so their failure is reported even then.
+				if errors.Is(ctx.Err(), context.Canceled) && !errors.Is(err, authn.ErrCleanupIncomplete) {
+					return total, ctx.Err()
+				}
 				// The account is tombstoned even when a lifecycle hook failed.
 				if firstErr == nil {
 					firstErr = err

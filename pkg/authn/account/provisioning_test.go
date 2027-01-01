@@ -1,6 +1,7 @@
 package account
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -235,6 +236,87 @@ func TestTheUnverifiedSweepProvisionsTheDeletionInsideItsTransaction(t *testing.
 			t.Fatalf("the sweep handed the deletion seam %+v, want the idle registration's facts", calls)
 		}
 	})
+}
+
+// lapsing reports the end of its context as a passed deadline, so a case can let
+// a deadline pass in the middle of a sweep without waiting on the clock.
+type lapsing struct{ context.Context }
+
+func (l lapsing) Err() error {
+	if l.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// TestAnUnverifiedSweepTheStopCancelsReportsNoFailure checks that a deletion the
+// stop cancels ends the pass with the context's error and reports nothing, while
+// a deadline, a failing deletion, a cancellation error under a live context and a
+// hook that failed before the stop are still reported at Error.
+func TestAnUnverifiedSweepTheStopCancelsReportsNoFailure(t *testing.T) {
+	cases := []struct {
+		name string
+		ends error // how the sweep's context ends during the first deletion; nil keeps it live
+		fail error // what the deletion fails with in place of the context's error
+		hook bool  // the deletion commits and its hook fails, and the context ends in between
+		want bool
+	}{
+		{name: "the stop cancels the deletion", ends: context.Canceled},
+		{name: "the deletion runs past a deadline", ends: context.DeadlineExceeded, want: true},
+		{name: "the deletion fails under a live context", fail: errors.New("the database is down"), want: true},
+		{
+			name: "the deletion fails with a cancellation under a live context",
+			fail: fmt.Errorf("a statement: %w", context.Canceled), want: true,
+		},
+		{name: "a hook fails after the stop", ends: context.Canceled, hook: true, want: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			forEachDialect(t, func(t *testing.T, h *harness) {
+				h.openSelfRegistration()
+				for _, name := range []string{"first", "second"} {
+					account := h.mustRegister(name, name+"@example.com", "password123")
+					if c.hook {
+						h.hook.fail("deleted:"+account.ID.String(), errors.New("a hook is down"))
+					}
+				}
+				h.clock.advance(defaults.UnverifiedTTL + time.Hour)
+
+				live, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				ctx := live
+				if errors.Is(c.ends, context.DeadlineExceeded) {
+					ctx = lapsing{live}
+				}
+				end := func() {
+					if c.ends != nil {
+						cancel()
+					}
+				}
+				seam := provisioningtest.New()
+				seam.OnDelete = func(ctx context.Context, _ *gorm.DB, _ provisioning.AccountFacts) error {
+					if c.hook {
+						provisioning.AfterCommitOf(ctx).Add(func(context.Context) error { end(); return nil })
+						return nil
+					}
+					end()
+					return cmp.Or(c.fail, ctx.Err())
+				}
+				h.p.provisioning = seam
+
+				_, err := h.p.sweepUnverified(ctx)
+				if got := len(h.logs.lines("level=ERROR", "could not be cleaned up fully")) > 0; got != c.want {
+					t.Errorf("the sweep reported the deletion = %v, want %v:\n%s", got, c.want, h.logs.String())
+				}
+				if _, held := h.p.reported["sweep unverified accounts"]; held != c.want {
+					t.Errorf("the failure is held as reported = %v, want %v", held, c.want)
+				}
+				if !c.want && !errors.Is(err, context.Canceled) {
+					t.Errorf("the cancelled sweep returned %v, want context.Canceled", err)
+				}
+			})
+		})
+	}
 }
 
 // Work handed to the after-commit collector runs once the transaction commits, so it reads the committed account.

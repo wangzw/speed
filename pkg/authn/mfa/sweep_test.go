@@ -86,7 +86,7 @@ func TestTheSweepGoesOnPastOneBatch(t *testing.T) {
 		old := r.clock.read().Add(-3 * time.Hour).UTC()
 		total := sweepBatch + 250
 		err := r.h.Transaction(func(tx *gorm.DB) error {
-			for i := 0; i < total; i++ {
+			for i := range total {
 				if err := tx.Exec("INSERT INTO authn_factors (id, account_id, kind, label, status, created_at) VALUES (?, ?, 'totp', '', 0, ?)",
 					fmt.Sprintf("bulk-%05d", i), "acct-bulk", old).Error; err != nil {
 					return err
@@ -346,7 +346,7 @@ func TestTheSweepReturnsWhenAFullBatchRemovesNothing(t *testing.T) {
 		t.Fatalf("creating the trigger: %v", err)
 	}
 	err := r.h.Transaction(func(tx *gorm.DB) error {
-		for i := 0; i < sweepBatch; i++ {
+		for i := range sweepBatch {
 			if err := tx.Exec("INSERT INTO authn_factors (id, account_id, kind, label, status, created_at) "+
 				"VALUES (?, ?, 'totp', '', 0, ?)", fmt.Sprintf("keep-%05d", i), "acct-keep", old).Error; err != nil {
 				return err
@@ -372,5 +372,82 @@ func TestTheSweepReturnsWhenAFullBatchRemovesNothing(t *testing.T) {
 	}
 	if sweepErr != nil || removed != 0 {
 		t.Errorf("Sweep = %d, %v, want 0 and no error", removed, sweepErr)
+	}
+}
+
+// lapsing reports the end of its context as a passed deadline, so a case can let
+// a deadline pass in the middle of a call without waiting on the clock.
+type lapsing struct{ context.Context }
+
+func (l lapsing) Err() error {
+	if l.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// TestTheDataOfADeletedPendingRowIsRemovedAfterItsCallerEnds checks that once a
+// pending row is deleted, the factor's own data is removed under a bounded
+// context that does not end with the caller's, so neither the stop in the sweep
+// nor a caller that goes away in Abandon leaves it behind, while a removal that
+// fails, fails with a cancellation of its own or runs past its own bound is still
+// logged at Warn.
+func TestTheDataOfADeletedPendingRowIsRemovedAfterItsCallerEnds(t *testing.T) {
+	callers := []struct {
+		name string
+		call func(r *rig, ctx context.Context, id string)
+	}{
+		{"the sweep", func(r *rig, ctx context.Context, _ string) { _, _ = r.p.Sweep(ctx) }},
+		{"an abandoned flow", func(r *rig, ctx context.Context, id string) {
+			_ = r.p.Abandon(ctx, privateFlow(acct, wrapPrivate(id, nil)))
+		}},
+	}
+	cases := []struct {
+		name string
+		ends error // how the caller's context ends while the factor removes its data; nil keeps it live
+		fail error // what the removal fails with in place of its own context's error
+		warn bool
+	}{
+		{name: "the caller is cancelled", ends: context.Canceled},
+		{name: "the caller's deadline passes", ends: context.DeadlineExceeded},
+		{name: "the removal fails", fail: errors.New("the seed store is down"), warn: true},
+		{name: "the removal fails with a cancellation of its own", fail: fmt.Errorf("a statement: %w", context.Canceled), warn: true},
+		{name: "the removal runs past its own bound", fail: context.DeadlineExceeded, warn: true},
+	}
+	for _, caller := range callers {
+		for _, c := range cases {
+			t.Run(caller.name+"/"+c.name, func(t *testing.T) {
+				onEachDialect(t, []authn.FactorKind{authn.FactorTOTP}, func(t *testing.T, r *rig) {
+					totp := r.p.factors[authn.FactorTOTP].(*fakeFactor)
+					id := r.insertRow(acct, authn.FactorTOTP, authn.FactorPending, r.clock.read().Add(-2*time.Hour), nil)
+					live, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					ctx := live
+					if errors.Is(c.ends, context.DeadlineExceeded) {
+						ctx = lapsing{live}
+					}
+					totp.removeFn = func(ctx context.Context, _ authn.AccountID, _ authn.FactorRecord) error {
+						if c.ends == nil {
+							return c.fail
+						}
+						cancel()
+						if deadline, bounded := ctx.Deadline(); !bounded || time.Until(deadline) > 2*time.Second {
+							t.Errorf("the removal ran under the deadline %v (set: %v), want one at most the design's two seconds away",
+								deadline, bounded)
+						}
+						return ctx.Err()
+					}
+
+					caller.call(r, ctx, id)
+					if warned := len(r.logs.lines("level=WARN", "the data a factor kept")); (warned == 1) != c.warn || warned > 1 {
+						t.Errorf("the removal was logged at Warn %d time(s), want a Warn = %v:\n%s", warned, c.warn, r.logs.String())
+					}
+					if _, there := r.status(id); there || len(totp.removed) != 1 {
+						t.Errorf("the row is there = %v and the factor removed %v, want the row gone and its data removed once",
+							there, totp.removed)
+					}
+				})
+			})
+		}
 	}
 }

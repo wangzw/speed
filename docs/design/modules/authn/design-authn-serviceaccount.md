@@ -322,7 +322,7 @@ CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id)
 
 ### 清扫
 
-`Start` 起一个常驻协程，每小时批量删除 `expires_at` 或 `revoked_at` 早于 `now - secret-retention` 的行，每批至多 1000 行；每个副本都跑，条件删除互不冲突。删除一行之前先调 `Sessions.RevokeCredential` 撤销它的 `service` 种会话，调用失败只记 Warn，这一行留到下一轮。密钥撤销时没能补完的会话撤销，最晚在清扫这一行时补完；到期密钥的会话行也由此转为已撤销，随后由 `authn.session` 的清扫删除。
+`Start` 起一个常驻协程，每小时批量删除 `expires_at` 或 `revoked_at` 早于 `now - secret-retention` 的行，每批至多 1000 行；每个副本都跑，条件删除互不冲突。删除一行之前先调 `Sessions.RevokeCredential` 撤销它的 `service` 种会话，调用失败只记 Warn，这一行留到下一轮；失败是因为 `Stop` 取消了清扫时不记 Warn，这一轮就此结束（见 [design-authn-failure](design-authn-failure.md#其他失败语义)）。密钥撤销时没能补完的会话撤销，最晚在清扫这一行时补完；到期密钥的会话行也由此转为已撤销，随后由 `authn.session` 的清扫删除。
 
 ### 必须由测试守住的性质
 

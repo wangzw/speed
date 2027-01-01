@@ -2,6 +2,7 @@ package serviceaccount
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -113,6 +114,9 @@ func (p *product) sweepSecrets(ctx context.Context) (int, error) {
 				reason = authn.ReasonExpired
 			}
 			if err := p.sessions.RevokeCredential(ctx, row.ID, reason); err != nil {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return total, ctx.Err()
+				}
 				p.logger.Warn("authn: "+ModuleName+": revoking the session of a swept service secret failed; "+
 					"the row is left for the next round",
 					slog.String("secret", row.ID), slog.String("cause", err.Error()))

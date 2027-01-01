@@ -694,6 +694,81 @@ func TestSweepRevokesBeforeDeletingAndRetainsFailedRows(t *testing.T) {
 	}
 }
 
+// lapsing reports the end of its context as a passed deadline, so a case can let
+// a deadline pass in the middle of a sweep without waiting on the clock.
+type lapsing struct{ context.Context }
+
+func (l lapsing) Err() error {
+	if l.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// TestARevocationTheStopCancelsEndsTheSweepWithoutAWarning checks that a
+// revocation failed by the stop cancelling the sweep ends the sweep with the
+// context's error and no Warn, while a deadline, a failing session store and a
+// cancellation error under a live context are still logged at Warn and the sweep
+// goes on to the next row. Every row stays for the next round.
+func TestARevocationTheStopCancelsEndsTheSweepWithoutAWarning(t *testing.T) {
+	cases := []struct {
+		name string
+		ends error // how the sweep's context ends during the first revocation; nil keeps it live
+		fail error
+		warn bool
+	}{
+		{name: "the stop cancels the revocation", ends: context.Canceled, fail: context.Canceled},
+		{name: "the revocation runs past a deadline", ends: context.DeadlineExceeded, fail: context.DeadlineExceeded, warn: true},
+		{name: "the revocation fails under a live context", fail: errors.New("session store down"), warn: true},
+		{
+			name: "the revocation fails with a cancellation under a live context",
+			fail: fmt.Errorf("a statement: %w", context.Canceled), warn: true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			old := h.clock.read().Add(-2000 * time.Hour)
+			for _, id := range []string{"expired-a", "expired-b"} {
+				row := secretRow{ID: id, AccountID: "svc", SecretHash: digestSecret("spd_cs_" + id), CreatedAt: old, ExpiresAt: &old}
+				if err := h.handle.Create(&row).Error; err != nil {
+					t.Fatalf("inserting %s: %v", id, err)
+				}
+			}
+			live, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx := live
+			if errors.Is(c.ends, context.DeadlineExceeded) {
+				ctx = lapsing{live}
+			}
+			h.sessions.revokeErr = c.fail
+			h.sessions.onRevoke = func(string) {
+				if c.ends != nil {
+					cancel()
+				}
+			}
+
+			_, err := h.p.sweepSecrets(ctx)
+			warned := 0
+			for line := range strings.SplitSeq(h.logs.String(), "\n") {
+				if strings.Contains(line, "level=WARN") && strings.Contains(line, "revoking the session of a swept service secret failed") {
+					warned++
+				}
+			}
+			switch {
+			case c.warn && (warned != 2 || len(h.sessions.revokes) != 2):
+				t.Errorf("the sweep warned %d time(s) over %d revocation(s), want a Warn for each of the two rows", warned, len(h.sessions.revokes))
+			case !c.warn && (warned != 0 || len(h.sessions.revokes) != 1 || !errors.Is(err, context.Canceled)):
+				t.Errorf("the cancelled sweep warned %d time(s) over %d revocation(s) and returned %v, want no Warn, "+
+					"one revocation and context.Canceled", warned, len(h.sessions.revokes), err)
+			}
+			if n := h.rowCount(tableSecrets, ""); n != 2 {
+				t.Errorf("the sweep left %d row(s), want both for the next round", n)
+			}
+		})
+	}
+}
+
 // TestSweepProcessesAtMostOneThousandRowsPerBatch checks that the sweep reads at most one thousand rows per batch.
 func TestSweepProcessesAtMostOneThousandRowsPerBatch(t *testing.T) {
 	h := newHarness(t)

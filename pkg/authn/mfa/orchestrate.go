@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/step"
@@ -389,11 +390,19 @@ func (m *product) dropPending(ctx context.Context, rec authn.FactorRecord) {
 	}
 }
 
+// cleanupTimeout bounds the removal of a factor's own data after its pending row
+// is deleted, which does not end with its caller's context because no later
+// sweep finds data whose row is gone; two seconds keeps a removal under way at a
+// stop well inside the stop's five-second wait.
+const cleanupTimeout = 2 * time.Second
+
 func (m *product) cleanKind(ctx context.Context, rec authn.FactorRecord) {
 	factor, present := m.factors[rec.Kind]
 	if !present {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
 	if err := factor.Remove(ctx, rec.Account, rec); err != nil {
 		m.logger.Warn(ModuleName+": the data a factor kept for a removed row could not be removed",
 			slog.String("account", string(rec.Account)), slog.String("factor", rec.ID),
