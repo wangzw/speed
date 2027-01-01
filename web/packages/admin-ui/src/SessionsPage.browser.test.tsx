@@ -330,6 +330,44 @@ describe('SessionsPage device detail wrapping in Chromium', () => {
   }
 })
 
+describe('SessionsPage account selector width in Chromium', () => {
+  it('shows a chosen "name (username)" label whole at 1512x982', async () => {
+    await page.viewport(1512, 982)
+    const operator = accountFixture({
+      id: 'acc-op',
+      display_name: 'Demo Operator',
+      identifiers: [
+        { id: 'id-op', kind: 'username', value: 'operator', proven: false, sign_in: true, contact: false, default_contact: false },
+      ],
+    })
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: [operator], next_cursor: '' }),
+        listAccountSessions: () => Promise.resolve([sessionRow('sess-op')]),
+      }),
+    )
+    renderWithProviders(<SessionsPage />, { operations, language: 'zh-CN' })
+
+    const user = userEvent.setup()
+    await chooseAccount(
+      user,
+      zhCN.sessions.accountLabel,
+      'Demo',
+      'Demo Operator (operator)',
+    )
+    await document.fonts.ready
+    const input = screen.getByRole('combobox', {
+      name: zhCN.sessions.accountLabel,
+    })
+    expect(input).toHaveValue('Demo Operator (operator)')
+    expect(
+      input.scrollWidth,
+      'the chosen label overflows the account box',
+    ).toBeLessThanOrEqual(input.clientWidth)
+  })
+})
+
 describe('SessionsPage current-session chip at phone width in Chromium', () => {
   it('keeps the current-session chip inside the device cell and truncates the device name', async () => {
     await page.viewport(390, 844)

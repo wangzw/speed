@@ -377,7 +377,7 @@ export function SessionsPage() {
 
       <SectionCard sx={{ mb: 3 }}>
         <SelectorRow
-          selectorMaxWidth={260}
+          selectorMaxWidth={400}
           trailing={
             <RefreshButton
               busy={pageRefresh.busy}
