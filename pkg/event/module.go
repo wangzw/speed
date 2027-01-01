@@ -211,9 +211,9 @@ func (s Spec[C]) logger(reg *core.Registry) (*slog.Logger, error) {
 	return delivered.Named(s.ModuleName), nil
 }
 
-// stopper is what an implementation's product implements to end its service at
-// the stop stage: publishing is refused, delivery ends, and running subscribers
-// get a bounded time.
+// stopper is what an implementation's product implements to end its reading at
+// the stop stage: delivery from its backend ends, and running subscribers get a
+// bounded time.
 type stopper interface {
 	Stop(ctx context.Context) error
 }

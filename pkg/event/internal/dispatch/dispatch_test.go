@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -262,6 +263,9 @@ func TestAStopBeforeTheStartStageIsClean(t *testing.T) {
 	if err := tbl.Stop(); err != nil {
 		t.Fatalf("Stop on a table that never froze: %v", err)
 	}
+	if err := tbl.Accepting(); !errors.Is(err, event.ErrClosed) {
+		t.Fatalf("Accepting after the stop stage of a table that never froze: %v, want ErrClosed", err)
+	}
 	if err := tbl.Close(); err != nil {
 		t.Fatalf("Close on a table that never froze: %v", err)
 	}
@@ -286,6 +290,230 @@ func TestNoReaderStartsAfterTheStopStage(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if ran.Load() {
 		t.Fatal("a reader started after the stop stage")
+	}
+}
+
+// TestAPublishFromARunningSubscriberIsAcceptedDuringTheStopStage pins that the
+// stop stage ends reading, not acceptance: only Close refuses a publish.
+func TestAPublishFromARunningSubscriberIsAcceptedDuringTheStopStage(t *testing.T) {
+	tbl := newTable()
+	entered, release := make(chan struct{}), make(chan struct{})
+	accepted := make(chan error, 1)
+	tbl.Subscribe("t", "test", func(context.Context, event.Event) error {
+		close(entered)
+		<-release
+		accepted <- tbl.Accepting()
+		return nil
+	})
+	tbl.Freeze(context.Background())
+	tbl.Go(func(_, handling context.Context) { tbl.Deliver(handling, event.Event{Type: "t"}) })
+	select {
+	case <-entered:
+	case <-time.After(coretest.Scale(10 * time.Second)):
+		t.Fatal("timed out waiting for the subscriber to start")
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- tbl.Stop() }()
+	awaitStopStage(t, tbl)
+	close(release)
+	if err := <-accepted; err != nil {
+		t.Fatalf("a publish from a subscriber running at the stop stage was refused: %v", err)
+	}
+	if err := <-stopped; err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := tbl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := tbl.Accepting(); !errors.Is(err, event.ErrClosed) {
+		t.Fatalf("Accepting after Close: %v, want ErrClosed", err)
+	}
+}
+
+// awaitStopStage waits until tbl's stop stage has begun.
+func awaitStopStage(t *testing.T, tbl *Table) {
+	t.Helper()
+	for deadline := time.Now().Add(coretest.Scale(10 * time.Second)); ; time.Sleep(time.Millisecond) {
+		tbl.mu.Lock()
+		begun := tbl.stage != accepting
+		tbl.mu.Unlock()
+		if begun {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stop stage never began")
+		}
+	}
+}
+
+func noWrite(context.Context, event.Event, []byte) error { return nil }
+
+func await[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(coretest.Scale(10 * time.Second)):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+// TestTheStageIsReadOnceTheWriteHasSucceeded pins when a publish is handed to
+// this replica's subscribers: after its write, by the stage at that moment.
+func TestTheStageIsReadOnceTheWriteHasSucceeded(t *testing.T) {
+	tbl := newTable()
+	var ran atomic.Int32
+	tbl.Subscribe("t", "test", func(context.Context, event.Event) error {
+		ran.Add(1)
+		return nil
+	})
+	tbl.Freeze(context.Background())
+	publish := func(write func(context.Context, event.Event, []byte) error) error {
+		return tbl.Publish(context.Background(), event.Event{Type: "t"}, []byte("null"), write)
+	}
+	if err := publish(func(context.Context, event.Event, []byte) error { return tbl.Stop() }); err != nil {
+		t.Fatalf("a publish whose write ended after the stop stage began: %v, want it accepted", err)
+	}
+	if n := ran.Load(); n != 1 {
+		t.Fatalf("a publish whose write ended after the stop stage began reached the subscriber %d times, want 1", n)
+	}
+	failed := errors.New("the backend refused the write")
+	if err := publish(func(context.Context, event.Event, []byte) error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("a publish whose write failed: %v, want the write's error", err)
+	}
+	if err := publish(func(context.Context, event.Event, []byte) error { return tbl.Close() }); err != nil {
+		t.Fatalf("a publish whose write ended after Close began: %v, want it accepted", err)
+	}
+	if n := ran.Load(); n != 2 {
+		t.Fatalf("the subscriber ran %d times, want 2: once for each publish whose write succeeded", n)
+	}
+	if err := publish(noWrite); !errors.Is(err, event.ErrClosed) {
+		t.Fatalf("a publish after Close: %v, want ErrClosed", err)
+	}
+}
+
+// TestAHandoverCarriesWhatTheWriteCarried pins what this replica's subscribers
+// get once the bus is past its stop stage: the identifier, tenant and tracing
+// context written, and the payload decoded as a transport's reader decodes it.
+func TestAHandoverCarriesWhatTheWriteCarried(t *testing.T) {
+	tbl := newTable()
+	got := make(chan event.Event, 1)
+	tbl.Subscribe("t", "test", func(_ context.Context, evt event.Event) error {
+		got <- evt
+		return nil
+	})
+	tbl.Freeze(context.Background())
+	if err := tbl.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	type deal struct {
+		Amount int64 `json:"amount"`
+	}
+	published := event.Event{
+		Type: "t", TenantID: "tenant-a", Payload: deal{Amount: 9007199254740993},
+		TraceContext: map[string]string{"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
+	}
+	payload, err := json.Marshal(published.Payload)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var written event.Event
+	record := func(_ context.Context, evt event.Event, _ []byte) error {
+		written = evt
+		return nil
+	}
+	if err := tbl.Publish(context.Background(), published, payload, record); err != nil {
+		t.Fatalf("Publish after the stop stage: %v", err)
+	}
+	handed := await(t, "the handover", got)
+	if written.ID == "" || handed.ID != written.ID {
+		t.Errorf("the subscriber got identifier %q, want the one written, %q", handed.ID, written.ID)
+	}
+	if handed.TenantID != written.TenantID {
+		t.Errorf("the subscriber got tenant %q, want the one written, %q", handed.TenantID, written.TenantID)
+	}
+	if !maps.Equal(handed.TraceContext, written.TraceContext) {
+		t.Errorf("the subscriber got tracing context %v, want the one written, %v", handed.TraceContext, written.TraceContext)
+	}
+	fields, ok := handed.Payload.(map[string]any)
+	if !ok {
+		t.Fatalf("the subscriber got a %T payload, want the map[string]any a reader decodes", handed.Payload)
+	}
+	if n, ok := fields["amount"].(json.Number); !ok || n.String() != "9007199254740993" {
+		t.Errorf("the payload's amount is %#v, want json.Number(\"9007199254740993\")", fields["amount"])
+	}
+}
+
+// TestAHandoverEndsWithTheGraceItWasMadeIn pins the context of a handover: inside
+// the grace it ends when the grace runs out, even on a publisher's context
+// stripped of its cancellation; once the stop stage has returned it is the
+// publisher's own, which Close does not end.
+func TestAHandoverEndsWithTheGraceItWasMadeIn(t *testing.T) {
+	tbl := newTable()
+	tbl.grace = 100 * time.Millisecond
+	entered, release := make(chan struct{}), make(chan struct{})
+	republished, nested := make(chan error, 1), make(chan error, 1)
+	var afterStop atomic.Bool
+	handedAfter := make(chan context.Context, 1)
+	tbl.Subscribe("t", "test", func(ctx context.Context, _ event.Event) error {
+		close(entered)
+		<-release
+		republished <- tbl.Publish(context.WithoutCancel(ctx), event.Event{Type: "again"}, []byte("null"), noWrite)
+		return nil
+	})
+	tbl.Subscribe("again", "test", func(ctx context.Context, _ event.Event) error {
+		if afterStop.Load() {
+			handedAfter <- ctx
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			nested <- ctx.Err()
+		case <-time.After(coretest.Scale(10 * time.Second)):
+			nested <- errors.New("the handover made in the grace was never cancelled")
+		}
+		return nil
+	})
+	tbl.Freeze(context.Background())
+	readerDone := make(chan struct{})
+	tbl.Go(func(_, handling context.Context) {
+		defer close(readerDone)
+		tbl.Deliver(handling, event.Event{Type: "t"})
+	})
+	await(t, "the subscriber to start", entered)
+	stopped := make(chan error, 1)
+	go func() { stopped <- tbl.Stop() }()
+	awaitStopStage(t, tbl)
+	close(release)
+	if err := await(t, "the publish made in the grace", republished); err != nil {
+		t.Fatalf("a subscriber publishing again in the grace was refused: %v", err)
+	}
+	if err := await(t, "the handover made in the grace", nested); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the handover made in the grace ended with %v, want it cancelled with the grace", err)
+	}
+	select {
+	case err := <-stopped:
+		if err == nil {
+			t.Fatal("a stop whose handover outlived the grace reported a clean stop")
+		}
+	case <-time.After(coretest.Scale(tbl.grace + settle + time.Second)):
+		t.Fatal("the stop stage had not returned past its grace and the moment it gives a cancelled subscriber")
+	}
+	select {
+	case <-readerDone:
+	default:
+		t.Fatal("the reader was still running once the stop stage had returned")
+	}
+	afterStop.Store(true)
+	if err := tbl.Publish(context.Background(), event.Event{Type: "again"}, []byte("null"), noWrite); err != nil {
+		t.Fatalf("a publish after the stop stage returned: %v, want it accepted", err)
+	}
+	handed := await(t, "the handover made after the stop stage", handedAfter)
+	_ = tbl.Close() // it reports the grace running out again
+	if err := handed.Err(); err != nil {
+		t.Fatalf("a handover made after the stop stage returned ran on a context that ended: %v", err)
 	}
 }
 

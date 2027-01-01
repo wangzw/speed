@@ -9,8 +9,7 @@ import (
 	"errors"
 )
 
-// ErrClosed is returned by Publish once the bus has stopped: from its stop
-// stage on and after it is closed.
+// ErrClosed is returned by Publish once the bus is closed.
 var ErrClosed = errors.New("event: the bus is closed")
 
 // ErrNotStarted is returned by Publish before the bus has reached its start
@@ -56,8 +55,8 @@ type Handler func(ctx context.Context, evt Event) error
 // Bus is the capability every implementation delivers.
 type Bus interface {
 	// Publish delivers evt to every handler subscribed to evt.Type. It is accepted
-	// from the start stage until the stop stage: before, ErrNotStarted, and from
-	// the stop stage on, ErrClosed.
+	// from the start stage until Close: before, ErrNotStarted, and after Close,
+	// ErrClosed.
 	Publish(ctx context.Context, evt Event) error
 
 	// Subscribe registers h for events whose Type equals eventType exactly. name

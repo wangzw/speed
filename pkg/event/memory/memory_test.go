@@ -89,6 +89,31 @@ func TestPublishAfterCloseIsRefused(t *testing.T) {
 	}
 }
 
+// TestAPublishAfterTheStopStageIsDelivered pins that this bus keeps handing an
+// event over on the publisher's goroutine and context after its stop stage.
+func TestAPublishAfterTheStopStageIsDelivered(t *testing.T) {
+	b := openBus(t)
+	type key struct{}
+	var seen any
+	b.Subscribe("t", "test", func(ctx context.Context, _ event.Event) error {
+		seen = ctx.Value(key{})
+		return nil
+	})
+	if err := start(context.Background(), b); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := b.(*bus).Stop(context.Background()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	ctx := context.WithValue(context.Background(), key{}, "publisher")
+	if err := b.Publish(ctx, event.Event{Type: "t"}); err != nil {
+		t.Fatalf("Publish after the stop stage: %v, want it accepted", err)
+	}
+	if seen != "publisher" {
+		t.Fatalf("by the time Publish returned the subscriber had seen %v, want the publisher's context", seen)
+	}
+}
+
 // TestStartFreezesTheSubscriptionTable covers the stage this
 // implementation adds.
 func TestStartFreezesTheSubscriptionTable(t *testing.T) {

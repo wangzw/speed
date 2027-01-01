@@ -33,7 +33,11 @@ type stage int
 const (
 	collecting stage = iota
 	accepting
-	// stopped is everything after the stop stage began.
+	// draining is from the stop stage until Close: publishes are still
+	// accepted, and no reader takes anything more.
+	draining
+	// stopped is everything after Close, or after a stop stage that found the
+	// table never frozen.
 	stopped
 )
 
@@ -59,6 +63,9 @@ type Table struct {
 	// is still live, and only the grace running out cancels it.
 	handling    context.Context
 	endHandling context.CancelFunc
+	// graceOver is set once the stop stage has returned: a handover from then on
+	// runs on the publisher's context alone.
+	graceOver bool
 
 	readers  sync.WaitGroup
 	goneOnce sync.Once
@@ -121,8 +128,8 @@ func (t *Table) Freeze(ctx context.Context) ([]string, bool) {
 }
 
 // Accepting reports whether a publish is accepted now, and the error to refuse
-// it with when it is not: ErrNotStarted before the start stage, ErrClosed from
-// the stop stage on.
+// it with when it is not: ErrNotStarted before the start stage, ErrClosed after
+// Close.
 func (t *Table) Accepting() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -135,6 +142,43 @@ func (t *Table) Accepting() error {
 	default:
 		return nil
 	}
+}
+
+// Publish is the part of a transport's Publish every implementation shares: it
+// refuses outside the acceptance stage, stamps evt and hands it with its
+// serialized payload to write. Once write has succeeded with the bus past its
+// stop stage, no reader of this replica will take the event, so Publish hands
+// it to this replica's subscribers itself, on the caller's goroutine.
+func (t *Table) Publish(ctx context.Context, evt event.Event, payload []byte,
+	write func(ctx context.Context, evt event.Event, payload []byte) error,
+) error {
+	if err := t.Accepting(); err != nil {
+		return err
+	}
+	evt = t.Stamp(ctx, evt)
+	if err := write(ctx, evt, payload); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	stage, graceOver, handling := t.stage, t.graceOver, t.handling
+	t.mu.Unlock()
+	if stage == accepting {
+		return nil
+	}
+	evt.Payload = nil
+	if decoded, err := Payload(payload); err == nil {
+		evt.Payload = decoded
+	}
+	if !graceOver {
+		// A handover before the stop stage returns ends with its grace, like
+		// a reader's delivery, whatever became of the caller's cancellation.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(handling, cancel)()
+	}
+	t.Deliver(ctx, evt)
+	return nil
 }
 
 // ForeignBus is the error an implementation's start stage returns for a
@@ -288,9 +332,9 @@ func (t *Table) Go(read func(reading, handling context.Context)) {
 	t.readers.Go(func() { read(reading, handling) })
 }
 
-// Stop is the bus's stop stage: publishing is refused from here on, the
-// readers take nothing more, and the subscribers already running are
-// given Grace to finish on a context that is still live.
+// Stop is the bus's stop stage: the readers take nothing more, and the
+// subscribers already running are given Grace to finish on a context that is
+// still live. Publishing is still accepted until Close.
 func (t *Table) Stop() error {
 	t.stopOnce.Do(func() { t.stopErr = t.stop() })
 	return t.stopErr
@@ -298,9 +342,18 @@ func (t *Table) Stop() error {
 
 func (t *Table) stop() error {
 	t.mu.Lock()
-	t.stage = stopped
+	if t.stage == accepting {
+		t.stage = draining
+	} else {
+		t.stage = stopped
+	}
 	endReading, endHandling := t.endReading, t.endHandling
 	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.graceOver = true
+		t.mu.Unlock()
+	}()
 	if endReading == nil {
 		return nil
 	}
@@ -315,12 +368,14 @@ func (t *Table) stop() error {
 		"over is left undelivered", t.name, t.grace)
 }
 
-// Close runs the stop stage if it has not run, and then ends the subscribers'
-// context whatever the stop stage found. It returns what the stop stage
-// reported, so a Close that was the first to stop the bus does not lose it.
+// Close runs the stop stage if it has not run, ends acceptance, and then ends
+// the subscribers' context whatever the stop stage found. It returns what the
+// stop stage reported, so a Close that was the first to stop the bus does not
+// lose it.
 func (t *Table) Close() error {
 	err := t.Stop()
 	t.mu.Lock()
+	t.stage = stopped
 	endHandling := t.endHandling
 	t.mu.Unlock()
 	if endHandling != nil {

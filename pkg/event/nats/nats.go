@@ -301,13 +301,13 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 		return fmt.Errorf("%s: event %q carries a payload that cannot be serialized: %w",
 			ModuleName, evt.Type, err)
 	}
-	if stageErr := b.table.Accepting(); stageErr != nil {
-		return stageErr
-	}
+	return b.table.Publish(ctx, evt, payload, b.write)
+}
+
+func (b *bus) write(ctx context.Context, evt event.Event, payload []byte) error {
 	if streamErr := b.ensureStream(ctx, evt.Type); streamErr != nil {
 		return streamErr
 	}
-	evt = b.table.Stamp(ctx, evt)
 	body, err := json.Marshal(envelopeFor(evt, payload))
 	if err != nil {
 		return fmt.Errorf("%s: encoding event %q: %w", ModuleName, evt.Type, err)
@@ -325,9 +325,9 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 	return err
 }
 
-// Stop is the stop stage: publishing is refused, the readers fetch nothing
-// more, and what their last fetch brought is delivered and acknowledged within
-// the table's grace.
+// Stop is the stop stage: the readers fetch nothing more, and what their last
+// fetch brought is delivered and acknowledged within the table's grace.
+// Publishing is still accepted until Close.
 func (b *bus) Stop(_ context.Context) error { return b.table.Stop() }
 
 func (b *bus) Close(ctx context.Context) error {

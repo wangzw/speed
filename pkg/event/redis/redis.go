@@ -182,10 +182,10 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 		return fmt.Errorf("%s: event %q carries a payload that cannot be serialized: %w",
 			ModuleName, evt.Type, err)
 	}
-	if stageErr := b.table.Accepting(); stageErr != nil {
-		return stageErr
-	}
-	evt = b.table.Stamp(ctx, evt)
+	return b.table.Publish(ctx, evt, payload, b.write)
+}
+
+func (b *bus) write(ctx context.Context, evt event.Event, payload []byte) error {
 	return b.client.XAdd(ctx, &goredis.XAddArgs{
 		Stream: streamKey(evt.Type),
 		MaxLen: b.maxEntries,
@@ -194,9 +194,9 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 	}).Err()
 }
 
-// Stop is the stop stage: publishing is refused, the readers take nothing more
-// from their streams, and what they had already taken is delivered and
-// acknowledged within the table's grace.
+// Stop is the stop stage: the readers take nothing more from their streams, and
+// what they had already taken is delivered and acknowledged within the table's
+// grace. Publishing is still accepted until Close.
 func (b *bus) Stop(_ context.Context) error { return b.table.Stop() }
 
 func (b *bus) Close(ctx context.Context) error {

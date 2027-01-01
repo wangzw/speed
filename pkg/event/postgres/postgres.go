@@ -254,10 +254,10 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 		return fmt.Errorf("%s: event %q carries a payload that cannot be serialized: %w",
 			ModuleName, evt.Type, err)
 	}
-	if stageErr := b.table.Accepting(); stageErr != nil {
-		return stageErr
-	}
-	evt = b.table.Stamp(ctx, evt)
+	return b.table.Publish(ctx, evt, payload, b.write)
+}
+
+func (b *bus) write(ctx context.Context, evt event.Event, payload []byte) error {
 	tx, err := b.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -277,9 +277,9 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 	return tx.Commit(ctx)
 }
 
-// Stop is the stop stage: publishing is refused, the reader reads nothing
-// more, and the batch it already read is delivered and marked within the
-// table's grace.
+// Stop is the stop stage: the reader reads nothing more, and the batch it
+// already read is delivered and marked within the table's grace. Publishing is
+// still accepted until Close.
 func (b *bus) Stop(_ context.Context) error { return b.table.Stop() }
 
 func (b *bus) Close(ctx context.Context) error {

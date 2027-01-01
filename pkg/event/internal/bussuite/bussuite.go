@@ -179,7 +179,7 @@ func AssertConforms(t *testing.T, newBus Factory) {
 		b, start := newBus(t)
 		const subscribers = 3
 		var seen atomic.Int32
-		for i := 0; i < subscribers; i++ {
+		for range subscribers {
 			b.Subscribe("t", "suite", func(context.Context, event.Event) error {
 				seen.Add(1)
 				return nil
@@ -475,7 +475,7 @@ func AssertConforms(t *testing.T, newBus Factory) {
 		WaitFor(t, "the subscriber to run", func() bool { return ran.Load() == 1 })
 	})
 
-	t.Run("a publish from the stop stage on is refused", func(t *testing.T) {
+	t.Run("a publish between the stop stage and Close reaches this replica's subscribers", func(t *testing.T) {
 		b, start := newBus(t)
 		var ran atomic.Int32
 		b.Subscribe("t", "suite", func(context.Context, event.Event) error {
@@ -486,14 +486,13 @@ func AssertConforms(t *testing.T, newBus Factory) {
 		if err := stopOf(t, b).Stop(context.Background()); err != nil {
 			t.Fatalf("Stop: %v", err)
 		}
-		// No reader is left on this replica to deliver it, so accepting it
-		// would report as handed over an event that goes nowhere.
-		if err := b.Publish(context.Background(), event.Event{Type: "t"}); !errors.Is(err, event.ErrClosed) {
-			t.Fatalf("Publish after the stop stage: %v, want ErrClosed", err)
+		// No reader is left on this replica, so the bus hands the event to
+		// this replica's subscribers itself before Publish returns.
+		if err := b.Publish(context.Background(), event.Event{Type: "t"}); err != nil {
+			t.Fatalf("Publish between the stop stage and Close: %v, want it accepted", err)
 		}
-		time.Sleep(200 * time.Millisecond)
-		if n := ran.Load(); n != 0 {
-			t.Fatalf("a subscriber ran %d times for a publish the bus refused", n)
+		if n := ran.Load(); n != 1 {
+			t.Fatalf("the subscriber had run %d times by the time Publish returned, want 1", n)
 		}
 	})
 
@@ -585,6 +584,58 @@ func AssertConforms(t *testing.T, newBus Factory) {
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatal("the stop stage did not return after the subscriber finished")
+		}
+	})
+
+	t.Run("a subscriber running at the stop stage can publish again", func(t *testing.T) {
+		b, start := newBus(t)
+		entered, release := make(chan struct{}), make(chan struct{})
+		republished := make(chan error, 1)
+		var again atomic.Int32
+		b.Subscribe("again", "suite", func(context.Context, event.Event) error {
+			again.Add(1)
+			return nil
+		})
+		// A transport hands a probe over on the publishing context only once it
+		// is past its stop stage; its readers deliver on a context of their own.
+		type probeKey struct{}
+		var handedOver atomic.Bool
+		b.Subscribe("probe", "suite", func(ctx context.Context, _ event.Event) error {
+			if ctx.Value(probeKey{}) != nil {
+				handedOver.Store(true)
+			}
+			return nil
+		})
+		b.Subscribe("t", "suite", func(ctx context.Context, _ event.Event) error {
+			close(entered)
+			<-release
+			err := b.Publish(ctx, event.Event{Type: "again"})
+			if err == nil && again.Load() < 1 {
+				err = errors.New("this replica's subscriber of the event had not run by the time Publish returned")
+			}
+			republished <- err
+			return nil
+		})
+		start(context.Background())
+		go func() { _ = b.Publish(context.Background(), event.Event{Type: "t"}) }()
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for the subscriber to start")
+		}
+		stopped := make(chan error, 1)
+		go func() { stopped <- stopOf(t, b).Stop(context.Background()) }()
+		probing := context.WithValue(context.Background(), probeKey{}, true)
+		WaitFor(t, "the stop stage to begin", func() bool {
+			_ = b.Publish(probing, event.Event{Type: "probe"})
+			return handedOver.Load()
+		})
+		close(release)
+		if err := receive(t, republished); err != nil {
+			t.Fatalf("a subscriber running at the stop stage could not publish again: %v", err)
+		}
+		if err := receive(t, stopped); err != nil {
+			t.Fatalf("Stop: %v", err)
 		}
 	})
 }

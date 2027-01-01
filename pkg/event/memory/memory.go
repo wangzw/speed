@@ -113,9 +113,8 @@ func (b *bus) Publish(ctx context.Context, evt event.Event) error {
 	return nil
 }
 
-// Stop is the stop stage: a publish from here on reports ErrClosed rather than
-// reaching nobody. A publish already delivering runs to its end on the
-// publisher's goroutine; this bus has no readers of its own to wait for.
+// Stop is the stop stage. This bus has no readers of its own to stop or wait
+// for, and it keeps delivering on the publisher's goroutine until Close.
 func (b *bus) Stop(_ context.Context) error { return b.table.Stop() }
 
 func (b *bus) Close(_ context.Context) error { return b.table.Close() }
