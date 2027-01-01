@@ -1835,7 +1835,7 @@ export interface SettingsAdminSetting {
   default: string;
   /** The item's explanation in the request's language, rendered from the declaration's description key. When the declaration names no key, no localizer is wired or the language has no entry for it, the declared English description. */
   description: string;
-  /** The declared rule over the item's values, empty when every value of the type is admitted */
+  /** The rule over the item's values in the request's language: a structured rule rendered from this surface's shared templates, a text rule from the declaration's rule key, and the declared English rule when no localizer is wired, the language has no entry for it or a bound does not fit the templates. Empty when every value of the type is admitted. */
   domain: string;
   /** Whether the selected layer holds a row for the item. For a non-sensitive item, written is empty both when no row is held and when the row's text is empty; a sensitive item's written is the mask string whether or not a row exists. */
   has_row: boolean;

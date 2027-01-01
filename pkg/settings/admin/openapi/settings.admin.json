@@ -71,7 +71,7 @@
             "type": "string"
           },
           "domain": {
-            "description": "The declared rule over the item's values, empty when every value of the type is admitted",
+            "description": "The rule over the item's values in the request's language: a structured rule rendered from this surface's shared templates, a text rule from the declaration's rule key, and the declared English rule when no localizer is wired, the language has no entry for it or a bound does not fit the templates. Empty when every value of the type is admitted.",
             "type": "string"
           },
           "has_row": {

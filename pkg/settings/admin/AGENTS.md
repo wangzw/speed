@@ -93,7 +93,7 @@ fixed:
 | `description` | rendered in the request's language from the declaration's description key, falling back to the declared English description |
 | `control` | the declared control: empty, `switch` or `select` |
 | `options` | the choices of a `select` item, each `{value, label}` with the label rendered from the option's label key (the value when it cannot be rendered); an empty array for every other item |
-| `domain` | the rule the declaration states, empty when it declares none |
+| `domain` | the domain's rule in the request's language: a structured rule from this module's shared templates, a text rule from the declaration's rule key, the English rule when there is no localizer, no entry or a bound the templates cannot hold; empty when it declares none |
 | `sensitive` | whether the item is marked sensitive |
 | `default` | the declared default in the declared type's own text form |
 | `written` | the text the selected layer holds, the mask string for a sensitive item |
@@ -195,7 +195,11 @@ changes nothing.
   module's message catalog carries both titles in zh-CN and en-US.
   `settings.tenantadmin` writes the same two actions and declares the same terms
   and keys without the text, because the i18n engine refuses a key two catalogs
-  carry.
+  carry. The catalog also carries the domain templates under
+  `settings.admin.domain.` in zh-CN and en-US with matching key sets; a
+  duration bound is written in the largest of hours, minutes, seconds,
+  milliseconds, microseconds and nanoseconds that divides it, and a size in the
+  largest binary unit that divides it, with the exact byte count.
 - **The refusal mapping is closed and fail-closed.** A value the settings module
   cannot encode under the declared type or that lies outside its declared domain
   is a 422 carrying `urn:speed:settings:invalid-value`; a key with no declaration

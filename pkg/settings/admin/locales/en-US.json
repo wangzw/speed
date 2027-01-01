@@ -1,4 +1,20 @@
 {
   "settings.set.title": "Change setting",
-  "settings.delete.title": "Delete setting"
+  "settings.delete.title": "Delete setting",
+  "settings.admin.domain.integers-between": "integers from {{lo}} to {{hi}}",
+  "settings.admin.domain.integers-at-least": "integers of at least {{lo}}",
+  "settings.admin.domain.durations-between": "durations from {{lo}} to {{hi}}",
+  "settings.admin.domain.durations-at-least": "durations of at least {{lo}}",
+  "settings.admin.domain.bytes-at-least": "sizes of at least {{lo}}",
+  "settings.admin.domain.one-of.value": "\"{{value}}\"",
+  "settings.admin.domain.one-of.separator": ", ",
+  "settings.admin.domain.one-of.last": "{{rest}} or {{last}}",
+  "settings.admin.domain.duration.hour": "{{n, plural, one=# hour, other=# hours}}",
+  "settings.admin.domain.duration.minute": "{{n, plural, one=# minute, other=# minutes}}",
+  "settings.admin.domain.duration.second": "{{n, plural, one=# second, other=# seconds}}",
+  "settings.admin.domain.duration.millisecond": "{{n, plural, one=# millisecond, other=# milliseconds}}",
+  "settings.admin.domain.duration.microsecond": "{{n, plural, one=# microsecond, other=# microseconds}}",
+  "settings.admin.domain.duration.nanosecond": "{{n, plural, one=# nanosecond, other=# nanoseconds}}",
+  "settings.admin.domain.size.binary": "{{n}} {{unit}} ({{bytes}} bytes)",
+  "settings.admin.domain.size.bytes": "{{bytes, plural, one=# byte, other=# bytes}}"
 }

@@ -23,7 +23,7 @@
 
 ### 登记
 
-`settings.admin` 不交付任何功能接口（`Provides` 为空）。它 `Requires` 设置功能 `(*settings.Store)(nil)`、handler 内判定 `(*guard.Guard)(nil)`、审计 `(*audit.Audit)(nil)` 与注册验证状态读取接口 `(*authn.SignupVerification)(nil)`，并可选取 `log.Logger`；渲染标题、说明、选项标签与取值域的 `i18n.Localizer` 在 `Init` 里可选取用，缺席时标题为空串、说明回退到声明的英文 `Description`、选项标签取选项的取值、取值域回退到英文 `Rule()`。设置与 guard 各由唯一模块排他交付，命令的闭合不把它们拉进来，宿主在命令树上写下它们。表态是 `StateEnabled`、永不 `StateAuto`：挂不挂这个管理面是一个命令树上的决定，不是一个配置能推出的结论。HTTP 入口点与路由声明接口在 `Init` 里取用而非声明：挂路由而没有入口点的命令是要在接线期报出的故障，而声明接口的缺席是合法的：没有 gate 时路由不带声明，受守护的端把它们当未声明处理，所以挂这组路由的命令应同时点名授权模块。
+`settings.admin` 不交付任何功能接口（`Provides` 为空）。它 `Requires` 设置功能 `(*settings.Store)(nil)`、handler 内判定 `(*guard.Guard)(nil)`、审计 `(*audit.Audit)(nil)` 与注册验证状态读取接口 `(*authn.SignupVerification)(nil)`，并可选取 `log.Logger`；渲染标题、说明、选项标签与取值域的 `i18n.Localizer` 在 `Init` 里可选取用，缺席时标题为空串、说明回退到声明的英文 `Description`、选项标签取选项的取值、取值域回退到英文 `Rule()`；结构化规则的界装不下共享模板时，即使本地化器在场，取值域也整条回退到英文 `Rule()`，装不下的界是大于 `math.MaxInt64` 的无符号界与 `math.MinInt64` 纳秒的时长。设置与 guard 各由唯一模块排他交付，命令的闭合不把它们拉进来，宿主在命令树上写下它们。表态是 `StateEnabled`、永不 `StateAuto`：挂不挂这个管理面是一个命令树上的决定，不是一个配置能推出的结论。HTTP 入口点与路由声明接口在 `Init` 里取用而非声明：挂路由而没有入口点的命令是要在接线期报出的故障，而声明接口的缺席是合法的：没有 gate 时路由不带声明，受守护的端把它们当未声明处理，所以挂这组路由的命令应同时点名授权模块。
 
 **本模块声明静态[特性](../../../glossary.md) `settings.admin`。** 描述符的 `Resources` 带 `feature.Spec{Name: "settings.admin"}`；这个特性在场，表示本进程挂出设置管理面的路由（[feature](../design-feature.md)）。`settings.admin.endpoints` 必填、不接受空清单，挂路由而没有入口点是接线期故障，所以模块进入启用集、进程有路由器时这组路由无条件挂出，声明为静态特性符合架构不变量 18（[architecture](../../architecture.md#架构不变量)）。
 
@@ -76,7 +76,7 @@
 
 ### 视图
 
-**读的应答是 200 加一份视图，落地的写与删是 204 无正文。** 视图逐字段构造，从不把设置模块的值原样交给客户端：声明部分逐字段取自 `settings.DeclaredItem`，值部分由该层的行与 `Get` 的解析结果给出。设置项视图的字段：`key`、`namespace`（声明它的模块，即键的前缀段）、`type`（声明类型自己的文本形式）、`title`（`TitleKey` 按请求语言渲染的标题；没有键、没有本地化器或词条缺失时为空串）、`description`（`DescriptionKey` 按请求语言渲染的说明；同样情形下回退到声明的英文 `Description`）、`control`（声明的控件，取空串、`switch` 或 `select`）、`options`（`select` 项的选项，每个是 `{value, label}`，`label` 是 `LabelKey` 按请求语言渲染的标签，缺失时等于 `value`；其余项为空数组）、`domain`（取值域的规则，按请求语言渲染：结构化规则取本模块目录里的共享模板按种类渲染，时长的界以本地化单位写出、最大单位到小时，字节数写二进制单位加精确字节数；文本规则取 `RuleKey` 的词条；没有本地化器或词条缺失时是英文 `Rule()`；没有取值域的项为空）、`sensitive`、`default`、`written`、`has_row`（该层是否持有这个键的行）、`value`。标题、说明、选项标签与取值域由服务端渲染，前端不另存一份权威文案，与 [settings.tenantadmin](design-settings-tenantadmin.md) 的视图同一做法。时间不在此列：一条设置行的时间不随视图交给客户端。
+**读的应答是 200 加一份视图，落地的写与删是 204 无正文。** 视图逐字段构造，从不把设置模块的值原样交给客户端：声明部分逐字段取自 `settings.DeclaredItem`，值部分由该层的行与 `Get` 的解析结果给出。设置项视图的字段：`key`、`namespace`（声明它的模块，即键的前缀段）、`type`（声明类型自己的文本形式）、`title`（`TitleKey` 按请求语言渲染的标题；没有键、没有本地化器或词条缺失时为空串）、`description`（`DescriptionKey` 按请求语言渲染的说明；同样情形下回退到声明的英文 `Description`）、`control`（声明的控件，取空串、`switch` 或 `select`）、`options`（`select` 项的选项，每个是 `{value, label}`，`label` 是 `LabelKey` 按请求语言渲染的标签，缺失时等于 `value`；其余项为空数组）、`domain`（取值域的规则，按请求语言渲染：结构化规则取本模块目录里的共享模板按种类渲染，时长的界以本地化单位写出、最大单位到小时，字节数写二进制单位加精确字节数；文本规则取 `RuleKey` 的词条；没有本地化器、词条缺失，或结构化规则的界装不下共享模板时，是整条英文 `Rule()`，装不下的界是大于 `math.MaxInt64` 的无符号界与 `math.MinInt64` 纳秒的时长；没有取值域的项为空）、`sensitive`、`default`、`written`、`has_row`（该层是否持有这个键的行）、`value`。标题、说明、选项标签与取值域由服务端渲染，前端不另存一份权威文案，与 [settings.tenantadmin](design-settings-tenantadmin.md) 的视图同一做法。时间不在此列：一条设置行的时间不随视图交给客户端。
 
 **敏感项的值由本模块遮蔽。** `Declared` 的列表不带敏感项的默认值（`DeclaredItem.Default` 为空），`List` 与 `Get` 却照常交出敏感项的值；本模块按 `DeclaredItem.Sensitive` 把敏感项的 `default` 置空、把 `written` 与 `value` 换成一个固定遮蔽串再交出。漏了这一步不报错，凭据随响应出去。遮蔽只覆盖文本：`has_row` 照常报出该层是否持有行。视图里 `default`、`written`、`has_row`、`value` 的含义与遮蔽规则是宿主与前端据以读应答的契约（[ADR-settings-key-listing](../../../adr/adr-settings-key-listing.md)）。
 
@@ -101,7 +101,7 @@
 
 | 依赖 | 用途 |
 |---|---|
-| `pkg/settings` | `settings.Store`（`Get`、`Set`、`Delete`、`List`、`Declared`）、`settings.Layer`、`settings.Global`、`settings.ForTenant`、`settings.Write`、`settings.Entry`、`settings.DeclaredItem` 与哨兵 `settings.ErrUnknownKey`、`settings.ErrTypeMismatch`、`settings.ErrInvalidValue`、`settings.ErrNotLoaded` |
+| `pkg/settings` | `settings.Store`（`Get`、`Set`、`Delete`、`List`、`Declared`）、`settings.Layer`、`settings.Global`、`settings.ForTenant`、`settings.Write`、`settings.Entry`、`settings.DeclaredItem`、`settings.Item.RuleKey`，取值域的 `settings.Domain`（`Rule`、`Kind`、`Bounds`、`Values`）与种类 `settings.RuleKind` 及其常量，以及哨兵 `settings.ErrUnknownKey`、`settings.ErrTypeMismatch`、`settings.ErrInvalidValue`、`settings.ErrNotLoaded` |
 | `pkg/authz`、`pkg/authz/guard` | 权限常量 `authz.PermissionSettingsRead`、`authz.PermissionTenantSettingsRead`、`authz.PermissionSettingsWrite`、`authz.PermissionTenantSettingsWrite`、平台域 `authz.PlatformDomain`、租户域 `authz.Domain`、handler 内判定 `guard.Guard.RequirePermissionIn`、路由声明接口 `authz.Gate` |
 | `pkg/audit` | 强制档审计 |
 | `pkg/authn` | 读请求上的身份（`authn.FromContext`）与发起者的注册验证状态（`authn.SignupVerification.SignupStateOf`） |
@@ -266,4 +266,4 @@ sequenceDiagram
 | 静态特性 `settings.admin` 的 `feature.Spec` 声明 | 已实现 | `pkg/settings/admin/admin.go` `Module`；`pkg/settings/admin/feature_test.go` `TestTheModuleDeclaresTheSettingsAdminFeature` |
 | 设置写入接口的注册验证门控（视为 `SignupPending` 时答 403 `contact-required`，经 `SignupVerification.SignupStateOf` 读取） | 已实现 | `pkg/settings/admin/pipeline.go` `(*product).requireVerifiedAccount`；`pkg/settings/admin/routes.go` `(*product).guardRoute`、`routes`；`pkg/settings/admin/gate_test.go` |
 | 视图的标题、说明、控件与选项（按请求语言渲染） | 已实现 | `pkg/settings/admin/views.go` `viewOf`；`pkg/settings/admin/operations.go` `SettingsAdminSetting`、`SettingsAdminOption`；`pkg/settings/admin/admin.go` `(*product).wire` |
-| 视图的取值域按请求语言渲染（结构化规则的共享模板、文本规则的词条键、无本地化器时回退英文） | 未实现 | — |
+| 视图的取值域按请求语言渲染（结构化规则的共享模板、文本规则的词条键、无本地化器时回退英文） | 已实现 | `pkg/settings/admin/domain.go` `domainText`；`pkg/settings/admin/views.go` `viewOf`；`pkg/settings/admin/locales/zh-CN.json`、`pkg/settings/admin/locales/en-US.json`；`pkg/settings/admin/domain_test.go`；`pkg/settings/admin/vocabulary_test.go` `TestTheCatalogCarriesTheDomainTemplatesInBothLocales` |

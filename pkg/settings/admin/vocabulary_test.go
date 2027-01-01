@@ -3,11 +3,14 @@ package admin
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/i18n"
+	"github.com/vislake/speed/pkg/settings"
 )
 
 // The descriptor declares exactly the two actions this module writes, under
@@ -53,5 +56,48 @@ func TestDescriptorDeclaresTheSettingsWriteVocabulary(t *testing.T) {
 				t.Errorf("%s catalog lacks %q", locale, a.TitleKey)
 			}
 		}
+	}
+}
+
+// TestTheCatalogCarriesTheDomainTemplatesInBothLocales checks that zh-CN and
+// en-US carry the same keys and that both carry every domain template.
+func TestTheCatalogCarriesTheDomainTemplatesInBothLocales(t *testing.T) {
+	const prefix = "settings.admin.domain."
+	var keys []string
+	for _, kind := range []settings.RuleKind{
+		settings.RuleIntegersBetween, settings.RuleIntegersAtLeast, settings.RuleDurationsBetween,
+		settings.RuleDurationsAtLeast, settings.RuleBytesAtLeast,
+	} {
+		keys = append(keys, prefix+string(kind))
+	}
+	for _, helper := range []string{
+		"one-of.value", "one-of.separator", "one-of.last",
+		"duration.hour", "duration.minute", "duration.second",
+		"duration.millisecond", "duration.microsecond", "duration.nanosecond",
+		"size.binary", "size.bytes",
+	} {
+		keys = append(keys, prefix+helper)
+	}
+
+	catalogs := map[string]map[string]string{}
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		raw, err := fs.ReadFile(messageCatalog.FS, "locales/"+locale+".json")
+		if err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		var messages map[string]string
+		if err := json.Unmarshal(raw, &messages); err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		catalogs[locale] = messages
+		for _, key := range keys {
+			if messages[key] == "" {
+				t.Errorf("%s catalog lacks %q", locale, key)
+			}
+		}
+	}
+	zh, en := slices.Sorted(maps.Keys(catalogs["zh-CN"])), slices.Sorted(maps.Keys(catalogs["en-US"]))
+	if !slices.Equal(zh, en) {
+		t.Errorf("the key sets differ: zh-CN %q, en-US %q", zh, en)
 	}
 }

@@ -38,8 +38,8 @@ type SettingsAdminSetting struct {
 	Control string `json:"control" required:"true" enum:",switch,select" description:"The control the declaration asks a surface to render for the item: \"switch\" for a boolean, \"select\" for a choice among options, empty when the declaration names none."`
 	// Options are the choices of a select item.
 	Options []SettingsAdminOption `json:"options" required:"true" description:"The choices of a \"select\" item, each with the text a write stores and its label in the request's language; an empty array for every other item. The choices are presentation only: a write is judged by the item's declared domain."`
-	// Domain is the declared rule, empty when none.
-	Domain string `json:"domain" required:"true" description:"The declared rule over the item's values, empty when every value of the type is admitted"`
+	// Domain is the localized rule, empty when none.
+	Domain string `json:"domain" required:"true" description:"The rule over the item's values in the request's language: a structured rule rendered from this surface's shared templates, a text rule from the declaration's rule key, and the declared English rule when no localizer is wired, the language has no entry for it or a bound does not fit the templates. Empty when every value of the type is admitted."`
 	// Sensitive reports that the value is withheld.
 	Sensitive bool `json:"sensitive" required:"true" description:"Whether the item is a credential. A sensitive item's default is empty and its written and value carry a fixed mask string; has_row still reports whether the layer holds a row."`
 	// Default is the declared default in text form.

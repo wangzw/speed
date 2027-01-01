@@ -31,7 +31,7 @@ func viewOf(
 		Description: text(ctx, localizer, item.DescriptionKey, item.Description),
 		Control:     string(item.Control),
 		Options:     optionsOf(ctx, localizer, item.Options),
-		Domain:      item.Domain.Rule(),
+		Domain:      domainText(ctx, localizer, item),
 		Sensitive:   item.Sensitive,
 		Default:     item.Default,
 		Written:     written,
@@ -86,7 +86,7 @@ func renderValue(typ reflect.Type, value any) (string, error) {
 	if decodesFromText(typ) {
 		held := reflect.New(typ)
 		held.Elem().Set(rv)
-		marshaler, ok := held.Interface().(encoding.TextMarshaler)
+		marshaler, ok := reflect.TypeAssert[encoding.TextMarshaler](held)
 		if !ok {
 			return "", fmt.Errorf("the declared type %s has no MarshalText", typ)
 		}

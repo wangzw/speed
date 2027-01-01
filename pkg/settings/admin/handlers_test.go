@@ -773,3 +773,34 @@ func TestTheListRendersTheTextsFromTheLocalizerWired(t *testing.T) {
 		}
 	}
 }
+
+// TestTheListRendersTheDomainThroughTheLocalizerWired checks that both list routes answer the domain rendered through the wired localizer.
+func TestTheListRendersTheDomainThroughTheLocalizerWired(t *testing.T) {
+	r := newRig(t)
+	r.p.localizer = localizerStub{"app.slots.rule": "0 或不小于 16"}
+	r.store.declared = []settings.DeclaredItem{{
+		Key:         "app.slots",
+		Module:      "app",
+		Type:        reflect.TypeFor[int](),
+		Default:     "0",
+		Description: "the slot count",
+		Domain:      settings.DomainOf("zero or at least 16", func(v int) bool { return v == 0 || v >= 16 }),
+		RuleKey:     "app.slots.rule",
+	}}
+	r.store.values["app.slots"] = 32
+
+	for _, target := range []string{
+		"/api/v1/system/settings?layer=global",
+		"/api/v1/system/settings/app?layer=global",
+	} {
+		w := r.do(http.MethodGet, target, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s ended with %d: %s", target, w.Code, w.Body.String())
+		}
+		var views []SettingsAdminSetting
+		decode(t, w, &views)
+		if len(views) != 1 || views[0].Domain != "0 或不小于 16" {
+			t.Errorf("%s answered %+v", target, views)
+		}
+	}
+}
