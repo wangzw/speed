@@ -1,7 +1,18 @@
 /** The surface system at the theme layer: role resolution, `theme.surface` and the component overrides. */
 
 import type { CSSObject, Theme, ThemeOptions } from '@mui/material/styles'
+import { deepMerge } from '@speed/tokens'
 import type { SpeedTokens, SurfaceRoleTokens } from '@speed/tokens'
+
+/** The light a surface catches, resolved for the mode: each present field is a CSS color. */
+export interface SurfaceThemeSheen {
+  /** The 1px highlight along the top inner edge. */
+  readonly rim?: string
+  /** The 1px shade along the bottom inner edge. */
+  readonly shade?: string
+  /** The gloss color at the top edge, fading to transparent at half the height. */
+  readonly gloss?: string
+}
 
 /**
  * A surface role after inheritance, for the theme's mode: every field the
@@ -28,6 +39,8 @@ export interface SurfaceThemeRole {
    * token gives `fillDark`. Absent, MUI's tint applies as MUI decides.
    */
   readonly elevationOverlay?: false
+  /** The light the surface catches, present only when the token gives a sheen for the mode. */
+  readonly sheen?: SurfaceThemeSheen
 }
 
 /**
@@ -49,6 +62,11 @@ export interface SurfaceTheme {
   readonly header: SurfaceThemeRole
   /** The modal backdrop, present only when the tokens give `surface.backdrop`. */
   readonly backdrop?: SurfaceThemeBackdrop
+  /**
+   * The outlined card inside another raised surface, present only when the
+   * tokens give `surface.nested`; it never carries a backdrop filter.
+   */
+  readonly nested?: SurfaceThemeRole
 }
 
 /** The palette slots the surface contract inherits from. */
@@ -82,8 +100,11 @@ function withOpacity(fill: string, opacity: number | undefined): string {
  * `background.default`, container and overlay from `background.paper`,
  * borders from `divider`, header from neutral 50 in light mode and the
  * dark ramp's 900 (`neutralDark`, else `neutral`) in dark mode. The
- * picked alpha applies to the resolved fill. `backdrop` is present only
- * when the tokens give `surface.backdrop`.
+ * picked alpha applies to the resolved fill. Dark mode takes `sheenDark`
+ * as a whole before `sheen`. `backdrop` is present only when the tokens
+ * give `surface.backdrop`, and `nested` only when they give
+ * `surface.nested`: the container role with those fields laid over it,
+ * its backdrop filter dropped.
  */
 export function resolveSurfaceTheme(
   tokens: SpeedTokens,
@@ -96,6 +117,12 @@ export function resolveSurfaceTheme(
     fill: string,
   ): SurfaceThemeRole => {
     const backdropFilter = (dark ? role.backdropFilterDark : undefined) ?? role.backdropFilter
+    const { rim, shade, gloss } = (dark ? role.sheenDark : undefined) ?? role.sheen ?? {}
+    const sheen: SurfaceThemeSheen = {
+      ...(rim === undefined ? {} : { rim }),
+      ...(shade === undefined ? {} : { shade }),
+      ...(gloss === undefined ? {} : { gloss }),
+    }
     return {
       fill: withOpacity(
         (dark ? role.fillDark : undefined) ?? role.fill ?? fill,
@@ -106,8 +133,10 @@ export function resolveSurfaceTheme(
       ...(role.elevation === undefined ? {} : { elevation: role.elevation }),
       ...(backdropFilter === undefined ? {} : { backdropFilter }),
       ...(dark && role.fillDark !== undefined ? { elevationOverlay: false as const } : {}),
+      ...(Object.keys(sheen).length === 0 ? {} : { sheen }),
     }
   }
+  const nested = tokens.surface.nested
   const backdrop = tokens.surface.backdrop
   const backdropColor = (dark ? backdrop?.colorDark : undefined) ?? backdrop?.color
   const backdropFilter =
@@ -128,7 +157,37 @@ export function resolveSurfaceTheme(
             ...(backdropFilter === undefined ? {} : { backdropFilter }),
           },
         }),
+    ...(nested === undefined
+      ? {}
+      : {
+          nested: resolve(
+            {
+              ...deepMerge(tokens.surface.container, nested),
+              backdropFilter: undefined,
+              backdropFilterDark: undefined,
+            },
+            palette.background.paper,
+          ),
+        }),
   }
+}
+
+/**
+ * The role's box shadow: the sheen's rim and shade as inset layers before
+ * the elevation shadow. A role without an elevation keeps its component's
+ * own shadow and draws no rim or shade.
+ */
+function shadowStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
+  if (role.elevation === undefined) {
+    return {}
+  }
+  const elevation = theme.shadows[role.elevation]
+  const layers = [
+    ...(role.sheen?.rim === undefined ? [] : [`inset 0 1px 0 0 ${role.sheen.rim}`]),
+    ...(role.sheen?.shade === undefined ? [] : [`inset 0 -1px 0 0 ${role.sheen.shade}`]),
+    ...(elevation === 'none' ? [] : [elevation]),
+  ]
+  return { boxShadow: layers.length === 0 ? elevation : layers.join(', ') }
 }
 
 /** `borderStyle` is explicit: a border color alone draws nothing. */
@@ -141,9 +200,29 @@ function roleStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
     ...(role.backdropFilter === undefined
       ? {}
       : { backdropFilter: role.backdropFilter }),
-    ...(role.elevation === undefined
+    ...(role.sheen?.gloss === undefined ? {} : { backgroundImage: glossImage(role.sheen.gloss) }),
+    ...shadowStyle(role, theme),
+  }
+}
+
+function glossImage(gloss: string): string {
+  return `linear-gradient(180deg, ${gloss}, transparent 50%)`
+}
+
+/**
+ * Where an outlined card sits inside another raised surface: an outlined
+ * card, a dialog, a drawer or a popover paper (menus included).
+ */
+const NESTED_SELECTOR =
+  '.MuiCard-root.MuiPaper-outlined &, .MuiDialog-paper &, .MuiDrawer-paper &, .MuiPopover-paper &'
+
+function containerCardStyle(theme: Theme): CSSObject {
+  const nested = theme.surface.nested
+  return {
+    ...roleStyle(theme.surface.container, theme),
+    ...(nested === undefined
       ? {}
-      : { boxShadow: theme.shadows[role.elevation] }),
+      : { [NESTED_SELECTOR]: { ...roleStyle(nested, theme), backdropFilter: 'none' } }),
   }
 }
 
@@ -156,8 +235,14 @@ function paperTintStyle(role: SurfaceThemeRole): CSSObject {
   return role.elevationOverlay === false ? { backgroundImage: 'none' } : {}
 }
 
+/** A gloss the overlay paints takes the place of MUI's tint on its papers. */
 function overlayPaperStyle(theme: Theme): CSSObject {
-  return { ...overlayStyle(theme), ...paperTintStyle(theme.surface.overlay) }
+  const role = theme.surface.overlay
+  return {
+    ...overlayStyle(theme),
+    ...paperTintStyle(role),
+    ...(role.sheen?.gloss === undefined ? {} : { backgroundImage: glossImage(role.sheen.gloss) }),
+  }
 }
 
 /** The theme's surface overrides: the component slots each surface role paints, and the visible modal backdrop. */
@@ -166,7 +251,7 @@ export const surfaceComponents: ThemeOptions['components'] = {
     variants: [
       {
         props: { variant: 'outlined' },
-        style: ({ theme }) => roleStyle(theme.surface.container, theme),
+        style: ({ theme }) => containerCardStyle(theme),
       },
     ],
   },

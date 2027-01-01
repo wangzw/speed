@@ -78,7 +78,7 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 
 **主题层承载触摸目标下限。** 粗指针（`pointer: coarse`）下，基础控件的最小宽高为 44×44：`Button`、`IconButton`、`Checkbox`、`Radio`、`Switch`、`ListItemButton` 各有一项，`ButtonBase` 一项覆盖其余以它为根的控件（`Tab`、`MenuItem`、`ToggleButton`、`CardActionArea`、`TableSortLabel` 等）；`InputBase` 的根与输入槽同时取下限，使字段的视觉框与真正接收点击的输入元素都达标；可点击的 `Chip` 按 `MuiChip-clickable` 类取下限，非交互的状态标签保持紧凑。各包由此继承下限，不依赖逐处指定。所有下限声明都嵌在 `@media (pointer: coarse)` 内，细指针下不产生任何声明，桌面观感不变。`Link` 在粗指针下同时改为居中的 `inline-flex` 盒，因为 `min-height` 对非替换行内盒不生效。主题管不到的裸元素（裸 `<a>`、宿主自有的可点元素）由 `touchTargetSx` 兜底（见核心数据结构）。
 
-**主题层同时承载表面映射。** token 的 `surface` 段经工厂解析为 `theme.surface.<角色>`，再经 `theme.components` 落到具体槽位；样式与 `useTheme()` 读同一个值，不会不一致。解析先按模式选字段：深色模式下 `fill`、`opacity`、`borderColor`、`backdropFilter` 各先取 token 的 `fillDark`、`opacityDark`、`borderColorDark`、`backdropFilterDark`，缺席时取共用字段；浅色模式只读共用字段。选出的字段再按继承契约把缺省换成主题已有的槽：`page` 取 `background.default`，`container` 与 `overlay` 取 `background.paper`，边框取 `divider`，`header` 浅色取中性色阶的 50、深色取深色色阶的 900。选出的 alpha 小于 1 时，解析器把已解析的填充色按它转成 `rgba(...)`；填充不是 `#RRGGBB` 时原样保留。token 给出 `surface.backdrop` 时，解析结果另带 `backdrop`：按同一次序选出的遮罩颜色与背景滤镜，选不出的项缺席；token 缺席时 `theme.surface.backdrop` 也缺席。`theme.surface` 与组件覆写读的是同一个解析结果，不会漂移。`SurfaceTheme` 是该值的类型，`backdrop` 是其上的可选字段，读取方须处理缺席；按对外接口一节的分类，新增这个可选字段是源码兼容的。类型增强声明在主题工厂模块 `theme/createAppTheme.ts`（与等宽字体栈的增强同处），不放在内部模块 `theme/surface.ts`：按产物声明编译的宿主只加载包入口 `.d.ts` 图可达的模块，增强声明落在内部模块时对该类宿主不可见，`theme.surface` 会被读成未知属性。组件覆写为：`MuiCard` 的 `variant="outlined"` 取 container；`MuiDialog`、`MuiMenu`、`MuiPopover` 的 paper、`MuiTooltip` 的 tooltip 与 temporary `MuiDrawer` 的 paper 取 overlay，`MuiTooltip` 的 tooltip 另把文字色设为 `palette.text.primary`；permanent 与 persistent 抽屉的 paper 取 container；`MuiTableCell.head` 取 header；`MuiBackdrop` 的根在遮罩可见（`invisible` 为假）时取 `theme.surface.backdrop`。给了 `fillDark` 的角色不叠 MUI 的 elevation 提亮，槽位见“表面到 theme.components 的映射”一节。`MuiPaper.root` 不设覆写，`MuiTableContainer` 不设表面。主题组件表按 `Mui*` 槽深合并：触摸目标下限、表面覆写与页面基线落在同一个组件上时，各组声明都保留。
+**主题层同时承载表面映射。** token 的 `surface` 段经工厂解析为 `theme.surface.<角色>`，再经 `theme.components` 落到具体槽位；样式与 `useTheme()` 读同一个值，不会不一致。解析先按模式选字段：深色模式下 `fill`、`opacity`、`borderColor`、`backdropFilter` 各先取 token 的 `fillDark`、`opacityDark`、`borderColorDark`、`backdropFilterDark`，缺席时取共用字段；浅色模式只读共用字段。选出的字段再按继承契约把缺省换成主题已有的槽：`page` 取 `background.default`，`container` 与 `overlay` 取 `background.paper`，边框取 `divider`，`header` 浅色取中性色阶的 50、深色取深色色阶的 900。选出的 alpha 小于 1 时，解析器把已解析的填充色按它转成 `rgba(...)`；填充不是 `#RRGGBB` 时原样保留。token 给出 `surface.backdrop` 时，解析结果另带 `backdrop`：按同一次序选出的遮罩颜色与背景滤镜，选不出的项缺席；token 缺席时 `theme.surface.backdrop` 也缺席。`theme.surface` 与组件覆写读的是同一个解析结果，不会漂移。`SurfaceTheme` 是该值的类型，`backdrop` 与 `nested` 是其上的可选字段，角色的 `sheen` 同样可选，读取方须处理缺席；按对外接口一节的分类，新增这些可选字段是源码兼容的。类型增强声明在主题工厂模块 `theme/createAppTheme.ts`（与等宽字体栈的增强同处），不放在内部模块 `theme/surface.ts`：按产物声明编译的宿主只加载包入口 `.d.ts` 图可达的模块，增强声明落在内部模块时对该类宿主不可见，`theme.surface` 会被读成未知属性。组件覆写为：`MuiCard` 的 `variant="outlined"` 取 container，嵌在另一个 raised 表面里时取 `theme.surface.nested`（给出时）；`MuiDialog`、`MuiMenu`、`MuiPopover` 的 paper、`MuiTooltip` 的 tooltip 与 temporary `MuiDrawer` 的 paper 取 overlay，`MuiTooltip` 的 tooltip 另把文字色设为 `palette.text.primary`；permanent 与 persistent 抽屉的 paper 取 container；`MuiTableCell.head` 取 header；`MuiBackdrop` 的根在遮罩可见（`invisible` 为假）时取 `theme.surface.backdrop`。给了 `fillDark` 的角色不叠 MUI 的 elevation 提亮，槽位见“表面到 theme.components 的映射”一节。`MuiPaper.root` 不设覆写，`MuiTableContainer` 不设表面。主题组件表按 `Mui*` 槽深合并：触摸目标下限、表面覆写与页面基线落在同一个组件上时，各组声明都保留。
 
 **页面基线绘制 `page` 表面、文字辉光与画布。** `MuiCssBaseline` 的 body 取 `theme.surface.page.fill` 为背景色；`typography.textGlow` 给出时取同一 body 的 `textShadow`；`color.background.canvas` 给出时按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `background-attachment: fixed`；该模式带 `spots` 时，每个光斑渲染为一层 `radial-gradient(circle <radius>vmax at <x>% <y>%, <color>, transparent)`，按列表次序叠在线性渐变之上，光斑缺席或为空时 `background-image` 仍只有那一层线性渐变。缺省的页填充等于 `palette.background.default`，另两项缺席时不发声明，故未设置它们的宿主逐字节不变。**绘制次序：背景图在背景色之上**，不透明的画布会盖住页填充；需要页填充参与合成时画布止色自带透明度，以画布作为页面底色的预设不设 `surface.page` 填充。三项与触摸目标、焦点环、表面覆写、分隔线一起经 `mergeThemeComponents` 按槽深合并。
 
@@ -285,7 +285,7 @@ sequenceDiagram
 | 主题产物 | `AppTheme` | 合并后的 `tokens` 与由它建成的无本地化 `theme` |
 | 主题 provider 入参 | `AppThemeProviderProps` | i18n 实例、预设货架与起始预设、项目层、租户层、子树 |
 | 预设控制 | `AppThemePresetControl` | 当前预设 id 与切换函数；由 `useAppThemePreset` 读取 |
-| 表面角色（解析后） | `SurfaceTheme`、`SurfaceThemeRole`、`SurfaceThemeBackdrop` | `page`、`container`、`overlay`、`header`，外加可选的 `backdrop`；角色的 `fill`（按模式选字段、已乘选出的 alpha）、`borderColor`（按模式选字段）、`borderWidth` 是解析后的具体值，`elevation` 与 `backdropFilter`（按模式选字段）缺席表示保留组件自身层级或不加滤镜；深色模式下给出 `fillDark` 的角色另带 `elevationOverlay: false`，表示其 Paper 槽不叠 MUI 的 elevation 提亮，其余情形该字段缺席；`backdrop` 只在 token 给出 `surface.backdrop` 时出现，其 `color` 与 `backdropFilter` 各自缺席表示该项沿用 MUI 的缺省 |
+| 表面角色（解析后） | `SurfaceTheme`、`SurfaceThemeRole`、`SurfaceThemeBackdrop`、`SurfaceThemeSheen` | `page`、`container`、`overlay`、`header`，外加可选的 `backdrop` 与 `nested`（嵌套卡片一档，形状同角色，不带 `backdropFilter`）；角色另有可选的 `sheen`，只在按模式选出的光泽至少有一项时出现，含其中给出的 `rim`、`shade`、`gloss`；角色的 `fill`（按模式选字段、已乘选出的 alpha）、`borderColor`（按模式选字段）、`borderWidth` 是解析后的具体值，`elevation` 与 `backdropFilter`（按模式选字段）缺席表示保留组件自身层级或不加滤镜；深色模式下给出 `fillDark` 的角色另带 `elevationOverlay: false`，表示其 Paper 槽不叠 MUI 的 elevation 提亮，其余情形该字段缺席；`backdrop` 只在 token 给出 `surface.backdrop` 时出现，其 `color` 与 `backdropFilter` 各自缺席表示该项沿用 MUI 的缺省 |
 | 内容节入参 | `SectionCardProps` | 标题、图标、描述、动作、标题层级（`h2`～`h6`）、`flushContent`、内容对齐（`contentAligned`）、子节点、`sx` |
 | 操作行尺寸与按钮档位 | `ActionRowSize`、`ActionEmphasis`、`ActionTone` | 行的两个尺寸（`medium`/`small`）与按钮的两个正交档位（权重与语义色）；缺省 `medium`、`secondary`、`default` |
 | 表单字段渲染状态 | `FormFieldRenderState` | 绑定字段、`invalid`、`isTouched`、`required`、原始错误消息、解析后的显示文本 |
@@ -321,6 +321,8 @@ sequenceDiagram
 | `shadows`（高度槽） | `theme.shadows`（25 项斜坡） | 每个高度用不高于它的最近 token 槽（向下取整，绝不超出设计标度），0 为 `none` |
 | `surface` 角色 | `theme.surface` 与 `theme.components` | 深色模式先取 `…Dark` 字段，缺席取共用字段；缺省字段按继承契约从 palette 槽解析；选出的 alpha 乘在已解析的 `#RRGGBB` 填充上；解析结果落在 `theme.surface`，组件覆写读它（见“表面到 theme.components 的映射”） |
 | `surface.backdrop` | `theme.surface.backdrop` 与 `MuiBackdrop` 的根 | 按模式选出颜色与背景滤镜；只作用于可见遮罩，`invisible` 的遮罩不受影响；token 缺席时不发声明 |
+| 角色的 `sheen`、`sheenDark` | `theme.surface.<角色>.sheen` 与角色纸面的 `boxShadow`、`backgroundImage` | 深色模式整体取 `sheenDark`，缺席取 `sheen`；亮边与暗边是排在外投影前的内阴影，光泽是顶部渐隐的线性渐变；缺席不发声明 |
+| `surface.nested` | `theme.surface.nested` 与 outlined 卡片的后代规则 | 逐字段叠在 `container` 上解析，丢弃背景滤镜；嵌在 raised 表面里的 outlined 卡片取它并置 `backdrop-filter: none`；缺席不发声明 |
 | `typography.textGlow` | `MuiCssBaseline` 的 body `textShadow` | 给出时落到 body，缺席不发声明 |
 | `color.background.canvas` | `MuiCssBaseline` 的 body `backgroundImage` | 按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `backgroundAttachment: fixed`；该模式的每个光斑是叠在其上的一层 `radial-gradient`；缺席不发声明 |
 | 触摸目标下限 | `theme.components.*.styleOverrides` | 粗指针下基础控件与可点击 `Chip` 的最小宽高为 44×44；细指针下不产生任何声明 |
@@ -334,6 +336,7 @@ sequenceDiagram
 | 角色 | 主题槽位 |
 |---|---|
 | container | `MuiCard` 的 `variants` 中 `props.variant === 'outlined'` 一项；`MuiAppBar.root`；`MuiDrawer.paper` 且 drawer 为 `permanent` 或 `persistent` |
+| 嵌套卡片（不是角色） | 同一个 `MuiCard` outlined 变体里的后代选择器：卡片位于 outlined 卡片、`MuiDialog` 纸面、`MuiDrawer` 纸面或 `MuiPopover` 纸面之内时取 `theme.surface.nested` |
 | overlay | `MuiDialog.paper`、`MuiMenu.paper`、`MuiPopover.paper`、`MuiTooltip.tooltip`、temporary `MuiDrawer.paper` |
 | header | `MuiTableCell.head` |
 | page | `MuiCssBaseline` 的 body `backgroundColor`，取 `theme.surface.page.fill`；缺省等于 `palette.background.default` |
@@ -342,6 +345,10 @@ sequenceDiagram
 **遮罩只覆写可见的那一层。** 对话框与临时抽屉（`SidePanel` 即临时抽屉）经 MUI 的 Modal 渲染一层可见遮罩；菜单、弹出层与选择框展开的菜单渲染的是 `invisible` 遮罩，只用来接住点击空白处的关闭。`MuiBackdrop` 根的覆写只在 `invisible` 为假时发声明：背景色取 `theme.surface.backdrop.color`，`backdrop-filter` 取 `theme.surface.backdrop.backdropFilter`，各自缺席时不发该项声明，MUI 的缺省（`rgba(0, 0, 0, 0.5)`，无滤镜）照旧。`invisible` 遮罩保持透明，不加滤镜，菜单打开时页面不被染色或模糊。`theme.surface.backdrop` 缺席时覆写不发任何声明，未设置遮罩 token 的宿主逐字节不变。
 
 **给了 `fillDark` 的角色不叠 MUI 的 elevation 提亮。** MUI 在深色模式下给 `elevation` 变体的 Paper 叠一层白色背景图，alpha 随组件的 elevation 增大；菜单与弹出层的 elevation 是 8，临时抽屉是 16，对话框是 24。角色给出 `fillDark` 时，深色填充已由角色自己定下，再叠这层白色会把合成色继续提亮，浅色文字的对比度随之下降。解析器因此在深色模式下给这类角色带上 `elevationOverlay: false`，读到它的 Paper 槽把 `background-image` 置为 `none`：overlay 的对话框、菜单、弹出层与临时抽屉的纸面，container 的应用栏。未给 `fillDark` 的角色不带这个字段，MUI 的提亮照旧；浅色模式下 MUI 不叠提亮，覆写也不发这项声明。outlined 卡片不是 `elevation` 变体，常驻与持久抽屉的 elevation 由 MUI 固定为 0，两者本不带提亮，不需要覆写。
+
+**光泽随角色画在它的纸面上。** 角色解析出 `sheen` 时，覆写用它在角色绘制的 outlined 卡片、对话框、菜单、弹出层、临时抽屉与提示气泡上加两样东西。`rim` 与 `shade` 是两层内阴影，`inset 0 1px 0 0 <rim>` 与 `inset 0 -1px 0 0 <shade>`，排在角色 elevation 的外投影之前：内阴影随圆角在上缘与下缘最亮、最暗，沿两侧渐隐。角色没有 `elevation` 时组件保留自己的阴影，亮边与暗边不画；`elevation` 为 0 时只画两层内阴影。`gloss` 是背景图 `linear-gradient(180deg, <gloss>, transparent 50%)`，画在填充色之上；在给了 `fillDark` 的浮层纸面上它取代 `background-image: none`，因而也取代 MUI 的深色提亮。应用栏、常驻与持久抽屉和表头不画光泽。解析结果缺少 `sheen` 时这些声明都不发，未设置光泽的主题逐字节不变。
+
+**嵌套卡片取自己的一档。** `theme.surface.nested` 给出时，outlined 卡片变体另带一条后代规则：卡片位于 outlined 卡片、对话框纸面、抽屉纸面或弹出层纸面之内时，取嵌套一档的填充、描边、光泽与阴影，并把 `backdrop-filter` 置为 `none`，外层玻璃里不再叠第二层模糊。嵌套一档由解析器把 `surface.nested` 逐字段叠在 `container` 角色上得到，背景滤镜字段丢弃。规则只认 MUI 的 `Card` 与几类纸面的类名，宿主自绘的描边块（例如用 `Box` 或 `CardActionArea` 加边框拼出的小卡）不在其内，要用这一档就读 `theme.surface.nested`。`nested` 缺席时不发这条规则。
 
 **`MuiCard` 走 `variants` 而不是 `styleOverrides`。** Card 只有 `root` 一个槽，`styleOverrides.outlined` 不会被解析；`props: { variant: 'outlined' }` 的变体是主题组件表里能按 variant 附着样式的写法。圆角不在这里设置：Paper 的根样式读取 `shape.borderRadius`。
 
@@ -599,6 +606,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 主题预设层与切换（`presets`/`defaultPreset`、`useAppThemePreset`） | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`AppThemePresetControl`、`useAppThemePreset` |
 | 表面填充 `opacity` 的解析 | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`withOpacity` |
 | 表面角色深色对应字段的解析、深色提亮的去留与可见遮罩的覆写（`theme.surface.backdrop`、`MuiBackdrop`） | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`SurfaceThemeRole.elevationOverlay`、`SurfaceThemeBackdrop`、`surfaceComponents` |
+| 表面光泽（亮边、暗边与光泽）与嵌套卡片一档（`theme.surface.nested`） | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`SurfaceThemeSheen`、`surfaceComponents` |
 | 页面基线（页填充、文字辉光、画布渐变与光斑） | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 程序落点不画轮廓 | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents` |
 | 原生控件随颜色模式取深浅（文档根的 `color-scheme`） | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider` |

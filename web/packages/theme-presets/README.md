@@ -15,7 +15,7 @@ preset's `tokens` through `deepMerge`.
 | `classicThemePreset` | Traditional admin console: 4px radius, hard rules and shadows, tight leading, a deeper primary |
 | `modernThemePreset` | Fashion-forward product look: 14px radius, soft wide shadows, loose leading, a brighter accent |
 | `compactThemePreset` | Information density: a smaller type scale, tight leading, a 6px spacing base |
-| `glassThemePreset` | Liquid glass: large radius, translucent surfaces (white paper in light mode, a light fill above a dark canvas in dark mode), backdrop blur and saturation, a tinted modal backdrop, a two-mode canvas gradient with lake teal, sky and mint light spots, soft shadows with an inset top highlight on the floating tiers |
+| `glassThemePreset` | Liquid glass: large radius, translucent surfaces (white paper in light mode, a light fill above a dark canvas in dark mode), backdrop blur and saturation, a tinted modal backdrop, a two-mode canvas gradient with lake teal, sky and mint light spots, a lit rim and shaded base on the raised surfaces with a light-mode gloss, a nested-card tier without a second blur, soft teal shadows with an inset top highlight on the floating tiers |
 | `asciiThemePreset` | ASCII terminal: one monospaced face (with CJK fallbacks), zero radius, near-black surfaces with hard green rules, green/amber roles, no shadows, a green text glow |
 | `themePresets` | The shipped shelf, `default` first |
 
@@ -80,6 +80,11 @@ Glass and ASCII are expressed through the surface system from
   papers, so its own dark fill is what the page shows.
 - `surface.<role>.backdropFilter`, `borderColor`, `borderWidth` and
   `elevation` are painted by the existing surface component mapping.
+- `surface.<role>.sheen` (and `sheenDark`, which replaces it as a whole in
+  dark mode) gives a rim along the top inner edge, a shade along the
+  bottom one and a gloss fading down from the top.
+- `surface.nested` lays its fields over the container role for an outlined
+  card inside another raised surface; that card never blurs its backdrop.
 - `surface.backdrop` colors and filters the visible modal backdrop behind
   dialogs and temporary drawers, with dark-mode counterparts; menus keep
   their invisible backdrop.

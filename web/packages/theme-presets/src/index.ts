@@ -256,6 +256,14 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       backdropFilter: 'blur(22px) saturate(180%)',
       backdropFilterDark: 'blur(22px) saturate(120%)',
       elevation: 2,
+      // A dark gloss would lift the menus above it past the light text's
+      // 4.5:1 floor, so dark mode keeps the rim and shade alone.
+      sheen: {
+        rim: 'rgba(255, 255, 255, 0.85)',
+        shade: 'rgba(10, 42, 46, 0.14)',
+        gloss: 'rgba(255, 255, 255, 0.42)',
+      },
+      sheenDark: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
     },
     overlay: {
       opacity: 0.7,
@@ -267,6 +275,12 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       backdropFilter: 'blur(32px) saturate(180%)',
       backdropFilterDark: 'blur(32px) saturate(120%)',
       elevation: 8,
+      sheen: {
+        rim: 'rgba(255, 255, 255, 0.9)',
+        shade: 'rgba(10, 42, 46, 0.12)',
+        gloss: 'rgba(255, 255, 255, 0.5)',
+      },
+      sheenDark: { rim: 'rgba(228, 250, 247, 0.36)', shade: 'rgba(0, 0, 0, 0.5)' },
     },
     header: {
       // The table header is the panel's own glass: a fill or backdrop filter
@@ -283,14 +297,22 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       backdropFilter: 'blur(6px)',
       backdropFilterDark: 'none',
     },
+    // A card inside a glass panel takes no second blur: a brighter tile in
+    // light mode, a recessed well in dark mode.
+    nested: {
+      opacity: 0.72,
+      fillDark: '#021A1A',
+      opacityDark: 0.32,
+      elevation: 0,
+    },
   },
   shadows: {
-    1: '0 2px 10px rgba(15, 23, 42, 0.06)',
-    2: '0 6px 20px rgba(15, 23, 42, 0.08)',
-    4: '0 10px 30px rgba(15, 23, 42, 0.10)',
-    8: '0 18px 44px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
-    16: '0 28px 64px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
-    24: '0 40px 90px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+    1: '0 2px 12px rgba(2, 30, 33, 0.08)',
+    2: '0 12px 36px -8px rgba(2, 30, 33, 0.22), 0 2px 8px rgba(2, 30, 33, 0.08)',
+    4: '0 18px 48px -10px rgba(2, 30, 33, 0.24), 0 4px 12px rgba(2, 30, 33, 0.08)',
+    8: '0 28px 64px -14px rgba(2, 30, 33, 0.3), 0 6px 16px rgba(2, 30, 33, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+    16: '0 40px 88px -18px rgba(2, 30, 33, 0.34), 0 8px 20px rgba(2, 30, 33, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+    24: '0 56px 120px -24px rgba(2, 30, 33, 0.38), 0 10px 24px rgba(2, 30, 33, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
   },
 })
 

@@ -46,11 +46,13 @@ the provider wiring.
    fill is composited, component by component, over every base it lands
    on (both stops of that mode's canvas, each canvas spot's center color
    and the page slot, a container
-   beneath a menu, the modal backdrop beneath a dialog or temporary
-   drawer) and the worst composite is the one that counts. MUI's dark
-   elevation tint counts wherever the theme keeps it, on a role without
-   `fillDark`. A preset of the default family
-   (default, compact, classic, modern) also keeps its light page at least
+   beneath a menu, a nested card beneath a menu or over a container or
+   dialog, the modal backdrop beneath a dialog or temporary drawer, and a
+   gloss at its top edge) and the worst composite is the one that
+   counts. MUI's dark elevation tint counts wherever the theme keeps it,
+   on a role without `fillDark` and an overlay without a gloss. A preset
+   of the default family (default, compact, classic, modern) also keeps
+   its light page at least
    1.08:1 from the paper and its divider at least 1.35:1 on the paper.
 4. Add the display name to every host locale resource that offers the
    preset list (the package itself stays text-free).
@@ -77,8 +79,11 @@ primary role and light backdrop held in one teal hue band, its info and
 secondary tones at least 20 degrees of hue apart in both modes, its dark fills
 above the canvas, its light overlay more opaque than the container, its
 lower dark saturation boost, its tinted and blurred light backdrop beside
-an unblurred dark one and its inset highlight on the 8, 16 and 24
-shadows, ascii's monospace-with-CJK stack, zero radius, near-black ruled
+an unblurred dark one, its lit rims and shades with a light-mode gloss
+only, its nested card brighter in light mode and darker in dark mode
+than the card it sits in, its teal shadows widening with the elevation
+and its inset highlight on the 8, 16 and 24 shadows, ascii's
+monospace-with-CJK stack, zero radius, near-black ruled
 surfaces, legal text shadow and all-`none` shadows, and the contrast
 contract: body text and semantic text roles at least 4.5:1 on every
 surface in both modes, MUI's dark elevation tint included where the theme

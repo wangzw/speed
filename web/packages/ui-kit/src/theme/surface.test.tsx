@@ -799,6 +799,175 @@ describe('MUI dark elevation overlay', () => {
   })
 })
 
+/** The outlined-card variant style the theme paints, evaluated for `theme`. */
+function outlinedCardStyle(theme: Theme): Record<string, unknown> {
+  const variant = theme.components?.MuiCard?.variants?.find(
+    (entry) => (entry.props as { variant?: string }).variant === 'outlined',
+  )
+  const style = variant?.style
+  return (typeof style === 'function' ? style({ theme } as never) : (style ?? {})) as Record<
+    string,
+    unknown
+  >
+}
+
+const NESTED_SELECTOR =
+  '.MuiCard-root.MuiPaper-outlined &, .MuiDialog-paper &, .MuiDrawer-paper &, .MuiPopover-paper &'
+
+describe('surface sheen', () => {
+  const sheen: TokensOverride = {
+    surface: {
+      container: {
+        elevation: 2,
+        sheen: { rim: '#FFFFFF', shade: '#000000', gloss: 'rgba(255, 255, 255, 0.5)' },
+        sheenDark: { rim: '#EEEEEE' },
+      },
+    },
+  }
+
+  it('resolves the sheen for the mode, the dark sheen replacing the shared one, and leaves it absent without one', () => {
+    expect(createAppTheme(sheen).theme.surface.container.sheen).toEqual({
+      rim: '#FFFFFF',
+      shade: '#000000',
+      gloss: 'rgba(255, 255, 255, 0.5)',
+    })
+    expect(createAppTheme(sheen, undefined, 'dark').theme.surface.container.sheen).toEqual({
+      rim: '#EEEEEE',
+    })
+    expect('sheen' in createAppTheme().theme.surface.container).toBe(false)
+  })
+
+  it('paints the gloss over the fill and the rim and shade before the elevation shadow', () => {
+    const { theme } = createAppTheme(sheen)
+    const style = outlinedCardStyle(theme)
+    expect(style.backgroundImage).toBe(
+      'linear-gradient(180deg, rgba(255, 255, 255, 0.5), transparent 50%)',
+    )
+    expect(style.boxShadow).toBe(
+      `inset 0 1px 0 0 #FFFFFF, inset 0 -1px 0 0 #000000, ${theme.shadows[2]}`,
+    )
+  })
+
+  it('draws the rim alone at elevation 0 and no rim on a role without an elevation', () => {
+    const flat = createAppTheme({
+      surface: { container: { elevation: 0, sheen: { rim: '#FFFFFF' } } },
+    }).theme
+    expect(outlinedCardStyle(flat).boxShadow).toBe('inset 0 1px 0 0 #FFFFFF')
+    const loose = createAppTheme({ surface: { container: { sheen: { rim: '#FFFFFF' } } } }).theme
+    expect('boxShadow' in outlinedCardStyle(loose)).toBe(false)
+  })
+
+  it('paints the gloss in place of MUI’s dark tint on an overlay paper', () => {
+    const { theme } = createAppTheme(
+      {
+        surface: {
+          overlay: {
+            fillDark: '#FFFFFF',
+            opacityDark: 0.1,
+            sheenDark: { gloss: 'rgba(255, 255, 255, 0.2)' },
+          },
+        },
+      },
+      undefined,
+      'dark',
+    )
+    render(
+      <ThemeProvider theme={theme}>
+        <Dialog open>dialog body</Dialog>
+      </ThemeProvider>,
+    )
+    const paper = document.querySelector(`.${dialogClasses.paper}`) as HTMLElement
+    const css = emittedStyleText()
+    const glossed = classesDeclaring(
+      css,
+      'background-image:linear-gradient(180deg, rgba(255, 255, 255, 0.2), transparent 50%)',
+    )
+    expect(glossed.some((name) => paper.classList.contains(name))).toBe(true)
+    const reset = classesDeclaring(css, 'background-image:none')
+    expect(reset.some((name) => paper.classList.contains(name))).toBe(false)
+  })
+})
+
+describe('nested card', () => {
+  const nested: TokensOverride = {
+    surface: {
+      container: {
+        fill: '#FFFFFF',
+        opacity: 0.5,
+        borderColor: '#123456',
+        backdropFilter: 'blur(8px)',
+        elevation: 2,
+      },
+      nested: { opacity: 0.8, elevation: 0 },
+    },
+  }
+
+  it('resolves the nested card from the container role, without a backdrop filter', () => {
+    expect(createAppTheme(nested).theme.surface.nested).toEqual({
+      fill: 'rgba(255, 255, 255, 0.8)',
+      borderColor: '#123456',
+      borderWidth: 1,
+      elevation: 0,
+    })
+    expect('nested' in createAppTheme().theme.surface).toBe(false)
+  })
+
+  it('paints it on an outlined card inside a raised surface and drops the backdrop filter there', () => {
+    const { theme } = createAppTheme(nested)
+    expect(outlinedCardStyle(theme)[NESTED_SELECTOR]).toEqual({
+      backgroundColor: 'rgba(255, 255, 255, 0.8)',
+      borderColor: '#123456',
+      borderStyle: 'solid',
+      borderWidth: 1,
+      boxShadow: 'none',
+      backdropFilter: 'none',
+    })
+    render(
+      <ThemeProvider theme={theme}>
+        <Card variant="outlined">
+          outer
+          <Card variant="outlined">inner</Card>
+        </Card>
+      </ThemeProvider>,
+    )
+    expect(getComputedStyle(screen.getByText('inner')).backgroundColor).toBe(
+      'rgba(255, 255, 255, 0.8)',
+    )
+    expect(getComputedStyle(screen.getByText('outer')).backgroundColor).toBe(
+      'rgba(255, 255, 255, 0.5)',
+    )
+  })
+})
+
+describe('presets without the glass surface fields', () => {
+  it('resolve and paint every preset but glass as before', () => {
+    const roleKeys = ['fill', 'borderColor', 'borderWidth', 'elevation', 'backdropFilter', 'elevationOverlay']
+    for (const preset of themePresets.filter(({ id }) => id !== 'glass')) {
+      for (const mode of ['light', 'dark'] as const) {
+        const { theme } = createAppTheme(preset.tokens, undefined, mode)
+        const label = `${preset.id} ${mode}`
+        expect(Object.keys(theme.surface).sort(), label).toEqual([
+          'container',
+          'header',
+          'overlay',
+          'page',
+        ])
+        for (const role of ['page', 'container', 'overlay', 'header'] as const) {
+          for (const key of Object.keys(theme.surface[role])) {
+            expect(roleKeys, `${label} ${role}`).toContain(key)
+          }
+        }
+        expect(Object.keys(outlinedCardStyle(theme)).sort(), label).toEqual([
+          'backgroundColor',
+          'borderColor',
+          'borderStyle',
+          'borderWidth',
+        ])
+      }
+    }
+  })
+})
+
 describe('component map merge', () => {
   it('keeps every touch-floor override alongside the surface overrides', () => {
     const merged = mergeThemeComponents(touchFloorComponents, surfaceComponents)

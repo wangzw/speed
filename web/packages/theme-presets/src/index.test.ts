@@ -177,11 +177,41 @@ function tinted(
   bodies: readonly Rgb[],
   elevation: number,
 ): Rgb[] {
-  if (mode !== 'dark' || tokens.surface[role].fillDark !== undefined) {
+  const glossy = role === 'overlay' && sheenFor(tokens.surface.overlay, mode)?.gloss !== undefined
+  if (mode !== 'dark' || tokens.surface[role].fillDark !== undefined || glossy) {
     return []
   }
   const white: Rgba = { r: 255, g: 255, b: 255, a: overlayAlpha(elevation) }
   return bodies.map((body) => compositeRgba(white, body))
+}
+
+/** The role's sheen for the mode, in ui-kit's order: the dark sheen as a whole, then the shared one. */
+function sheenFor(
+  surface: SpeedTokens['surface']['container'],
+  mode: ColorMode,
+): SpeedTokens['surface']['container']['sheen'] {
+  return (mode === 'dark' ? surface.sheenDark : undefined) ?? surface.sheen
+}
+
+/** The bodies, plus each one under the gloss at its top edge, where the gloss is strongest. */
+function glossed(
+  bodies: readonly Rgb[],
+  surface: SpeedTokens['surface']['container'],
+  mode: ColorMode,
+): Rgb[] {
+  const gloss = sheenFor(surface, mode)?.gloss
+  if (gloss === undefined) {
+    return [...bodies]
+  }
+  return [...bodies, ...bodies.map((body) => compositeRgba(parseColor(gloss), body))]
+}
+
+/** The tree with the nested card in the container's place, or undefined without one. */
+function nestedTokens(tokens: SpeedTokens): SpeedTokens | undefined {
+  const nested = tokens.surface.nested
+  return nested === undefined
+    ? undefined
+    : { ...tokens, surface: { ...tokens.surface, container: deepMerge(tokens.surface.container, nested) } }
 }
 
 function backdropColor(tokens: SpeedTokens, mode: ColorMode): Rgba {
@@ -198,17 +228,27 @@ interface PaintedSurface {
 
 /**
  * Every color a surface can show in the mode, component by component: the
- * container over the page layer, the header over the container, menus,
- * popovers and tooltips over the page layer or a container, and dialogs and
- * temporary drawers over that same set seen through the modal backdrop.
- * MUI's dark tint uses each component's elevation: the app bar's default 4,
- * menus and popovers 8, the temporary drawer 16, the dialog 24.
+ * container over the page layer, the header over the container, the nested
+ * card over a container or a dialog, menus, popovers and tooltips over the
+ * page layer, a container or a nested card, and dialogs and temporary
+ * drawers over that same set seen through the modal backdrop. A role's
+ * gloss counts at its top edge. MUI's dark tint uses each component's
+ * elevation: the app bar's default 4, menus and popovers 8, the temporary
+ * drawer 16, the dialog 24; an overlay gloss takes the tint's place.
  */
 function paintedSurfaces(tokens: SpeedTokens, mode: ColorMode): PaintedSurface[] {
+  const { container: containerRole, overlay: overlayRole } = tokens.surface
   const canvas = canvasColors(tokens, mode)
   const pageLayer = backdropStops(tokens, mode)
-  const container = layered(tokens, mode, 'container', pageLayer)
-  const floatingBases = [...pageLayer, ...container]
+  const card = layered(tokens, mode, 'container', pageLayer)
+  const container = glossed([...card, ...tinted(tokens, mode, 'container', card, 4)], containerRole, mode)
+  const inner = nestedTokens(tokens)
+  const nestedOn = (bases: readonly Rgb[]): Rgb[] =>
+    inner === undefined
+      ? []
+      : glossed(layered(inner, mode, 'container', bases), inner.surface.container, mode)
+  const nestedInPage = nestedOn(container)
+  const floatingBases = [...pageLayer, ...container, ...nestedInPage]
   const dim = backdropColor(tokens, mode)
   const modalBases = floatingBases.map((base) => compositeRgba(dim, base))
   const floating = layered(tokens, mode, 'overlay', floatingBases)
@@ -217,21 +257,17 @@ function paintedSurfaces(tokens: SpeedTokens, mode: ColorMode): PaintedSurface[]
     ...tinted(tokens, mode, 'overlay', modal, 16),
     ...tinted(tokens, mode, 'overlay', modal, 24),
   ]
+  const dialog = glossed(modalTinted.length > 0 ? modalTinted : modal, overlayRole, mode)
   return [
     { label: 'page', bodies: canvas ?? pageLayer },
-    {
-      label: 'container',
-      bodies: [...container, ...tinted(tokens, mode, 'container', container, 4)],
-    },
+    { label: 'container', bodies: container },
     { label: 'header', bodies: layered(tokens, mode, 'header', container) },
+    { label: 'nested card', bodies: [...nestedInPage, ...nestedOn(dialog)] },
     {
       label: 'menu, popover and tooltip',
-      bodies: [...floating, ...tinted(tokens, mode, 'overlay', floating, 8)],
+      bodies: glossed([...floating, ...tinted(tokens, mode, 'overlay', floating, 8)], overlayRole, mode),
     },
-    {
-      label: 'dialog and temporary drawer',
-      bodies: modalTinted.length > 0 ? modalTinted : modal,
-    },
+    { label: 'dialog and temporary drawer', bodies: dialog },
   ]
 }
 
@@ -567,6 +603,49 @@ describe('glass', () => {
     expect(backdrop?.backdropFilterDark).not.toContain('blur(')
   })
 
+  it('lights the raised surfaces: a rim on top and a shade below in both modes, a gloss in light mode only', () => {
+    for (const role of ['container', 'overlay'] as const) {
+      const surface = glassThemePreset.tokens.surface?.[role]
+      for (const sheen of [surface?.sheen, surface?.sheenDark]) {
+        const rim = parseColor(sheen?.rim ?? '')
+        const shade = parseColor(sheen?.shade ?? '')
+        expect(luminance(rim), role).toBeGreaterThan(luminance(shade))
+      }
+      expect(parseColor(surface?.sheen?.gloss ?? '').a, role).toBeGreaterThan(0)
+      expect(surface?.sheenDark?.gloss, role).toBeUndefined()
+    }
+  })
+
+  it('sets the nested card apart from the card it sits in: more opaque in light mode, darker in dark mode', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    const { container, nested } = tokens.surface
+    expect(nested?.opacity).toBeGreaterThan(container.opacity ?? 1)
+    const nestedTokens = { ...tokens, surface: { ...tokens.surface, container: deepMerge(container, nested ?? {}) } }
+    for (const stop of backdropStops(tokens, 'dark').slice(0, 2)) {
+      const [card] = layered(tokens, 'dark', 'container', [stop])
+      const [inner] = layered(nestedTokens, 'dark', 'container', [card ?? stop])
+      expect(luminance(inner ?? stop)).toBeLessThan(luminance(card ?? stop))
+    }
+  })
+
+  it('casts soft teal shadows that widen with the elevation', () => {
+    const shadows = glassThemePreset.tokens.shadows ?? {}
+    const slots = [1, 2, 4, 8, 16, 24] as const
+    const widest = slots.map((slot) => {
+      const cast = splitLayers(shadows[slot] ?? '').filter((layer) => !layer.trim().startsWith('inset'))
+      for (const layer of cast) {
+        const angle = hue(parseColor(/rgba?\([^)]*\)/.exec(layer)?.[0] ?? ''))
+        expect(angle, `shadow ${slot}`).toBeGreaterThanOrEqual(160)
+        expect(angle, `shadow ${slot}`).toBeLessThanOrEqual(200)
+      }
+      return Math.max(...cast.map((layer) => Number(/^\s*\S+\s+\S+\s+(\d+)px/.exec(layer)?.[1] ?? 0)))
+    })
+    widest.slice(1).forEach((blur, index) => {
+      expect(blur, `shadow ${slots[index + 1]}`).toBeGreaterThan(widest[index] ?? 0)
+    })
+    expect(widest[1], 'shadow 2').toBeGreaterThanOrEqual(30)
+  })
+
   it('adds an inset top highlight to the 8, 16 and 24 shadows only', () => {
     const shadows = glassThemePreset.tokens.shadows ?? {}
     const highlighted = (slot: 1 | 2 | 4 | 8 | 16 | 24): boolean =>
@@ -688,6 +767,33 @@ describe('the contrast model', () => {
       parseHex(to),
       pageColor(tokens, 'dark'),
     ])
+  })
+
+  it('counts the gloss at its top edge and lays the nested card over cards and dialogs, menus over it', () => {
+    const tokens = deepMerge(defaultTokens, {
+      surface: {
+        container: { fill: '#808080', opacity: 0.5, sheen: { gloss: 'rgba(255, 255, 255, 0.5)' } },
+        overlay: { fill: '#FFFFFF', opacity: 0.5 },
+        nested: { fill: '#000000', opacity: 0.5 },
+      },
+    })
+    const surfaces = paintedSurfaces(tokens, 'light')
+    const bodies = (label: string): readonly Rgb[] =>
+      surfaces.find((surface) => surface.label === label)?.bodies ?? []
+    const gloss: Rgba = { r: 255, g: 255, b: 255, a: 0.5 }
+    const page = parseHex(defaultTokens.color.background.default)
+    const card = composite(parseHex('#808080'), 0.5, page)
+    expect(bodies('container')).toEqual([card, compositeRgba(gloss, card)])
+    const inner = composite(parseHex('#000000'), 0.5, card)
+    const dialog = composite(parseHex('#FFFFFF'), 0.5, compositeRgba(parseColor(MUI_BACKDROP), page))
+    expect(bodies('nested card')).toEqual(
+      expect.arrayContaining([
+        inner,
+        compositeRgba(gloss, inner),
+        composite(parseHex('#000000'), 0.5, dialog),
+      ]),
+    )
+    expect(bodies('menu, popover and tooltip')).toContainEqual(composite(parseHex('#FFFFFF'), 0.5, inner))
   })
 
   it('composites a translucent page fill over its slot and falls back to the slot for a transparent one', () => {
