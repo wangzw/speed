@@ -37,6 +37,7 @@ import { AccountSelector } from './internal/account-selector.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
+import { AccountsIcon, GrantsIcon, ProfileIcon, RolesIcon } from './internal/icons.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { PermissionCatalogReference } from './internal/roles/PermissionCatalogReference.js'
 import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
@@ -1184,6 +1185,8 @@ function PermissionsPageBody({
           <SectionCard
             ref={rolesSection.sectionRef}
             title={t('permissions.roles.title')}
+            icon={<RolesIcon size={24} />}
+            contentAligned={false}
             sx={{ mb: 3 }}
           >
             <Box
@@ -1278,6 +1281,8 @@ function PermissionsPageBody({
           <SectionCard
             ref={grantsSection.sectionRef}
             title={t('permissions.grants.title')}
+            icon={<GrantsIcon size={24} />}
+            contentAligned={false}
             sx={{ mb: 3 }}
           >
             {selectedRole === '' ? (
@@ -1392,6 +1397,8 @@ function PermissionsPageBody({
           <SectionCard
             ref={bindingsSection.sectionRef}
             title={t('permissions.bindings.title')}
+            icon={<AccountsIcon size={24} />}
+            contentAligned={false}
             sx={{ mb: 3 }}
           >
             <Box
@@ -1480,6 +1487,8 @@ function PermissionsPageBody({
           <SectionCard
             ref={lookupSection.sectionRef}
             title={t('permissions.lookup.title')}
+            icon={<ProfileIcon size={24} />}
+            contentAligned={false}
             sx={{ mb: 3 }}
           >
             <Box

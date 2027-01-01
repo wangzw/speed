@@ -268,6 +268,30 @@ describe('PermissionsPage', () => {
     )
   })
 
+  it('gives each titled card an icon of its own', async () => {
+    const user = userEvent.setup()
+    const operations = withAuthz()
+    renderWithProviders(<PermissionsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByRole('heading', { name: zhCN.permissions.catalog.title })
+
+    const icons = [
+      zhCN.permissions.roles.title,
+      zhCN.permissions.grants.title,
+      zhCN.permissions.bindings.title,
+      zhCN.permissions.lookup.title,
+      zhCN.permissions.catalog.title,
+    ].map((title) => {
+      const heading = screen.getByRole('heading', { name: title })
+      const icon = heading.previousElementSibling?.querySelector('svg')
+      if (icon === null || icon === undefined) {
+        throw new Error(`the ${title} card renders no icon`)
+      }
+      return icon.innerHTML
+    })
+    expect(new Set(icons).size).toBe(icons.length)
+  })
+
   it('disables the refresh while the role scope is in flight', async () => {
     const user = userEvent.setup()
     const pending = deferred<void>()
