@@ -422,8 +422,7 @@ func TestAStartPanicWithAStopPanicKeepsBothAndClosesEveryModule(t *testing.T) {
 	}
 	var panics []*core.CallbackPanic
 	for _, e := range joined.Unwrap() {
-		var cp *core.CallbackPanic
-		if errors.As(e, &cp) {
+		if cp, ok := errors.AsType[*core.CallbackPanic](e); ok {
 			panics = append(panics, cp)
 		}
 	}

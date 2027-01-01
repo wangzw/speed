@@ -35,8 +35,8 @@ func runEarlyCall(selection, positionPrefix string) time.Duration {
 // process.
 func init() {
 	selection := os.Getenv(earlyCallEnv)
-	if strings.HasPrefix(selection, earlyCallInitPrefix) {
-		callEarly(strings.TrimPrefix(selection, earlyCallInitPrefix))
+	if rest, ok := strings.CutPrefix(selection, earlyCallInitPrefix); ok {
+		callEarly(rest)
 	}
 }
 
