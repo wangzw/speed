@@ -246,11 +246,9 @@ func (r *store) start(ctx context.Context) {
 
 	var wg sync.WaitGroup
 	launch := func(fn func(context.Context)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			fn(work)
-		}()
+		})
 	}
 	launch(func(c context.Context) { r.pollLoop(c, previous) })
 	launch(r.sweepLoop)
