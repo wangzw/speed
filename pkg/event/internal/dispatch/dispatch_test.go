@@ -147,6 +147,77 @@ func TestASubscriberFailureOnALiveOrExpiredContextIsAnError(t *testing.T) {
 	}
 }
 
+type endRecordingTracer struct {
+	mu   sync.Mutex
+	ends []error
+}
+
+func (r *endRecordingTracer) Start(ctx context.Context, _ string, _ map[string]string) (context.Context, event.Span) {
+	return ctx, endRecordingSpan{tracer: r}
+}
+
+func (r *endRecordingTracer) ended() []error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.ends)
+}
+
+type endRecordingSpan struct{ tracer *endRecordingTracer }
+
+func (s endRecordingSpan) End(err error) {
+	s.tracer.mu.Lock()
+	defer s.tracer.mu.Unlock()
+	s.tracer.ends = append(s.tracer.ends, err)
+}
+
+// TestADeliveryCalledOffLeavesItsSpanUnmarked checks that a subscriber failing
+// on a delivery whose context was cancelled ends its span with no error and is
+// recorded at Debug, while a failure on a live context, an error carrying a
+// cancellation on a live context, or a context past its deadline marks the span
+// and is recorded at Error.
+func TestADeliveryCalledOffLeavesItsSpanUnmarked(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	unreachable := errors.New("the subscriber's store is unreachable")
+	carrying := fmt.Errorf("a call the subscriber made was cancelled: %w", context.Canceled)
+	cases := []struct {
+		name   string
+		ctx    context.Context
+		fails  error
+		marked bool
+		level  string
+	}{
+		{"cancelled context", cancelled, nil, false, "level=DEBUG"},
+		{"live context, failing subscriber", context.Background(), unreachable, true, "level=ERROR"},
+		{"live context, error carrying a cancellation", context.Background(), carrying, true, "level=ERROR"},
+		{"context past its deadline", expired, nil, true, "level=ERROR"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var written bytes.Buffer
+			spans := &endRecordingTracer{}
+			handler := slog.NewTextHandler(&written, &slog.HandlerOptions{Level: slog.LevelDebug})
+			tbl := New("event/test", "test", slog.New(handler), spans, propagation.TraceContext{})
+			tbl.Subscribe("t", "test", func(ctx context.Context, _ event.Event) error {
+				if err := ctx.Err(); err != nil {
+					return fmt.Errorf("the subscriber's call was cut short: %w", err)
+				}
+				return tc.fails
+			})
+			tbl.Freeze(context.Background())
+			tbl.Deliver(tc.ctx, event.Event{Type: "t"})
+			if ends := spans.ended(); len(ends) != 1 || (ends[0] != nil) != tc.marked {
+				t.Errorf("the delivery ended its spans with %v, want one span, marked as an error: %t", ends, tc.marked)
+			}
+			if got := written.String(); strings.Count(got, "level=") != 1 || !strings.Contains(got, tc.level) {
+				t.Errorf("the failure was recorded as %q, want one %s record", got, tc.level)
+			}
+		})
+	}
+}
+
 // TestAStopBeforeTheStartStageIsClean covers the rollback shape: a startup that
 // failed part-way stops every module it built, whatever stage it reached.
 func TestAStopBeforeTheStartStageIsClean(t *testing.T) {

@@ -18,7 +18,18 @@ import (
 	"github.com/vislake/speed/pkg/event"
 )
 
-const readFailed = "outbox: reading the staged events failed; they stay staged"
+const (
+	readFailed     = "outbox: reading the staged events failed; they stay staged"
+	removalFailed  = "outbox: a published event's row could not be removed"
+	giveBackFailed = "outbox: a refused event's row could not be given back"
+	refusedByBus   = "outbox: the bus refused a staged event"
+)
+
+// logged reports whether written holds a record at level or above whose message
+// starts with prefix.
+func logged(written *records, level slog.Level, prefix string) bool {
+	return slices.ContainsFunc(written.atLeast(level), func(m string) bool { return strings.HasPrefix(m, prefix) })
+}
 
 func within(cond func() bool) bool {
 	deadline := time.Now().Add(coretest.Scale(settle))
@@ -109,11 +120,16 @@ func TestARemovalCutShortByTheStopStageIsNotAFailure(t *testing.T) {
 		case <-time.After(coretest.Scale(settle)):
 			t.Fatal("the relay never began publishing")
 		}
-		if err := r.stop(context.Background()); err == nil {
-			t.Error("the stop stage cut a publish short and reported nothing")
+		err := r.stop(context.Background())
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("grace of %v ran out", short.grace)) {
+			t.Fatalf("the stop stage returned %v, want the report that its grace ran out and its loop ended", err)
 		}
 		if got := written.atLeast(slog.LevelInfo); len(got) != 0 {
 			t.Errorf("the relay recorded %q for a removal the stop stage cut short", got)
+		}
+		if !logged(written, slog.LevelDebug, removalFailed) {
+			t.Errorf("the relay recorded %q, want a Debug record starting %q", written.atLeast(slog.LevelDebug),
+				removalFailed)
 		}
 	})
 }
@@ -152,6 +168,75 @@ func TestARelayFailureWhileItsWorkIsLiveIsAnError(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// during runs do before every statement picks chooses, on the statement's way to
+// the database.
+func during(t *testing.T, database db.Database, picks func(tx *gorm.DB) bool, do func(tx *gorm.DB)) {
+	t.Helper()
+	if err := database.DB().Callback().Raw().Before("gorm:raw").Register("case:during", func(tx *gorm.DB) {
+		if picks(tx) {
+			do(tx)
+		}
+	}); err != nil {
+		t.Fatalf("registering the hook on the statement: %v", err)
+	}
+}
+
+// TestAGiveBackTheStopCutShortIsNotAFailure checks that a refused event's row
+// whose give-back the stop's cancellation cut short is recorded at Debug alone,
+// with no warning of the refusal, while a give-back failing on a live work
+// context, or once the work context passed its deadline, is still an error
+// followed by that warning.
+func TestAGiveBackTheStopCutShortIsNotAFailure(t *testing.T) {
+	refuses := func(tx *gorm.DB) bool { return strings.Contains(tx.Statement.SQL.String(), "attempts = attempts + 1") }
+	gaveUp := func(cause error) error { return fmt.Errorf("the statement gave up: %w", cause) }
+	cases := []struct {
+		name   string
+		during func(r *relay, tx *gorm.DB)
+		failed bool
+	}{
+		{"the stop cancels the work", func(r *relay, _ *gorm.DB) { r.cancelWork() }, false},
+		{"the work is live and the statement fails", func(_ *relay, tx *gorm.DB) {
+			_ = tx.AddError(errors.New("the database went away"))
+		}, true},
+		{"the work is live and the error carries a cancellation", func(_ *relay, tx *gorm.DB) {
+			_ = tx.AddError(gaveUp(context.Canceled))
+		}, true},
+		{"the work passed its deadline", func(r *relay, tx *gorm.DB) {
+			r.work, r.cancelWork = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			_ = tx.AddError(gaveUp(context.DeadlineExceeded))
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			onEachEngine(t, func(t *testing.T, e engine, dsn string) {
+				database := migrated(t, e, dsn)
+				written := &records{}
+				bus := funcBus{publish: func(context.Context, event.Event) error { return errRefused }}
+				r := newLogged(t, database, bus, quick, slog.New(written))
+				r.handle = r.handle.Session(&gorm.Session{Logger: r.handle.Logger.LogMode(logger.Silent)})
+				during(t, database, refuses, func(tx *gorm.DB) { tc.during(r, tx) })
+				stageBacklog(t, database, r, 1)
+				held, err := r.claim()
+				if err != nil || len(held) != 1 {
+					t.Fatalf("the relay claimed %+v (%v), want the one row", held, err)
+				}
+				r.relayOne(held[0])
+				switch {
+				case tc.failed && (!logged(written, slog.LevelError, giveBackFailed) ||
+					!logged(written, slog.LevelWarn, refusedByBus)):
+					t.Errorf("the relay recorded %q, want an error starting %q and a warning starting %q",
+						written.atLeast(slog.LevelDebug), giveBackFailed, refusedByBus)
+				case !tc.failed && len(written.atLeast(slog.LevelInfo)) != 0:
+					t.Errorf("the relay recorded %q for a give-back the stop cut short", written.atLeast(slog.LevelInfo))
+				case !tc.failed && !logged(written, slog.LevelDebug, giveBackFailed):
+					t.Errorf("the relay recorded %q, want a Debug record starting %q", written.atLeast(slog.LevelDebug),
+						giveBackFailed)
+				}
+			})
+		})
 	}
 }
 
