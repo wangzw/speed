@@ -65,6 +65,22 @@ declare module '@mui/material/styles' {
   }
 }
 
+/**
+ * The input-control radius rides on MUI's shape. Required on the built theme
+ * (the factory always fills it), optional on the options so a host composing
+ * its own `createTheme` keeps MUI's shape.
+ */
+declare module '@mui/material/styles' {
+  interface Shape {
+    /** Corner radius of the outlined input controls, in px. */
+    controlRadius: number
+  }
+  interface ShapeOptions {
+    /** The input-control radius; the factory fills it from the merged tokens. */
+    controlRadius?: number
+  }
+}
+
 /** Typography rem base, aligned with MUI's default htmlFontSize. */
 const REM_BASE = 16
 
@@ -309,7 +325,10 @@ function tokensToThemeOptions(
       overline: bodyText(t.fontSize.xs, t.fontWeight.semibold, t.letterSpacing.wide),
     },
     spacing: tokens.spacing.unit,
-    shape: { borderRadius: tokens.shape.borderRadius },
+    shape: {
+      borderRadius: tokens.shape.borderRadius,
+      controlRadius: tokens.shape.controlRadius ?? tokens.shape.borderRadius,
+    },
     breakpoints: { values: { ...tokens.breakpoints.values } },
     zIndex: { ...tokens.zIndex.values },
     motion: { reducedMotion: 'system' },

@@ -1,4 +1,4 @@
-/** The control boundary at the theme layer: the resting border lifted to 3:1. */
+/** The control boundary at the theme layer: the resting border lifted to 3:1, and the input-control corner radius. */
 
 import { switchClasses } from '@mui/material/Switch'
 import { alpha } from '@mui/material/styles'
@@ -29,6 +29,10 @@ function switchBoundaryStyle({ theme }: { theme: Theme }): CSSObject {
 export const controlBorderComponents: ThemeOptions['components'] = {
   MuiOutlinedInput: {
     styleOverrides: {
+      // The notched outline's radius inherits from the root, so the border follows.
+      root: ({ theme }) => ({
+        borderRadius: theme.shape.controlRadius,
+      }),
       notchedOutline: ({ theme }) => ({
         borderColor: theme.palette.text.secondary,
       }),

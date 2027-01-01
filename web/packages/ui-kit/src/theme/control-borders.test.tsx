@@ -8,7 +8,12 @@ import { switchClasses } from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
 import { alpha } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
-import { themePresets } from '@speed/theme-presets'
+import {
+  classicThemePreset,
+  glassThemePreset,
+  themePresets,
+} from '@speed/theme-presets'
+import { defaultTokens } from '@speed/tokens'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
 import type { AppThemeMode } from './createAppTheme.js'
@@ -74,6 +79,24 @@ function topLevelBorderColors(body: string): string[] {
   return Array.from(body.matchAll(/border-color:([^;{}]+)/g)).map((match) =>
     (match[1] ?? '').trim(),
   )
+}
+
+function outlinedRootRadius(theme: Theme, multiline: boolean): string | undefined {
+  const { container } = render(
+    <ThemeProvider theme={theme}>
+      <TextField label="field" multiline={multiline} />
+    </ThemeProvider>,
+  )
+  const root = container.querySelector('.MuiOutlinedInput-root')
+  if (root === null) {
+    throw new Error('the text field renders no outlined input root')
+  }
+  const radii = ruleBodiesFor(root).flatMap((body) =>
+    Array.from(body.matchAll(/border-radius:([^;{}]+)/g)).map((match) =>
+      (match[1] ?? '').trim(),
+    ),
+  )
+  return radii[radii.length - 1]
 }
 
 interface SwitchRuleEntry {
@@ -326,5 +349,33 @@ describe('theme control boundaries', () => {
         ])
       })
     }
+  }
+
+  it('maps shape.controlRadius onto the theme and falls back to borderRadius', () => {
+    const radiusOf = (tokens?: Parameters<typeof createAppTheme>[0]) =>
+      createAppTheme(tokens, undefined, 'light').theme.shape.controlRadius
+    expect(radiusOf(glassThemePreset.tokens)).toBe(12)
+    expect(radiusOf()).toBe(defaultTokens.shape.borderRadius)
+    expect(radiusOf({ shape: { borderRadius: 18 } })).toBe(18)
+    expect(radiusOf({ shape: { controlRadius: 5 } })).toBe(5)
+  })
+
+  for (const mode of ['light', 'dark'] as const) {
+    for (const multiline of [false, true]) {
+      it(`rounds a ${multiline ? 'multiline' : 'single-line'} outlined input at the glass control radius (${mode})`, () => {
+        const { theme } = createAppTheme(glassThemePreset.tokens, undefined, mode)
+        expect(outlinedRootRadius(theme, multiline)).toBe('12px')
+      })
+    }
+  }
+
+  for (const [preset, radius] of [
+    [undefined, '8px'],
+    [classicThemePreset, '2px'],
+  ] as const) {
+    it(`keeps the outlined input on the surface radius on the ${preset?.id ?? 'default'} preset`, () => {
+      const { theme } = createAppTheme(preset?.tokens, undefined, 'light')
+      expect(outlinedRootRadius(theme, false)).toBe(radius)
+    })
   }
 })

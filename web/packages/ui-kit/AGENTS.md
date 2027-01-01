@@ -239,6 +239,16 @@ plumbing and deliberately not exported.
   is invisible in that consumer's build, where `theme.surface` reads as
   an unknown property. Read `theme.surface` like `fontFamilyMono`,
   including from `sx` callbacks.
+- **The input-control radius is exposed by module augmentation.** The
+  token tree's optional `shape.controlRadius` maps to
+  `theme.shape.controlRadius` through a `declare module
+  '@mui/material/styles'` augmentation of MUI's `Shape` in
+  `src/theme/createAppTheme.ts` (MUI has no control-radius slot). The
+  factory always fills it, with `shape.borderRadius` when the token is
+  absent; theme options keep it optional so a host composing its own
+  theme without the factory is unaffected. The `MuiOutlinedInput` root
+  override reads it. Read it from `sx` callbacks as a px string: `sx`
+  multiplies a numeric `borderRadius` by `shape.borderRadius`.
 - **Write results go through exactly one feedback scope per control
   group.** The scope is one `useWriteFeedback` instance plus one
   `WriteFeedbackRegion` rendered directly under the controls. Each

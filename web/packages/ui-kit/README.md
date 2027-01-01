@@ -405,6 +405,7 @@ MUI's theme surface:
 | `typography` sizes/weights | `typography` variant roles | h1-h6 from 5xl..lg (tight line height, semibold); subtitle1/2 from md/sm (normal, medium); body1/2 from md/sm (normal, regular); button from sm (medium); caption from xs; overline from xs (semibold, wide spacing). Converted to rem on MUI's 16px default base; `fontWeight.light` has no token and keeps MUI's 300 |
 | `spacing.unit` | the theme spacing unit | the token unit IS the MUI unit (probe-verified against MUI 9.5.0: a numeric spacing option sets the base, so `theme.spacing(n) === n x unit`) |
 | `shape.borderRadius` | `shape.borderRadius` | direct |
+| `shape.controlRadius` | `shape.controlRadius`, and the `MuiOutlinedInput` root radius | module augmentation on MUI's shape (MUI has no such slot); the factory always fills it, with `shape.borderRadius` when the token is absent. Every outlined input (text field, multiline, select, autocomplete, `PhoneNumberField`) takes it through the one root override, so a preset can keep large surface corners without capsule-shaped fields; buttons, chips, cards and menus stay on `shape.borderRadius`. Page code does not set the input radius in `sx`, which would outrank the theme |
 | `breakpoints.values` | `breakpoints.values` | direct (slot names are MUI's own) |
 | `zIndex.values` | `zIndex` | direct (slot names are MUI's own) |
 | `shadows` (6 elevation slots) | `theme.shadows` (25-entry ramp) | each elevation i uses the nearest token slot at or below i, floored, never exceeding the design scale; `none` at 0 |

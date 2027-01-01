@@ -41,6 +41,7 @@ adapter in `ui-kit` maps them onto the MUI theme **without contortions**:
 | `typography.fontSize/lineHeight/letterSpacing` | font size/weight/line-height slots | adapter decision |
 | `spacing.unit` | `theme.spacing` base | equal (8) |
 | `shape.borderRadius` | `theme.shape.borderRadius` | **not equal**: tokens ship 8; MUI defaults to 4. Deliberate product deviation, pinned as one |
+| `shape.controlRadius` | `theme.shape.controlRadius` (a `ui-kit` augmentation) | no MUI counterpart; the adapter falls back to `borderRadius` when the tree omits it |
 | `breakpoints.values` | `theme.breakpoints.values` | **equal by contract** (tests pin it) |
 | `zIndex.values` | `theme.zIndex` | **slot names and values equal by contract** |
 | `shadows` | `theme.shadows` | token decision is the layered shadow per elevation; interpolation to MUI's 25-slot array is an adapter decision |
