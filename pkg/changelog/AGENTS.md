@@ -6,13 +6,13 @@ in commit order, keeping how far they have read in the same transaction as
 their own writes. It sits beside the event bus and the transactional outbox and
 goes through neither.
 
-This package is the interface: `Log`, `Positions`, `Starter` and `KeyReader`,
-the `Stream` resource a writing module declares, the `Record`, `Entry` and
-`Page` data types, and the five sentinels `ErrNoTransaction`,
-`ErrOtherDatabase`, `ErrUnknownStream`, `ErrBeforeFloor` and `ErrStarted`. It
-registers no module. The module `changelog.db`, in the `db` subpackage,
-delivers every capability exclusively; the `eventsource` subpackage builds an
-MCP event source over one stream.
+This package is the interface: `Log`, `Positions`, `Starter`, `KeyReader` and
+`PositionReader`, the `Stream` resource a writing module declares, the
+`Record`, `Entry` and `Page` data types, and the five sentinels
+`ErrNoTransaction`, `ErrOtherDatabase`, `ErrUnknownStream`, `ErrBeforeFloor`
+and `ErrStarted`. It registers no module. The module `changelog.db`, in the
+`db` subpackage, delivers every capability exclusively; the `eventsource`
+subpackage builds an MCP event source over one stream.
 `docs/design/modules/changelog/design-changelog.md` gives the semantics, and its
 Implementation status section says what exists in this tree.
 
@@ -34,8 +34,10 @@ The API is the package's godoc.
 - **`Append`, `StartAfter`, `Claim` and `Commit` refuse a nil session and one
   that is not in a transaction** (`ErrNoTransaction`): an append on the bare
   handle commits at once, whether or not the write it records does. `Read`,
-  `Latest`, `ReadByKey` and `NewestByKey` accept a session inside or outside a
-  transaction, a read-only one included, and refuse only nil. **Every method
+  `Latest`, `ReadByKey`, `NewestByKey` and `Position` accept a session inside
+  or outside a transaction, a read-only one included, and refuse only nil.
+  `Position` creates no row and takes no lock, so it never waits for a
+  reader's `Claim`; only `Claim` holds a reader's position. **Every method
   that takes a session refuses one from another connection pool**
   (`ErrOtherDatabase`).
 - **A stream is declared once in the assembly**, by the module that writes it,

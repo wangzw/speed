@@ -3,8 +3,8 @@
 // delivered database, appends and reads entries and consumer positions inside
 // the caller's transaction, deletes entries past their stream's retention, and
 // wakes readers after a commit. It delivers changelog.Log,
-// changelog.Positions, changelog.Starter and changelog.KeyReader, all
-// exclusively, from one instance.
+// changelog.Positions, changelog.Starter, changelog.KeyReader and
+// changelog.PositionReader, all exclusively, from one instance.
 package db
 
 import (
@@ -52,10 +52,11 @@ var migrationsFS = func() fs.FS {
 func init() { core.ProcessRegistry.Register(Module()) }
 
 var (
-	_ changelog.Log       = (*store)(nil)
-	_ changelog.Positions = (*store)(nil)
-	_ changelog.Starter   = (*store)(nil)
-	_ changelog.KeyReader = (*store)(nil)
+	_ changelog.Log            = (*store)(nil)
+	_ changelog.Positions      = (*store)(nil)
+	_ changelog.Starter        = (*store)(nil)
+	_ changelog.KeyReader      = (*store)(nil)
+	_ changelog.PositionReader = (*store)(nil)
 )
 
 // Module is the descriptor a host registers. The database capability is
@@ -73,6 +74,7 @@ func Module() core.Module {
 			{Token: (*changelog.Positions)(nil), Exclusive: true},
 			{Token: (*changelog.Starter)(nil), Exclusive: true},
 			{Token: (*changelog.KeyReader)(nil), Exclusive: true},
+			{Token: (*changelog.PositionReader)(nil), Exclusive: true},
 		},
 		Resources: []any{schema(), db.Migrations{FS: migrationsFS}},
 

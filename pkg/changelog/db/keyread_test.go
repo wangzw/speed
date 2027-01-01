@@ -124,6 +124,7 @@ func TestKeyReaderAndPositionReaderResolveToTheLogInstance(t *testing.T) {
 		got  any
 	}{
 		{"KeyReader", a.keyReader},
+		{"PositionReader", a.reader},
 	} {
 		if c.got == nil || c.got != any(a.log) {
 			t.Errorf("%s resolved to %T %p, want the instance Log is delivered from (%T %p)", c.name, c.got,

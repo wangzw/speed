@@ -115,6 +115,96 @@ func TestKeyIndexIsUsedOnPostgres(t *testing.T) {
 	}
 }
 
+// TestPositionDoesNotWaitForAClaimOnPostgres checks Position returns the committed position while
+// another transaction holds the reader's row after Claim and Commit, and the new one once it
+// commits. lock_timeout turns a Position that waits on the row into an error instead of a hang.
+func TestPositionDoesNotWaitForAClaimOnPostgres(t *testing.T) {
+	dsn := pgtest.Acquire(t)
+	a := startAssembly(t, postgresSpec(t, dsn, "1h", changelog.Stream{Name: "s"}))
+	commitInTx(t, a, "reader.one", "s", 4)
+
+	tx1 := a.database.DB().WithContext(context.Background()).Begin()
+	if tx1.Error != nil {
+		t.Fatalf("beginning the claiming transaction: %v", tx1.Error)
+	}
+	defer func() { _ = tx1.Rollback().Error }()
+	for _, c := range []struct {
+		consumer string
+		pos      int64
+	}{
+		{"reader.one", 9},
+		{"reader.new", 7},
+	} {
+		if _, err := a.positions.Claim(tx1, c.consumer, "s"); err != nil {
+			t.Fatalf("claiming %s: %v", c.consumer, err)
+		}
+		if err := a.positions.Commit(tx1, c.consumer, "s", c.pos); err != nil {
+			t.Fatalf("committing %d for %s: %v", c.pos, c.consumer, err)
+		}
+	}
+
+	err := a.database.DB().WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL lock_timeout = '200ms'").Error; err != nil {
+			return err
+		}
+		for _, c := range []struct {
+			consumer string
+			want     int64
+		}{
+			{"reader.one", 4},
+			{"reader.new", 0},
+		} {
+			if pos, err := a.reader.Position(tx, c.consumer, "s"); err != nil || pos != c.want {
+				t.Errorf("Position of %s while another transaction holds its row is %d, %v, want %d, nil",
+					c.consumer, pos, err, c.want)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("reading the positions beside the claiming transaction: %v", err)
+	}
+
+	if err := tx1.Commit().Error; err != nil {
+		t.Fatalf("committing the claiming transaction: %v", err)
+	}
+	if got := position(t, a, "reader.one", "s"); got != 9 {
+		t.Errorf("Position of reader.one after the claiming transaction committed is %d, want 9", got)
+	}
+	if got := position(t, a, "reader.new", "s"); got != 7 {
+		t.Errorf("Position of reader.new after the claiming transaction committed is %d, want 7", got)
+	}
+}
+
+// TestPositionInAReadOnlyTransactionOnPostgres checks Position runs in a transaction set READ ONLY,
+// where PostgreSQL refuses every write, for a reader with a row and for one without.
+func TestPositionInAReadOnlyTransactionOnPostgres(t *testing.T) {
+	dsn := pgtest.Acquire(t)
+	a := startAssembly(t, postgresSpec(t, dsn, "1h", changelog.Stream{Name: "s"}))
+	commitInTx(t, a, "reader.one", "s", 6)
+	err := a.database.DB().WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET TRANSACTION READ ONLY").Error; err != nil {
+			return err
+		}
+		for _, c := range []struct {
+			consumer string
+			want     int64
+		}{
+			{"reader.one", 6},
+			{"reader.new", 0},
+		} {
+			if pos, err := a.reader.Position(tx, c.consumer, "s"); err != nil || pos != c.want {
+				t.Errorf("Position of %s in a READ ONLY transaction is %d, %v, want %d, nil", c.consumer, pos,
+					err, c.want)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("running the READ ONLY transaction: %v", err)
+	}
+}
+
 func postgresPlan(tx *gorm.DB, query string, args ...any) (string, error) {
 	rows, err := tx.Raw("EXPLAIN "+query, args...).Rows()
 	if err != nil {

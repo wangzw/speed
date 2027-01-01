@@ -2,7 +2,8 @@
 // facts to a named stream inside the transaction that makes its write, and
 // other modules read them back by position, in commit order, keeping how far
 // they have read in the same transaction as their own writes. The db
-// subpackage delivers Log, Positions, Starter and KeyReader exclusively.
+// subpackage delivers Log, Positions, Starter, KeyReader and PositionReader
+// exclusively.
 package changelog
 
 import (
@@ -190,10 +191,28 @@ type KeyReader interface {
 	NewestByKey(tx *gorm.DB, stream, key string, limit int) ([]Entry, error)
 }
 
+// PositionReader is the capability changelog.db delivers, exclusively, for
+// code that looks at how far a reader has read without reading for it. Its
+// method is safe for concurrent use from multiple goroutines.
+//
+// Position accepts a session inside or outside a transaction, a read-only one
+// included, and rejects nil with ErrNoTransaction, a session on another
+// connection pool (compared by pool, not by database) with ErrOtherDatabase,
+// and an undeclared stream with ErrUnknownStream.
+type PositionReader interface {
+	// Position returns the position consumer has stored on stream as tx sees
+	// it, 0 when consumer has none there. It creates no row and takes no lock:
+	// it does not wait for a Claim held by another transaction and does not
+	// see that transaction's uncommitted Commit. An empty consumer, or one that
+	// is not valid UTF-8 or contains a NUL byte, is refused with an error
+	// wrapping no sentinel.
+	Position(tx *gorm.DB, consumer, stream string) (int64, error)
+}
+
 var (
 	// ErrNoTransaction is returned by Append, StartAfter, Claim and Commit for
 	// a nil session or one not in a transaction, and by Read, Latest,
-	// ReadByKey and NewestByKey for a nil session.
+	// ReadByKey, NewestByKey and Position for a nil session.
 	ErrNoTransaction = errors.New("changelog: the session is not in a transaction")
 	// ErrOtherDatabase is returned by every method that takes a session for a
 	// session on a connection pool other than the one changelog.db was

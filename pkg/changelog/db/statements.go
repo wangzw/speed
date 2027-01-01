@@ -58,6 +58,9 @@ type statements struct {
 	// claimRead reads and locks the consumer's row on PostgreSQL. Arguments:
 	// consumer, stream.
 	claimRead string
+	// position reads the consumer's row without locking it. Arguments:
+	// consumer, stream.
+	position string
 	// commit upserts the consumer's position. Arguments: consumer, stream, pos.
 	commit string
 	// counters reads every stream's highest committed position.
@@ -105,6 +108,7 @@ func build(now, lock, notify string) statements {
 		readNewestByKey:  entryColumns + ` WHERE stream = ? AND entry_key = ? ORDER BY pos DESC LIMIT ?`,
 		claimInsert:      `INSERT INTO ` + positionsTable + ` (consumer, stream, pos) VALUES (?, ?, 0) ON CONFLICT (consumer, stream) DO NOTHING`,
 		claimRead:        `SELECT pos FROM ` + positionsTable + ` WHERE consumer = ? AND stream = ?` + lock,
+		position:         `SELECT pos FROM ` + positionsTable + ` WHERE consumer = ? AND stream = ?`,
 		commit:           `INSERT INTO ` + positionsTable + ` (consumer, stream, pos) VALUES (?, ?, ?) ON CONFLICT (consumer, stream) DO UPDATE SET pos = excluded.pos`,
 		counters:         `SELECT stream, last FROM ` + streamsTable,
 		sweepBoundary:    `SELECT COALESCE((SELECT MIN(pos) FROM ` + entriesTable + ` WHERE stream = ? AND at_ms >= ` + now + ` - ?), ` + `(SELECT last FROM ` + streamsTable + ` WHERE stream = ?) + 1, 1)`,

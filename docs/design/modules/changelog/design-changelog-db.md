@@ -4,13 +4,14 @@
 
 ## 职责
 
-- 交付 `changelog.Log`、`changelog.Positions`、`changelog.Starter` 与 `changelog.KeyReader`，都排他交付（[ADR-changelog-scope](../../../adr/adr-changelog-scope.md)、[ADR-changelog-stream-start](../../../adr/adr-changelog-stream-start.md)）。
+- 交付 `changelog.Log`、`changelog.Positions`、`changelog.Starter`、`changelog.KeyReader` 与 `changelog.PositionReader`，都排他交付（[ADR-changelog-scope](../../../adr/adr-changelog-scope.md)、[ADR-changelog-stream-start](../../../adr/adr-changelog-stream-start.md)）。
 - 启动时收齐装配里声明的 `changelog.Stream`，拒绝不合规的流名、重名的流与负的保留期。
 - 在调用方的事务里为一个流分配下一个位置并写下条目，位置的先后即提交的先后（[ADR-changelog-commit-order](../../../adr/adr-changelog-commit-order.md)）；PostgreSQL 上同时发出在提交时送达的通知。
 - 在调用方的事务里把一个从未追加过、也没有设过起点的流的计数设为宿主给的起点。
 - 按位置交回条目与保留下限；读者要的条目已经删除时报 `ErrBeforeFloor`。
 - 按 `Key` 交回条目：某个位置之后的从旧到新，或最新的几条从新到旧，都在一条索引上做范围扫描。
 - 在读者的事务里锁住并读出它的位置，在同一个事务里写下新位置。
+- 不加锁、不建行地读出一个读者的位置。
 - 每个副本在启动阶段与此后每隔 `retire-every` 删除保留期已过的条目，每次只删一个流最前面的一段。
 - 在追加提交之后关闭 `Changed` 交出的通道：PostgreSQL 上经监听连接收到通知时关闭，SQLite 上由本进程看到提交时关闭，两种都以每隔 `poll-interval` 的轮询补上漏掉的。
 
@@ -27,13 +28,13 @@
 
 ### 登记单元与名字
 
-包 `pkg/changelog/db` 登记模块 `changelog.db`，配置命名空间取同一个取值。它对 `db.Database` 声明必需依赖，对 `log.Logger` 声明可选依赖；交付 `changelog.Log`、`changelog.Positions`、`changelog.Starter` 与 `changelog.KeyReader`，都声明排他，由同一个实例实现。宿主 import 本包使它登记，并在运行级纳入里写下 `changelog.db`。
+包 `pkg/changelog/db` 登记模块 `changelog.db`，配置命名空间取同一个取值。它对 `db.Database` 声明必需依赖，对 `log.Logger` 声明可选依赖；交付 `changelog.Log`、`changelog.Positions`、`changelog.Starter`、`changelog.KeyReader` 与 `changelog.PositionReader`，都声明排他，由同一个实例实现。宿主 import 本包使它登记，并在运行级纳入里写下 `changelog.db`。
 
 ### 交付的功能
 
 接口、类型与哨兵错误见 [changelog](design-changelog.md) 的外部接口契约，这里只写本实现给出的取值与边界。
 
-**会话。** `Append`、`StartAfter`、`Claim` 与 `Commit` 只接受处在事务里的会话，即事务交给闭包的那个，或 `Begin` 交回的那个；nil、交付句柄本身、在事务之外从句柄派生的会话都以 `ErrNoTransaction` 拒绝。`Read`、`Latest`、`ReadByKey` 与 `NewestByKey` 也接受事务之外的会话，nil 同样以 `ErrNoTransaction` 拒绝。每个方法都核对会话所在的连接池是不是交付句柄的那一个，不是就以 `ErrOtherDatabase` 拒绝；比的是连接池，不是连到的库。经 `db.Connection` 交出的会话也在交付的连接池上，`Read`、`Latest`、`ReadByKey` 与 `NewestByKey` 接受它。语句在会话自己的上下文下执行。
+**会话。** `Append`、`StartAfter`、`Claim` 与 `Commit` 只接受处在事务里的会话，即事务交给闭包的那个，或 `Begin` 交回的那个；nil、交付句柄本身、在事务之外从句柄派生的会话都以 `ErrNoTransaction` 拒绝。`Read`、`Latest`、`ReadByKey`、`NewestByKey` 与 `Position` 也接受事务之外的会话，nil 同样以 `ErrNoTransaction` 拒绝。每个方法都核对会话所在的连接池是不是交付句柄的那一个，不是就以 `ErrOtherDatabase` 拒绝；比的是连接池，不是连到的库。经 `db.Connection` 交出的会话也在交付的连接池上，`Read`、`Latest`、`ReadByKey`、`NewestByKey` 与 `Position` 接受它。语句在会话自己的上下文下执行。
 
 **流。** 流名不在声明里时，每个方法都以 `ErrUnknownStream` 拒绝，不发出语句。`Changed` 没有错误返回值，对没有声明的流交回一个已关闭的通道，读者随后调用 `Read`，在那里得到 `ErrUnknownStream`。
 
@@ -43,7 +44,7 @@
 
 **按键读取。** `ReadByKey` 与 `NewestByKey` 读条目各用一条语句，条件都是 `stream = ? AND entry_key = ?`：`ReadByKey` 再加 `pos > ?`，按位置升序；`NewestByKey` 按位置降序；两条都带 `LIMIT`，在迁移 0002 的索引上做范围扫描。`ReadByKey` 与 `Read` 一样多取一条来判断 `More`，多取的这一条同样要 `Key` 匹配，所以 `More` 只数匹配的条目。`ReadByKey` 对保留下限的核对分三步：先求出下限，`after` 小于下限减一就报 `ErrBeforeFloor`；再读条目；读完再求一次下限，`after` 小于新下限减一时按新下限报 `ErrBeforeFloor`，不交回条目，否则交回的 `Floor` 取新下限。`NewestByKey` 不求下限。`limit` 小于 1、`key` 含 NUL、不是合法 UTF-8 或超过 1024 字节时，两者都在发出语句之前拒绝。
 
-**位置。** `Claim` 在读者的事务里读出 `(consumer, stream)` 这一行的位置，行不存在时先写下 0；PostgreSQL 上它锁住这一行直到事务结束，另一个副本对同一个读者的 `Claim` 等它结束；SQLite 上读者的事务开启时已经持有写锁。`Commit` 写下给出的位置，行不存在时插入；它不要求位置只增，读者自己决定回到哪里。位置为负、`consumer` 为空、含 NUL 或不是合法 UTF-8 时拒绝。
+**位置。** `Claim` 在读者的事务里读出 `(consumer, stream)` 这一行的位置，行不存在时先写下 0；PostgreSQL 上它锁住这一行直到事务结束，另一个副本对同一个读者的 `Claim` 等它结束；SQLite 上读者的事务开启时已经持有写锁。`Commit` 写下给出的位置，行不存在时插入；它不要求位置只增，读者自己决定回到哪里。位置为负、`consumer` 为空、含 NUL 或不是合法 UTF-8 时拒绝。`Position` 是一条不加锁的普通查询，按 `(consumer, stream)` 读出 `pos`：不写入，不建行，行不存在时交回 0；PostgreSQL 上它不等 `Claim` 持有的行锁，读到的是所在事务看得见的值；`consumer` 的校验与 `Claim` 相同，在发出语句之前做。
 
 **设起点。** `StartAfter` 在调用方的事务里先把这个流的计数行占住，再作决定：它发出的第一条语句是计数行上的一次写入，行不存在时以 0 插入，存在时写回原值并取回它；PostgreSQL 上这条语句取得与追加相同的行锁，SQLite 上它让事务取得写锁。决定只看这条语句取回的计数：PostgreSQL 上它等并发的追加提交或回滚之后才执行，取回的是那之后的值，SQLite 上写锁让事务依次执行，等锁期间提交的追加因而总会被看到。流里有条目时计数不小于最后一个条目的位置，所以不另查条目。它只在计数为 0（从未追加过，也没有设过起点）时把计数写为 `after`；计数等于 `after` 时不改，返回 nil；其余情形以包装 `ErrStarted` 的错误拒绝，流里有条目而 `after` 不等于 `Latest`、保留清理清空条目的流以及已设过起点而 `after` 不等于 `Latest` 的流都在其中。拒绝不是语句失败，事务照常可用；拒绝与不改都不改变计数行的值，新插入的行值为 0，`Latest` 与保留下限与没有这一行时相同。设起点不发 `pg_notify`，也不交给 SQLite 的唤醒循环；轮询看到计数变化时会关闭通道，这是唤醒允许的、没有新条目时的关闭。与追加一样，PostgreSQL 上它要求调用方事务为 READ COMMITTED。
 
@@ -141,7 +142,7 @@ SQLite 上，追加把流与位置交给本进程的唤醒循环，不等待，�
 
 ## 并发与事务边界
 
-追加、设起点、认领与写下位置都在调用方的事务里，本模块不开事务，也不提交。PostgreSQL 上同一个流的追加者与设起点者在计数行上排队，一个长事务里的追加让这个流的其他追加者等到它结束；不同的流互不等待。PostgreSQL 上 `Append` 要求调用方事务为 READ COMMITTED：在 REPEATABLE READ 或 SERIALIZABLE 下，同一流的并发追加以序列化失败报错。`Claim` 锁住的位置行同样持有到读者的事务结束。
+追加、设起点、认领与写下位置都在调用方的事务里，本模块不开事务，也不提交。PostgreSQL 上同一个流的追加者与设起点者在计数行上排队，一个长事务里的追加让这个流的其他追加者等到它结束；不同的流互不等待。PostgreSQL 上 `Append` 要求调用方事务为 READ COMMITTED：在 REPEATABLE READ 或 SERIALIZABLE 下，同一流的并发追加以序列化失败报错。`Claim` 锁住的位置行同样持有到读者的事务结束；`Position` 不取这把锁，也不等它。
 
 `Changed` 与各个方法都可以从任意协程调用。后台循环（清理、轮询，PostgreSQL 上的监听，SQLite 上的唤醒）在启动阶段开始，在停止阶段结束，停止阶段先结束它们，再关闭监听连接。停止阶段的上下文先结束时，稍后的停止或关闭调用仍会等待循环结束并关闭监听连接。后台语句在本模块自己的上下文下执行，不借用调用方的连接；只开一条连接的 SQLite 库上，后台语句等调用方的事务放开那条连接，追加本身不等后台。
 
@@ -154,5 +155,6 @@ SQLite 上，追加把流与位置交给本进程的唤醒循环，不等待，�
 | 按 `Key` 过滤的读取与它的索引 | 已实现 | `pkg/changelog/db/keyread.go` `ReadByKey`、`NewestByKey`、`pkg/changelog/db/migrations` `0002_changelog_entries_key.sql` |
 | 设起点 | 已实现 | `pkg/changelog/db/start.go` `StartAfter` |
 | 读者位置的认领与写下 | 已实现 | `pkg/changelog/db/positions.go` `Claim`、`Commit` |
+| 读者位置的只读查询 | 已实现 | `pkg/changelog/db/positions.go` `Position` |
 | 提交之后的唤醒 | 已实现 | `pkg/changelog/db/signals.go` `pollLoop`、`watchLoop`、`pkg/changelog/db/listen.go` `listenLoop` |
 | 按保留期清理 | 已实现 | `pkg/changelog/db/sweep.go` `sweepOnce`、`sweepLoop` |

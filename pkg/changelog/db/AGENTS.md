@@ -4,8 +4,8 @@ The change log's implementation: it registers `changelog.db`, keeps the streams
 other modules declare in three tables of the delivered database, appends and
 reads entries and reader positions inside the caller's transaction, deletes
 entries past their stream's retention, and wakes readers after a commit. It
-delivers `changelog.Log`, `changelog.Positions`, `changelog.Starter` and
-`changelog.KeyReader`, all exclusively.
+delivers `changelog.Log`, `changelog.Positions`, `changelog.Starter`,
+`changelog.KeyReader` and `changelog.PositionReader`, all exclusively.
 
 The API is the godoc of `pkg/changelog` and of this package. The design is
 `docs/design/modules/changelog/design-changelog-db.md`.
@@ -48,8 +48,12 @@ The API is the godoc of `pkg/changelog` and of this package. The design is
   transaction, and every method refuses a session on another connection
   pool.** The pool is
   compared, not the database a connection reaches; the rule is the outbox
-  relay's. `Read`, `Latest`, `ReadByKey` and `NewestByKey` accept a session
-  outside a transaction, `db.Connection`'s pinned session included.
+  relay's. `Read`, `Latest`, `ReadByKey`, `NewestByKey` and `Position` accept
+  a session outside a transaction, `db.Connection`'s pinned session included.
+- **`Position` is a plain query that writes nothing.** It reads the reader's
+  row without `FOR UPDATE` and without the insert `Claim` makes, so it runs in
+  a read-only transaction, returns 0 for a reader with no row, and does not
+  wait for a `Claim` another transaction holds on PostgreSQL.
 - **Instants come from the database's clock**, so replicas whose clocks differ
   agree on what the retention cut-off is.
 - **A bad or repeated `Stream` declaration fails startup.** The error wraps
