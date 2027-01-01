@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import Box from '@mui/material/Box'
-import Card from '@mui/material/Card'
 import { useAuthState } from '@speed/auth-core'
 import {
   AuthorizeConsentScreen,
@@ -22,6 +21,7 @@ import {
 } from '../focus-handoff.js'
 import { clearCallbackFragment, readCallbackError } from '../sign-in-landing.js'
 import { navigateToAuthorizationUrl } from '../sign-in-navigation.js'
+import { AuthCard } from './auth-card.js'
 import { SignInView } from './sign-in-view.js'
 import { StandaloneFrame } from './standalone-frame.js'
 
@@ -185,9 +185,7 @@ function CenteredConsent({
 }): ReactElement {
   return (
     <StandaloneFrame>
-      <Card variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 4 }}>
-        {children}
-      </Card>
+      <AuthCard>{children}</AuthCard>
     </StandaloneFrame>
   )
 }

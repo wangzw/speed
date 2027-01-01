@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import Card from '@mui/material/Card'
 import CircularProgress from '@mui/material/CircularProgress'
 import { AUTH_UI_NAMESPACE, PasswordResetScreen } from '@speed/auth-ui'
 import type {
@@ -18,6 +17,7 @@ import {
   authnLoginPasswordResetVerify,
 } from '../app-api/index.js'
 import { useAppServices } from '../app-services.js'
+import { AuthCard } from './auth-card.js'
 import { StandaloneFrame } from './standalone-frame.js'
 
 function publishedChannels(
@@ -102,14 +102,14 @@ export function PasswordResetPage(): ReactElement {
 
   return (
     <StandaloneFrame>
-      <Card variant="outlined" sx={{ width: '100%', maxWidth: 440, p: 4 }}>
+      <AuthCard>
         <PasswordResetScreen
           session={session}
           channels={channels}
           operations={operations}
           onBackToSignIn={() => navigate('/')}
         />
-      </Card>
+      </AuthCard>
     </StandaloneFrame>
   )
 }

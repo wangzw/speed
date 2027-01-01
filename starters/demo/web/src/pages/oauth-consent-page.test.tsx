@@ -165,6 +165,21 @@ describe('the consent page', () => {
     ).toBeInTheDocument()
   })
 
+  it('heads the card with the application name above the screen title', async () => {
+    window.history.replaceState({}, '', consentUrl())
+    bindRequestFn(answerWith([]))
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: authorizeEn.authorize.title,
+    })
+    expect(screen.queryByText(demoEnUS.app.title)).toBeInTheDocument()
+    expect(
+      screen.getByText(demoEnUS.app.title).compareDocumentPosition(heading),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
   it('sends the viewer to the redirect address the decision answers', async () => {
     window.history.replaceState(
       {},

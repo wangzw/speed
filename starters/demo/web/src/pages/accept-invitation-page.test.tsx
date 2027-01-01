@@ -367,6 +367,23 @@ describe('the invitation landing', () => {
     ).toBeInTheDocument()
   })
 
+  it('heads the card with the application name above the screen title', async () => {
+    const backend = makeInvitationBackend({
+      viewError: { status: 404, code: 'client.http.404' },
+    })
+    bindRequestFn(backend.fn)
+    renderDemoApp()
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: authEn.acceptInvitation.missing.title,
+    })
+    expect(screen.queryByText(demoEnUS.app.title)).toBeInTheDocument()
+    expect(
+      screen.getByText(demoEnUS.app.title).compareDocumentPosition(heading),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
   it('shows the proof step on arrival for a signed-in viewer who has not proved the address', async () => {
     const backend = makeInvitationBackend({
       eligibility: () => ({ state: 'pending', email_proved: false }),

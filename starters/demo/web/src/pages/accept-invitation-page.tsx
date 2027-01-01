@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import Box from '@mui/material/Box'
-import Card from '@mui/material/Card'
 import { evictTenantQueries, useAuthState } from '@speed/auth-core'
 import { AcceptInvitationScreen } from '@speed/auth-ui'
 import type {
@@ -38,6 +37,7 @@ import {
   selfTenantName,
   useSelfTenantState,
 } from '../tenant-self.js'
+import { AuthCard } from './auth-card.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
 import { SignInView } from './sign-in-view.js'
 import { StandaloneFrame } from './standalone-frame.js'
@@ -229,7 +229,7 @@ export function AcceptInvitationPage({
 
   return (
     <StandaloneFrame ref={landing} tabIndex={-1}>
-      <Card variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 4 }}>
+      <AuthCard>
         <AcceptInvitationScreen
           token={token}
           invitations={invitations}
@@ -248,7 +248,7 @@ export function AcceptInvitationPage({
           }
           onHome={() => navigate(TENANT_HOME_PATH)}
         />
-      </Card>
+      </AuthCard>
     </StandaloneFrame>
   )
 }

@@ -4,6 +4,7 @@ import type { RequestFn } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { authUiResources } from '@speed/auth-ui'
 import type { AuthnMethodList, AuthSession } from '@speed/auth-core'
+import demoEnUS from '../locales/en-US.json' with { type: 'json' }
 import { PASSWORD_RESET_PATH } from '../paths.js'
 import { renderDemoApp } from '../test-utils/render.js'
 import { createTestSession } from '../test-utils/session.js'
@@ -78,6 +79,19 @@ describe('the password reset page', () => {
     expect(
       screen.queryByRole('textbox', { name: authEn.passwordReset.emailLabel }),
     ).toBeNull()
+  })
+
+  it('heads the card with the application name above the screen title', async () => {
+    renderDemoApp({ session: resetSession([]) })
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: authEn.passwordReset.title,
+    })
+    expect(screen.queryByText(demoEnUS.app.title)).toBeInTheDocument()
+    expect(
+      screen.getByText(demoEnUS.app.title).compareDocumentPosition(heading),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('resumes a proved record onto the new-password fields alone', async () => {
