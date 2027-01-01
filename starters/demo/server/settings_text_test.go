@@ -23,9 +23,10 @@ import (
 
 var settingsTextLocales = []string{"zh-CN", "en-US"}
 
-// TestEveryDeclaredSettingTextHasBothLocales holds the two rules of the platform settings text on
-// the demo assembly: a declared title, description or option label key has an entry in zh-CN and
-// en-US, and every item of every declaring module declares a title and a description.
+// TestEveryDeclaredSettingTextHasBothLocales holds the three rules of the platform settings text on
+// the demo assembly: a declared title, description, option label or rule key has an entry in zh-CN
+// and en-US, every item of every declaring module declares a title and a description, and every
+// text rule declares a RuleKey.
 func TestEveryDeclaredSettingTextHasBothLocales(t *testing.T) {
 	t.Parallel()
 	schemas := core.Resources[settings.Schema](core.ProcessRegistry)
@@ -174,6 +175,65 @@ func TestSettingsTextCheckRequiresTextOnEveryItem(t *testing.T) {
 	}
 }
 
+// ruleSettings carries the leaves of a namespace whose items differ in the rule of their domain.
+type ruleSettings struct {
+	Bare  string `config:"bare"`
+	Half  string `config:"half"`
+	Whole string `config:"whole"`
+	Count int    `config:"count"`
+	Plain string `config:"plain"`
+}
+
+// TestSettingsTextCheckNamesATextRuleWithoutItsMessage holds that a text rule needs a RuleKey with an
+// entry in both locales, and that a structured rule, a complete text rule and an item without a domain
+// are not reported.
+func TestSettingsTextCheckNamesATextRuleWithoutItsMessage(t *testing.T) {
+	t.Parallel()
+	lowercase := func(value string) bool { return value != "" && value == strings.ToLower(value) }
+	items := map[string]settings.Item{
+		"bare":  {Domain: settings.DomainOf("a lowercase word", lowercase)},
+		"half":  {Domain: settings.DomainOf("a lowercase word", lowercase), RuleKey: "demo.sample.half.rule"},
+		"whole": {Domain: settings.DomainOf("a lowercase word", lowercase), RuleKey: "demo.sample.whole.rule"},
+		"count": {Domain: settings.IntegersBetween(1, 10, func(v int) bool { return v >= 1 && v <= 10 })},
+		"plain": {},
+	}
+	entries := map[string]map[string]bool{}
+	for _, locale := range settingsTextLocales {
+		entries[locale] = map[string]bool{}
+	}
+	for name, item := range items {
+		item.TitleKey = "demo.sample." + name + ".title"
+		item.DescriptionKey = "demo.sample." + name + ".description"
+		items[name] = item
+		for _, locale := range settingsTextLocales {
+			entries[locale][item.TitleKey] = true
+			entries[locale][item.DescriptionKey] = true
+		}
+	}
+	entries["zh-CN"]["demo.sample.half.rule"] = true
+	entries["zh-CN"]["demo.sample.whole.rule"] = true
+	entries["en-US"]["demo.sample.whole.rule"] = true
+	schemas := []core.Resource[settings.Schema]{{Module: "demo.sample", Value: settings.Schema{
+		Namespace: "demo.sample",
+		Mounts:    []settings.Mount{{Value: &ruleSettings{Bare: "a", Half: "a", Whole: "a", Count: 5, Plain: "a"}}},
+		Items:     items,
+	}}}
+	got := strings.Join(settingsTextProblems(declaredSettings(t, schemas), entries), "\n")
+	for _, want := range []string{
+		`demo.sample: item "demo.sample.bare" has a text rule but no RuleKey`,
+		`demo.sample: "demo.sample.half.rule" has no en-US entry`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the problems do not carry %q, got:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"demo.sample.whole", "demo.sample.count", "demo.sample.plain", "zh-CN entry"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("the problems mention %q, which the check holds to its rule, got:\n%s", unwanted, got)
+		}
+	}
+}
+
 // declaredSettings lists the items the schemas declare as the settings module's key table expands
 // them, a leaf without an Items entry included. The drive stops at New: the listing reads the key
 // table, so no table is migrated and nothing is loaded.
@@ -250,8 +310,8 @@ func catalogEntries(t *testing.T, catalogs []i18n.Catalog) map[string]map[string
 }
 
 // settingsTextProblems groups the items by the namespace the platform view reports, the declaring
-// module, requires every item to declare a title and a description, and holds every declared key
-// to an entry in both locales.
+// module, requires every item to declare a title and a description and every text rule a RuleKey,
+// and holds every declared key to an entry in both locales.
 func settingsTextProblems(items []settings.DeclaredItem, entries map[string]map[string]bool) []string {
 	var problems []string
 	need := func(namespace, key string) {
@@ -269,6 +329,10 @@ func settingsTextProblems(items []settings.DeclaredItem, entries map[string]map[
 		need(item.Module, item.DescriptionKey)
 		for _, option := range item.Options {
 			need(item.Module, option.LabelKey)
+		}
+		need(item.Module, item.RuleKey)
+		if item.Domain.Kind() == settings.RuleText && item.RuleKey == "" {
+			problems = append(problems, item.Module+": item \""+item.Key+"\" has a text rule but no RuleKey")
 		}
 		if item.TitleKey == "" {
 			problems = append(problems, item.Module+": item \""+item.Key+"\" has no TitleKey")

@@ -74,8 +74,8 @@
 系统必须让平台设置页上每一项设置的取值范围随界面语言（zh-CN、en-US）呈现。
 
 - **验收**：在 demo 的全装配上，平台设置页上取值受限的每一项都给出取值范围，且取值范围在 zh-CN 与 en-US 中都有文案；以 zh-CN 请求平台设置视图时取值范围为中文，以 en-US 请求时为英文。任一取值受限的项缺任一种语言的取值范围，或以一种语言请求却得到另一种语言的取值范围，即不通过。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：未实现（全装配的覆盖由 `starters/demo/server/settings_text_test.go` `TestEveryDeclaredSettingTextHasBothLocales` 核对，按请求语言渲染由 `pkg/settings/admin/domain_test.go` `TestViewOfRendersAStructuredDomainInTheRequestsLanguage` 与 `TestViewOfRendersATextDomainFromItsRuleKey` 覆盖）
 
 ### REQ-platform-config-002
 
