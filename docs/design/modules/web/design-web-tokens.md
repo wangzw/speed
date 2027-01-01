@@ -97,6 +97,7 @@ classDiagram
         +backdropFilterDark string
         +sheen SurfaceSheenTokens
         +sheenDark SurfaceSheenTokens
+        +refraction number
     }
     class SurfaceSheenTokens {
         +rim string
@@ -182,6 +183,8 @@ classDiagram
 
 **光泽描述表面捕到的光。** 角色的 `sheen` 是 `{ rim, shade, gloss }`，三项都是可选的 CSS 颜色：`rim` 是沿上内缘的 1px 亮边，`shade` 是沿下内缘的 1px 暗边，`gloss` 是顶边的光泽色，向下到一半高度渐隐为透明。`sheenDark` 在深色模式整体替换 `sheen`，不逐项回落：深色的光泽常常只能要亮边与暗边，浅色的 `gloss` 落到深色表面上会抬高合成色、压低浅色文字的对比度，逐项回落会把它带进深色。缺席的项不绘制。
 
+**折射是几何取值。** 角色的 `refraction` 是边缘折射的像素数：表面最外缘的背景向内位移这么多像素，到宽、高的十分之一处减为零。它排在背景滤镜之后，只在角色有背景滤镜、浏览器能在 `backdrop-filter` 里渲染 SVG 滤镜时生效；与 `borderWidth`、`elevation` 一样与模式无关，不带深色字段。
+
 **嵌套卡片是表面段的可选字段，不是表面角色。** `surface.nested` 描述嵌在另一个 raised 表面（outlined 卡片、对话框、抽屉或弹出层）里的 outlined 卡片，类型与表面角色相同：它的字段逐项覆盖 `container` 角色的同名字段，未写的字段沿用 `container`。嵌套卡片从不加背景滤镜，外层的模糊里不叠第二层模糊，与表头“不叠第二层”的做法一致；层级由它自己的填充、透明度与阴影拉开。整个字段缺席时嵌套卡片与任何 `container` 一样绘制。选择器与映射归 [ui-kit](design-web-ui-kit.md)。
 
 **深色模式的角色色调与色阶取颜色段的深色对应字段。** ui-kit 的主题工厂在深色模式下把 `main` 与 `light` 都取角色的 `lightDark`，缺席时取 `light`，悬停填充由该色调向白色派生；深色的背景、正文、分隔线的回落色、语义角色的 `contrastText`、表头底色与 `palette.grey` 读 `neutralDark`，缺席时读 `neutral`。取值次序与表面段的 `…Dark` 字段相同：共用字段 `light`、`neutral` 是浅色取值，合并后的树缺对应的 `…Dark` 时也是深色取值。一套色阶无法同时服务两种模式：浅色要的是衬白色表面的浅色页面与看得见的描边，深色要的是一组由暗到亮的表面，两端的色相与间距都不同。默认树两组深色字段都给出，因此只覆写共用字段的预设与覆写层深色仍取默认值：给品牌换色只覆写 `main` 或 `light` 时，深色仍取默认的 `lightDark`，要改深色就写 `lightDark`；覆写 `neutral` 的预设要写自己的 `neutralDark`。
@@ -195,7 +198,7 @@ classDiagram
 - **绘制次序：背景图在背景色之上。** 不透明的画布会盖住 `surface.page.fill`；需要页填充参与合成时，画布止色要自带透明度。以画布作为页面底色的预设不设 `surface.page` 填充。
 - **`textGlow` 是正文的 `text-shadow` 值。** 它放在排版段，因为它是文字的取值而不是表面的取值；沿用 `surface.backdropFilter` 允许一个 CSS 值的先例，它是设计取值而非组件覆盖。缺席即无辉光。
 
-`color.dividerDark`、`opacity`、表面角色的深色对应字段与光泽 `sheen`、`sheenDark`、`surface.backdrop`、`surface.nested`、`textGlow`、`canvas` 与画布的 `spots` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`color.neutralDark`、语义角色的 `lightDark` 以及 `container`、`overlay`、`header` 的 `fillDark` 同为可选字段，但默认树给出了它们，深色模式的取值因此来自它们：只覆写对应共用字段的预设深色仍取默认值，要改深色就写对应的 `…Dark` 字段；默认树没给的 `…Dark` 字段，缺省时深色沿用共用字段。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标与按结构给出的光斑，不接受任意 CSS 背景，也不引入图片资源。
+`color.dividerDark`、`opacity`、表面角色的深色对应字段、光泽 `sheen`、`sheenDark` 与折射 `refraction`、`surface.backdrop`、`surface.nested`、`textGlow`、`canvas` 与画布的 `spots` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`color.neutralDark`、语义角色的 `lightDark` 以及 `container`、`overlay`、`header` 的 `fillDark` 同为可选字段，但默认树给出了它们，深色模式的取值因此来自它们：只覆写对应共用字段的预设深色仍取默认值，要改深色就写对应的 `…Dark` 字段；默认树没给的 `…Dark` 字段，缺省时深色沿用共用字段。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标与按结构给出的光斑，不接受任意 CSS 背景，也不引入图片资源。
 
 **颜色字面量按段各置一处**：`defaultTokens` 从各段模块装配，同一段里的十六进制值只在该段模块里拼写一次。
 
@@ -234,7 +237,7 @@ classDiagram
 
 **`surface` 段对上述条件的落实：** 它在 `SpeedTokens` 上是一个 `readonly` 字段，结构与默认值在 `surface.ts`，经 `defaultTokens` 的装配受深度冻结，`TokensOverride` 由树派生而自动覆盖四个角色与 `backdrop`。该段不对应 MUI 的某个默认值，故不在对齐表上加行，MUI 对齐口径的测试不涉及它。
 
-**纯附加字段同样走准入条件。** `SurfaceRoleTokens.opacity`、`sheen` 与各个 `…Dark` 字段、`SurfaceTokens.backdrop` 与 `nested`、`TypographyTokens.textGlow`、`ColorTokens['background'].canvas` 与 `CanvasGradientTokens.spots` 都是可选字段：除 `container`、`overlay`、`header` 的 `fillDark` 外默认值不出现，`defaultTokens` 的精确相等断言与深度冻结不受影响；它们的主题映射归 [ui-kit](design-web-ui-kit.md)，本包只定义取值结构。给既有类型加这些可选字段、新增导出类型 `SurfaceBackdropTokens`、`SurfaceSheenTokens` 与 `CanvasSpotTokens`，按对外接口一节的分类都是源码兼容的变更。`ColorTokens.neutralDark` 与 `SemanticColor.lightDark` 在类型上同样是新增的可选字段，但默认树给出它们，深色模式改读它们：只覆写 `neutral` 或某个角色 `light` 的上层，深色结果从自己的覆写值变为默认的深色取值，`light` 与 `neutral` 的含义随之收窄为浅色取值，按对外接口一节的分类是不兼容变更。
+**纯附加字段同样走准入条件。** `SurfaceRoleTokens.opacity`、`sheen`、`refraction` 与各个 `…Dark` 字段、`SurfaceTokens.backdrop` 与 `nested`、`TypographyTokens.textGlow`、`ColorTokens['background'].canvas` 与 `CanvasGradientTokens.spots` 都是可选字段：除 `container`、`overlay`、`header` 的 `fillDark` 外默认值不出现，`defaultTokens` 的精确相等断言与深度冻结不受影响；它们的主题映射归 [ui-kit](design-web-ui-kit.md)，本包只定义取值结构。给既有类型加这些可选字段、新增导出类型 `SurfaceBackdropTokens`、`SurfaceSheenTokens` 与 `CanvasSpotTokens`，按对外接口一节的分类都是源码兼容的变更。`ColorTokens.neutralDark` 与 `SemanticColor.lightDark` 在类型上同样是新增的可选字段，但默认树给出它们，深色模式改读它们：只覆写 `neutral` 或某个角色 `light` 的上层，深色结果从自己的覆写值变为默认的深色取值，`light` 与 `neutral` 的含义随之收窄为浅色取值，按对外接口一节的分类是不兼容变更。
 
 **新增一个表面角色是段结构的变更。** 角色集是闭合的语义集；新增角色要在 `SurfaceTokens` 上加字段，并在 [ui-kit](design-web-ui-kit.md) 的主题解析与组件映射里给它落点，按不兼容变更处理。`backdrop` 不是角色：它是 `SurfaceTokens` 上的可选字段，没有继承槽，主题只在它给出时改动遮罩。
 
@@ -249,7 +252,7 @@ classDiagram
 | 颜色段的深色对应字段 `neutralDark` 与语义角色的 `lightDark` | 已实现 | `web/packages/tokens/src/color.ts` `ColorTokens.neutralDark`、`SemanticColor.lightDark`、`colorTokens` |
 | 表面填充的 `opacity`、正文的 `textGlow` 与页面画布 `canvas` | 已实现 | `web/packages/tokens/src/surface.ts` `SurfaceRoleTokens.opacity`；`web/packages/tokens/src/typography.ts` `TypographyTokens.textGlow`；`web/packages/tokens/src/color.ts` `CanvasTokens`、`ColorTokens.background.canvas` |
 | 画布光斑 `spots` | 已实现 | `web/packages/tokens/src/color.ts` `CanvasGradientTokens.spots`、`CanvasSpotTokens` |
-| 表面的光泽 `sheen`、`sheenDark` 与嵌套卡片 `surface.nested` | 已实现 | `web/packages/tokens/src/surface.ts` `SurfaceSheenTokens`、`SurfaceRoleTokens.sheen`、`SurfaceTokens.nested` |
+| 表面的光泽 `sheen`、`sheenDark`、折射 `refraction` 与嵌套卡片 `surface.nested` | 已实现 | `web/packages/tokens/src/surface.ts` `SurfaceSheenTokens`、`SurfaceRoleTokens.sheen`、`SurfaceRoleTokens.refraction`、`SurfaceTokens.nested` |
 | 默认树装配与深度冻结 | 已实现 | `web/packages/tokens/src/defaultTokens.ts` `defaultTokens`、`deepFreeze` |
 | 合并辅助函数与写时复制、恶意键处置 | 已实现 | `web/packages/tokens/src/merge.ts` `deepMerge` |
 | MUI 对齐口径的钉住测试 | 已实现 | `web/packages/tokens/src/index.test.ts`、`defaultTokens.test.ts`、`merge.test.ts` |

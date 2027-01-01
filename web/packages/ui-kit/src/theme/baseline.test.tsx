@@ -98,6 +98,21 @@ describe('page baseline', () => {
     )
   })
 
+  it('drops the spots and keeps the gradient under prefers-reduced-transparency: reduce', () => {
+    const canvas = {
+      light: {
+        from: '#F8FAFC',
+        to: '#DBEAFE',
+        spots: [{ color: '#FFFFFF', x: 10, y: 20, radius: 40 }],
+      },
+      dark: { from: '#020617', to: '#0F172A' },
+    }
+    const body = bodyStyle(createAppTheme({ color: { background: { canvas } } }).theme)
+    expect(body['@media (prefers-reduced-transparency: reduce)']).toEqual({
+      backgroundImage: 'linear-gradient(160deg, #F8FAFC, #DBEAFE)',
+    })
+  })
+
   it('paints only the gradient, byte for byte, for an empty spot list', () => {
     const canvas = {
       light: { from: '#F8FAFC', to: '#DBEAFE', spots: [] },

@@ -1,6 +1,6 @@
 /**
  * Composes the MUI theme runtime: theme assembly, preset shelf, MUI locale
- * linkage, color mode and CssBaseline. It deliberately does not render
+ * linkage, color mode, CssBaseline and the surfaces' refraction filters. It deliberately does not render
  * `I18nextProvider` or register a namespace; both belong to host bootstrap.
  */
 
@@ -24,6 +24,7 @@ import type { TokensOverride } from '@speed/tokens'
 import type { ThemePreset } from '@speed/theme-presets'
 import { createAppTheme } from './createAppTheme.js'
 import type { AppThemeMode, AppThemeModePreference } from './createAppTheme.js'
+import { RefractionFilters } from './refraction.js'
 import { useSystemColorMode } from './system-color-mode.js'
 
 /**
@@ -212,6 +213,7 @@ export function AppThemeProvider({
       <AppThemeModeContext.Provider value={modeControl}>
         <ThemeProvider theme={theme}>
           <CssBaseline enableColorScheme />
+          <RefractionFilters />
           {children}
         </ThemeProvider>
       </AppThemeModeContext.Provider>

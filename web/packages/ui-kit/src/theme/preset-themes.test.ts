@@ -75,6 +75,8 @@ const GLASS_DARK = {
       backdropFilter: 'blur(22px) saturate(120%)',
       elevationOverlay: false,
       sheen: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
+      solidFill: '#203A3C',
+      refraction: 8,
     },
     overlay: {
       fill: 'rgba(255, 255, 255, 0.1)',
@@ -84,6 +86,8 @@ const GLASS_DARK = {
       backdropFilter: 'blur(32px) saturate(120%)',
       elevationOverlay: false,
       sheen: { rim: 'rgba(228, 250, 247, 0.36)', shade: 'rgba(0, 0, 0, 0.5)' },
+      solidFill: '#274042',
+      refraction: 10,
     },
     header: {
       fill: 'transparent',
@@ -99,6 +103,7 @@ const GLASS_DARK = {
       elevation: 0,
       elevationOverlay: false,
       sheen: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
+      solidFill: '#163031',
     },
   },
 }

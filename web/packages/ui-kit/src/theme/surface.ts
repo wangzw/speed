@@ -41,6 +41,15 @@ export interface SurfaceThemeRole {
   readonly elevationOverlay?: false
   /** The light the surface catches, present only when the token gives a sheen for the mode. */
   readonly sheen?: SurfaceThemeSheen
+  /**
+   * The opaque `#RRGGBB` fill painted under `prefers-reduced-transparency:
+   * reduce`, present only for a translucent `#RRGGBB` fill: that fill
+   * composited over the mode's first canvas stop (the page's default
+   * background without a canvas), or over the container for the nested card.
+   */
+  readonly solidFill?: string
+  /** The edge refraction in pixels, present only beside a backdrop filter. */
+  readonly refraction?: number
 }
 
 /**
@@ -94,14 +103,37 @@ function withOpacity(fill: string, opacity: number | undefined): string {
 }
 
 /**
+ * A translucent `#RRGGBB` fill composited over an opaque `#RRGGBB` base, as
+ * `#RRGGBB`; undefined for an opaque fill or any other CSS color.
+ */
+function solidOver(fill: string, opacity: number | undefined, base: string): string | undefined {
+  const hex = /^#[0-9a-fA-F]{6}$/
+  if (opacity === undefined || opacity >= 1 || !hex.test(fill) || !hex.test(base)) {
+    return undefined
+  }
+  const front = Number.parseInt(fill.slice(1), 16)
+  const back = Number.parseInt(base.slice(1), 16)
+  const mix = (shift: number): number =>
+    Math.round(opacity * ((front >> shift) & 0xff) + (1 - opacity) * ((back >> shift) & 0xff))
+  const value = (mix(16) << 16) | (mix(8) << 8) | mix(0)
+  return `#${value.toString(16).padStart(6, '0').toUpperCase()}`
+}
+
+/** The id of the SVG filter that refracts a surface's edges by `strength` pixels. */
+export function refractionFilterId(strength: number): string {
+  return `speed-refraction-${strength}`
+}
+
+/**
  * Resolves the optional surface tokens for `mode`. Dark mode reads each
  * `…Dark` field before its shared field, light mode the shared field only;
  * what neither gives inherits the theme's own slot: page from
  * `background.default`, container and overlay from `background.paper`,
  * borders from `divider`, header from neutral 50 in light mode and the
  * dark ramp's 900 (`neutralDark`, else `neutral`) in dark mode. The
- * picked alpha applies to the resolved fill. Dark mode takes `sheenDark`
- * as a whole before `sheen`. `backdrop` is present only when the tokens
+ * picked alpha applies to the resolved fill, and a translucent fill also
+ * resolves its solid fallback. Dark mode takes `sheenDark` as a whole
+ * before `sheen`; `refraction` stays only beside a backdrop filter. `backdrop` is present only when the tokens
  * give `surface.backdrop`, and `nested` only when they give
  * `surface.nested`: the container role with those fields laid over it,
  * its backdrop filter dropped.
@@ -112,9 +144,11 @@ export function resolveSurfaceTheme(
   mode: 'light' | 'dark',
 ): SurfaceTheme {
   const dark = mode === 'dark'
+  const solidBase = tokens.color.background.canvas?.[mode].from ?? palette.background.default
   const resolve = (
     role: SurfaceRoleTokens,
     fill: string,
+    base: string = solidBase,
   ): SurfaceThemeRole => {
     const backdropFilter = (dark ? role.backdropFilterDark : undefined) ?? role.backdropFilter
     const { rim, shade, gloss } = (dark ? role.sheenDark : undefined) ?? role.sheen ?? {}
@@ -123,19 +157,23 @@ export function resolveSurfaceTheme(
       ...(shade === undefined ? {} : { shade }),
       ...(gloss === undefined ? {} : { gloss }),
     }
+    const picked = (dark ? role.fillDark : undefined) ?? role.fill ?? fill
+    const opacity = (dark ? role.opacityDark : undefined) ?? role.opacity
+    const solidFill = solidOver(picked, opacity, base)
+    const refraction = backdropFilter === undefined ? undefined : role.refraction
     return {
-      fill: withOpacity(
-        (dark ? role.fillDark : undefined) ?? role.fill ?? fill,
-        (dark ? role.opacityDark : undefined) ?? role.opacity,
-      ),
+      fill: withOpacity(picked, opacity),
       borderColor: (dark ? role.borderColorDark : undefined) ?? role.borderColor ?? palette.divider,
       borderWidth: role.borderWidth ?? 0,
       ...(role.elevation === undefined ? {} : { elevation: role.elevation }),
       ...(backdropFilter === undefined ? {} : { backdropFilter }),
       ...(dark && role.fillDark !== undefined ? { elevationOverlay: false as const } : {}),
       ...(Object.keys(sheen).length === 0 ? {} : { sheen }),
+      ...(solidFill === undefined ? {} : { solidFill }),
+      ...(refraction === undefined || refraction <= 0 ? {} : { refraction }),
     }
   }
+  const container = resolve(tokens.surface.container, palette.background.paper)
   const nested = tokens.surface.nested
   const backdrop = tokens.surface.backdrop
   const backdropColor = (dark ? backdrop?.colorDark : undefined) ?? backdrop?.color
@@ -143,7 +181,7 @@ export function resolveSurfaceTheme(
     (dark ? backdrop?.backdropFilterDark : undefined) ?? backdrop?.backdropFilter
   return {
     page: resolve(tokens.surface.page, palette.background.default),
-    container: resolve(tokens.surface.container, palette.background.paper),
+    container,
     overlay: resolve(tokens.surface.overlay, palette.background.paper),
     header: resolve(
       tokens.surface.header,
@@ -167,6 +205,7 @@ export function resolveSurfaceTheme(
               backdropFilterDark: undefined,
             },
             palette.background.paper,
+            container.solidFill ?? container.fill,
           ),
         }),
   }
@@ -190,6 +229,46 @@ function shadowStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
   return { boxShadow: layers.length === 0 ? elevation : layers.join(', ') }
 }
 
+const REDUCED_TRANSPARENCY = '@media (prefers-reduced-transparency: reduce)'
+
+const FULL_TRANSPARENCY = '@media (prefers-reduced-transparency: no-preference)'
+
+/**
+ * Under reduced transparency a translucent or blurred role paints solid:
+ * its solid fill, no backdrop filter and, on a slot that paints the sheen,
+ * no gloss and no rim or shade. Nothing for any other role.
+ */
+function reducedStyle(role: SurfaceThemeRole, theme: Theme, sheen: boolean): CSSObject {
+  const lit = sheen ? role.sheen : undefined
+  const edged = lit?.rim !== undefined || lit?.shade !== undefined
+  const declarations: CSSObject = {
+    ...(role.solidFill === undefined ? {} : { backgroundColor: role.solidFill }),
+    ...(role.backdropFilter === undefined ? {} : { backdropFilter: 'none' }),
+    ...(lit?.gloss === undefined ? {} : { backgroundImage: 'none' }),
+    ...(edged && role.elevation !== undefined ? { boxShadow: theme.shadows[role.elevation] } : {}),
+  }
+  return Object.keys(declarations).length === 0 ? {} : { [REDUCED_TRANSPARENCY]: declarations }
+}
+
+/**
+ * The edge refraction after the backdrop filter, applied while its SVG
+ * filter is on the page (only Chromium gets one) and transparency is not
+ * reduced. `*:where(...)` keeps the rule at the slot's own specificity, and
+ * the leading `*` keeps the stylesheet compiler from attaching the
+ * selector to the slot's class as a pseudo-class.
+ */
+function refractionStyle(role: SurfaceThemeRole): CSSObject {
+  if (role.refraction === undefined || role.backdropFilter === undefined) {
+    return {}
+  }
+  const id = refractionFilterId(role.refraction)
+  return {
+    [FULL_TRANSPARENCY]: {
+      [`*:where(:root:has(#${id})) &`]: { backdropFilter: `${role.backdropFilter} url(#${id})` },
+    },
+  }
+}
+
 /** `borderStyle` is explicit: a border color alone draws nothing. */
 function roleStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
   return {
@@ -202,6 +281,8 @@ function roleStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
       : { backdropFilter: role.backdropFilter }),
     ...(role.sheen?.gloss === undefined ? {} : { backgroundImage: glossImage(role.sheen.gloss) }),
     ...shadowStyle(role, theme),
+    ...reducedStyle(role, theme, true),
+    ...refractionStyle(role),
   }
 }
 
@@ -266,6 +347,8 @@ export const surfaceComponents: ThemeOptions['components'] = {
           ? {}
           : { backdropFilter: theme.surface.container.backdropFilter }),
         ...paperTintStyle(theme.surface.container),
+        ...reducedStyle(theme.surface.container, theme, false),
+        ...refractionStyle(theme.surface.container),
       }),
     },
   },
@@ -289,7 +372,10 @@ export const surfaceComponents: ThemeOptions['components'] = {
           ...(backdrop.color === undefined ? {} : { backgroundColor: backdrop.color }),
           ...(backdrop.backdropFilter === undefined
             ? {}
-            : { backdropFilter: backdrop.backdropFilter }),
+            : {
+                backdropFilter: backdrop.backdropFilter,
+                [REDUCED_TRANSPARENCY]: { backdropFilter: 'none' },
+              }),
         }
       },
     },
@@ -312,6 +398,8 @@ export const surfaceComponents: ThemeOptions['components'] = {
           ...(role.backdropFilter === undefined
             ? {}
             : { backdropFilter: role.backdropFilter }),
+          ...reducedStyle(role, theme, false),
+          ...refractionStyle(role),
         }
       },
     },
@@ -333,6 +421,8 @@ export const surfaceComponents: ThemeOptions['components'] = {
         ...(theme.surface.header.backdropFilter === undefined
           ? {}
           : { backdropFilter: theme.surface.header.backdropFilter }),
+        ...reducedStyle(theme.surface.header, theme, false),
+        ...refractionStyle(theme.surface.header),
       }),
     },
   },

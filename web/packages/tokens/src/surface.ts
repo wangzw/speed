@@ -48,6 +48,13 @@ export interface SurfaceRoleTokens {
   readonly sheen?: SurfaceSheenTokens
   /** The light the surface catches in dark mode, replacing `sheen` as a whole; absent, `sheen` serves both modes. */
   readonly sheenDark?: SurfaceSheenTokens
+  /**
+   * Edge refraction in pixels: how far the backdrop at the very edge is
+   * pulled inward, tapering to none a tenth of the way in. It applies
+   * after the backdrop filter, only where the role has one and the browser
+   * renders SVG backdrop filters; absent, none.
+   */
+  readonly refraction?: number
 }
 
 /**

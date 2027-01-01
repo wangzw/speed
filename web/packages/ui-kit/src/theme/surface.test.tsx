@@ -814,6 +814,9 @@ function outlinedCardStyle(theme: Theme): Record<string, unknown> {
 const NESTED_SELECTOR =
   '.MuiCard-root.MuiPaper-outlined &, .MuiDialog-paper &, .MuiDrawer-paper &, .MuiPopover-paper &'
 
+const REDUCED = '@media (prefers-reduced-transparency: reduce)'
+const NO_PREFERENCE = '@media (prefers-reduced-transparency: no-preference)'
+
 describe('surface sheen', () => {
   const sheen: TokensOverride = {
     surface: {
@@ -877,7 +880,7 @@ describe('surface sheen', () => {
       </ThemeProvider>,
     )
     const paper = document.querySelector(`.${dialogClasses.paper}`) as HTMLElement
-    const css = emittedStyleText()
+    const css = emittedStyleText().replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '')
     const glossed = classesDeclaring(
       css,
       'background-image:linear-gradient(180deg, rgba(255, 255, 255, 0.2), transparent 50%)',
@@ -908,6 +911,7 @@ describe('nested card', () => {
       borderColor: '#123456',
       borderWidth: 1,
       elevation: 0,
+      solidFill: '#FEFEFE',
     })
     expect('nested' in createAppTheme().theme.surface).toBe(false)
   })
@@ -921,6 +925,7 @@ describe('nested card', () => {
       borderWidth: 1,
       boxShadow: 'none',
       backdropFilter: 'none',
+      [REDUCED]: { backgroundColor: '#FEFEFE' },
     })
     render(
       <ThemeProvider theme={theme}>
@@ -935,6 +940,82 @@ describe('nested card', () => {
     )
     expect(getComputedStyle(screen.getByText('outer')).backgroundColor).toBe(
       'rgba(255, 255, 255, 0.5)',
+    )
+  })
+})
+
+describe('reduced transparency and edge refraction', () => {
+  const glassy: TokensOverride = {
+    color: {
+      background: {
+        canvas: {
+          light: { from: '#000000', to: '#FFFFFF' },
+          dark: { from: '#000000', to: '#FFFFFF' },
+        },
+      },
+    },
+    surface: {
+      container: {
+        fill: '#FFFFFF',
+        opacity: 0.5,
+        backdropFilter: 'blur(8px)',
+        elevation: 2,
+        refraction: 6,
+        sheen: { rim: '#FFFFFF', gloss: 'rgba(255, 255, 255, 0.4)' },
+      },
+      nested: { fill: '#000000', opacity: 0.5 },
+      backdrop: { color: 'rgba(0, 0, 0, 0.2)', backdropFilter: 'blur(6px)' },
+    },
+  }
+
+  it('resolves a solid fill over the first canvas stop and keeps the refraction only beside a backdrop filter', () => {
+    const { surface } = createAppTheme(glassy).theme
+    expect(surface.container.solidFill).toBe('#808080')
+    expect(surface.container.refraction).toBe(6)
+    expect(surface.nested?.solidFill).toBe('#404040')
+    expect('refraction' in (surface.nested ?? {})).toBe(false)
+    const bare = createAppTheme({ surface: { overlay: { refraction: 6 } } }).theme.surface.overlay
+    expect('refraction' in bare).toBe(false)
+    expect('solidFill' in bare).toBe(false)
+  })
+
+  it('paints the solid fill with no filter, gloss or rim under prefers-reduced-transparency: reduce', () => {
+    const { theme } = createAppTheme(glassy)
+    const card = outlinedCardStyle(theme)
+    expect(card[REDUCED]).toEqual({
+      backgroundColor: '#808080',
+      backdropFilter: 'none',
+      backgroundImage: 'none',
+      boxShadow: theme.shadows[2],
+    })
+    expect((card[NESTED_SELECTOR] as Record<string, unknown>)[REDUCED]).toEqual({
+      backgroundColor: '#404040',
+      backgroundImage: 'none',
+      boxShadow: theme.shadows[2],
+    })
+    const bar = theme.components?.MuiAppBar?.styleOverrides?.root as (props: {
+      theme: Theme
+    }) => Record<string, unknown>
+    expect(bar({ theme })[REDUCED]).toEqual({ backgroundColor: '#808080', backdropFilter: 'none' })
+    expect(backdropRootStyle(theme, false)).toMatchObject({ [REDUCED]: { backdropFilter: 'none' } })
+  })
+
+  it('layers the refraction after the backdrop filter while its filter is on the page and transparency is not reduced', () => {
+    const { theme } = createAppTheme(glassy)
+    const refracted = {
+      '*:where(:root:has(#speed-refraction-6)) &': {
+        backdropFilter: 'blur(8px) url(#speed-refraction-6)',
+      },
+    }
+    expect(outlinedCardStyle(theme)[NO_PREFERENCE]).toEqual(refracted)
+    const bar = theme.components?.MuiAppBar?.styleOverrides?.root as (props: {
+      theme: Theme
+    }) => Record<string, unknown>
+    expect(bar({ theme })[NO_PREFERENCE]).toEqual(refracted)
+    const card = renderCard(glassy)
+    const carrier = card.className.split(' ').find((name) => name.startsWith('css-'))
+    expect(emittedStyleText().replace(/\s+/g, ' ')).toContain(
+      `*:where(:root:has(#speed-refraction-6)) .${carrier}`,
     )
   })
 })
@@ -963,6 +1044,10 @@ describe('presets without the glass surface fields', () => {
           'borderStyle',
           'borderWidth',
         ])
+        const bar = theme.components?.MuiAppBar?.styleOverrides?.root as (props: {
+          theme: Theme
+        }) => Record<string, unknown>
+        expect(Object.keys(bar({ theme })).filter((key) => /[@&]/.test(key)), label).toEqual([])
       }
     }
   })

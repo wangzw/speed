@@ -628,6 +628,50 @@ describe('glass', () => {
     }
   })
 
+  it('refracts the edges of the blurred raised surfaces by a few pixels, and nothing else', () => {
+    const surface = glassThemePreset.tokens.surface
+    for (const role of ['container', 'overlay'] as const) {
+      expect(surface?.[role]?.backdropFilter, role).toBeTruthy()
+      expect(surface?.[role]?.refraction, role).toBeGreaterThanOrEqual(4)
+      expect(surface?.[role]?.refraction, role).toBeLessThanOrEqual(12)
+    }
+    expect(surface?.header?.refraction).toBeUndefined()
+    expect(surface?.nested?.refraction).toBeUndefined()
+  })
+
+  it('keeps text readable on the six solid fills reduced transparency paints', () => {
+    const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
+    const inner = nestedTokens(tokens)
+    const solidOver = (source: SpeedTokens, mode: ColorMode, role: Role, base: Rgb): Rgb => {
+      const { fill, opacity } = pickedFill(source, mode, role)
+      return composite(parseHex(fill), opacity ?? 1, base)
+    }
+    for (const mode of ['light', 'dark'] as const) {
+      const from = parseHex(tokens.color.background.canvas?.[mode].from ?? '')
+      const card = solidOver(tokens, mode, 'container', from)
+      const solids = [
+        ['container', card],
+        ['overlay', solidOver(tokens, mode, 'overlay', from)],
+        ['nested card', solidOver(inner ?? tokens, mode, 'container', card)],
+      ] as const
+      const texts = [
+        ['body', bodyText(tokens, mode)],
+        ['secondary-text', secondaryText(tokens, mode)],
+        ...(['primary', 'secondary', 'error', 'warning', 'info', 'success'] as const).map(
+          (role) => [role, semanticText(tokens, mode, role)] as const,
+        ),
+      ]
+      for (const [surface, solid] of solids) {
+        for (const [label, color] of texts) {
+          expect(
+            contrastRatio(parseHex(color), solid),
+            `${mode} ${label} text on the ${surface} solid fill`,
+          ).toBeGreaterThanOrEqual(mode === 'light' ? 5 : 4.5)
+        }
+      }
+    }
+  })
+
   it('casts soft teal shadows that widen with the elevation', () => {
     const shadows = glassThemePreset.tokens.shadows ?? {}
     const slots = [1, 2, 4, 8, 16, 24] as const

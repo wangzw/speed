@@ -80,8 +80,9 @@ secondary tones at least 20 degrees of hue apart in both modes, its dark fills
 above the canvas, its light overlay more opaque than the container, its
 lower dark saturation boost, its tinted and blurred light backdrop beside
 an unblurred dark one, its lit rims and shades with a light-mode gloss
-only, its nested card brighter in light mode and darker in dark mode
-than the card it sits in, its teal shadows widening with the elevation
+only, its edge refraction on the blurred raised roles alone, its nested
+card brighter in light mode and darker in dark mode than the card it
+sits in, its teal shadows widening with the elevation
 and its inset highlight on the 8, 16 and 24 shadows, ascii's
 monospace-with-CJK stack, zero radius, near-black ruled
 surfaces, legal text shadow and all-`none` shadows, and the contrast

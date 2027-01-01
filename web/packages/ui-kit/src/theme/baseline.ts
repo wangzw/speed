@@ -6,13 +6,23 @@ import type { CanvasGradientTokens, SpeedTokens } from '@speed/tokens'
 const PROGRAMMATIC_LANDING_SELECTOR =
   '[tabindex="-1"]:not(.MuiButtonBase-root):not(a[href], button, input, select, textarea, summary):focus'
 
-/** The canvas background layers, spots first so each paints over the ones after it. */
-function canvasImage(canvas: CanvasGradientTokens): string {
+/**
+ * The canvas background, spots first so each paints over the ones after
+ * it. Under reduced transparency the spots drop and the gradient stays.
+ */
+function canvasStyle(canvas: CanvasGradientTokens): CSSObject {
+  const gradient = `linear-gradient(160deg, ${canvas.from}, ${canvas.to})`
   const spots = (canvas.spots ?? []).map(
     ({ color, x, y, radius }) =>
       `radial-gradient(circle ${radius}vmax at ${x}% ${y}%, ${color}, transparent)`,
   )
-  return [...spots, `linear-gradient(160deg, ${canvas.from}, ${canvas.to})`].join(', ')
+  return {
+    backgroundImage: [...spots, gradient].join(', '),
+    backgroundAttachment: 'fixed',
+    ...(spots.length === 0
+      ? {}
+      : { '@media (prefers-reduced-transparency: reduce)': { backgroundImage: gradient } }),
+  }
 }
 
 /**
@@ -32,12 +42,7 @@ export function baselineComponents(
         body: {
           backgroundColor: theme.surface.page.fill,
           ...(textGlow === undefined ? {} : { textShadow: textGlow }),
-          ...(canvas === undefined
-            ? {}
-            : {
-                backgroundImage: canvasImage(canvas),
-                backgroundAttachment: 'fixed',
-              }),
+          ...(canvas === undefined ? {} : canvasStyle(canvas)),
         },
       }),
     },

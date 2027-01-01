@@ -264,6 +264,7 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
         gloss: 'rgba(255, 255, 255, 0.42)',
       },
       sheenDark: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
+      refraction: 8,
     },
     overlay: {
       opacity: 0.7,
@@ -281,6 +282,7 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
         gloss: 'rgba(255, 255, 255, 0.5)',
       },
       sheenDark: { rim: 'rgba(228, 250, 247, 0.36)', shade: 'rgba(0, 0, 0, 0.5)' },
+      refraction: 10,
     },
     header: {
       // The table header is the panel's own glass: a fill or backdrop filter
