@@ -488,7 +488,10 @@ export function SsoPage({
                   the button-shaped-control lint rule does not judge a TextField select. */}
               <TextField
                 select
-                slotProps={{ select: editProviderMenu }}
+                slotProps={{
+                  select: { ...editProviderMenu, displayEmpty: true },
+                  inputLabel: { shrink: true },
+                }}
                 size="small"
                 value={editProvider}
                 disabled={formFeedback.pending}
@@ -530,7 +533,10 @@ export function SsoPage({
             <FilterRow sx={{ mb: 2 }}>
               <TextField
                 select
-                slotProps={{ select: domainProviderMenu }}
+                slotProps={{
+                  select: { ...domainProviderMenu, displayEmpty: true },
+                  inputLabel: { shrink: true },
+                }}
                 size="small"
                 value={domainProvider}
                 disabled={domainsFeedback.pending}
@@ -670,6 +676,7 @@ export function SsoPage({
                 value={domain}
                 onChange={(event) => setDomain(event.target.value)}
                 label={t('sso.domains.domainLabel')}
+                slotProps={{ inputLabel: { shrink: true } }}
               />
             </FilterRow>
             {claimToken !== null && (
@@ -999,18 +1006,21 @@ function SsoProviderWriteForm({
           value={protocol}
           onChange={(event) => setProtocol(event.target.value)}
           label={t('sso.provider.protocolLabel')}
+          slotProps={{ inputLabel: { shrink: true } }}
         />
         <TextField
           size="small"
           value={name}
           onChange={(event) => setName(event.target.value)}
           label={t('sso.provider.nameLabel')}
+          slotProps={{ inputLabel: { shrink: true } }}
         />
         <TextField
           size="small"
           value={provisioning}
           onChange={(event) => setProvisioning(event.target.value)}
           label={t('sso.provider.provisioningLabel')}
+          slotProps={{ inputLabel: { shrink: true } }}
         />
         {provisioningJit && (
           <TextField
@@ -1032,7 +1042,10 @@ function SsoProviderWriteForm({
           <TextField
             select
             size="small"
-            slotProps={{ select: usernameClaimMenu }}
+            slotProps={{
+              select: { ...usernameClaimMenu, displayEmpty: true },
+              inputLabel: { shrink: true },
+            }}
             value={usernameClaim}
             onChange={(event) => setUsernameClaim(event.target.value)}
             label={t('sso.provider.usernameClaimLabel')}
@@ -1082,6 +1095,7 @@ function SsoProviderWriteForm({
           multiline
           minRows={1}
           sx={{ minWidth: 260 }}
+          slotProps={{ inputLabel: { shrink: true } }}
         />
         <TextField
           size="small"
@@ -1089,6 +1103,7 @@ function SsoProviderWriteForm({
           value={clientSecret}
           onChange={(event) => setClientSecret(event.target.value)}
           label={t('sso.provider.clientSecretLabel')}
+          slotProps={{ inputLabel: { shrink: true } }}
         />
       </FilterRow>
     </Box>

@@ -15,6 +15,7 @@ import {
   expectActionAtRowEnd,
   expectActionCenteredOnInputs,
   expectInputsTopAlignedPerLine,
+  expectLabelsOnOutline,
   expectStackedFilterRow,
 } from '../test-utils/filter-row.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
@@ -158,6 +159,39 @@ describe('SsoPage inline forms in Chromium', () => {
       expectInputsTopAlignedPerLine(form.labels)
       expectActionCenteredOnInputs(form.labels, actionOf(form.action))
     }
+  })
+
+  it('keeps every field and selector label on the outline of its empty box at 1512×982', async () => {
+    await renderFormsAt(1512, 982)
+    expectLabelsOnOutline([
+      ...SELECTORS,
+      enUS.sso.provider.protocolLabel,
+      enUS.sso.provider.nameLabel,
+      enUS.sso.provider.provisioningLabel,
+      enUS.sso.provider.configLabel,
+      enUS.sso.provider.clientSecretLabel,
+      enUS.sso.domains.domainLabel,
+    ])
+
+    const user = userEvent.setup()
+    await user.type(
+      screen.getByLabelText(enUS.sso.provider.provisioningLabel),
+      'jit',
+    )
+    await user.click(
+      screen.getByRole('combobox', {
+        name: enUS.sso.provider.usernameStrategyLabel,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('option', {
+        name: enUS.sso.provider.usernameStrategy.claim,
+      }),
+    )
+    await screen.findByRole('combobox', {
+      name: enUS.sso.provider.usernameClaimLabel,
+    })
+    expectLabelsOnOutline([enUS.sso.provider.usernameClaimLabel])
   })
 
   it('gives each field and selector a full line and puts each action below them at the right at 390×844', async () => {
