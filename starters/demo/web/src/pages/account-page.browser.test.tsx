@@ -514,3 +514,54 @@ describe('account pane status chip colors', () => {
     })
   }
 })
+
+for (const language of ['zh-CN', 'en-US'] as const) {
+  it(`opens the time zone list below its field at 1512x982 in ${language}`, async () => {
+    await page.viewport(1512, 982)
+    const fallback = createBackend('data')
+    bindRequestFn((async (path: string, requestOptions?: RequestOptions) => {
+      const response = await fallback(path, requestOptions)
+      return path === '/api/v1/auth/me' &&
+        (requestOptions?.method ?? 'GET') === 'GET'
+        ? { ...(response as object), locale: language }
+        : response
+    }) as RequestFn)
+    window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.preferences)
+    // The sidebar layout is the one public/runtime-config.json ships, and the
+    // data profile's pending verification keeps the account banner on top.
+    renderDemoApp({
+      language,
+      shellLayout: 'sidebar',
+      session: createTestSession(
+        authenticatedSnapshot({ features: readyFeatures() }),
+      ),
+    })
+    const label = (
+      accountUiResources[language] as {
+        readonly preferences: { readonly timezone: { readonly label: string } }
+      }
+    ).preferences.timezone.label
+    const timezone = await screen.findByRole<HTMLInputElement>('combobox', {
+      name: label,
+    })
+    await waitFor(() => expect(timezone.value).toContain('UTC'))
+    await userEvent.setup().click(timezone)
+    const listbox = await screen.findByRole('listbox')
+    const popper = await waitFor(() => {
+      const placed = listbox.closest<HTMLElement>('[data-popper-placement]')
+      expect(placed).not.toBeNull()
+      return placed as HTMLElement
+    })
+
+    const field = timezone.closest('.MuiOutlinedInput-root')
+    if (field === null) {
+      throw new Error('the time zone field renders no outlined input box')
+    }
+    const fieldBottom = field.getBoundingClientRect().bottom
+    const listTop = listbox.getBoundingClientRect().top
+    expect(
+      listTop,
+      `placed ${popper.dataset.popperPlacement}: list top at ${listTop}px, field bottom at ${fieldBottom}px`,
+    ).toBeGreaterThanOrEqual(fieldBottom - 0.5)
+  })
+}

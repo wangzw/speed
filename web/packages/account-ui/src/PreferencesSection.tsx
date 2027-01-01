@@ -234,7 +234,10 @@ export function PreferencesSection() {
                 // The input carries no label of its own, so the listbox's
                 // default reference to one would point at nothing.
                 slotProps={{
-                  listbox: { 'aria-labelledby': timeZoneTitleId },
+                  listbox: {
+                    'aria-labelledby': timeZoneTitleId,
+                    sx: { maxHeight: 'min(40vh, 14.5rem)' },
+                  },
                 }}
                 options={timeZoneChoices}
                 value={selectedTimeZone}
