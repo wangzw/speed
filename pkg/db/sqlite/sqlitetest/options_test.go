@@ -128,6 +128,7 @@ func TestOpenWithQuerySurvivesAMetacharacterTemporaryDirectory(t *testing.T) {
 	}
 	t.Run("fixture", func(t *testing.T) {
 		t.Setenv("TMPDIR", special)
+		t.Setenv("GOTMPDIR", special) // t.TempDir reads GOTMPDIR first and TMPDIR only when it is unset.
 		database := sqlitetest.OpenWith(t, sqlitetest.Options{
 			Query: url.Values{"_pragma": {"foreign_keys(1)"}},
 		}, migrationModule("widgets", "0001_create_widgets.sql", widgetsMigration))

@@ -255,6 +255,7 @@ func TestOpenInATemporaryDirectoryWithURLMetacharacters(t *testing.T) {
 	}
 	t.Run("fixture", func(t *testing.T) {
 		t.Setenv("TMPDIR", special)
+		t.Setenv("GOTMPDIR", special) // t.TempDir reads GOTMPDIR first and TMPDIR only when it is unset.
 		database := sqlitetest.Open(t, migrationModule("widgets", "0001_create_widgets.sql", widgetsMigration))
 		file := databaseFilePath(t, database)
 		if !strings.HasPrefix(file, special+string(os.PathSeparator)) {
