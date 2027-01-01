@@ -43,8 +43,9 @@ type Reader interface {
 	// values, in the carrier struct's field order, even when there is only one;
 	// nil when there is none. Callers tell the classes apart with errors.Is and
 	// take a *KeyError with errors.As. A sensitive item's value never appears in
-	// a failure. When Decode returns an error the content of target is
-	// unspecified.
+	// a failure. When Decode returns an error, the leaves that decoded hold
+	// their decoded values and each failing leaf is reported once; the value of
+	// a failing leaf is unspecified.
 	//
 	// Required items and Constraints are judged for a module this run takes in at
 	// run level; the items of other modules are decoded without either check.

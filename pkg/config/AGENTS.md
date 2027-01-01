@@ -265,14 +265,18 @@ if errors.As(err, &ke) {
   them, and `ErrMalformedConfig` for a path a document gives twice (`Spelled`
   holds both spellings), from the primary source, the host defaults document,
   the environment, the command line, `Reader.Decode` and `Invocation.Decode`.
-  A document that does not parse, a command-line syntax error and
+  The primary source and the host defaults document report every key-level
+  problem they have in one go: one problem comes back as its `*KeyError`
+  itself, two or more as an `errors.Join` of them in walk order (keys sorted
+  within a section, depth first). A document that does not parse, a command-line syntax error and
   `ErrUnknownCommand` carry none, and neither does an error another module
   builds around one of these sentinels.
 - **The text does not change.** `Err` is the error this package would report
   without the struct; `Error` and `Unwrap` hand over to it, so the text is
   `Err`'s and `errors.Is` on the sentinel or `errors.As` on an underlying cause
   work as they do on `Err`. A chain holds one `*KeyError` from this package;
-  each member of the error `Decode` joins is such a chain.
+  each member of the error `Decode` joins, and of the error a document
+  validation joins, is such a chain.
 - **A sensitive item's value stays out.** `Redacted` is true and `Value` is
   empty, the same rule that keeps the value out of the text.
 - **`Layer` is 0 where no layer applies**, as for `ErrMissingRequired`. A
@@ -325,16 +329,20 @@ after the value is converted (`pkg/config/constraint.go`).
   one; nil when there is none. Each is a `*KeyError`; a violation unwraps to
   `ErrConstraintViolated`, names the requirement it failed and carries the
   value in the help output's default form, except for a sensitive item, whose
-  value is left out and marked redacted. The target's content after an error
-  is unspecified. `Invocation.Decode` follows the same rules.
+  value is left out and marked redacted. After an error the leaves that
+  decoded hold their decoded values and only the failing leaves are reported;
+  the value of a failing leaf is unspecified. `Invocation.Decode` follows the
+  same rules.
 - **A module that turns itself off on `ErrMissingRequired` decodes that item
   alone.** `errors.Is` matches the joined error as soon as one member is a
   missing required item, so the other leaves' failures in the same `Decode`
   would fall into the "absent" branch with it. The modules in this repository
   that branch on it decode a struct holding only that item.
-- **Nothing is collected beyond one `Decode`.** Loading still stops at the
-  first unknown key or malformed source, and `core` still stops at the first
-  module whose callback fails.
+- **Nothing is collected beyond one document or one `Decode`.** Validating a
+  document reports all of its key-level problems at once (a single problem is
+  not wrapped in a join); separate documents and separate modules are still not
+  pooled, the command line still stops at its first unknown argument, and
+  `core` still stops at the first module whose callback fails.
 
 ## Running it
 
