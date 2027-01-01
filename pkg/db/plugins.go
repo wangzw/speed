@@ -15,7 +15,7 @@ type pluginInstall struct {
 	plugin gorm.Plugin
 }
 
-// collectPlugins takes the declared plugins out of the registry in install order: the declaring modules' dependency order, declaration order within one module; install order is callback order in GORM. A declaration from a module that does not run is dropped: a plugin's lifetime is this run, the database structure's is the binary.
+// collectPlugins takes the declared plugins out of the registry in install order: the declaring modules' dependency order, declaration order within one module; install order is callback order in GORM. A declaration from a module that does not run is dropped: a plugin's lifetime is this run, the database structure's is the binary. A declaration that is kept is then dropped when its InForce answers false, and fails the collection under ErrPluginFailed when InForce fails.
 func collectPlugins(reg *core.Registry) ([]pluginInstall, error) {
 	rank := dependencyRank(reg)
 
@@ -33,6 +33,16 @@ func collectPlugins(reg *core.Registry) ([]pluginInstall, error) {
 			return nil, fmt.Errorf("%w: module %q declares a plugin that carries nothing to "+
 				"install, and a plugin of nil cannot be installed on a handle",
 				ErrPluginFailed, declared.Module)
+		}
+		if condition := declared.Value.InForce; condition != nil {
+			inForce, err := condition(reg)
+			if err != nil {
+				return nil, fmt.Errorf("%w: module %q declares a plugin whose condition for this run "+
+					"could not be answered: %w", ErrPluginFailed, declared.Module, err)
+			}
+			if !inForce {
+				continue
+			}
 		}
 		if _, seen := byModule[declared.Module]; !seen {
 			modules = append(modules, declared.Module)

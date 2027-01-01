@@ -3,16 +3,19 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/internal/sqlitedialect"
@@ -481,5 +484,155 @@ func TestAPluginDeclarationWithNothingInItIsRefused(t *testing.T) {
 				t.Errorf("the error text %q does not name the module that declared it", err)
 			}
 		})
+	}
+}
+
+func conditionalModule(name string, plugin gorm.Plugin, inForce func(*core.Registry) (bool, error)) core.Module {
+	return core.Module{Name: name, Resources: []any{db.Plugin{Plugin: plugin, InForce: inForce}}}
+}
+
+func answering(inForce bool, err error) func(*core.Registry) (bool, error) {
+	return func(*core.Registry) (bool, error) { return inForce, err }
+}
+
+func openedBeside(t *testing.T, h *host) *gorm.DB {
+	t.Helper()
+	opened, err := h.Instance.Open(t.Context(), filepath.Join(t.TempDir(), "elsewhere.db"))
+	if err != nil {
+		t.Fatalf("building a second connection: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(opened); err != nil {
+			t.Errorf("releasing the second connection: %v", err)
+		}
+	})
+	return opened
+}
+
+// TestAPluginWhoseConditionAnswersFalseIsOnNoHandle pins that a declaration whose condition answers
+// false is installed neither on the delivered handle nor on a connection built with Open.
+func TestAPluginWhoseConditionAnswersFalseIsOnNoHandle(t *testing.T) {
+	initialized := &pluginRecorder{}
+	h, err := startHost(t, sqliteSpec(), hostConfig(t),
+		pluginModule("catalog", recordingPlugin{name: "catalog-plugin"}),
+		conditionalModule("audit", recordingPlugin{name: "audit-plugin", into: initialized}, answering(false, nil)),
+	)
+	if err != nil {
+		t.Fatalf("starting a host with a plugin whose condition answers false: %v", err)
+	}
+
+	want := []string{"catalog-plugin"}
+	if got := installedOn(h.Instance.DB()); !slices.Equal(got, want) {
+		t.Errorf("the delivered handle carries the plugins %v, want exactly %v: a declaration whose "+
+			"condition answered false for this run is in force anyway", got, want)
+	}
+	if got := installedOn(openedBeside(t, h)); !slices.Equal(got, want) {
+		t.Errorf("a connection built with Open carries the plugins %v, want exactly %v", got, want)
+	}
+	if got := initialized.recorded(); len(got) != 0 {
+		t.Errorf("the plugin whose condition answered false was initialized on %d handle(s)", len(got))
+	}
+}
+
+// TestAPluginWhoseConditionAnswersTrueOrIsNilIsInstalled pins that a condition answering true, and a
+// declaration with no condition, leave the plugin on every handle.
+func TestAPluginWhoseConditionAnswersTrueOrIsNilIsInstalled(t *testing.T) {
+	h, err := startHost(t, sqliteSpec(), hostConfig(t),
+		conditionalModule("audit", recordingPlugin{name: "audit-plugin"}, answering(true, nil)),
+		conditionalModule("catalog", recordingPlugin{name: "catalog-plugin"}, nil),
+	)
+	if err != nil {
+		t.Fatalf("starting a host with a true and a nil condition: %v", err)
+	}
+
+	want := []string{"audit-plugin", "catalog-plugin"}
+	if got := installedOn(h.Instance.DB()); !slices.Equal(got, want) {
+		t.Errorf("the delivered handle carries the plugins %v, want %v", got, want)
+	}
+	if got := installedOn(openedBeside(t, h)); !slices.Equal(got, want) {
+		t.Errorf("a connection built with Open carries the plugins %v, want %v", got, want)
+	}
+}
+
+// TestAFailingConditionIsErrPluginFailed pins that a condition that cannot answer fails the startup
+// under ErrPluginFailed, naming the declaring module, before the connection is opened.
+func TestAFailingConditionIsErrPluginFailed(t *testing.T) {
+	cause := errors.New("the switch this condition reads is not a boolean")
+	_, err := startHost(t, sqliteSpec(),
+		fmt.Sprintf(`{"db":{"testhost":{"dsn":%q}}}`, unopenableLocator(t)),
+		conditionalModule("audit", recordingPlugin{name: "audit-plugin"}, answering(true, cause)),
+	)
+	if err == nil {
+		t.Fatal("a condition that could not answer let the startup go on")
+	}
+	if !errors.Is(err, db.ErrPluginFailed) {
+		t.Errorf("the startup reported %v, want ErrPluginFailed", err)
+	}
+	if !errors.Is(err, cause) {
+		t.Errorf("the startup reported %v, and what the condition said is not in the chain", err)
+	}
+	if errors.Is(err, db.ErrConnectFailed) {
+		t.Errorf("the startup reported %v: it went on to open the connection past a condition that could not answer", err)
+	}
+	if !strings.Contains(err.Error(), "audit") {
+		t.Errorf("the error text %q does not name the module that declared it", err)
+	}
+}
+
+// TestTheConditionOfAModuleOutsideTheRunIsNotAsked pins that a declaration from a module that does
+// not run is dropped before its condition is asked.
+func TestTheConditionOfAModuleOutsideTheRunIsNotAsked(t *testing.T) {
+	var asked atomic.Bool
+	optout := disabledModule("optout", recordingPlugin{name: "optout-plugin"}, migrationSet(db.SQLite, nil))
+	optout.Resources[0] = db.Plugin{
+		Plugin: recordingPlugin{name: "optout-plugin"},
+		InForce: func(*core.Registry) (bool, error) {
+			asked.Store(true)
+			return true, nil
+		},
+	}
+	h, err := startHost(t, sqliteSpec(), hostConfig(t),
+		pluginModule("audit", recordingPlugin{name: "audit-plugin"}),
+		optout,
+	)
+	if err != nil {
+		t.Fatalf("starting a host beside a module resolution stood down: %v", err)
+	}
+
+	if asked.Load() {
+		t.Error("the condition of a module resolution stood down was asked, though its declaration " +
+			"is dropped whatever the answer")
+	}
+	if got := installedOn(h.Instance.DB()); !slices.Equal(got, []string{"audit-plugin"}) {
+		t.Errorf("the delivered handle carries the plugins %v, want only the enabled module's", got)
+	}
+}
+
+// TestTheConditionIsAskedWithTheRunsRegistry pins that the condition receives the registry of the
+// run, where the configuration reader resolves.
+func TestTheConditionIsAskedWithTheRunsRegistry(t *testing.T) {
+	resolved := make(chan error, 1)
+	_, err := startHost(t, sqliteSpec(), hostConfig(t),
+		conditionalModule("audit", recordingPlugin{name: "audit-plugin"}, func(reg *core.Registry) (bool, error) {
+			_, err := core.Resolve[config.Reader](reg)
+			select {
+			case resolved <- err:
+			default:
+			}
+			return true, nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("starting a host with a condition that reads the registry: %v", err)
+	}
+
+	select {
+	case err := <-resolved:
+		if err != nil {
+			t.Errorf("the registry the condition was asked with does not resolve the configuration "+
+				"reader: %v", err)
+		}
+	default:
+		t.Error("the condition was never asked")
 	}
 }

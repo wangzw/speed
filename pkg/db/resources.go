@@ -5,6 +5,8 @@ import (
 	"io/fs"
 
 	"gorm.io/gorm"
+
+	"github.com/vislake/speed/pkg/core"
 )
 
 // Migrations is the resource a module with tables declares to hand its
@@ -40,4 +42,12 @@ type BeforeMigrate struct {
 type Plugin struct {
 	// Plugin is the plugin itself, installed with (*gorm.DB).Use.
 	Plugin gorm.Plugin
+
+	// InForce, when set, is asked with the registry of the run whether this
+	// run installs Plugin, after the declaring module is found to take part
+	// and before any connection is opened. False leaves the plugin off every
+	// handle of the run, the ones Open builds included; an error fails the
+	// startup under ErrPluginFailed. Left nil, the plugin is installed whenever
+	// its declaring module takes part.
+	InForce func(reg *core.Registry) (bool, error)
 }
