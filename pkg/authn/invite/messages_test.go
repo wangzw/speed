@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/settings"
@@ -62,7 +63,24 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.DescriptionKey != full+".description" {
 			t.Errorf("%s has description key %q, want %q", full, item.DescriptionKey, full+".description")
 		}
-		for _, key := range []string{item.TitleKey, item.DescriptionKey} {
+		keys := []string{item.TitleKey, item.DescriptionKey}
+		switch name {
+		case issueWindowItem, probeWindowItem:
+			if kind := item.Domain.Kind(); kind != settings.RuleText {
+				t.Errorf("%s domain kind = %q, want %q", full, kind, settings.RuleText)
+			}
+			if item.RuleKey != full+".rule" {
+				t.Errorf("%s has rule key %q, want %q", full, item.RuleKey, full+".rule")
+			}
+		default:
+			if item.RuleKey != "" {
+				t.Errorf("%s has rule key %q, want none", full, item.RuleKey)
+			}
+		}
+		if item.RuleKey != "" {
+			keys = append(keys, item.RuleKey)
+		}
+		for _, key := range keys {
 			if _, ok := en[key]; !ok {
 				t.Errorf("the English catalog carries no %q", key)
 			}
@@ -73,6 +91,33 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.Control != settings.ControlNone || len(item.Options) != 0 {
 			t.Errorf("%s declares a control or options and is not a switch setting", full)
 		}
+	}
+}
+
+// TestTheWindowRuleTextNamesItsLowerBound pins the 1 second the window rule
+// texts spell out, and declares the other items structurally.
+func TestTheWindowRuleTextNamesItsLowerBound(t *testing.T) {
+	if !windowInDomain(time.Second) || windowInDomain(time.Second-1) {
+		t.Errorf("the window domain admits 1s = %v and 1s-1ns = %v, want true and false",
+			windowInDomain(time.Second), windowInDomain(time.Second-1))
+	}
+	items := settingsSchema().Items
+	for _, name := range []string{issueAddressItem, issueIssuerItem, issueGlobalItem, probeTokenItem, probeClientItem} {
+		domain := items[name].Domain
+		if kind := domain.Kind(); kind != settings.RuleIntegersAtLeast {
+			t.Errorf("%s domain kind = %q, want %q", name, kind, settings.RuleIntegersAtLeast)
+			continue
+		}
+		if lo, hi := domain.Bounds(); lo != 1 || hi != nil {
+			t.Errorf("%s bounds = %v and %v, want 1 and none", name, lo, hi)
+		}
+	}
+	domain := items[ttlItem].Domain
+	if kind := domain.Kind(); kind != settings.RuleDurationsBetween {
+		t.Fatalf("ttl domain kind = %q, want %q", kind, settings.RuleDurationsBetween)
+	}
+	if lo, hi := domain.Bounds(); lo != minTTL || hi != maxTTL {
+		t.Errorf("ttl bounds = %v and %v, want %v and %v", lo, hi, minTTL, maxTTL)
 	}
 }
 

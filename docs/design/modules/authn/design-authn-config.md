@@ -478,7 +478,7 @@ sequenceDiagram
 
 - 声明类型取 settings 的封闭集；列表是 JSON 文本的字符串项。
 - `Default`：数字缺省值是起点；安全参数的缺省取最严的取值。
-- `Domain`：由 `DomainOf` 构造，写入时判、读取不判；默认值必须在域内。
+- `Domain`：由 `DomainOf` 或结构化构造函数构造，写入时判、读取不判；默认值必须在域内。规则写成文本的项（`DomainOf`）配 `RuleKey`，由声明模块的词条给出双语规则文字；开关不设 `Domain`。
 - `Description`：每项必带。
 - `Sensitive`：authn 的设置项不设；秘密不进设置。
 

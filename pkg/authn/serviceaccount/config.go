@@ -116,6 +116,7 @@ func settingsSchema() settings.Schema {
 			secretMaxTTLItem: {
 				TitleKey:       secretMaxTTLPath + ".title",
 				DescriptionKey: secretMaxTTLPath + ".description",
+				RuleKey:        secretMaxTTLPath + ".rule",
 				Description: "how long a service secret may live at most, zero leaving the lifetime " +
 					"unbounded; a nonzero value requires a new secret to carry an expiry no later than " +
 					"this, and secrets already issued are not affected",
@@ -127,7 +128,7 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: secretRetentionPath + ".description",
 				Description: "how long an expired or revoked service-secret row is kept before the sweep " +
 					"deletes it",
-				Domain: settings.DomainOf("durations from 1h to 8760h", secretRetentionInDomain),
+				Domain: settings.DurationsBetween(secretRetentionMin, secretRetentionMax, secretRetentionInDomain),
 			},
 		},
 	}

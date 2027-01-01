@@ -9,6 +9,8 @@
   "authn.invite.issue-issuer-limit.description": "The invitations one issuing account may send in one sending window; resends and refused attempts count as well. A host command with no HTTP identity is not held to this limit.",
   "authn.invite.issue-global-limit.title": "Invitations for the deployment",
   "authn.invite.issue-global-limit.description": "The invitations the whole deployment may send in one sending window.",
+  "authn.invite.issue-window.rule": "durations from 1 second to about 146 years",
+  "authn.invite.probe-window.rule": "durations from 1 second to about 146 years",
   "authn.invite.probe-window.title": "Invitation probe window",
   "authn.invite.probe-window.description": "The fixed window the two acceptance probe limits count over; both checking an invitation and accepting it count. A change starts the counts over.",
   "authn.invite.probe-token-limit.title": "Probes per invitation token",

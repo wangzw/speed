@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/settings"
 )
 
 func configFor(t *testing.T, body string) (registeredClients, error) {
@@ -249,8 +250,12 @@ func TestTheSettingsSchemaDeclaresBothKeys(t *testing.T) {
 		if item.Description == "" {
 			t.Errorf("%q carries no description", key)
 		}
-		if item.Domain.Rule() == "" {
-			t.Errorf("%q declares no domain", key)
+		want := settings.RuleText
+		if key == clientMetadataKey {
+			want = settings.RuleNone
+		}
+		if kind := item.Domain.Kind(); kind != want {
+			t.Errorf("%q domain kind = %q, want %q (a switch carries no domain)", key, kind, want)
 		}
 	}
 }

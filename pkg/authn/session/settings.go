@@ -106,33 +106,33 @@ func settingsSchema() settings.Schema {
 				TitleKey:       idleTimeoutPath + ".title",
 				DescriptionKey: idleTimeoutPath + ".description",
 				Description:    "how long a browser session may go unused before it ends",
-				Domain:         settings.DomainOf("durations from 1m to 24h", idleTimeoutInDomain),
+				Domain:         settings.DurationsBetween(idleTimeoutMin, idleTimeoutMax, idleTimeoutInDomain),
 			},
 			absoluteTimeoutKey: {
 				TitleKey:       absoluteTimeoutPath + ".title",
 				DescriptionKey: absoluteTimeoutPath + ".description",
 				Description:    "how long a browser session lasts at most, whatever its use",
-				Domain:         settings.DomainOf("durations from 10m to 720h", absoluteTimeoutInDomain),
+				Domain:         settings.DurationsBetween(absoluteTimeoutMin, absoluteTimeoutMax, absoluteTimeoutInDomain),
 			},
 			tokenAbsoluteKey: {
 				TitleKey:       tokenAbsolutePath + ".title",
 				DescriptionKey: tokenAbsolutePath + ".description",
 				Description:    "how long a token session lasts at most, which is also how long its refresh token does",
-				Domain:         settings.DomainOf("durations from 1h to 8760h", tokenAbsoluteInDomain),
+				Domain:         settings.DurationsBetween(tokenAbsoluteMin, tokenAbsoluteMax, tokenAbsoluteInDomain),
 			},
 			ssoAbsoluteKey: {
 				TitleKey:       ssoAbsolutePath + ".title",
 				DescriptionKey: ssoAbsolutePath + ".description",
 				Description: "how long a session made by an enterprise SSO login lasts at most, whatever its kind; " +
 					"the shorter of this and the kind's own period applies",
-				Domain: settings.DomainOf("durations from 10m to 720h", ssoAbsoluteInDomain),
+				Domain: settings.DurationsBetween(ssoAbsoluteMin, ssoAbsoluteMax, ssoAbsoluteInDomain),
 			},
 			touchIntervalKey: {
 				TitleKey:       touchIntervalPath + ".title",
 				DescriptionKey: touchIntervalPath + ".description",
 				Description: "how seldom the use of a browser session extends its idle period; the interval " +
 					"in effect never exceeds half the idle timeout",
-				Domain: settings.DomainOf("durations from 5s to 10m", touchIntervalInDomain),
+				Domain: settings.DurationsBetween(touchIntervalMin, touchIntervalMax, touchIntervalInDomain),
 			},
 			checkTTLKey: {
 				TitleKey:       checkTTLPath + ".title",
@@ -140,20 +140,20 @@ func settingsSchema() settings.Schema {
 				Description: "how long a replica serves what it read about a session, an account and an impersonation " +
 					"before reading again, which is the longest a revocation goes unseen by a replica that was not told; " +
 					"0 reads the database on every request; authn.token's account and impersonation caches expire by it too",
-				Domain: settings.DomainOf("durations from 0 to 60s", checkTTLInDomain),
+				Domain: settings.DurationsBetween(0, checkTTLMax, checkTTLInDomain),
 			},
 			maxPerAccountKey: {
 				TitleKey:       maxPerAccountPath + ".title",
 				DescriptionKey: maxPerAccountPath + ".description",
 				Description:    "how many browser and token sessions one account may hold before the least recently used is revoked",
-				Domain:         settings.DomainOf("whole numbers from 1 to 1000", maxPerAccountInDomain),
+				Domain:         settings.IntegersBetween(maxPerAccountMin, maxPerAccountMax, maxPerAccountInDomain),
 			},
 			retentionKey: {
 				TitleKey:       retentionPath + ".title",
 				DescriptionKey: retentionPath + ".description",
 				Description: "how long a session row is kept after its absolute period has passed before the sweep " +
 					"deletes it; a service session counts from its revocation, and one never revoked is not deleted by the clock",
-				Domain: settings.DomainOf("durations from 1h to 8760h", retentionInDomain),
+				Domain: settings.DurationsBetween(retentionMin, retentionMax, retentionInDomain),
 			},
 		},
 	}

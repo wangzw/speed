@@ -9,6 +9,8 @@
   "authn.invite.issue-issuer-limit.description": "一个发出邀请的账户在一个计数窗口内最多发送多少封邀请，重发和被拒绝的发送都算在内。没有 HTTP 身份的宿主命令不受这一项约束。",
   "authn.invite.issue-global-limit.title": "全部署的邀请上限",
   "authn.invite.issue-global-limit.description": "整个部署在一个计数窗口内最多发送多少封邀请。",
+  "authn.invite.issue-window.rule": "1 秒到约 146 年",
+  "authn.invite.probe-window.rule": "1 秒到约 146 年",
   "authn.invite.probe-window.title": "邀请兑现尝试的计数窗口",
   "authn.invite.probe-window.description": "两项兑现尝试上限共用的固定计数窗口，查询邀请资格与接受邀请都计入；改动之后计数随之重新开始。",
   "authn.invite.probe-token-limit.title": "单个邀请令牌的尝试上限",

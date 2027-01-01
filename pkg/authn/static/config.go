@@ -176,27 +176,25 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: cacheTTLPath + ".description",
 				Description: "how long a password check that held is remembered, counted from the derivation that " +
 					"vouched for it and not from the requests it served since; zero switches the cache off",
-				Domain: settings.DomainOf("durations from 0 to "+password.MaxCacheTTL.String(), cacheTTLInDomain),
+				Domain: settings.DurationsBetween(0, password.MaxCacheTTL, cacheTTLInDomain),
 			},
 			freeAttemptsKey: {
 				TitleKey:       freeAttemptsPath + ".title",
 				DescriptionKey: freeAttemptsPath + ".description",
 				Description:    "how many failed attempts one subject name may make before it is held back",
-				Domain:         settings.DomainOf("whole numbers from 1 to 20", freeAttemptsInDomain),
+				Domain:         settings.IntegersBetween(password.MinFreeAttempts, password.MaxFreeAttempts, freeAttemptsInDomain),
 			},
 			failWindowKey: {
 				TitleKey:       failWindowPath + ".title",
 				DescriptionKey: failWindowPath + ".description",
 				Description:    "how long a subject name may go without a failed attempt before its count returns to zero",
-				Domain: settings.DomainOf("durations from "+password.MinWindow.String()+" to "+
-					password.MaxWindow.String(), failWindowInDomain),
+				Domain:         settings.DurationsBetween(password.MinWindow, password.MaxWindow, failWindowInDomain),
 			},
 			maxBackoffKey: {
 				TitleKey:       maxBackoffPath + ".title",
 				DescriptionKey: maxBackoffPath + ".description",
 				Description:    "the longest a subject name is held back",
-				Domain: settings.DomainOf("durations from "+password.MinBackoff.String()+" to "+
-					password.MaxBackoff.String(), maxBackoffInDomain),
+				Domain:         settings.DurationsBetween(password.MinBackoff, password.MaxBackoff, maxBackoffInDomain),
 			},
 		},
 	}

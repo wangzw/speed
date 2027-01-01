@@ -59,16 +59,14 @@ func settingsSchema() settings.Schema {
 				Description: "the longest an impersonation may last; a requested length above it, or none, " +
 					"takes this value, and it never runs past the remaining time of the administrator's " +
 					"own session",
-				Domain: settings.DomainOf("durations from "+minMaxTTL.String()+" to "+
-					maxMaxTTL.String(), maxTTLInDomain),
+				Domain: settings.DurationsBetween(minMaxTTL, maxMaxTTL, maxTTLInDomain),
 			},
 			maxAuthAgeKey: {
 				TitleKey:       maxAuthAgePath + ".title",
 				DescriptionKey: maxAuthAgePath + ".description",
 				Description: "how recent the administrator's local multi-factor authentication must be to begin " +
 					"an impersonation, from " + minMaxAuthAge.String() + " to " + maxMaxAuthAge.String(),
-				Domain: settings.DomainOf("durations from "+minMaxAuthAge.String()+" to "+
-					maxMaxAuthAge.String(), maxAuthAgeInDomain),
+				Domain: settings.DurationsBetween(minMaxAuthAge, maxMaxAuthAge, maxAuthAgeInDomain),
 			},
 		},
 	}

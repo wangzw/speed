@@ -14,6 +14,7 @@ import (
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/settings"
 )
 
 // envPrefix names the variables the loader in these cases reads under. It is one
@@ -56,7 +57,7 @@ func TestAnUnsupportedAlgorithmIsRefused(t *testing.T) {
 }
 
 // The session check is a setting, not a configuration item: its declaration
-// carries a domain and the strict value as its default.
+// carries no domain, as a switch takes none, and the strict value as its default.
 func TestTheRelaxationSwitchIsASettingAndNotAConfigurationItem(t *testing.T) {
 	if _, ok := schema().Items[checkSessionKey]; ok {
 		t.Errorf("the configuration declares %s, want it declared as a setting alone", checkSessionKey)
@@ -65,8 +66,8 @@ func TestTheRelaxationSwitchIsASettingAndNotAConfigurationItem(t *testing.T) {
 	if !ok {
 		t.Fatalf("the settings schema does not declare %s", checkSessionKey)
 	}
-	if item.Domain.Rule() == "" {
-		t.Errorf("the %s setting carries no domain", checkSessionKey)
+	if kind := item.Domain.Kind(); kind != settings.RuleNone {
+		t.Errorf("the %s setting carries a domain of kind %q, want none for a switch", checkSessionKey, kind)
 	}
 	if !defaults.CheckSession {
 		t.Errorf("the declared default of %s is false, want the strict value true", checkSessionKey)

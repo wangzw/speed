@@ -97,11 +97,11 @@ func settingsSchema() settings.Schema {
 				Description: "whether clients that describe themselves in a client metadata document are accepted, " +
 					"which the authorization server metadata then announces; off by default, and turning it on " +
 					"relaxes the check that a client must be registered by the deployer",
-				Domain: settings.DomainOf("a boolean", func(bool) bool { return true }),
 			},
 			consentPathKey: {
 				TitleKey:       ConfigNamespace + "." + consentPathKey + ".title",
 				DescriptionKey: ConfigNamespace + "." + consentPathKey + ".description",
+				RuleKey:        ConfigNamespace + "." + consentPathKey + ".rule",
 				Description:    "the path of the front-end consent page, a relative path within the product",
 				Domain:         settings.DomainOf("a relative path within the product", mount.RelativeReturnTo),
 			},

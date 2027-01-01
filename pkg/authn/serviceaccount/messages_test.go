@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/settings"
@@ -58,7 +59,24 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.Control != settings.ControlNone || len(item.Options) != 0 {
 			t.Errorf("%s declares a control or options and no setting in this module does", full)
 		}
-		for _, key := range []string{item.TitleKey, item.DescriptionKey} {
+		keys := []string{item.TitleKey, item.DescriptionKey}
+		switch name {
+		case secretMaxTTLItem:
+			if kind := item.Domain.Kind(); kind != settings.RuleText {
+				t.Errorf("%s domain kind = %q, want %q", full, kind, settings.RuleText)
+			}
+			if item.RuleKey != full+".rule" {
+				t.Errorf("%s has rule key %q, want %q", full, item.RuleKey, full+".rule")
+			}
+		default:
+			if item.RuleKey != "" {
+				t.Errorf("%s has rule key %q, want none", full, item.RuleKey)
+			}
+		}
+		if item.RuleKey != "" {
+			keys = append(keys, item.RuleKey)
+		}
+		for _, key := range keys {
 			if text, ok := en[key]; !ok || text == "" {
 				t.Errorf("the English catalog carries no %q", key)
 			}
@@ -66,6 +84,21 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 				t.Errorf("the Chinese catalog carries no %q", key)
 			}
 		}
+	}
+}
+
+// TestTheRuleTextNamesTheDeclaredBounds pins the bounds the secret-max-ttl rule
+// text spells out (1h and 87600h) and declares secret-retention structurally.
+func TestTheRuleTextNamesTheDeclaredBounds(t *testing.T) {
+	if secretMaxTTLMin != time.Hour || secretMaxTTLMax != 87600*time.Hour {
+		t.Errorf("secret-max-ttl bounds are %v and %v, but its rule text says 1h and 87600h", secretMaxTTLMin, secretMaxTTLMax)
+	}
+	domain := settingsSchema().Items[secretRetentionItem].Domain
+	if kind := domain.Kind(); kind != settings.RuleDurationsBetween {
+		t.Fatalf("secret-retention domain kind = %q, want %q", kind, settings.RuleDurationsBetween)
+	}
+	if lo, hi := domain.Bounds(); lo != secretRetentionMin || hi != secretRetentionMax {
+		t.Errorf("secret-retention bounds = %v and %v, want %v and %v", lo, hi, secretRetentionMin, secretRetentionMax)
 	}
 }
 

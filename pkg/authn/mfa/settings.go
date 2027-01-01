@@ -85,22 +85,20 @@ func settingsSchema() settings.Schema {
 					"that require one, such as removing one's own factors, changing one's password or " +
 					"contact details, an administrator's actions on accounts and factors, and managing " +
 					"service accounts",
-				Domain: settings.DomainOf("durations from "+minRecentWindow.String()+" to "+
-					maxRecentWindow.String(), recentWindowInDomain),
+				Domain: settings.DurationsBetween(minRecentWindow, maxRecentWindow, recentWindowInDomain),
 			},
 			maxPerKindKey: {
 				TitleKey:       maxPerKindPath + ".title",
 				DescriptionKey: maxPerKindPath + ".description",
 				Description: "the most factors of one kind an account may hold, pending ones included; " +
 					"an authenticator app is always limited to one",
-				Domain: settings.DomainOf("whole numbers from 1 to 20", maxPerKindInDomain),
+				Domain: settings.IntegersBetween(minMaxPerKind, maxMaxPerKind, maxPerKindInDomain),
 			},
 			pendingTTLKey: {
 				TitleKey:       pendingTTLPath + ".title",
 				DescriptionKey: pendingTTLPath + ".description",
 				Description:    "how long a factor may stay pending before the sweep removes it",
-				Domain: settings.DomainOf("durations from "+minPendingTTL.String()+" to "+
-					maxPendingTTL.String(), pendingTTLInDomain),
+				Domain:         settings.DurationsBetween(minPendingTTL, maxPendingTTL, pendingTTLInDomain),
 			},
 			sensitiveMinAgeKey: {
 				TitleKey:       sensitiveMinAgePath + ".title",
@@ -108,8 +106,7 @@ func settingsSchema() settings.Schema {
 				Description: "how long a factor other than SMS has to have been active to count for the " +
 					"highest-privilege actions: starting an impersonation and resetting another account's " +
 					"factors or password",
-				Domain: settings.DomainOf("durations from "+minSensitiveMinAge.String()+" to "+
-					maxSensitiveMinAge.String(), sensitiveMinAgeInDomain),
+				Domain: settings.DurationsBetween(minSensitiveMinAge, maxSensitiveMinAge, sensitiveMinAgeInDomain),
 			},
 		},
 	}

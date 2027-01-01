@@ -29,7 +29,7 @@ func Schema() settings.Schema {
 				Description: "how many captcha challenges all sources together may be issued in one " +
 					"one-minute window; a set of source addresses cannot multiply the total work " +
 					"past this bound",
-				Domain: settings.DomainOf("integers from 1 to 1000000", globalIssueLimitInDomain),
+				Domain: settings.IntegersBetween(GlobalIssueLimitMin, GlobalIssueLimitMax, globalIssueLimitInDomain),
 			},
 		},
 	}

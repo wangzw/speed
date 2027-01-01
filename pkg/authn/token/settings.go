@@ -97,28 +97,28 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: accessTTLPath + ".description",
 				Description: "how long an access token is valid when the issuing call states no lifetime of its " +
 					"own; it applies to tokens issued afterwards",
-				Domain: settings.DomainOf("durations from 1m to 1h", accessTTLInDomain),
+				Domain: settings.DurationsBetween(accessTTLMin, accessTTLMax, accessTTLInDomain),
 			},
 			leewayKey: {
 				TitleKey:       leewayPath + ".title",
 				DescriptionKey: leewayPath + ".description",
 				Description: "how much clock skew is allowed when a token's times are compared, so replicas " +
 					"whose clocks differ do not refuse each other's tokens",
-				Domain: settings.DomainOf("durations from 0 to 120s", leewayInDomain),
+				Domain: settings.DurationsBetween(leewayMin, leewayMax, leewayInDomain),
 			},
 			refreshIdleTTLKey: {
 				TitleKey:       refreshIdleTTLPath + ".title",
 				DescriptionKey: refreshIdleTTLPath + ".description",
 				Description: "how long a refresh token may go unused before it expires, reset on every rotation; " +
 					"the absolute lifetime is the session's",
-				Domain: settings.DomainOf("durations from 1h to 2160h", refreshIdleInDomain),
+				Domain: settings.DurationsBetween(refreshIdleTTLMin, refreshIdleTTLMax, refreshIdleInDomain),
 			},
 			refreshGraceKey: {
 				TitleKey:       refreshGracePath + ".title",
 				DescriptionKey: refreshGracePath + ".description",
 				Description: "how long after a refresh token was used a second presentation is read as a retry " +
 					"rather than a reuse; 0 is strict",
-				Domain: settings.DomainOf("durations from 0 to 60s", refreshGraceInDomain),
+				Domain: settings.DurationsBetween(refreshGraceMin, refreshGraceMax, refreshGraceInDomain),
 			},
 			checkSessionKey: {
 				TitleKey:       checkSessionPath + ".title",
@@ -127,7 +127,6 @@ func settingsSchema() settings.Schema {
 				Description: "whether the verifying backend checks the session a token names; false is the " +
 					"stateless mode, which relaxes the check that a token's session must be valid, so a session " +
 					"revocation takes effect only at the token's expiry while the account's status is still checked",
-				Domain: settings.DomainOf("true or false", checkSessionInDomain),
 			},
 		},
 	}

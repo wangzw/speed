@@ -63,7 +63,21 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.DescriptionKey != full+".description" {
 			t.Errorf("%s has description key %q, want %q", full, item.DescriptionKey, full+".description")
 		}
-		for _, key := range []string{item.TitleKey, item.DescriptionKey} {
+		keys := []string{item.TitleKey, item.DescriptionKey}
+		if name == consentPathKey {
+			if kind := item.Domain.Kind(); kind != settings.RuleText {
+				t.Errorf("%s domain kind = %q, want %q", full, kind, settings.RuleText)
+			}
+			if item.RuleKey != full+".rule" {
+				t.Errorf("%s has rule key %q, want %q", full, item.RuleKey, full+".rule")
+			}
+		} else if item.RuleKey != "" {
+			t.Errorf("%s has rule key %q, want none", full, item.RuleKey)
+		}
+		if item.RuleKey != "" {
+			keys = append(keys, item.RuleKey)
+		}
+		for _, key := range keys {
 			if _, ok := en[key]; !ok {
 				t.Errorf("the English catalog carries no %q", key)
 			}

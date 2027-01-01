@@ -2,7 +2,6 @@ package workload
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -38,33 +37,17 @@ func TestTheAccessTTLConstantsMatchTheTokenDeclaration(t *testing.T) {
 	if !ok {
 		t.Fatal("the token module declares no access-ttl item")
 	}
-	rule := item.Domain.Rule()
-	lo, hi, ok := boundsOfRule(rule)
-	if !ok {
-		t.Fatalf("the token module's access-ttl domain rule %q does not state its bounds", rule)
+	if kind := item.Domain.Kind(); kind != settings.RuleDurationsBetween {
+		t.Fatalf("the token module's access-ttl domain is of kind %q, want %q", kind, settings.RuleDurationsBetween)
+	}
+	loBound, hiBound := item.Domain.Bounds()
+	lo, loOK := loBound.(time.Duration)
+	hi, hiOK := hiBound.(time.Duration)
+	if !loOK || !hiOK {
+		t.Fatalf("the token module's access-ttl bounds are %T and %T, want time.Duration", loBound, hiBound)
 	}
 	if lo != accessTTLMin || hi != accessTTLMax {
 		t.Errorf("this module's access-ttl domain is %v to %v, and the token module's is %v to %v",
 			accessTTLMin, accessTTLMax, lo, hi)
 	}
-}
-
-// boundsOfRule reads the two durations of a "durations from X to Y" rule.
-func boundsOfRule(rule string) (time.Duration, time.Duration, bool) {
-	parts := strings.Fields(rule)
-	for i := 0; i+3 < len(parts); i++ {
-		if parts[i] != "from" || parts[i+2] != "to" {
-			continue
-		}
-		lo, err := time.ParseDuration(parts[i+1])
-		if err != nil {
-			return 0, 0, false
-		}
-		hi, err := time.ParseDuration(parts[i+3])
-		if err != nil {
-			return 0, 0, false
-		}
-		return lo, hi, true
-	}
-	return 0, 0, false
 }

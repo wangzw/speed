@@ -107,11 +107,12 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: ttlKey + ".description",
 				Description: "how long an invitation lives from the moment it is issued, when the " +
 					"issue call states no deadline of its own",
-				Domain: settings.DomainOf("durations from "+minTTL.String()+" to "+maxTTL.String(), ttlInDomain),
+				Domain: settings.DurationsBetween(minTTL, maxTTL, ttlInDomain),
 			},
 			issueWindowItem: {
 				TitleKey:       issueWindowPath + ".title",
 				DescriptionKey: issueWindowPath + ".description",
+				RuleKey:        issueWindowPath + ".rule",
 				Description: "the fixed window an issuance budget counts over; each new window starts from zero, " +
 					"and a change of the window starts the counts over",
 				Domain: settings.DomainOf("durations from 1s to "+maxWindow.String(), windowInDomain),
@@ -121,24 +122,25 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: issueAddressPath + ".description",
 				Description: "the invitations one invited address may receive in one issuance window, " +
 					"counted over the address's canonical inbox form; a resend is another issuance",
-				Domain: settings.DomainOf("the positive integers", limitInDomain),
+				Domain: settings.IntegersAtLeast(1, limitInDomain),
 			},
 			issueIssuerItem: {
 				TitleKey:       issueIssuerPath + ".title",
 				DescriptionKey: issueIssuerPath + ".description",
 				Description: "the invitations one issuing account may send in one issuance window; a " +
 					"host command with no HTTP identity spends only the address and deployment budgets",
-				Domain: settings.DomainOf("the positive integers", limitInDomain),
+				Domain: settings.IntegersAtLeast(1, limitInDomain),
 			},
 			issueGlobalItem: {
 				TitleKey:       issueGlobalPath + ".title",
 				DescriptionKey: issueGlobalPath + ".description",
 				Description:    "the invitations the whole deployment may send in one issuance window",
-				Domain:         settings.DomainOf("the positive integers", limitInDomain),
+				Domain:         settings.IntegersAtLeast(1, limitInDomain),
 			},
 			probeWindowItem: {
 				TitleKey:       probeWindowPath + ".title",
 				DescriptionKey: probeWindowPath + ".description",
+				RuleKey:        probeWindowPath + ".rule",
 				Description:    "the fixed window an acceptance probe budget counts over",
 				Domain:         settings.DomainOf("durations from 1s to "+maxWindow.String(), windowInDomain),
 			},
@@ -147,14 +149,14 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: probeTokenPath + ".description",
 				Description: "the times one acceptance token may be presented in one probe window; " +
 					"the count is keyed by the token's digest and never stores the token",
-				Domain: settings.DomainOf("the positive integers", limitInDomain),
+				Domain: settings.IntegersAtLeast(1, limitInDomain),
 			},
 			probeClientItem: {
 				TitleKey:       probeClientPath + ".title",
 				DescriptionKey: probeClientPath + ".description",
 				Description: "the coarse bound on acceptance probes one client address may make in " +
 					"one probe window, an IPv6 address counted by its /64 network",
-				Domain: settings.DomainOf("the positive integers", limitInDomain),
+				Domain: settings.IntegersAtLeast(1, limitInDomain),
 			},
 		},
 	}

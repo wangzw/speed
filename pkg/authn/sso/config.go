@@ -159,21 +159,21 @@ func settingsSchema() settings.Schema {
 				Description: "how long before now a SAML assertion's IssueInstant may be and still " +
 					"be accepted in a login the service provider starts; a login the identity provider " +
 					"starts is held to a fixed two minutes",
-				Domain: settings.DomainOf("durations from 1m0s to 30m0s", assertionMaxAgeInDomain),
+				Domain: settings.DurationsBetween(minAssertionMaxAge, maxAssertionMaxAge, assertionMaxAgeInDomain),
 			},
 			providerCacheTTLKey: {
 				TitleKey:       providerCacheTTLPath + ".title",
 				DescriptionKey: providerCacheTTLPath + ".description",
 				Description: "how long an OIDC provider or a SAML service provider stays in the " +
 					"per-process cache of a protocol module",
-				Domain: settings.DomainOf("durations from 5s to 1h0m0s", providerCacheTTLInDomain),
+				Domain: settings.DurationsBetween(minProviderCacheTTL, maxProviderCacheTTL, providerCacheTTLInDomain),
 			},
 			egressTimeoutKey: {
 				TitleKey:       egressTimeoutPath + ".title",
 				DescriptionKey: egressTimeoutPath + ".description",
 				Description: "the deadline of an outbound call to an IdP; the client carries no total " +
 					"timeout and each call takes its deadline from its context",
-				Domain: settings.DomainOf("durations from 1s to 1m0s", egressTimeoutInDomain),
+				Domain: settings.DurationsBetween(minEgressTimeout, maxEgressTimeout, egressTimeoutInDomain),
 			},
 		},
 	}
