@@ -22,7 +22,8 @@ const (
 	StatusPending Status = "pending"
 	// StatusRunning is a job a replica has claimed and is executing.
 	StatusRunning Status = "running"
-	// StatusRetrying is a job that failed and is waiting for its backoff.
+	// StatusRetrying is a job that has failed and is waiting for its backoff, or
+	// for the time a RetryAt asked for.
 	StatusRetrying Status = "retrying"
 	// StatusSucceeded is a job whose handler returned without error. It is
 	// terminal.
@@ -100,7 +101,8 @@ type Job struct {
 	// Attempts counts the attempts settled as a failure or a success. A failure
 	// is a handler error, an execution past Timeout, a type with no handler, or a
 	// tenant that refused entry other than by being deleted; an execution a stop
-	// cut short and gave back is not counted.
+	// cut short and gave back, and one whose handler returned RetryAt, are not
+	// counted.
 	Attempts int
 	// MaxRetries is the job's retry limit; past it a further failure sends the
 	// job to dead_letter.
@@ -133,7 +135,9 @@ type ProgressFn func(pct int, msg string)
 type Handler interface {
 	// Type reports the job type this handler executes.
 	Type() string
-	// Handle runs one job. A non-nil error is a failed execution.
+	// Handle runs one job. A non-nil error is a failed execution, unless it
+	// carries a RetryAtError, which has the job run again later without counting
+	// the execution, as RetryAt describes.
 	Handle(ctx context.Context, job *Job, progress ProgressFn) (Result, error)
 }
 

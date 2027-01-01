@@ -27,6 +27,7 @@ type statements struct {
 	cancelledByDeletedTenant string
 	release                  string
 	giveBack                 string
+	retryAt                  string
 	pendingPublish           string
 	markPublished            string
 }
@@ -87,6 +88,9 @@ func build(now, lock string) statements {
 			`claim_expires_at = NULL, updated_at = {now} WHERE id = ? AND claimed_by = ?`),
 		release:  r.Replace(`UPDATE {table} SET ` + givenBack + ` WHERE claimed_by = ? AND status = 'running'`),
 		giveBack: r.Replace(`UPDATE {table} SET ` + givenBack + ` WHERE id = ? AND claimed_by = ? AND status = 'running'`),
+		retryAt: r.Replace(`UPDATE {table} SET status = CASE WHEN attempts > 0 THEN 'retrying' ELSE 'pending' END, ` +
+			`available_at = {now} + ?, claimed_by = NULL, claim_expires_at = NULL, updated_at = {now} ` +
+			`WHERE id = ? AND claimed_by = ?`),
 		pendingPublish: r.Replace(`SELECT id, tenant_id, type, status FROM {table} ` +
 			`WHERE status IN ('succeeded', 'dead_letter', 'cancelled') AND terminal_published_at IS NULL ` +
 			`ORDER BY completed_at ASC LIMIT ?`),

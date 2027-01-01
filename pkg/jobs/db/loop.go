@@ -227,6 +227,11 @@ func (q *queue) execute(w *worker, row claimed) {
 		return
 	}
 	if err != nil {
+		var retry jobs.RetryAtError
+		if errors.As(err, &retry) {
+			q.settleRetryAt(w, row, retry.At, err)
+			return
+		}
 		q.settleFailure(w, row, err)
 		return
 	}
@@ -300,6 +305,17 @@ func (q *queue) settleFailure(w *worker, row claimed, cause error) {
 	}
 	q.logger.Warn("jobs.db: a job failed and is retried after its backoff", "job_id", row.ID, "type", row.Type,
 		"attempts", attempts, "max_retries", row.MaxRetries, "retry_in", backoff, "error", text)
+}
+
+func (q *queue) settleRetryAt(w *worker, row claimed, at time.Time, cause error) {
+	delay := max(time.Until(at), 0)
+	if err := q.settle(q.sql.retryAt, delay.Milliseconds(), row.ID, w.token); err != nil {
+		q.settleMissed("retry_at", row.ID, err)
+		return
+	}
+	q.logger.Debug("jobs.db: a job asked to run again at a time and is due then; the execution counts no attempt",
+		"job_id", row.ID, "type", row.Type, "attempts", row.Attempts, "retry_at", at.UnixMilli(),
+		"cause", truncate(cause.Error(), errorLimit))
 }
 
 func (q *queue) settleMissed(what, id string, err error) {

@@ -21,7 +21,10 @@ The seams it defines:
   its `Type`, and `Registered` lists the types that are bound. A module that has
   jobs to run registers one in its own `Init`.
 - **`Handler`** is what a module registers: `Type` names the kind of job, and
-  `Handle` runs one and hands back a `Result` or an error.
+  `Handle` runs one and hands back a `Result` or an error. An error carrying
+  `RetryAt(t)` is not a failure: the job runs again no earlier than `t`, the
+  execution counts no attempt and spends no retry, and every queue backend
+  settles it that way, as `RetryAt`'s comment states.
 
 Submission that must share the caller's transaction goes through a separate
 interface package, `pkg/jobs/txqueue`: its `Queue.EnqueueTx` writes the job row

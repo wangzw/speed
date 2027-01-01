@@ -168,7 +168,7 @@ type Queue interface {
 
 ## UML 图
 
-一轮从提交到结清的路径。图里看不出的约束：认领是一次语句，并发认领由行锁裁定；执行在事务之外进行，不持有连接；终态事件的发布义务记在作业行上（`terminal_published_at`），总线缺席或发布失败时留待下一次补发；租户经 `tenant.Catalog.Enter` 进入，只带该行的租户，不带提交方的请求上下文。
+一轮从提交到结清的路径。图里看不出的约束：认领是一次语句，并发认领由行锁裁定；执行在事务之外进行，不持有连接；终态事件的发布义务记在作业行上（`terminal_published_at`），总线缺席或发布失败时留待下一次补发；租户经 `tenant.Catalog.Enter` 进入，只带该行的租户，不带提交方的请求上下文；执行上下文在 `timeout_ms` 处到期的执行走失败那一支，即使 handler 返回的是 `RetryAt`。
 
 ```mermaid
 sequenceDiagram
@@ -192,6 +192,9 @@ sequenceDiagram
         E->>D: 结清 succeeded
         E->>B: jobs.job.succeeded
         E->>D: 记 terminal_published_at
+    else 到点重试，执行上下文仍有效
+        J-->>E: 包着 RetryAtError 的 error
+        E->>D: attempts 不变，到 t 才可再认领
     else 失败，attempts 未超过 max_retries
         J-->>E: error
         E->>D: attempts 加一，退避后可再认领
@@ -203,7 +206,7 @@ sequenceDiagram
     end
 ```
 
-一行作业的生命周期。图里看不出的约束：`succeeded`、`dead_letter`、`cancelled` 是终态，进入之后不再改变；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；一条遗留的 `running` 行由认领到期后的接手处置，接手不改变它的状态取值；交还把一行送回可认领的状态，未曾失败的回 `pending`，曾经失败的回 `retrying`；进入租户得到 `ErrTenantDeleted` 的行不交 handler，进入 `cancelled`。
+一行作业的生命周期。图里看不出的约束：`succeeded`、`dead_letter`、`cancelled` 是终态，进入之后不再改变；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；一条遗留的 `running` 行由认领到期后的接手处置，接手不改变它的状态取值；交还把一行送回可认领的状态，未曾失败的回 `pending`，曾经失败的回 `retrying`；handler 返回 `RetryAt` 即到点重试，按同一取法送回，`available_at` 为 handler 要求的时刻；进入租户得到 `ErrTenantDeleted` 的行不交 handler，进入 `cancelled`。
 
 ```mermaid
 stateDiagram-v2
@@ -219,6 +222,8 @@ stateDiagram-v2
     running --> cancelled: 该租户已删除
     running --> pending: 停机交还，未曾失败
     running --> retrying: 停机交还，曾经失败
+    running --> pending: 到点重试，未曾失败
+    running --> retrying: 到点重试，曾经失败
     succeeded --> [*]
     dead_letter --> [*]
     cancelled --> [*]
@@ -242,13 +247,13 @@ stateDiagram-v2
 | `payload` | 提交方给出的载荷，对队列不透明 |
 | `result` | 成功时 `Handler` 交回的 `Result.Data`，非终态或失败时为 NULL |
 | `error` | 最近一次失败的文本，成功或未曾失败时为 NULL |
-| `attempts` | 按成功或失败结清的执行次数；停机交还的执行不计入 |
+| `attempts` | 按成功或失败结清的执行次数；停机交还与到点重试的执行不计入 |
 | `max_retries` | 该作业的重试上限；`attempts` 超过它即进死信 |
 | `timeout_ms` | 一次执行的时限，毫秒（取自 `Job.Timeout`） |
 | `progress_pct`、`progress_msg` | `Handler` 最近一次经 `ProgressFn` 报的进度 |
 | `idempotency_key` | 非空时使 `Enqueue` 幂等；未给时写作 NULL，参与 `(tenant_id, idempotency_key)` 唯一索引 |
 | `scheduled_at` | 提交方要求执行的时刻（`WithDelay`／`WithScheduledAt` 定下）；仅记录到期依据，不改认领；epoch 毫秒 |
-| `available_at` | 这一行下一次可被认领的时刻：入队时等于 `scheduled_at`，认领后等于认领到期时刻，失败退回后等于退回时刻，交还时置为当时；epoch 毫秒 |
+| `available_at` | 这一行下一次可被认领的时刻：入队时等于 `scheduled_at`，认领后等于认领到期时刻，失败退回后等于退回时刻，到点重试后等于 handler 要求的时刻（已过的时刻按当时算），交还时置为当时；epoch 毫秒 |
 | `started_at` | 最近一次执行开始的时刻；epoch 毫秒 |
 | `completed_at` | 进入终态的时刻；epoch 毫秒 |
 | `claimed_by` | 持有认领的执行者标识，空即无人持有 |
@@ -267,9 +272,9 @@ stateDiagram-v2
 
 | 状态 | 一句话含义 | 当前动作 | 直觉画面 |
 |---|---|---|---|
-| `pending` | 已入队、尚未到期或尚未被认领 | 队列按 `available_at` 等它到期，到期后一次认领取走 | 排在候车队伍里的号 |
+| `pending` | 已入队或未曾失败的行到点重试，尚未到期或尚未被认领 | 队列按 `available_at` 等它到期，到期后一次认领取走 | 排在候车队伍里的号 |
 | `running` | 某个执行者正持有这一行并执行 | 该执行者跑 handler，认领到期前别的副本不接手 | 正在办理的窗口 |
-| `retrying` | 上一次执行失败，等退避到期 | 队列等到 `available_at` 再把它交给下一个认领者 | 被叫回重排队尾的号 |
+| `retrying` | 曾经失败，等退避到期，或等到点重试要求的时刻 | 队列等到 `available_at` 再把它交给下一个认领者 | 被叫回重排队尾的号 |
 | `succeeded` | 终态，handler 返回成功 | 队列不再认领，终态事件的发布义务记在行的 `terminal_published_at` 上 | 已盖章归档的凭据 |
 | `dead_letter` | 终态，重试次数用尽 | 队列不再认领，行留在表里等运维处置 | 退到死信架上的卷宗 |
 | `cancelled` | 终态，取消请求已生效，或行所属的租户已删除 | 队列不再认领，不交 handler | 被撕掉的号 |
@@ -307,7 +312,7 @@ stateDiagram-v2
 1. **读表**：取最早一行的 `available_at` 与数据库当前时刻之差。没有行即本轮结束；最早的还没到期，下一轮定在它到期之时；有到期的行就进第 2 步。
 2. **认领**：一条语句取至多 `claim-batch` 行到期的作业，按 `priority` 降序、`available_at` 升序、跨租户轮转取；写下本执行者为 `claimed_by`、认领到期为数据库当前时刻加 `lease`、`status` 置 `running`，交回这些行。
 3. **执行**：逐行执行，交 handler 之前先查 `cancel_requested`，再经 `tenant.Catalog.Enter` 进入该行的租户；一次执行的上下文在作业自己的 `timeout_ms` 处到期。
-4. **结清**：逐行以 `claimed_by` 为条件写回结果（见“退避与死信”与“终态事件与发布义务”）。
+4. **结清**：逐行以 `claimed_by` 为条件写回结果（见“退避与死信”“到点重试”与“终态事件与发布义务”）。
 
 一轮在还有到期的行时接着认领下一批。每一批有读表与认领各一条语句，每一行另有结清的一条；空表上的一轮只有读表那一条。读表或认领失败时行不动，间隔从 `poll-interval` 起翻倍，至多 `retry-max`，每次写一条错误日志；失败若出在停机取消执行协程的工作之后，按“停机”处置。
 
@@ -325,7 +330,17 @@ stateDiagram-v2
 
 ### 退避与死信
 
-handler 返回错误，或执行上下文在作业的 `timeout_ms` 处到期（`context.DeadlineExceeded`），都是本次执行失败：`attempts` 加一，`error` 记下失败文本，`available_at` 置为数据库当前时刻加退避。退避的两个界限在本次结算读取：退避自 `retry-base` 起，每次失败翻倍，至多 `retry-max`；`retry-max` 小于 `retry-base` 时以 `retry-max` 为界，不因此拒绝启动。`attempts` 超过 `max_retries` 时不退避，`status` 置为 `dead_letter`（终态）。`attempts` 超过 `max_retries` 即 `max_retries` 次重试之后又失败一次，`DefaultMaxRetries` 取 `3`，因而默认情况下一条作业至多失败四次。停机取消的执行不是失败：不加 `attempts`，不进 `dead_letter`，见“停机”。
+handler 返回错误，或执行上下文在作业的 `timeout_ms` 处到期（`context.DeadlineExceeded`），都是本次执行失败：`attempts` 加一，`error` 记下失败文本，`available_at` 置为数据库当前时刻加退避。退避的两个界限在本次结算读取：退避自 `retry-base` 起，每次失败翻倍，至多 `retry-max`；`retry-max` 小于 `retry-base` 时以 `retry-max` 为界，不因此拒绝启动。`attempts` 超过 `max_retries` 时不退避，`status` 置为 `dead_letter`（终态）。`attempts` 超过 `max_retries` 即 `max_retries` 次重试之后又失败一次，`DefaultMaxRetries` 取 `3`，因而默认情况下一条作业至多失败四次。停机取消的执行不是失败：不加 `attempts`，不进 `dead_letter`，见“停机”；到点重试同样不是失败，见“到点重试”。
+
+### 到点重试
+
+handler 返回的错误里以 `errors.As` 取得 `jobs.RetryAtError`（由 `jobs.RetryAt(t)` 构造，可包在别的错误里）时，本次执行按到点重试结清：一条以 `claimed_by` 为条件的语句（`statements.retryAt`）把 `status` 按交还的取法写回，`attempts` 大于 0 回 `retrying`，否则回 `pending`；`claimed_by` 与 `claim_expires_at` 置空，`available_at` 置为数据库当前时刻加一段延迟。`attempts`、`error`、`progress_pct`、`progress_msg` 与 `cancel_requested` 都不动，不比较 `max_retries`，不退避，不发终态事件，与它一同返回的 `Result` 丢弃。
+
+延迟由执行协程在结清时按自己的时钟算出，即 t 减去当时，已过的 t 与零值按 0 算，立即可认领；远期的 t 不设上限，延迟在 `time.Duration` 的上限（约 292 年）处封顶，加上数据库当前时刻仍在 64 位整数的范围内。写相对延迟而不写 t 本身，到期判断因此仍出自数据库的时钟，与认领、退避同一个时钟；副本与数据库之间的钟差直接带进到期时刻，不另校正。
+
+它与其他结果的先后：执行上下文在 `timeout_ms` 处到期的，即使 handler 返回了 `RetryAt` 也按一次失败结清，超时的判断在取错误之前；执行因停机取消而结束的照旧交还；执行期间到达的取消请求不被观察，行以到点重试回到可认领，下一次认领之后查到 `cancel_requested`，结清为 `cancelled`。认领已被别的副本接手时结清命中 0 行，按“结清命中 0 行”处置，由接手的副本结清；到点重试不延长认领。
+
+到点重试不算失败，诊断只记一条调试日志，带 `job_id`、`type`、`attempts`、`retry_at`（epoch 毫秒）与 `cause`（handler 返回的错误文本），不记警告；给执行加追踪的实现不把到点重试标为错误。
 
 ### 取消
 
@@ -366,7 +381,8 @@ handler 返回错误，或执行上下文在作业的 `timeout_ms` 处到期（`
 | `Register` 收到 `nil` 或 `Type()` 为空的 handler | `ErrInvalidHandler`，handler 集不变 |
 | `Start` 之后 `Register` | `ErrHandlerSetFrozen`，handler 集不变 |
 | handler 返回错误 | `attempts` 加一，退避后重试；超过 `max_retries` 进 `dead_letter` |
-| 执行上下文到期（作业 `timeout_ms` 到） | 同一次失败，退避后重试 |
+| handler 返回 `RetryAt(t)`，执行上下文仍有效 | 到点重试：`attempts`、`error` 不变，不比较 `max_retries`，不退避，`available_at` 为 t，回 `pending` 或 `retrying`，不发终态事件，记调试日志 |
+| 执行上下文到期（作业 `timeout_ms` 到） | 同一次失败，退避后重试；handler 返回 `RetryAt` 也一样 |
 | `shutdown-grace` 耗尽，进行中的执行被取消 | 交还：`attempts` 不变，回可认领，不进 `dead_letter`，不发终态事件，记调试日志 |
 | 停机取消工作之后，读表、认领、取消核对、进入租户、进度记录、结清或发布因此失败 | 不算失败，间隔不翻倍，记调试日志；行由交还处置，终态事件由补发接手 |
 | `tenant.Catalog.Enter` 答 `ErrTenantDeleted` | 结清为 `cancelled`（终态），不交 handler、不退避 |
@@ -418,6 +434,7 @@ handler 返回错误，或执行上下文在作业的 `timeout_ms` 处到期（`
 | 作业表、迁移集与幂等唯一索引 | 已实现 | `pkg/jobs/db/statements.go` `tableName`、`build`；`pkg/jobs/db/migrations` |
 | 一轮认领、执行、结清 | 已实现 | `pkg/jobs/db/loop.go` `pass`、`claim`、`execute`、`settle` |
 | 退避、死信与取消 | 已实现 | `pkg/jobs/db/tunables.go` `retryAfter`；`pkg/jobs/db/loop.go` `settleFailure`、`cancelCheck` |
+| 到点重试，不计次数 | 已实现 | `pkg/jobs/db/loop.go` `execute`、`settleRetryAt`；`pkg/jobs/db/statements.go` `statements.retryAt` |
 | 已删除租户的作业结清为 `cancelled`，不退避、不进死信 | 已实现 | `pkg/jobs/db/loop.go` `execute`、`settleTenantDeleted`；`pkg/jobs/db/statements.go` `statements.cancelledByDeletedTenant` |
 | 终态事件、发布义务与补发 | 已实现 | `pkg/jobs/db/loop.go` `publishTerminal`、`terminalEventType`、`republish`、`owing` |
 | 停机取消的执行交还，工作取消后的失败只记调试日志 | 已实现 | `pkg/jobs/db/loop.go` `execute`、`giveBack`、`report`；`pkg/jobs/db/statements.go` `statements.giveBack` |

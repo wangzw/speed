@@ -13,7 +13,7 @@
 ### 非职责
 
 - **单个进程内循环触发的任务不由本能力承载。** 判据是**这件事的触发是否必须跨副本收敛**：一件必须全平台只做一次的活归本能力，一件每个副本各做各的、不需要在副本之间收敛的活不由本能力承载。仓库现有各模块自起的 ticker 循环属于不需要跨副本收敛的那一类：刷新进程内快照（`pkg/authz/policy`、`pkg/settings`、`pkg/tenant/catalog`）、清扫过期行（`pkg/authn/session`、`pkg/authn/token`、`pkg/authn/account`、`pkg/authn/mfa`、`pkg/authn/sms`、`pkg/authn/sso`）、文件轮转（`pkg/log`）、轮询外部（`pkg/sms/registry` 的厂商审核），其中 `pkg/sms/registry` 的那一个循环既刷新快照也轮询外部。各持有自己的循环与间隔，统一形态是“间隔 ≤0 即关掉，失败只 Warn，各自持有停机制约”。这些活是每副本各刷自己的进程内状态，触发不需要跨副本收敛（[ADR-jobs-scope](../../../adr/adr-jobs-scope.md)）。
-- **不做工作流编排。** 一个作业的执行结果不驱动下一个作业；作业之间没有依赖、没有扇入扇出、没有有向无环图。需要按序做几件事的调用方自己在 `Handle` 里做，或自己在成功之后再入队。
+- **不做工作流编排。** 一个作业的执行结果不驱动下一个作业；作业之间没有依赖、没有扇入扇出、没有有向无环图。需要按序做几件事的调用方自己在 `Handle` 里做，或自己在成功之后再入队。只是要晚些时候再跑同一个作业的，`Handle` 返回 `RetryAt(t)`，不必再入队。
 - **不在请求路径里同步执行。** `Enqueue` 只落一行并返回，执行发生在某个副本的消费者上；一件必须在调用返回前做完的活不在本能力的形态里。
 - **不解释作业类型的含义。** 类型名由调用方定义（`Handler.Type()`），载荷是不透明字节，本能力不解释它，也不据它分派到业务数据。
 - **不承诺结果的重放。** 结果存在作业行上供查询，本能力不把它投递给别的订阅方，也不在重复执行时重放（见“错误与失败语义”的至少一次）。
@@ -81,6 +81,11 @@ type Handler interface {
     Handle(ctx context.Context, job *Job, progress ProgressFn) (Result, error)
 }
 
+// RetryAtError 要求不早于 At 再跑这个作业，本次执行不计次数；Handle 经 RetryAt 返回它，可包在别的错误里。
+type RetryAtError struct{ At time.Time }
+func (e RetryAtError) Error() string // 带 RFC 3339 时刻
+func RetryAt(t time.Time) error
+
 // Queue 是可移植的提交接口：任何要交活的模块只依赖它。
 type Queue interface {
     Enqueue(ctx context.Context, t Task, opts ...EnqueueOption) (JobID, error)
@@ -130,6 +135,8 @@ var (
 
 `Handlers` 约束的主体是每个调用它的业务模块：`Register` 以 `Type()` 标识一个 `Handler`，同一类型只登记一次后由消费者按类型分派；`Registered` 列出已登记的类型名。`Queue.Enqueue` 遇一个没有已登记 handler 的 `Type` 时即以 `ErrNoHandler` 拒绝，不写行。
 
+`Handle` 返回的错误里以 `errors.As` 取得 `RetryAtError` 时，这次执行是**到点重试**（RetryAt）：handler 要求作业不早于 t 再跑，本次执行不是失败。约束的主体是每个实现 `Queue` 的队列模块，它照下面的规则结清这一行：状态回到可认领，未曾失败的回 `pending`，曾经失败的（`Attempts` 大于 0）回 `retrying`，到 t 才到期；`Attempts`、`Error` 与进度都不动，`MaxRetries` 既不消耗也不比较，不退避，不发终态事件，与它一同返回的 `Result` 丢弃。t 已过或为零值时立即可认领，与 `WithScheduledAt` 对过去时刻的处置相同，总是返回过去时刻的 handler 因此会让作业空转；t 不设上限，`jobs.db` 把到期时刻算作数据库时钟加上到 t 的延迟，延迟在约 292 年处封顶。执行上下文已在 `Timeout` 处到期的，handler 返回 `RetryAt` 也按一次失败处置，到点重试只在执行上下文仍有效时生效；执行期间到达的取消请求留到下一次认领时观察。`jobs.db` 的结清语句与时钟见 [jobs.db](design-jobs-db.md) 的“到点重试”。
+
 `Job` 是作业的只读视图，**不带租户字段**：持久化用的行模型由 `jobs.db` 持有，它内嵌 `tenant.Model` 并据此落租户列。`Status` 的取值是闭集；`Status.Terminal()` 对 `StatusSucceeded`、`StatusDeadLetter`、`StatusCancelled` 为真，对其余值为假。`Priority` 的取值是闭集 `{PriorityLow, PriorityNormal, PriorityHigh}`，认领按它降序。`Result` 与 `Error` 都是执行结果的表述，`Result` 只在成功时有值。
 
 `EnqueueOption` 的各构造函数各自设定一个入队参数：`WithPriority` 设定 `Job.Priority`（缺省 `PriorityNormal`，不是 `Priority` 的类型零值 `PriorityLow`；只有调用方显式传 `Priority(0)` 时才是它）、`WithDelay` 设定从现在起延迟多久可被认领、`WithScheduledAt` 设定一个绝对时刻之后才可被认领、`WithMaxRetries` 设定 `Job.MaxRetries`（缺省 `DefaultMaxRetries`）、`WithTimeout` 设定单次执行的时限（缺省 `DefaultTimeout`）。`WithDelay` 与 `WithScheduledAt` 互斥，后传入者胜。
@@ -171,7 +178,7 @@ var ErrOtherDatabase error // 事务不在交付的连接池上
 
 ### 对外接口
 
-- `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status` 及其闭集与 `Terminal`、`Priority`、`Result`、`ProgressFn`、`Schedule`、`EnqueueOption` 与 `NewEnqueueOptions` 及 `With*` 构造函数的字段与方法集，以及本能力的全部哨兵，是对调用方的接口。加方法、改签名或改字段名对实现了接口的队列模块与取用它们的调用方都是不兼容变更。
+- `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status` 及其闭集与 `Terminal`、`Priority`、`Result`、`ProgressFn`、`RetryAtError` 与 `RetryAt`、`Schedule`、`EnqueueOption` 与 `NewEnqueueOptions` 及 `With*` 构造函数的字段与方法集，以及本能力的全部哨兵，是对调用方的接口。加方法、改签名或改字段名对实现了接口的队列模块与取用它们的调用方都是不兼容变更。
 - `txqueue.Queue` 的方法集、`ErrNoTransaction` 与 `ErrOtherDatabase`，以及“作业行随调用方的事务提交或回滚”这条语义，是接口包 `pkg/jobs/txqueue` 对调用方的接口。
 - `Task` 的字段语义：`Type` 对应某个已登记 `Handler` 的 `Type()`，`Payload` 对 `pkg/jobs` 不透明，`IdempotencyKey` 非空时使 `Enqueue` 幂等。`Job` 的字段语义、`Status` 的闭集与 `Terminal` 的判定同属接口。
 - **`Schedule` 的结构**：`Key` 全局唯一、`Type` 必须与某个已登记 handler 的 `Type()` 相同、`Interval > 0`；改这些字段使既有声明成为坏声明。
@@ -269,7 +276,7 @@ classDiagram
     scheduler ..> Schedule
 ```
 
-一行作业在一个副本上的生命周期。图里看不出的约束：`pending` 在到期之前一直等着被认领（延迟与定时一次都落在这个状态里）；`retrying` 是失败之后、退避到期之前的状态；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；认领者进入作业所属租户时该租户已删除，行不交 handler、不退避、不进 `dead_letter`，直接进入 `cancelled`（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；`succeeded`、`dead_letter`、`cancelled` 是终态，进入其一向总线发事件、不再被认领；认领之后持有而尚未结清的行在停机时交还，回到可认领的状态：未曾失败的回 `pending`，曾经失败的回 `retrying`；认领到期的行不交还，由别的副本在认领时接手，接手不改变它的状态取值。
+一行作业在一个副本上的生命周期。图里看不出的约束：`pending` 在到期之前一直等着被认领（延迟与定时一次都落在这个状态里）；`retrying` 是失败之后、退避到期之前的状态，曾经失败的作业到点重试时也在这里等到 t；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；认领者进入作业所属租户时该租户已删除，行不交 handler、不退避、不进 `dead_letter`，直接进入 `cancelled`（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；`succeeded`、`dead_letter`、`cancelled` 是终态，进入其一向总线发事件、不再被认领；认领之后持有而尚未结清的行在停机时交还，回到可认领的状态：未曾失败的回 `pending`，曾经失败的回 `retrying`；`Handle` 返回 `RetryAt(t)` 的行按到点重试回到可认领的状态，状态的取法与交还相同，到 t 才到期，`Attempts` 不变；认领到期的行不交还，由别的副本在认领时接手，接手不改变它的状态取值。
 
 ```mermaid
 stateDiagram-v2
@@ -283,6 +290,8 @@ stateDiagram-v2
     running --> cancelled: 该租户已删除
     running --> pending: 停机交还，未曾失败
     running --> retrying: 停机交还，曾经失败
+    running --> pending: Handle 返回 RetryAt，未曾失败
+    running --> retrying: Handle 返回 RetryAt，曾经失败
     retrying --> running: 退避到期，重新认领
     retrying --> cancelled: Cancel（尚未认领）
     succeeded --> [*]
@@ -315,9 +324,9 @@ stateDiagram-v2
 
 | 状态 | 一句话含义 | 当前动作 | 直觉画面 |
 |---|---|---|---|
-| `pending` | 已入队，等待到期或被认领 | 队列等着把它交给下一个认领者 | 排在队伍里的号 |
+| `pending` | 已入队，或未曾失败的作业要求到点重试，等待到期或被认领 | 队列等着把它交给下一个认领者 | 排在队伍里的号 |
 | `running` | 某个副本认领了它并正在执行 | 认领它的副本跑 handler，别的副本在认领到期前不接手 | 正在办理的窗口 |
-| `retrying` | 上一次执行失败，等待退避到期 | 队列到期后重新认领，重试次数用尽则进死信 | 被叫回队尾的号 |
+| `retrying` | 作业曾经失败，等待退避到期，或等到点重试要求的时刻 | 队列到期后重新认领，重试次数用尽则进死信 | 被叫回队尾的号 |
 | `succeeded` | 终态，handler 返回成功 | 队列不再认领，结果留在作业行上供查询 | 已归档的凭据 |
 | `dead_letter` | 终态，重试次数用尽 | 队列不再认领，行留在表里等运维处置 | 退到死信架上的卷宗 |
 | `cancelled` | 终态，取消请求已生效，或作业所属的租户已删除 | 队列不再认领，不再交 handler | 被撕掉的号 |
@@ -326,7 +335,7 @@ stateDiagram-v2
 
 **提交一次作业。** 调用方构造 `Task` 并经 `Enqueue` 交来；实现校验格式、从 `ctx` 解析租户、把入队参数落成作业行的各列，写下一行并返回 `JobID`。`IdempotencyKey` 非空时以 `(tenant_id, idempotency_key)` 唯一索引收敛重复提交：重复的 `Enqueue` 返回既有作业的 `JobID`。无租户的上下文以租户的错误拒绝。经 `txqueue.Queue.EnqueueTx` 提交时，同样的一行写在调用方的事务里，读回既有作业也在这个事务里进行；调用方提交之前，这一行对认领不可见。
 
-**认领与执行。** 消费者在自己的协程上按 `poll-interval` 读作业表，用一条语句认领至多 `claim-batch` 行到期的作业，写下认领者与到期时刻，然后逐个执行：先经 `tenant.Catalog.Enter(ctx, id)` 进入作业所属租户，再把作业交给按 `Type` 找出的 `Handler`，在 `Timeout` 之内跑 `Handle`。执行成功进终态 `succeeded` 并记下 `Result`；失败则按退避重排或进 `dead_letter`；所属租户已删除则不交 handler，直接进终态 `cancelled`（细则见 [jobs.db](design-jobs-db.md)）。
+**认领与执行。** 消费者在自己的协程上按 `poll-interval` 读作业表，用一条语句认领至多 `claim-batch` 行到期的作业，写下认领者与到期时刻，然后逐个执行：先经 `tenant.Catalog.Enter(ctx, id)` 进入作业所属租户，再把作业交给按 `Type` 找出的 `Handler`，在 `Timeout` 之内跑 `Handle`。执行成功进终态 `succeeded` 并记下 `Result`；失败则按退避重排或进 `dead_letter`；`Handle` 返回 `RetryAt(t)` 则按到点重试回到可认领的状态，到 t 再跑；所属租户已删除则不交 handler，直接进终态 `cancelled`（细则见 [jobs.db](design-jobs-db.md)）。
 
 **周期入队。** `jobs.scheduler` 按 `tick` 读全部 `jobs.Schedule` 声明，对每个到期的周期以窗口幂等键入队一条：键是 `sha256(声明键 + 窗口起点的十进制 UnixNano)` 的十六进制（不含租户），作为 `IdempotencyKey`，同一窗口的多次 tick 因此在唯一索引上收敛成一个作业。在册租户在每次 tick 里读一次（`tenant.Catalog.List`），本轮的每条声明与每个窗口共用这一份，逐个 `Enter` 后各入队一条（细则见 [jobs.scheduler](design-jobs-scheduler.md)）。
 
@@ -369,6 +378,7 @@ stateDiagram-v2
 | `Handle` 返回错误，`Attempts` 未超过 `MaxRetries` | 作业进 `retrying`，退避到期后重新可被认领 |
 | `Handle` 返回错误，`Attempts` 超过 `MaxRetries` | 作业进终态 `dead_letter` |
 | 单次执行超过 `Timeout` | 按一次失败处置，进入退避或 `dead_letter` |
+| `Handle` 返回 `RetryAt(t)`，执行上下文仍有效 | 到点重试：不计 `Attempts`，到 t 才可认领，状态回 `pending` 或 `retrying`，`Error` 不动，不发事件；执行已超过 `Timeout` 的仍按一次失败处置；认领已被别的副本接手时不写，由接手者结清 |
 | 认领它的副本崩溃 | 认领到期后由别的副本接手，至少再执行一次 |
 
 **本能力对执行是至少一次的。** 一次成功执行之后、把结果写回之前副本崩溃，或认领到期被另一个副本接手，都会让一个作业再执行一次；使用方据 `IdempotencyKey` 自行幂等，本能力不重放结果。终态事件的发布同样可能重复，订阅方按事件的标识去重。
@@ -386,7 +396,7 @@ stateDiagram-v2
 
 ## 扩展点
 
-**新增一种队列后端。** 一个模块实现 `Queue`、`Handlers` 与 `txqueue.Queue` 三个接口并各排他交付，持自己的存储与认领机制，`pkg/jobs/db` 是默认实现。其中 `txqueue.Queue` 只由作业表与业务数据同在交付的库里的后端交付；不交付它的后端被纳入时，取用它的模块在消解阶段因依赖不满足而失败。拒绝的条件是：根包必须保持接口包的身份、不登记模块；同一个功能标识 `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)` 或 `(*txqueue.Queue)(nil)` 上同时纳入多于一个实现时，在消解阶段以排他冲突失败。
+**新增一种队列后端。** 一个模块实现 `Queue`、`Handlers` 与 `txqueue.Queue` 三个接口并各排他交付，持自己的存储与认领机制，`pkg/jobs/db` 是默认实现。其中 `txqueue.Queue` 只由作业表与业务数据同在交付的库里的后端交付；不交付它的后端被纳入时，取用它的模块在消解阶段因依赖不满足而失败。拒绝的条件是：根包必须保持接口包的身份、不登记模块；同一个功能标识 `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)` 或 `(*txqueue.Queue)(nil)` 上同时纳入多于一个实现时，在消解阶段以排他冲突失败。新后端必须按“交付的功能”里的同一规则结清 `RetryAt`：不计次数，到 t 才可认领，超时优先于它。
 
 **新增一种触发方式。** 触发是入队的另一种来路：一个模块取用 `Queue`，按它自己的规则（cron 表达式、外部事件、命令行动作）入队，`jobs.scheduler` 是周期触发的默认实现。新的触发方式不修改根包，也不修改 `jobs.db`：它只依赖提交接口。
 
@@ -394,7 +404,7 @@ stateDiagram-v2
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型（`Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`Schedule`、`EnqueueOption`、`NewEnqueueOptions` 与 `With*` 构造函数、常量与哨兵） | 已实现 | `pkg/jobs/jobs.go` `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`EnqueueOption`、`NewEnqueueOptions`、`WithPriority`、`WithDelay`、`WithScheduledAt`、`WithMaxRetries`、`WithTimeout` 及哨兵；`pkg/jobs/schedule.go` `Schedule` |
+| 接口与根包类型（`Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`RetryAtError` 与 `RetryAt`、`Schedule`、`EnqueueOption`、`NewEnqueueOptions` 与 `With*` 构造函数、常量与哨兵） | 已实现 | `pkg/jobs/jobs.go` `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`EnqueueOption`、`NewEnqueueOptions`、`WithPriority`、`WithDelay`、`WithScheduledAt`、`WithMaxRetries`、`WithTimeout` 及哨兵；`pkg/jobs/retryat.go` `RetryAtError`、`RetryAt`；`pkg/jobs/schedule.go` `Schedule` |
 | 事务内入队的接口包 `pkg/jobs/txqueue` 与 `jobs.db` 对它的交付 | 已实现 | `pkg/jobs/txqueue/txqueue.go` `Queue`、`ErrNoTransaction`、`ErrOtherDatabase`；`pkg/jobs/db/txqueue.go` `EnqueueTx`、`judge` |
 | 作业队列与登记接口 `jobs.db` | 已实现 | `pkg/jobs/db/jobs.go` `Module`、`ModuleName`、`Register`、`Registered`；`pkg/jobs/db/store.go` `Enqueue`、`Get`、`Cancel`；`pkg/jobs/db/loop.go` `pass`、`claim`、`execute`、`settle`；`pkg/jobs/db/config.go` `schema`、`readSettings`；`pkg/jobs/db/tunables.go` `settingsSchema`、`retryAfter`；`pkg/jobs/db/migrations` |
 | 周期调度 `jobs.scheduler` | 已实现 | `pkg/jobs/scheduler/scheduler.go` `Module`、`ModuleName`、`collectSchedules`、`validate`、`tickOnce`、`windowStart`、`windowKey`；`pkg/jobs/scheduler/config.go` `schema`、`readSettings` |

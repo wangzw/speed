@@ -164,8 +164,10 @@ and dead letters; it is not a contract face, and a host does not write it.
    handler is neither looked up nor called.
 4. **Settle.** Write the result back conditionally on the executor still holding
    the row: `succeeded` with the handler's bytes, `retrying` after a backoff,
-   `dead_letter` once the attempts pass the job's retry limit, or `cancelled`
-   when the row's tenant was deleted, recording the tenant's error.
+   `dead_letter` once the attempts pass the job's retry limit, back to
+   `pending` or `retrying` due at the time asked for when the handler returned
+   `jobs.RetryAt` before the job's timeout, or `cancelled` when the row's tenant
+   was deleted, recording the tenant's error.
 
 A claim is one statement and the execution runs outside any transaction, holding
 no connection. Two claims running at once are decided by row locks: PostgreSQL
@@ -177,9 +179,11 @@ and expiry against one clock.
 Backoff starts at `retry-base` and doubles with each failure, capped at
 `retry-max`. A job's `attempts` counts the attempts settled as a failure or a
 success, as `jobs.Job.Attempts` documents; an execution the stop cut short and
-gave back counts none. When the count passes `max_retries` the next failure
-sends it to `dead_letter`, so a job with the default of 3 fails at most four
-times.
+gave back counts none, and neither does one whose handler returned
+`jobs.RetryAt`: it takes no backoff and its row becomes due at the time asked
+for, read as a delay added to the database's clock. When the count passes
+`max_retries` the next failure sends it to `dead_letter`, so a job with the
+default of 3 fails at most four times.
 
 ### Cancellation
 
