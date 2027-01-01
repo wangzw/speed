@@ -438,7 +438,8 @@ var (
 | `pkg/sandbox/supervisor` | 不登记 | 监督程序的源码，一个 `main` 包 | — |
 | `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | 排他 |
 | `pkg/sandbox/docker` | `sandbox.docker` | `Runtime`（Docker 后端，REQ-sandbox-073） | 排他 |
-| `pkg/sandbox/k8s` | `sandbox.k8s` | `Runtime`（Kubernetes 后端，REQ-sandbox-074）；接口与 `sandbox.docker` 相同，配置在设计该后端时给出 | 排他 |
+
+Kubernetes 后端（REQ-sandbox-074）尚未设计，不在本设计范围内，没有登记单元，见“扩展点”。
 
 模块名、配置与设置的命名空间取同一取值。`Runtime` 的每个实现都排他交付：一个进程里恰好一个生效，多于一个表态启用即在消解阶段以排他冲突失败，宿主在命令树上点名其一。`sandbox.manager` 对 `Runtime` 的依赖是必需的。
 
@@ -472,7 +473,7 @@ const (
 
 ### 宿主可见的接口
 
-- **模块名**：`sandbox.manager`、`sandbox.docker`、`sandbox.k8s`（未实现）。
+- **模块名**：`sandbox.manager`、`sandbox.docker`。
 - **`sandbox.manager` 的配置**：`images`（字符串列表，镜像允许清单，必填且不为空）、`allow-root`（布尔，缺省假；为真即放弃“沙箱的运行身份不能改写监督程序”这一层保护，除非后端以只读的方式提供它）、`reconcile-interval`（时长，缺省 `1m`，`≤0` 即关闭对账，后果见“对账”）、`supervisor`（架构名到监督程序文件路径的映射，架构名取 `GOARCH` 的写法，至少一项；文件在启动时读入）。
 - **`sandbox.manager` 的设置**：见下表。
 - **`sandbox.manager` 的配置的取值域**：`reconcile-interval` 为正时不得小于 `1s`；`supervisor` 的键是 `GOARCH` 的取值，文件须存在且可读。不满足时启动以 `ErrInvalidConfig` 失败。
@@ -1176,7 +1177,7 @@ RowsAffected == 0 → 该范围到上限
 - 计算实例每一次启动之前，`ScratchDir` 存在，归沙箱的运行身份，权限 `0700`，不是符号链接。
 - `Exec` 的一次调用可以保持到计算实例被释放为止，其间标准输入与标准输出双向传送；后端的连接有空闲时限时由后端自己保活。
 
-k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除 Pod，记录目录与挂载源各映射到持久卷，端口经 Service 发布；`Sandboxes` 的调用方不需要改动（REQ-sandbox-074、REQ-sandbox-075）。它与 Docker 后端有这些差异（[REF-kubernetes](../../references.md)）：
+Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ-sandbox-075 对应的后端另行设计，同样须满足上面的准入条件。Kubernetes（[REF-kubernetes](../../references.md)）与 Docker 有这些差异，设计该后端时须处理：
 
 - 卷的子路径不存在时由节点代为建立，后端须在建立 Pod 之前自己查看并拒绝。
 - 没有向尚未启动的容器拷入文件的接口，监督程序经后端自己的途径到达 `SupervisorDir`，例如由一个先行的容器写进只读挂给命令容器的卷；这只覆盖 Pod 启动之时，给运行中的 Pod 补放新的一份须另有途径，在设计该后端时给出。
@@ -1195,4 +1196,3 @@ k8s 后端按这些条件实现时，计算实例是一个 Pod，释放是删除
 | 状态变化的事件 | 已实现 | `pkg/sandbox/manager/events.go` `stageStateEvent`；`pkg/sandbox/manager/suspend.go` `suspendLockedRow`；`pkg/sandbox/manager/resume.go` `writeEnsured`；`pkg/sandbox/manager/destroy.go` `dbDestroyer`；`pkg/sandbox/manager/reconcile_lost.go` `suspendLostInstance`；`pkg/sandbox/manager/reconcile_running.go` `ensurePublished` |
 | 沙箱的处理器架构 | 已实现 | `pkg/sandbox/docker/ensure.go` `imageArchitecture`、`ensureResult`；`pkg/sandbox/docker/prestart.go` `placeSupervisorCopy`；`pkg/sandbox/manager/resume.go` `writeEnsured` |
 | 归运行身份的私有目录 `ScratchDir` | 已实现 | `pkg/sandbox/docker/prestart.go` `giveScratchDirToIdentity` |
-| Kubernetes 后端 `sandbox.k8s` | 未实现 | — |

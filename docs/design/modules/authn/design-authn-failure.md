@@ -41,7 +41,7 @@
 
 ### 哨兵的结构
 
-失败对调用方的接口是哨兵错误。启动期哨兵与运行期哨兵在 `pkg/authn` 根包，不按启动期与运行期分文件：有同名结构的随结构，其余在 `errors.go`。`ErrInvalidAccountID` 与 `AccountID` 同在 `ids.go`，`ErrThrottled` 与 `ThrottledError` 同在 `throttle.go`；`ErrBusy` 由 `internal/password` 的并发与内存闸门抛出，闸门不是 `Throttle`，没有可依附的结构，所以在 `errors.go`。不在根包的是：口令表后端的 `static.ErrMalformedHash` 在 `pkg/authn/static`，由 `pkg/authn/internal/password` 与 `static` 共用；受限出站客户端的 `ErrDestinationDenied`、`ErrSchemeNotHTTPS`、`ErrBodyTooLarge` 在共享单元 `pkg/internal/egress`，authn 与凭据的调用方都可见；authn 一侧遇到它们仍一律按 IdP 不可用收口（见依赖不可用时每条路径的方向）；`tenant.admission` 的端名与路由判定用 `pkg/tenant` 根包的同类哨兵，与 `pkg/authn` 的同名哨兵各属自己的包。
+失败对调用方的接口是哨兵错误。启动期哨兵与运行期哨兵在 `pkg/authn` 根包，不按启动期与运行期分文件：有同名结构的随结构，其余在 `errors.go`。`ErrInvalidAccountID` 与 `AccountID` 同在 `ids.go`，`ErrThrottled` 与 `ThrottledError` 同在 `throttle.go`，`ErrRoleUnknown`、`ErrRoleProtected` 与它们所属的 `InviteRolePolicy` 同在 `invite_role.go`；`ErrBusy` 由 `internal/password` 的并发与内存闸门抛出，闸门不是 `Throttle`，没有可依附的结构，所以在 `errors.go`。不在根包的是：口令表后端的 `static.ErrMalformedHash` 在 `pkg/authn/static`，由 `pkg/authn/internal/password` 与 `static` 共用；受限出站客户端的 `ErrDestinationDenied`、`ErrSchemeNotHTTPS`、`ErrBodyTooLarge` 在共享单元 `pkg/internal/egress`，authn 与凭据的调用方都可见；authn 一侧遇到它们仍一律按 IdP 不可用收口（见依赖不可用时每条路径的方向）；`tenant.admission` 的端名与路由判定用 `pkg/tenant` 根包的同类哨兵，与 `pkg/authn` 的同名哨兵各属自己的包。
 
 - 调用方用 `errors.Is` 判别，包裹一律用 `%w`，使错误链保持完整。
 - `ErrThrottled` 经 `*ThrottledError` 携带 `RetryAfter`，调用方用 `errors.As` 取得它；`ThrottledError` 的 `Is(ErrThrottled)` 为真。
@@ -62,7 +62,7 @@
 | 对外不区分成因 | 每个对外的 503 应答 | 应答体不携带是哪个依赖不可用；成因只进日志与指标 |
 | 没答与答了拒绝不混 | 网关对校验后端的收口 | 零值判决收口 401、单独计 `unspoken`、记 Error；凭据存在而后端答不了是 503，不是匿名，可选认证的路由上也一样（理由见 [ADR-authn-verdict](../../../adr/adr-authn-verdict.md)） |
 | 补充校验不由库覆盖 | 本功能目录在库的校验之外另加的每一项检查 | 库返回成功而补充校验不通过，结果是失败，并记一条 Error |
-| 403 的位置 | 全部 authn 与准入层的拒绝 | 403 只带 `impersonation-restricted`、`forbidden`、`method-disabled`、`account-unavailable`、`factor-not-seasoned`、`signup-closed`、`contact-required`、`phone-required`、`human-verification-required`、`password-reset-closed`、`password-reset-unavailable`、`secret-escalation` 这些码，且只在 authn 自己的处理器里；`ErrImpersonationRestricted` 与 `ErrImpersonationNeedsSession` 同带 `impersonation-restricted`，`ErrFactorNotSeasoned` 带 `factor-not-seasoned`，`ErrSignupClosed` 在自助注册路由上带 `signup-closed`，`ErrContactRequired` 带 `contact-required`，`ErrPhoneRequired` 带 `phone-required`，`ErrHumanVerificationRequired` 带 `human-verification-required`，`ErrSecretEscalation` 在服务密钥的签发路由上带 `secret-escalation`；网关与 `tenant.admission` 不写 403 |
+| 403 的位置 | 全部 authn 与准入层的拒绝 | 403 只带 `impersonation-restricted`、`forbidden`、`method-disabled`、`account-unavailable`、`factor-not-seasoned`、`signup-closed`、`contact-required`、`phone-required`、`human-verification-required`、`password-reset-closed`、`password-reset-unavailable`、`secret-escalation`、`invitation-role-protected` 这些码，且只在 authn 自己的处理器里；`ErrImpersonationRestricted` 与 `ErrImpersonationNeedsSession` 同带 `impersonation-restricted`，`ErrFactorNotSeasoned` 带 `factor-not-seasoned`，`ErrSignupClosed` 在自助注册路由上带 `signup-closed`，`ErrContactRequired` 带 `contact-required`，`ErrPhoneRequired` 带 `phone-required`，`ErrHumanVerificationRequired` 带 `human-verification-required`，`ErrSecretEscalation` 在服务密钥的签发路由上带 `secret-escalation`，`ErrRoleProtected` 在邀请的签发路由上带 `invitation-role-protected`；网关与 `tenant.admission` 不写 403 |
 | 撤销不依赖时钟 | 会话、刷新令牌与访问令牌的撤销 | 撤销以会话行的 `revoked_at` 为准、不比较时间；时钟偏差不会让撤销失效 |
 
 ### 对外的失败应答
@@ -147,9 +147,18 @@ flowchart TD
 ```go
 // ErrThrottled 的携带结构；调用方用 errors.As 取 RetryAfter。
 type ThrottledError struct{ RetryAfter time.Duration }
+
+// ErrLinkRequired 的携带结构：现有账户已持有的那个已验证地址。
+type LinkRequiredError struct{ Email string }
+
+// ErrAccountLastTenantAdmin 的携带结构：账户是其唯一租户管理员的那个活跃业务租户。
+type AccountLastTenantAdminError struct{ Tenant string }
+
+// ErrAccountOwnsOrganization 的携带结构：账户拥有的那个活跃业务组织。
+type AccountOwnsOrganizationError struct{ Tenant string }
 ```
 
-字段与算法由 [design-authn-account](design-authn-account.md) 承载。其余哨兵不携带字段。
+`ThrottledError` 的字段与算法由 [design-authn-account](design-authn-account.md) 承载。另外三种结构的 `Unwrap` 返回对应的哨兵，`errors.Is` 照常成立；`Error` 只返回哨兵的文本，不带地址或租户，因为错误会进日志。其余哨兵不携带字段。
 
 ## 核心算法与流程
 
@@ -263,6 +272,8 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrHumanVerificationRequired` | 一次发送没有人机验证凭证，或凭证无效、过期、已用 | 403 `human-verification-required` |
 | `ErrHumanProofTooLong` | 一次发送的人机验证证明长过字段上限 | 400 `bad-request` |
 | `ErrBindingConflict`、`ErrLastFactor`、`ErrLastTenantAdmin` | 外部身份冲突；删最后一个因素；移除成员关系会让租户不再有任何由用户账户持有的租户管理员绑定 | 409 `conflict` |
+| `ErrAccountLastTenantAdmin`、`ErrAccountOwnsOrganization` | 删除账户会让某个活跃业务租户不再有由用户账户持有的租户管理员绑定；账户拥有活跃的业务组织而要删除或停用它，个人组织不计。两者经携带结构带出该租户，见“携带数据的哨兵” | 管理面 409 `account-last-tenant-admin`、409 `account-organization-owner`，`detail` 是该租户的名称 |
+| `ErrCannotSuspendSelf` | 管理员经成员写入停用自己在该租户的成员关系；另一位管理员停用他不受此限 | 409 `cannot-suspend-self` |
 | `ErrLastLoginMethod` | 解绑最后一种登录方式，或删除标识、取消一条登录方式会留下没有任何非因素登录方式的账户，或重置因素时目标账户只剩因素这一种登录方式 | 409 `last-login-method` |
 | `ErrFactorNotEnrolled`、`ErrReplay`、`ErrFactorFlagged` | 因素未登记；TOTP 计数器或 WebAuthn 签名计数重放；WebAuthn 凭据疑似克隆 | 对外并入 `login-failed` |
 | `ErrStepUpRequired` | 保障等级或新鲜度不足 | 401 `insufficient_user_authentication`（[REF-rfc9470](../../../references.md)） |
@@ -276,6 +287,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrWorkloadRejected` | 宿主的 `WorkloadResolver` 拒绝这枚身份令牌 | 令牌端点 400 `invalid_request` |
 | `ErrImpersonationRestricted`、`ErrImpersonationActive`、`ErrNotImpersonating`、`ErrImpersonationNeedsSession` | 违反代为操作的硬性限制；该会话上已有未结束的代为操作；结束时没有未结束的记录；调用方没有会话可绑 | 403 `impersonation-restricted`；409；404；403 `impersonation-restricted` |
 | `ErrForbidden`、`ErrAuditRequired` | `Decider` 判否；强制档动作写审计失败 | 403 `forbidden`；503 |
+| `ErrRoleUnknown`、`ErrRoleProtected` | `InviteRolePolicy` 对邀请携带的角色的两种拒绝：该租户没有这个角色；这个角色不能由该账户授予，即平台管理员角色、含授予者不持有的权限，或宿主的写入守卫保护该绑定 | 签发邀请 400 `invitation-role-unknown`、403 `invitation-role-protected`；接受时复核判出任一种即撤销该邀请，答 409 `invitation-terminal` |
 | `ErrUnsupportedRegion` | 号码前缀不在放行表 | 400 `unsupported-region` |
 | `sms.ErrThrottled`、`sms.ErrRejected`、`sms.ErrUnroutable`、`sms.ErrUncertain` | 发送方限流；模板、签名或号码被拒；当前部署送不到这个目的地（确定失败）；发送后超时、不知是否送达（不得盲目重发）。由本模块的工作池归类 | 不外露，只记指标与日志，对触发发送的请求的应答不变；确定失败（`ErrThrottled`、`ErrRejected`、`ErrUnroutable`）退还本次预算并使验证码失效，`ErrUncertain` 保留预算 |
 | `ErrEmailUncertain` | 邮箱验证码的发送结果不确定：载体调用失败的方式使其无法断定消息没有离开。自带的邮箱通道 `authn.emailcode` 把 `mail.ErrUncertain` 包成它；宿主自建的通道不发布分类，一律按不确定处理 | 不外露：与任何发送失败同答 503，成因只进日志；预算上它保留本次尝试占用的计数，只有能证明未发出的失败才退还 |
@@ -406,7 +418,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 网关的其余启动期哨兵 | 已实现 | `pkg/authn/errors.go`；`pkg/authn/gate/dispatch.go` `buildDispatch`；`pkg/authn/gate/config.go`；`pkg/authn/gate/exempt.go` `seal`；`pkg/authn/gate/gate.go` `checkMount`；`pkg/authn/internal/mount/endpoint.go` `Endpoint`；`pkg/authn/mount/config.go` |
 | 带表模块、登录、因素与密钥的启动期哨兵 | 已实现 | `pkg/authn/errors.go` `ErrNoEncryptionKey`、`ErrInvalidKey`、`ErrNotMigrated`、`ErrMethodConflict`、`ErrFactorConflict`、`ErrNoLoginMethod`、`ErrNoFactor`；`pkg/authn/account/account.go`、`pkg/authn/session/session.go`、`pkg/authn/mfa/mfa.go`、`pkg/authn/token/module.go` `Start`、`pkg/authn/token/keys.go` `loadKeySet`；`pkg/authn/mfa/totp/totp.go` `(*factor).start`、`pkg/authn/mfa/totp/register.go` `roundTrip`；`pkg/authn/sms/start.go` `checkEncryptionKey` |
 | 口令条目的哨兵 `static.ErrMalformedHash` | 已实现 | `pkg/authn/internal/password/phc.go` `ErrMalformedHash`、`Parse`；`pkg/authn/static/hash.go`；`pkg/authn/static/config.go`；`pkg/authn/account/password.go` `Verify` |
-| 运行期哨兵表 | 部分实现 | `pkg/authn/ids.go` `ErrInvalidAccountID`；`pkg/authn/throttle.go` `ErrThrottled`、`ThrottledError`；`pkg/authn/errors.go`；`pkg/authn/errors_test.go` `TestTheSentinelsAreExactlyTheDesignsTables` |
+| 运行期哨兵表 | 已实现 | `pkg/authn/ids.go` `ErrInvalidAccountID`；`pkg/authn/throttle.go` `ErrThrottled`、`ThrottledError`；`pkg/authn/invite_role.go` `ErrRoleUnknown`、`ErrRoleProtected`；`pkg/authn/errors.go`；`pkg/authn/errors_test.go` `TestTheSentinelsAreExactlyTheDesignsTables` |
 | 保留用户名的哨兵 `ErrUsernameReserved` 与校验次序 | 已实现 | `pkg/authn/errors.go`；`pkg/authn/account/reserved.go`；`pkg/authn/account/admin.go` `(*product).Create`、`(*product).AddIdentifier`；`pkg/authn/account/signup.go` `(*product).Register` |
 | 网关对后端答不了、超预算、panic、零值判决的收口 | 已实现 | `pkg/authn/gate/serve.go` `verify`、`enter`、`conclude`、`admit`；`pkg/authn/internal/verdict/verdict.go` `Unspoken` |
 | 可选认证路由上凭据存在而后端答不了的方向 | 已实现 | `pkg/authn/gate/serve.go` `admit`、`credentialOf` |
@@ -433,5 +445,5 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 同意接口的 kv 不可用方向：503 | 已实现 | `pkg/authn/authorize/consent.go` `requestFailure` |
 | 兑换的 kv 不可用方向：`temporarily_unavailable` | 已实现 | `pkg/authn/authorize/grant.go` `handleCodeGrant` |
 | 客户端元数据文档的方向：取不到、超时或不合规即客户端不成立，失败不缓存 | 已实现 | `pkg/authn/authorize/cimd.go` `chainedClients.lookup`、`metadataDocuments.lookup`；`endpoint.go` `handleAuthorizeStart` |
-| 签发方元数据的方向 | 未实现 | — |
+| 签发方元数据的方向 | 已实现 | `pkg/authn/workload/issuer.go` `(*issuerState).fetchDiscovery`、`(*issuerState).VerifySignature`、`(*issuerState).allowKeyFetch` |
 | 域声明的哨兵 `ErrDomainClaimNotFound`、`ErrDomainVerificationFailed` 与 409 `domain-verification-failed` 映射 | 已实现 | `pkg/authn/errors.go` `ErrDomainClaimNotFound`、`ErrDomainVerificationFailed`；`pkg/authn/internal/mount/problem.go` `CodeDomainVerificationFailed`；`pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/sso/providers.go` `VerifyDomain`；`pkg/authn/sso/domain_answers_test.go` `TestVerifyDomainAnswersVerificationFailedForRecordsWithoutTheToken`、`TestVerifyDomainTreatsTheResolversNotFoundAnswerAsNoRecord` |

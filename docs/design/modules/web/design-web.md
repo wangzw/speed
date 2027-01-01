@@ -300,15 +300,15 @@ jsdom（[REF-jsdom](../../../references.md)）不求值媒体查询与容器查�
 | 契约无关的传输运行时 | 已实现 | `web/packages/api-client/src/index.ts` `createClient`、`ApiError` |
 | `@speed/api-client` 的公开接口不含 `./react` 子路径与预认证配置取回 | 已实现 | `web/packages/api-client/src/index.ts`、`web/packages/api-client/package.json` |
 | 生成的契约接口 | 已实现 | `web/packages/api-sdk/src/runtime.ts` `bindRequestFn`、`speedRequest`、`speedRequestCredentialless`；生成的代码见 `web/packages/api-sdk/src/index.ts`；特性名见 `web/packages/api-sdk/src/features.ts` |
-| 浏览器会话状态机与 hooks | 部分实现 | `web/packages/auth-core/src/session.ts` `createAuthSession`；`web/packages/auth-core/src/hooks.ts` `attachSession`、`useAuthState`、`usePermission`、`useFeature`、`useFeatureState`、`featurePresence` |
-| 登录组件族 | 部分实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`；`web/packages/auth-ui/src/SignOutButton.tsx` `SignOutButton`；`web/packages/auth-ui/src/SessionEndedScreen.tsx` `SessionEndedScreen` |
+| 浏览器会话状态机与 hooks | 已实现 | `web/packages/auth-core/src/session.ts` `createAuthSession`；`web/packages/auth-core/src/hooks.ts` `attachSession`、`useAuthState`、`usePermission`、`useFeature`、`useFeatureState`、`featurePresence` |
+| 登录组件族 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`；`web/packages/auth-ui/src/SignOutButton.tsx` `SignOutButton`；`web/packages/auth-ui/src/SessionEndedScreen.tsx` `SessionEndedScreen` |
 | 账户管理组件族 | 已实现 | `web/packages/account-ui/src/index.ts` `ProfileSection`、`PasswordSection`、`PhoneSection`、`IdentifiersSection`、`PreferencesSection`、`SessionsSection`、`SocialBindingsSection`、`MfaSection` |
 | 租户切换控件 | 已实现 | `web/packages/tenancy-ui/src/index.ts` `TenantSwitcher`、`TenantMenuItems`、`TenantSwitchAnnouncement`、`TenantOption`、`TenantSwitcherProps`、`TenantMenuItemsProps`、`TenantSwitchAnnouncementProps`；`web/packages/tenancy-ui/src/resources.ts` `TENANCY_UI_NAMESPACE`、`tenancyUiResources` |
 | 组织创建组件族 | 已实现 | `web/packages/org-create-ui/src/index.ts` `OrganizationCreateForm`、`OrganizationCreatePage`、`validateOrganizationCreateValues`、`useOrganizationCreateErrorText`；`web/packages/org-create-ui/src/resources.ts` `ORG_CREATE_UI_NAMESPACE`、`orgCreateUiResources` |
 | 组装壳与装配入口 | 已实现 | `web/packages/product-shell/src/index.ts` `ProductShell`；`web/packages/product-shell/src/bootstrap.tsx` `bootstrapSpeedApp` |
 | 路由与导航独立层 | 已实现 | `web/packages/route-kit/src/index.ts` `RouteProvider`、`RouteView`、`RouteLink`、`useNavItems`、`useNavigate` |
 | 平台管理面组件族 | 已实现 | `web/packages/admin-ui/src/index.ts` `AdminShell`、`TenantRosterPage`、`TenantCreatePage`、`SettingsPage`、`AuditPage` |
-| 组织管理面组件族 | 部分实现 | `web/packages/admin-ui/src/OrganizationAdminProvider.tsx`、`OrganizationAdminBreadcrumb.tsx`、`organization-routes.tsx`、`organization-operations.tsx`、`organization-pages.tsx`；`starters/demo/web/src/organization-admin.ts` |
+| 组织管理面组件族 | 已实现 | `web/packages/admin-ui/src/OrganizationAdminProvider.tsx`、`OrganizationAdminBreadcrumb.tsx`、`organization-routes.tsx`、`organization-operations.tsx`、`organization-pages.tsx`；`starters/demo/web/src/organization-admin.ts` |
 | 站内通知界面组件族 | 已实现 | `web/packages/notification-ui/src/index.ts` `NotificationBell`、`useNotificationUnread`、`NOTIFICATION_BADGE_MAX`、`NotificationInbox`、`NotificationPreferences`、`NotificationCenter`、`NotificationStreamProvider`、`notificationRoutes` |
 | 声明式注册接口 | 已实现 | `web/packages/route-kit/src/types.ts` `RouteDeclaration`、`RouteTable`；`web/packages/admin-ui/src/route.ts` `AdminRoute` |
 | 租户作用域的查询键工厂与逐出辅助函数 | 已实现 | `web/packages/auth-core/src/query-key.ts` `tenantQueryKey`、`useTenantQueryKey`、`evictTenantQueries` |

@@ -984,7 +984,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 阶段与次序的定义、取值与链清单 | 已实现 | `pkg/http/surface.go` `Stage`、`Order`、`OrderOutermost`、`OrderInnermost`、`validStage`、`stageName`，`pkg/http/assemble.go` `chainDescription`、`chainStage`、`chainLayer`、`claimSummary` |
 | 按认领前缀的监听级分派 | 已实现 | `pkg/http/dispatch.go` `buildDispatch`、`dispatch`、`(*dispatch).handler`、`(*dispatch).owner`、`fallsUnder`，`pkg/http/module.go` `(*router).serve` |
 | 认领前缀的配置与校验 | 已实现 | `pkg/http/config.go` `endpointConfig.Prefixes`、`endpointConfig.claimPrefixes`、`prefixSummary`、`checkClaims`、`endpointSettings.prefixes` |
-| 路由须落在认领之内 | 已实现 | `pkg/http/dispatch.go` `(*dispatch).verifyRoutes`、`literalLeadingPath`、`topLevelSegment` |
+| 路由须落在认领之内 | 已实现 | `pkg/http/dispatch.go` `(*dispatch).verifyRoutes`、`literalLeadingPath` |
 | 读配置时取值错误的哨兵 `ErrInvalidConfig` | 已实现 | `pkg/http/errors.go` `ErrInvalidConfig`，`pkg/http/config.go` `listenerConfig.resolve`、`endpointConfig.resolve`、`claimPrefixes`，`pkg/http/module.go` `prepare` |
 | 监听的绑定与停机排空 | 已实现 | `pkg/http/listener.go` `(*listener).start`、`(*listener).stop`、`(*listener).close`、`(*listener).drain`、`(*listener).track`、`(*listener).endpointNames`、`inFlight`、`pkg/http/module.go` `(*router).serve`、`(*router).stop` |
 | 请求上下文的建立 | 已实现 | `pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/problem.go` `withResponder` |
