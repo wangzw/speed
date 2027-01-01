@@ -466,6 +466,28 @@ describe('OrganizationRolesPage role name cell in Chromium', () => {
     expect(centre, 'the copy control centre').toBeGreaterThanOrEqual(line.top)
     expect(centre, 'the copy control centre').toBeLessThanOrEqual(line.bottom)
   })
+
+  it('keeps the copy control right after the role name, not past the lock note', async () => {
+    // The default preset's spacing unit.
+    const SPACING_STEP = 8
+    await page.viewport(1512, 982)
+    renderPage()
+    const name = await screen.findByText(ROLE_BUILTIN.role)
+    const row = name.closest('tr')
+    if (row === null) {
+      throw new Error('the role name sits in no table row')
+    }
+    const copy = within(row).getByRole('button', {
+      name: COPY_VALUE.replace('{{value}}', ROLE_BUILTIN.role),
+    })
+    await document.fonts.ready
+    const text = document.createRange()
+    text.selectNodeContents(name)
+    expect(
+      copy.getBoundingClientRect().left - text.getBoundingClientRect().right,
+      'the gap between the role name and its copy control',
+    ).toBeLessThanOrEqual(SPACING_STEP + 1)
+  })
 })
 
 describe('OrganizationRolesPage usage table in Chromium', () => {

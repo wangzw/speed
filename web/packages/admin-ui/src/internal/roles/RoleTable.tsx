@@ -8,6 +8,7 @@
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import {
+  CopyButton,
   DataTable,
   LONG_TEXT_COLUMN_MAX_WIDTH,
   PRIMARY_COLUMN_MAX_WIDTH,
@@ -72,13 +73,22 @@ export function RoleTable({
       id: 'role',
       header: t('permissions.roles.column.role'),
       cellWrap: 'nowrap',
-      cellFullValue: (role) => role.role,
       contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
       cell: (role) => {
         const locked = lockedReason(role, protectedRoles)
         return (
           <Box>
-            <Typography variant="body2">{role.role}</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 0.5 }}>
+              <Typography
+                variant="body2"
+                noWrap
+                title={role.role}
+                sx={{ minWidth: 0 }}
+              >
+                {role.role}
+              </Typography>
+              <CopyButton value={role.role} pinned />
+            </Box>
             {locked !== null && (
               <Typography
                 variant="caption"
