@@ -199,7 +199,7 @@ describe('DataTable', () => {
     }
   })
 
-  it('leaves the pinned band clear over a blurring container role, solid over any other, with the header row fill over its header cell', () => {
+  it('paints the pinned band solid over a blurring container role as over any other, with the header row fill over its header cell', () => {
     const withActions: readonly DataTableColumn<Member>[] = [
       ...BASE_COLUMNS,
       { id: 'actions', header: 'Actions', cell: () => 'open' },
@@ -219,7 +219,6 @@ describe('DataTable', () => {
         })
         .join(';')
     }
-    const reduced = '@media (prefers-reduced-transparency: reduce)'
 
     const scrollWidth = vi
       .spyOn(Element.prototype, 'scrollWidth', 'get')
@@ -258,10 +257,11 @@ describe('DataTable', () => {
       }
       expect(pinnedBody).toHaveStyle({ position: 'sticky' })
       for (const cell of [pinnedHeader, pinnedBody]) {
-        expect(cell).toHaveStyle({ backgroundColor: 'rgba(0, 0, 0, 0)' })
-        expect(ruleOf(cell)).toContain('backdrop-filter:blur(10px)')
-        expect(ruleOf(cell, reduced)).toMatch(/background-color:#[0-9A-F]{6}/)
-        expect(ruleOf(cell, reduced)).toContain('backdrop-filter:none')
+        expect(getComputedStyle(cell).backgroundColor).toMatch(
+          /^rgb\(\d+, \d+, \d+\)$/,
+        )
+        expect(ruleOf(cell)).toMatch(/background-color:#[0-9A-F]{6}/)
+        expect(ruleOf(cell)).not.toMatch(/backdrop-filter:blur/)
       }
       expect(ruleOf(pinnedHeader)).toContain(
         'background-image:linear-gradient(#E0E4DC, #E0E4DC)',

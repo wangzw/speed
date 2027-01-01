@@ -342,15 +342,12 @@ function colorLayer(color: string): string {
 }
 
 /**
- * A pinned cell sticks to the scroll container's right edge. Over a
- * container role with a backdrop filter it paints no fill of its own: it
- * keeps the filter, so what scrolls under is blurred, takes the surface
- * beneath it, is set off by its start rule alone, and lets its row's hover
- * and current fills show through. Over any other role, and under reduced
- * transparency, it paints the role's solid fill, which hides the row's
- * fills, so it repeats the hover layer on a fine pointer and, on the
- * current row, MUI's selected `TableRow` fill and, under any pointer as MUI
- * does, its hovered shade. A header cell lays the header fill over either,
+ * A pinned cell sticks to the scroll container's right edge. It paints the
+ * container role's opaque fill, whatever the role's backdrop filter, so what
+ * scrolls under it is hidden rather than showing through. That fill hides
+ * the row's fills, so it repeats the hover layer on a fine pointer and, on
+ * the current row, MUI's selected `TableRow` fill and, under any pointer as
+ * MUI does, its hovered shade. A header cell lays the header fill over it,
  * as the header row lays it over the card.
  */
 function pinnedColumnSx(header: boolean, current: boolean) {
@@ -391,14 +388,7 @@ function pinnedColumnSx(header: boolean, current: boolean) {
       right: 0,
       zIndex: header ? 3 : 1,
       boxShadow: `inset 1px 0 0 ${theme.palette.divider}`,
-      ...(role.backdropFilter === undefined
-        ? solid
-        : {
-            backgroundColor: 'transparent',
-            backgroundImage: header ? headerLayer : 'none',
-            backdropFilter: role.backdropFilter,
-            '@media (prefers-reduced-transparency: reduce)': solid,
-          }),
+      ...solid,
     }
   }
 }

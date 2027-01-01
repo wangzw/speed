@@ -246,7 +246,7 @@ describe('DataTable row-actions pinning in Chromium', () => {
     expect(after.right).toBeLessThanOrEqual(box.right + PIN_TOLERANCE)
   })
 
-  it('leaves the pinned band clear over a blurring container role, blurred, with the header fill over its header cell', async () => {
+  it('paints the pinned band opaque over a blurring container role, with the header fill over its header cell', async () => {
     await page.viewport(1280, 900)
     renderWithProviders(
       <div style={{ width: 280 }}>
@@ -293,8 +293,8 @@ describe('DataTable row-actions pinning in Chromium', () => {
 
     for (const cell of [pinnedHeader, pinnedBody]) {
       const computed = getComputedStyle(cell)
-      expect(parseRgba(computed.backgroundColor).alpha).toBe(0)
-      expect(computed.backdropFilter).toBe('blur(10px)')
+      expect(parseRgba(computed.backgroundColor).alpha).toBe(1)
+      expect(computed.backdropFilter).toBe('none')
     }
     const headerFill = getComputedStyle(headers[0] as HTMLElement).backgroundColor
     expect(getComputedStyle(pinnedHeader).backgroundImage).toContain(headerFill)
