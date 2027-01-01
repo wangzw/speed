@@ -364,7 +364,13 @@ sends to the host.
   `pkg/tenant/AGENTS.md`), so the manager cannot set it on its own. `Enter`
   refuses a disabled or deleted tenant, and the sandbox of such a tenant must
   still be served; `EnterRegistered` lets any state through and refuses only an
-  identifier the roster does not have, which is answered with code 1. The
+  identifier the roster does not have, which is answered with code 1. A tenant
+  not entered logs an Error, or a Debug once the connection's context is
+  canceled: `stopAll` cancels it, and so does the task when the calls mark is
+  lost or its renewal fails, and when the `serve-calls` call returns with
+  requests still being answered. A passed deadline, or a cancellation error
+  under a live context, is still an Error
+  (`TestCallTenantNotEnteredUnderACancelledContextIsLoggedAtDebug`). The
   handler gets the sandbox of the connection, never an identifier from the
   request body. A request body is checked against the smaller of the
   connection's `CallLimit` and the current `call-limit`, a reply against the

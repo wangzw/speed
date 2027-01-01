@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
 
@@ -56,7 +57,11 @@ func (m *manager) answerCall(ctx context.Context, ref sandboxRef, callLimit int6
 	}
 	tenantCtx, err := m.catalog.EnterRegistered(ctx, tenant.ID(ref.TenantID))
 	if err != nil {
-		m.logger.ErrorContext(ctx, "sandbox call tenant not entered", "sandbox_id", ref.ID, "cause", err.Error())
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		m.logger.Log(ctx, level, "sandbox call tenant not entered", "sandbox_id", ref.ID, "cause", err.Error())
 		return failedCall(req.ID, causeTenantUnknown)
 	}
 	handlerCtx, cancel := clock.WithTimeoutCause(tenantCtx, m.clock, m.tunables.callTimeout(ctx), errCallTimeout)

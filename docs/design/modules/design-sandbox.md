@@ -1011,9 +1011,10 @@ RowsAffected == 0 → 该范围到上限
 | 监督程序的应答超限、不合格式或没有结束帧 | `Warn` | `sandbox_id`、`subcommand`、`cause`（`oversize`、`malformed`、`truncated`） |
 | 监督程序调用超过 `exec-timeout` | `Warn` | `sandbox_id`、`subcommand`、`duration_ms` |
 | 读取设置失败或取值越域；读不出与越域各一条消息 | `Error` | `key`、`cause` |
+| 沙箱向外的请求进不去沙箱所属的租户，请求答 1 | `Error` | `sandbox_id`、`cause` |
 | 对账的一轮结束 | `Debug` | `duration_ms`、`sandboxes`、`actions` |
 
-接口各方法返回给调用方的错误不另写日志，调用方持有它；模块正在停止时对账的失败只记 `Debug`。监督程序的应答没有结束帧时，沙箱已挂起或销毁的，只记 `Debug`。
+接口各方法返回给调用方的错误不另写日志，调用方持有它；模块正在停止时对账的失败只记 `Debug`。监督程序的应答没有结束帧时，沙箱已挂起或销毁的，只记 `Debug`。沙箱向外的请求进不去租户时，这次 `serve-calls` 连接的上下文已因取消而结束的（模块停止、承接标记丢失或续不上、这次调用已经返回），只记 `Debug`；判断只看这个上下文，上下文因超过期限而结束、或上下文仍有效而错误里包着取消，照常记 `Error`。
 
 **后端的出站调用记录。** `sandbox.docker` 每一次向守护进程发出的调用写一条记录，成功与失败各一条：
 

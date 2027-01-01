@@ -1,8 +1,10 @@
 package manager
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -448,4 +450,38 @@ func TestCallDisabledAndDeletedTenantStillServed(t *testing.T) {
 			t.Errorf("log = %q, want an Error line", r.logs.String())
 		}
 	})
+}
+
+// TestCallTenantNotEnteredUnderACancelledContextIsLoggedAtDebug checks that a
+// tenant the catalog cannot enter because the connection's context was
+// cancelled is still answered with code 1 and logged at Debug, while a passed
+// deadline, a failing catalog and a cancellation error under a live context are
+// still logged at Error.
+func TestCallTenantNotEnteredUnderACancelledContextIsLoggedAtDebug(t *testing.T) {
+	check := func(ctx context.Context, fail error, level string) {
+		t.Helper()
+		h := echoHandler("files")
+		r := newDispatchRig(t, h)
+		r.m.logger = slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		r.catalog.fail = cmp.Or(fail, ctx.Err())
+		reply := r.dispatchWith(t, ctx, 1<<20, wire.CallRequest{ID: 1, Service: "files"})
+		if reply.Code != wire.CallCodeFailed || reply.Cause != causeTenantUnknown {
+			t.Errorf("reply = code %d cause %q, want code 1 for a tenant not entered", reply.Code, reply.Cause)
+		}
+		if len(h.calls()) != 0 {
+			t.Error("the handler was called for a tenant not entered")
+		}
+		if out := r.logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level="+level) ||
+			!strings.Contains(out, "sandbox call tenant not entered") {
+			t.Errorf("with %v and %v the log is %q, want one %s line", ctx.Err(), fail, out, level)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, nil, "DEBUG")
+	check(expired, nil, "ERROR")
+	check(t.Context(), errors.New("the roster is down"), "ERROR")
+	check(t.Context(), fmt.Errorf("a roster read: %w", context.Canceled), "ERROR")
 }
