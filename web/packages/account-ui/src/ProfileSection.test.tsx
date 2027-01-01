@@ -379,6 +379,27 @@ describe('ProfileSection', () => {
     expect(screen.getByRole('status').textContent).toBe('')
   })
 
+  it.each([
+    ['standalone', false],
+    ['inline', true],
+  ])('renders the %s display name field at the medium size', async (_mode, inline) => {
+    const rig = makeRealClientRigWithoutSession((call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ display_name: 'Ada' }))
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    rig.store.set('access-1')
+    renderWithProviders(<ProfileSection inline={inline} />)
+
+    const field = await screen.findByRole('textbox', {
+      name: zhCN.profile.displayName.label,
+    })
+    const box = field.closest('.MuiInputBase-root')
+    expect(box).not.toBeNull()
+    expect(box).not.toHaveClass('MuiInputBase-sizeSmall')
+  })
+
   it('renders a 401 refusal in the feedback region without a step-up dialog', async () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {

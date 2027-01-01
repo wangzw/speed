@@ -130,7 +130,6 @@ export function ProfileSection({
           >
             <TextField
               fullWidth
-              size="small"
               variant="outlined"
               label={inline ? undefined : t('profile.displayName.label')}
               slotProps={{
