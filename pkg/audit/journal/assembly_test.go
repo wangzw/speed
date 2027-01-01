@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -62,6 +63,8 @@ type assembly struct {
 	// under the first segment of its namespace: "http", or "audit" for the
 	// namespace this module is mounted under.
 	sections map[string]any
+	// supplied, when set, is handed to the registry as this module's instance.
+	supplied any
 	dir      string
 	depth    core.Stage
 }
@@ -110,6 +113,9 @@ func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core
 	}
 	reg.Register(config.Module())
 	reg.Supply(reader, config.ModuleName)
+	if a.supplied != nil {
+		reg.Supply(a.supplied, ModuleName)
+	}
 	return reg.Drive(t.Context(), core.Drive{
 		Depth:        a.depth,
 		Participants: names,
@@ -591,4 +597,293 @@ func TestAWriteAcrossTenantsFromATenantsContextHasNoTenant(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func statementsSet(value any) map[string]any {
+	return map[string]any{"audit": map[string]any{"journal": map[string]any{statementsItem: value}}}
+}
+
+func statementsAssembly(t *testing.T, sections map[string]any) assembly {
+	t.Helper()
+	return assembly{
+		database: sqlite.Module(),
+		engine:   "sqlite",
+		dsn:      filepath.Join(t.TempDir(), "delivered.db"),
+		sections: sections,
+		dir:      t.TempDir(),
+		depth:    core.StageStart,
+	}
+}
+
+func assembledWith(t *testing.T, sections map[string]any,
+	action func(ctx context.Context, reg *core.Registry) error,
+) assembly {
+	t.Helper()
+	run := statementsAssembly(t, sections)
+	if err := run.drive(t, action); err != nil {
+		t.Fatalf("driving the assembly: %v", err)
+	}
+	return run
+}
+
+func deliveredWithOrders(t *testing.T, reg *core.Registry) (db.Database, error) {
+	t.Helper()
+	database, err := core.Resolve[db.Database](reg)
+	if err != nil {
+		t.Errorf("resolving the database capability: %v", err)
+		return nil, errCaseFailed
+	}
+	if err := database.DB().Exec(createOrders).Error; err != nil {
+		t.Errorf("creating the orders table: %v", err)
+		return nil, errCaseFailed
+	}
+	return database, nil
+}
+
+func captureInstalled(handle *gorm.DB) bool {
+	_, installed := handle.Plugins[newCapture().Name()]
+	return installed
+}
+
+// foreignJournal stands for an audit instance a host built itself.
+type foreignJournal struct{ suppliedAudit }
+
+func (foreignJournal) Query(context.Context, Query) ([]Row, string, error) { return nil, "", nil }
+
+// With statements false, a model write on the delivered handle succeeds and is
+// not recorded, because the handle carries no capture plugin.
+func TestStatementsOffLeavesTheDeliveredHandleUncaptured(t *testing.T) {
+	assembledWith(t, statementsSet(false), func(ctx context.Context, reg *core.Registry) error {
+		database, err := deliveredWithOrders(t, reg)
+		if err != nil {
+			return err
+		}
+		if err := database.DB().WithContext(ctx).Create(&order{ID: "o1", Note: "uncaptured"}).Error; err != nil {
+			t.Errorf("a model write with statement capture off gave %v, want it written", err)
+			return errCaseFailed
+		}
+		if rows := statementRows(t, database.DB()); len(rows) != 0 {
+			t.Errorf("the audit table holds the statement rows %+v with statement capture off", rows)
+		}
+		if captureInstalled(database.DB()) {
+			t.Error("the delivered handle carries the capture plugin with statement capture off")
+		}
+		return nil
+	})
+}
+
+// With statements false, a model write on a connection built with Open leaves
+// no row in the delivered table.
+func TestStatementsOffLeavesAnOpenedConnectionUncaptured(t *testing.T) {
+	assembledWith(t, statementsSet(false), func(ctx context.Context, reg *core.Registry) error {
+		database, err := core.Resolve[db.Database](reg)
+		if err != nil {
+			t.Errorf("resolving the database capability: %v", err)
+			return errCaseFailed
+		}
+		opened, err := openElsewhere(ctx, t, database)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close(opened) }()
+
+		if err := opened.WithContext(ctx).Create(&order{ID: "o1", Note: "elsewhere"}).Error; err != nil {
+			t.Errorf("a model write on a connection built with Open gave %v, want it written", err)
+			return errCaseFailed
+		}
+		if rows := statementRows(t, database.DB()); len(rows) != 0 {
+			t.Errorf("the delivered table holds the statement rows %+v with statement capture off", rows)
+		}
+		if captureInstalled(opened) {
+			t.Error("the connection built with Open carries the capture plugin with statement capture off")
+		}
+		return nil
+	})
+}
+
+// With statements false, a model write no longer depends on the audit table.
+func TestStatementsOffKeepsModelWritesOffTheAuditTable(t *testing.T) {
+	assembledWith(t, statementsSet(false), func(ctx context.Context, reg *core.Registry) error {
+		database, err := deliveredWithOrders(t, reg)
+		if err != nil {
+			return err
+		}
+		if err := database.DB().Exec("DROP TABLE " + tableName).Error; err != nil {
+			t.Errorf("dropping the audit table: %v", err)
+			return errCaseFailed
+		}
+		if err := database.DB().WithContext(ctx).Create(&order{ID: "o1", Note: "no audit table"}).Error; err != nil {
+			t.Errorf("a model write with statement capture off and no audit table gave %v, want it written", err)
+		}
+		return nil
+	})
+}
+
+// With statements false, the record seam still writes its row, read back
+// through the read face.
+func TestStatementsOffLeavesTheRecordSeamWriting(t *testing.T) {
+	assembledWith(t, statementsSet(false), func(ctx context.Context, reg *core.Registry) error {
+		recorder, err := core.Resolve[audit.Audit](reg)
+		if err != nil {
+			t.Errorf("resolving the audit capability: %v", err)
+			return errCaseFailed
+		}
+		reader, err := core.Resolve[Reader](reg)
+		if err != nil {
+			t.Errorf("resolving the read face: %v", err)
+			return errCaseFailed
+		}
+		entry := audit.Entry{Action: "test.recorded", Object: "o1", Outcome: audit.OutcomeSuccess}
+		if recordErr := recorder.Record(ctx, entry); recordErr != nil {
+			t.Errorf("recording through the seam with statement capture off gave %v", recordErr)
+			return errCaseFailed
+		}
+		rows, _, err := reader.Query(ctx, Query{})
+		if err != nil {
+			t.Errorf("reading the audit rows: %v", err)
+			return errCaseFailed
+		}
+		if len(rows) != 1 || rows[0].Source != string(audit.SourceSeam) || rows[0].Action != entry.Action {
+			t.Errorf("the read face gave %+v, want the one row the seam wrote", rows)
+		}
+		return nil
+	})
+}
+
+// Statement capture stays installed and recording when statements is left
+// unset or written true.
+func TestStatementsUnsetOrTrueKeepsStatementCapture(t *testing.T) {
+	for name, sections := range map[string]map[string]any{
+		"unset": nil,
+		"true":  statementsSet(true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assembledWith(t, sections, func(ctx context.Context, reg *core.Registry) error {
+				database, err := deliveredWithOrders(t, reg)
+				if err != nil {
+					return err
+				}
+				if err := database.DB().WithContext(ctx).Create(&order{ID: "o1", Note: "captured"}).Error; err != nil {
+					t.Errorf("a model write gave %v, want it written and recorded", err)
+					return errCaseFailed
+				}
+				if rows := statementRows(t, database.DB()); len(rows) != 1 || rows[0].Object != "orders" {
+					t.Errorf("the audit table holds the statement rows %+v, want the one write", rows)
+				}
+				if !captureInstalled(database.DB()) {
+					t.Error("the delivered handle carries no capture plugin")
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// With statements false, an instance supplied for this module leaves the
+// capture off too: the database module asks the condition, and this module's
+// New does not run.
+func TestStatementsOffHoldsForAnInstanceSuppliedForTheModule(t *testing.T) {
+	run := statementsAssembly(t, statementsSet(false))
+	run.supplied = foreignJournal{}
+	if err := run.drive(t, func(_ context.Context, reg *core.Registry) error {
+		database, err := core.Resolve[db.Database](reg)
+		if err != nil {
+			t.Errorf("resolving the database capability: %v", err)
+			return errCaseFailed
+		}
+		if captureInstalled(database.DB()) {
+			t.Error("the delivered handle carries the capture plugin with statement capture off and an " +
+				"instance supplied for this module")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("driving the assembly: %v", err)
+	}
+}
+
+// The capture in force line carries the statements value this module read.
+func TestTheCaptureInForceLineReportsStatements(t *testing.T) {
+	run := assembledWith(t, statementsSet(false), nil)
+	contents, err := os.ReadFile(run.logFile())
+	if err != nil {
+		t.Fatalf("reading the log file: %v", err)
+	}
+	for line := range strings.SplitSeq(string(contents), "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil || record["msg"] != diagnosticPrefix+ModuleName+": capture in force" {
+			continue
+		}
+		if value, present := record[statementsItem]; !present || value != false {
+			t.Errorf("the capture in force line is %v, want %s false on it", record, statementsItem)
+		}
+		return
+	}
+	t.Errorf("the log holds no capture in force line:\n%s", contents)
+}
+
+// A statements value that is not a boolean fails the startup, naming the item.
+func TestAStatementsValueThatIsNotABooleanFailsTheStartup(t *testing.T) {
+	err := statementsAssembly(t, statementsSet("maybe")).drive(t, nil)
+	if err == nil {
+		t.Fatal("a statements value of \"maybe\" started")
+	}
+	if want := ConfigNamespace + "." + statementsItem; !strings.Contains(err.Error(), want) {
+		t.Errorf("the failure does not name %s: %v", want, err)
+	}
+}
+
+func statementsCondition(t *testing.T) func(*core.Registry) (bool, error) {
+	t.Helper()
+	for _, resource := range Module().Resources {
+		if declared, ok := resource.(db.Plugin); ok {
+			if declared.InForce == nil {
+				t.Fatal("the capture plugin is declared without a condition, so statements cannot turn it off")
+			}
+			return declared.InForce
+		}
+	}
+	t.Fatal("the module declares no plugin")
+	return nil
+}
+
+// The condition the capture plugin is declared with answers true when the
+// run's reader declares no audit.journal namespace at all.
+func TestTheStatementsConditionAnswersTrueWithoutTheNamespace(t *testing.T) {
+	condition := statementsCondition(t)
+	locator := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(locator, []byte("{}"), 0o600); err != nil {
+		t.Fatalf("writing the primary config source: %v", err)
+	}
+	loading := core.New()
+	loading.Register(jsonformat.Module())
+	loading.Register(filesource.Module())
+	loading.Register(core.Module{
+		Name:      "host",
+		Resources: []any{config.HostIdentity{Prefix: "SPEEDAUDITTEST", DefaultLocator: "file://" + locator}},
+	})
+	reader, err := config.Load(t.Context(), loading, nil)
+	if err != nil {
+		t.Fatalf("loading the configuration: %v", err)
+	}
+
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Supply(reader, config.ModuleName)
+	if err := reg.Drive(t.Context(), core.Drive{
+		Depth:        core.StageStart,
+		Participants: []string{config.ModuleName},
+		Action: func(_ context.Context, reg *core.Registry) error {
+			inForce, err := condition(reg)
+			if err != nil {
+				t.Errorf("the condition over a reader without the namespace gave %v, want true", err)
+				return nil
+			}
+			if !inForce {
+				t.Error("the condition over a reader without the namespace answered false, want the default true")
+			}
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("driving the registry: %v", err)
+	}
 }

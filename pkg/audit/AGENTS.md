@@ -135,6 +135,26 @@ The API is the package's godoc, the root package's and `journal`'s.
   with a guess made here — a process-wide list of running journals, or a probe
   for the table on each handle — hands one run's rows to another's table,
   because the plugin instance is shared by every registry in the process.
+- **`statements` decides whether the plugin is installed at all, and the
+  database module asks it, not this module's `New`.** The declaration carries
+  `InForce`, which the database module calls while it collects plugins, after
+  the enablement check and before any handle is built; false leaves the
+  capture off the delivered handle and every connection `Open` builds. Asking
+  there keeps the switch in force when this module's `New` never runs — an
+  instance supplied for it, or an `AllResources` override — and puts the
+  writes between the database module's `New` and this one's under the same
+  answer. The condition decodes from `defaultConfig()`, `Statements` already
+  true: a reader that declares no audit.journal namespace (`sqlitetest`'s
+  declarations-only mode loads the engine's items alone) leaves every field
+  as it finds it, and the condition has to answer true there, where a
+  zero-value target answers false;
+  `TestTheStatementsConditionAnswersTrueWithoutTheNamespace` guards the
+  condition alone. `readSettings` starts from `defaultConfig()` too, but it
+  runs only in this module's `Prepare` and `New`, where the namespace is
+  always declared and the mount's default is already in the reader, so no
+  starting point it decodes from can be told apart.
+  `capture in force` reports the value this module read; whether a supplied
+  database instance carries the plugin was settled by the `New` that built it.
 - **A connection built with `Open` that reaches the delivered audit table itself
   is the delivered connection for its row**, which goes on the statement's own
   session: through the delivered handle it would wait for the write lock its

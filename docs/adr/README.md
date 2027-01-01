@@ -349,7 +349,7 @@
 | [语句级的记录跟着那条语句成败，请求级与事件级按 fail-open 处置，记录接口返回错误](adr-audit-failure.md) |
 | [审计的受理持续到本模块的 Close，不随 Stop 结束](adr-audit-accepts-until-close.md) |
 | [审计的敏感键名取一个闭集，与日志共用一份登记](adr-audit-redaction.md) |
-| [一个登记单元承载各条捕获通路](adr-audit-packaging.md) |
+| [一个登记单元承载各条捕获通路，由配置取舍](adr-audit-packaging.md) |
 | [链上锚点用审计自己的接口类型，锚定方 import 接口包](adr-audit-anchor.md) |
 | [审计的存在与覆盖面是装配的结果，不是框架的承诺](adr-audit-guarantees.md) |
 | [审计记录的导出由检索接口的一条路由承载，判定复用检索权限](adr-audit-export.md) |

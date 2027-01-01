@@ -5,12 +5,14 @@ import (
 	"strings"
 
 	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
 )
 
 const (
-	endpointsItem = "endpoints"
-	requestsItem  = "requests"
-	eventsItem    = "events"
+	endpointsItem  = "endpoints"
+	requestsItem   = "requests"
+	eventsItem     = "events"
+	statementsItem = "statements"
 )
 
 type moduleConfig struct {
@@ -25,7 +27,16 @@ type moduleConfig struct {
 
 	// Events names the event types to subscribe to, by their exact type name.
 	Events []string `config:"events"`
+
+	// Statements says whether this run installs statement capture. False
+	// leaves it off every handle the database module builds for the run.
+	Statements bool `config:"statements"`
 }
+
+// defaultConfig carries the items' defaults, and every decode starts from it:
+// a reader that declares no audit.journal namespace leaves each field as it
+// finds it.
+func defaultConfig() moduleConfig { return moduleConfig{Statements: true} }
 
 type requestItem struct {
 	method string
@@ -33,15 +44,17 @@ type requestItem struct {
 }
 
 type settings struct {
-	endpoints []string
-	requests  []requestItem
-	events    []string
+	endpoints  []string
+	requests   []requestItem
+	events     []string
+	statements bool
 }
 
 func schema() config.Schema {
+	defaults := defaultConfig()
 	return config.Schema{
 		Namespace: ConfigNamespace,
-		Mounts:    []config.Mount{{Value: &moduleConfig{}}},
+		Mounts:    []config.Mount{{Value: &defaults}},
 		Items: map[string]config.Item{
 			endpointsItem: {
 				Description: "the listening endpoints whose requests are recorded, " +
@@ -55,12 +68,17 @@ func schema() config.Schema {
 			eventsItem: {
 				Description: "the event type names to record, or empty to subscribe to none",
 			},
+			statementsItem: {
+				Description: "whether every write issued through a model is recorded; false installs " +
+					"no statement capture, so such writes leave no audit row and no longer depend " +
+					"on the audit table",
+			},
 		},
 	}
 }
 
 func readSettings(reader config.Reader) (settings, error) {
-	var cfg moduleConfig
+	cfg := defaultConfig()
 	if err := reader.Decode(ConfigNamespace, &cfg); err != nil {
 		return settings{}, err
 	}
@@ -76,10 +94,23 @@ func readSettings(reader config.Reader) (settings, error) {
 		requests = append(requests, item)
 	}
 	return settings{
-		endpoints: cfg.Endpoints,
-		requests:  requests,
-		events:    cfg.Events,
+		endpoints:  cfg.Endpoints,
+		requests:   requests,
+		events:     cfg.Events,
+		statements: cfg.Statements,
 	}, nil
+}
+
+func statementsInForce(reg *core.Registry) (bool, error) {
+	reader, err := readerOf(reg)
+	if err != nil {
+		return false, err
+	}
+	cfg := defaultConfig()
+	if err := reader.Decode(ConfigNamespace, &cfg); err != nil {
+		return false, err
+	}
+	return cfg.Statements, nil
 }
 
 func parseRequestItem(entry string) (requestItem, bool) {
