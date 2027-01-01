@@ -3,8 +3,10 @@ import { restoreRealTimers } from '@speed/test-utils/timers'
 import { useState } from 'react'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { ApiError } from '@speed/api-client'
 import type { AuthSession } from '@speed/auth-core'
+import { ownDeclarationsOf } from '@speed/test-utils/emitted-css'
 import {
   CAPTCHA_CHALLENGE,
   apiError,
@@ -673,6 +675,20 @@ describe('PasswordResetScreen', () => {
     expect(
       screen.getByRole('button', { name: zhCN.passwordReset.backToSignIn }),
     ).toHaveFocus()
+  })
+
+  it('offer the done state its way back as a full-width contained button', async () => {
+    const user = await reachSent(resetOperations(), {
+      onBackToSignIn: () => undefined,
+    })
+    await fillCodeAndPassword(user)
+
+    await screen.findByRole('heading', { name: zhCN.passwordReset.doneTitle })
+    const back = screen.getByRole('button', {
+      name: zhCN.passwordReset.backToSignIn,
+    })
+    expect(back).toHaveClass(buttonClasses.contained)
+    expect(ownDeclarationsOf(back)).toContain('width:100%')
   })
 
   it('land on the done heading when the host binds no exit', async () => {
@@ -1362,6 +1378,22 @@ describe('PasswordResetScreen', () => {
     expect(
       screen.getByRole('button', { name: zhCN.passwordReset.backToSignIn }),
     ).toBeInTheDocument()
+  })
+
+  it('offer the closed deployment its way back as a full-width contained button', () => {
+    renderWithProviders(
+      <PasswordResetScreen
+        session={session()}
+        channels={[]}
+        operations={resetOperations()}
+        onBackToSignIn={() => undefined}
+      />,
+    )
+    const back = screen.getByRole('button', {
+      name: zhCN.passwordReset.backToSignIn,
+    })
+    expect(back).toHaveClass(buttonClasses.contained)
+    expect(ownDeclarationsOf(back)).toContain('width:100%')
   })
 
   it('render in the en-US bundle on an English-starting instance', async () => {

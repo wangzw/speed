@@ -1030,13 +1030,13 @@ function TerminalBlock({
         <Typography variant="body2">{account}</Typography>
       ) : null}
       {way !== undefined || switchAccount !== undefined ? (
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           {way !== undefined ? (
             <Button
               type="button"
               variant="contained"
+              fullWidth
               onClick={() => runHostCallback(way)}
-              sx={{ alignSelf: 'flex-start' }}
             >
               {t(
                 signedIn

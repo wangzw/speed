@@ -697,7 +697,7 @@ export function PasswordResetScreen({
           {t('passwordReset.unavailable')}
         </Typography>
         {onBackToSignIn === undefined ? null : (
-          <Button variant="outlined" onClick={back} sx={{ alignSelf: 'flex-start' }}>
+          <Button variant="contained" fullWidth onClick={back}>
             {t('passwordReset.backToSignIn')}
           </Button>
         )}
@@ -724,11 +724,7 @@ export function PasswordResetScreen({
           </Typography>
         </Box>
         {onBackToSignIn === undefined ? null : (
-          <Button
-            variant="contained"
-            onClick={back}
-            sx={{ alignSelf: 'flex-start' }}
-          >
+          <Button variant="contained" fullWidth onClick={back}>
             {t('passwordReset.backToSignIn')}
           </Button>
         )}

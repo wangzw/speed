@@ -156,3 +156,19 @@ export function containerMaxWidthOf(element: Element): Map<number, number> {
   }
   return widths
 }
+
+/**
+ * The declarations of the element's own emotion rules, one per `css-` class it
+ * carries, joined with `;`; rules under a media or container query and
+ * selectors with a state or descendant part are not included.
+ */
+export function ownDeclarationsOf(element: Element): string {
+  const css = emittedStyleText()
+  return Array.from(element.classList)
+    .filter((name) => name.startsWith('css-'))
+    .map((name) => {
+      const rule = new RegExp(`(?:^|[}\\s])\\.${name}\\{([^}]*)\\}`)
+      return rule.exec(css)?.[1] ?? ''
+    })
+    .join(';')
+}

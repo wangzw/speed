@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { useLayoutEffect } from 'react'
 import { act, configure, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
+import { ownDeclarationsOf } from '@speed/test-utils/emitted-css'
 import { AcceptInvitationScreen } from './AcceptInvitationScreen.js'
 import type { InvitationOperations } from './AcceptInvitationScreen.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -1999,6 +2001,24 @@ describe('AcceptInvitationScreen', () => {
     const hint = screen.getByText(zhCN.acceptInvitation.missing.hint)
     expect(hint).toHaveTextContent('邀请链接')
     expect(hint).not.toHaveTextContent('邮件')
+  })
+
+  it('offers the sign-in from a missing invitation as a full-width contained button', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.reject({ status: 404, code: 'client.http.404' }),
+        })}
+        onSignIn={() => undefined}
+      />,
+    )
+    const signIn = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.signIn,
+    })
+    expect(signIn).toHaveClass(buttonClasses.contained)
+    expect(ownDeclarationsOf(signIn)).toContain('width:100%')
   })
 
   it('renders the unavailable text for a 409 read answer', async () => {
