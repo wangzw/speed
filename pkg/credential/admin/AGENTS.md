@@ -241,15 +241,21 @@ the core as `Spec.ID`.
 
 Every problem the module writes is RFC 9457. Its own types are
 `urn:speed:credential:<code>`. The mapping from the sentinels of `pkg/credential`
-is a table in `errors.go` that covers all eighteen of them, wrapped or not; the
+is a table in `errors.go` that covers all nineteen of them, wrapped or not; the
 fault never carries the text of the error, and an error the table does not cover
-is a bare 500 whose cause goes to the log.
+is a bare 500 whose cause goes to the log. The table is read in order and the
+first match wins: an error for a reused ID satisfies both `ErrIDTaken` and
+`ErrInvalidSpec`, so the `ErrIDTaken` row stays before the `ErrInvalidSpec` row.
+The route always generates the ID, so that error reaches a client only if the
+core is called with a given ID another way; the code `id-taken` is not in the
+OpenAPI declaration.
 
 | Sentinel | Status | Code |
 |---|---|---|
 | `ErrNotFound`, `ErrNotPermitted`, `ErrUnavailable` | 404 | `not-found` |
 | `ErrInvalidUse`, `ErrInvalidSpec`, `ErrUnknownKind`, `ErrUnknownKey` | 400 | `invalid` |
 | `ErrNameTaken` | 409 | `name-taken` |
+| `ErrIDTaken` | 409 | `id-taken` |
 | `ErrInUse` | 409 | `in-use` |
 | `ErrQuotaExceeded` | 409 | `quota-exceeded` |
 | `ErrAccountChange` | 409 | `account-changed` |
@@ -444,7 +450,7 @@ The tests ask for no service and no environment. They hold the decision order,
 the scope of each group, the route table and its mounting on guarded endpoints
 without a path conflict, the authorization routes against a stub
 `credential.Authorizer`, the audit rows around each write, the closed failure
-mapping over all eighteen sentinels, the absence of any secret from responses,
+mapping over all nineteen sentinels, the absence of any secret from responses,
 logs and audit rows, the endpoint checks, the feature and permission
 declarations, the notification types, subscriptions and recipient rules, the
 message catalogs and the generated OpenAPI fragments.

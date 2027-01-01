@@ -40,6 +40,7 @@ func sentinelCases() map[string]sentinelCase {
 		"ErrUnknownKind":       {credential.ErrUnknownKind, 400, "invalid"},
 		"ErrUnknownKey":        {credential.ErrUnknownKey, 400, "invalid"},
 		"ErrNameTaken":         {credential.ErrNameTaken, 409, "name-taken"},
+		"ErrIDTaken":           {credential.ErrIDTaken, 409, "id-taken"},
 		"ErrInUse":             {credential.ErrInUse, 409, "in-use"},
 		"ErrQuotaExceeded":     {credential.ErrQuotaExceeded, 409, "quota-exceeded"},
 		"ErrAccountChange":     {credential.ErrAccountChange, 409, "account-changed"},
@@ -118,8 +119,8 @@ func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 func TestErrorMappingCoversSentinels(t *testing.T) {
 	cases := sentinelCases()
 	declared := declaredSentinels(t)
-	if len(declared) != 18 {
-		t.Errorf("the credential package declares %d sentinels, want 18: %v", len(declared), declared)
+	if len(declared) != 19 {
+		t.Errorf("the credential package declares %d sentinels, want 19: %v", len(declared), declared)
 	}
 	for _, name := range declared {
 		c, mapped := cases[name]
@@ -146,7 +147,9 @@ func TestErrorMappingCoversSentinels(t *testing.T) {
 
 	classes := map[string]bool{}
 	for _, c := range cases {
-		classes[c.code] = true
+		if c.code != "id-taken" {
+			classes[c.code] = true
+		}
 	}
 	classes["user-required"] = true
 	if len(classes) != 12 {
@@ -182,6 +185,17 @@ func TestErrorMappingUnwrapsWrapped(t *testing.T) {
 	existing := speedhttp.Fault{Status: http.StatusServiceUnavailable}
 	if got := failureOf(discardLogger(), "test", fmt.Errorf("audit: %w", existing)); !reflect.DeepEqual(got, existing) {
 		t.Errorf("a wrapped fault became %v, want it unchanged", got)
+	}
+}
+
+// TestErrorMappingPrefersIDTakenOverInvalidSpec checks that an error wrapping
+// both ErrIDTaken and ErrInvalidSpec, as the manager answers a reused ID,
+// is a 409 id-taken and not a 400 invalid.
+func TestErrorMappingPrefersIDTakenOverInvalidSpec(t *testing.T) {
+	both := fmt.Errorf("%w: the ID x is still referenced: %w", credential.ErrIDTaken, credential.ErrInvalidSpec)
+	status, document := answerOf(t, failureOf(discardLogger(), "test", both))
+	if status != http.StatusConflict || document["type"] != "urn:speed:credential:id-taken" {
+		t.Errorf("an error wrapping ErrIDTaken and ErrInvalidSpec answers %d %v, want 409 id-taken", status, document["type"])
 	}
 }
 

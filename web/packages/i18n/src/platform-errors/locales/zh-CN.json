@@ -79,6 +79,7 @@
     "credential.address_not_allowed": "授权服务的地址是未获允许的内网地址，无法连接。请联系管理员核对该服务的地址设置。",
     "credential.authorization_busy": "这次授权正由另一个请求处理。请稍候片刻，再查看结果。",
     "credential.authorization_failed": "这次授权没有成功，请重新发起授权。",
+    "credential.id_taken": "这个凭据 ID 仍在使用中，请等它释放后再用，或换一个 ID。",
     "credential.in_use": "还有程序在使用这份凭据，无法删除。请先停止使用，或选择强制删除。",
     "credential.invalid": "提交的凭据信息有误，请检查名称、类型和字段后重试。",
     "credential.name_taken": "已有同名的凭据，请换一个名称。",

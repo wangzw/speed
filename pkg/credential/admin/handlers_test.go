@@ -381,7 +381,7 @@ func TestMappedSentinelsAnswerTheirMappingOnEveryRoute(t *testing.T) {
 		"kinds":   elsewhere,
 		"get":     slices.Concat(gone, elsewhere),
 		"holders": slices.Concat(gone, elsewhere),
-		"create":  slices.Concat(invalid, []error{credential.ErrNameTaken, credential.ErrQuotaExceeded}, elsewhere),
+		"create":  slices.Concat(invalid, []error{credential.ErrNameTaken, credential.ErrIDTaken, credential.ErrQuotaExceeded}, elsewhere),
 		"replace": slices.Concat(gone, invalid, elsewhere),
 		"update":  slices.Concat(gone, invalid, []error{credential.ErrNameTaken}, elsewhere),
 		"disable": slices.Concat(gone, elsewhere),

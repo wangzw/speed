@@ -230,6 +230,7 @@ sequenceDiagram
 | 请求体不合格式，种类不可用，字段与种类不符，提供方没有声明，种类不能经这条路由写入 | 400 | `urn:speed:credential:invalid` |
 | 提供方的地址是没有被允许的内网地址 | 502 | `urn:speed:credential:address-not-allowed` |
 | 同一归属之内名字重复 | 409 | `urn:speed:credential:name-taken` |
+| 给出的标识仍被凭据、待回收行或取用行引用（`ErrIDTaken`） | 409 | `urn:speed:credential:id-taken` |
 | 删除还有使用者在用的凭据而没有要求强制 | 409 | `urn:speed:credential:in-use` |
 | 凭据数已到上限 | 409 | `urn:speed:credential:quota-exceeded` |
 | 重新授权得到的是另一个账号，或账号读不出 | 409 | `urn:speed:credential:account-changed` |

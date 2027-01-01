@@ -79,7 +79,7 @@ type Credentials interface {
 }
 
 type Spec struct {
-    ID          string            // 可省；给出时须是本租户里没有用过的标识
+    ID          string            // 可省；给出时须是本租户里没有被引用的标识
     Name        string
     Description string
     CreatedBy   string            // 登记它的账户，可以为空
@@ -304,6 +304,7 @@ var (
     ErrInvalidUse    error // 取用的声明不合法
     ErrInvalidSpec   error // 凭据的声明或授权的请求不合法
     ErrNameTaken     error // 同一归属之内已有这个名字
+    ErrIDTaken       error // 给定的 ID 仍被凭据、待回收行或取用行引用
     ErrUnknownKind   error // 种类不在启用的模块里
     ErrNotPermitted  error // 用户级凭据不允许这次使用
     ErrUnavailable   error // 此刻给不出取值：凭据不可交出、已失效而取值已到期，或正在删除
@@ -326,7 +327,7 @@ var (
 各方法的行为：
 
 - 全部方法在 `ctx` 的租户之内操作，凭据、使用者与取用对其他租户不可见（REQ-credential-007）；`ctx` 里没有租户答 `ErrNotFound`。
-- `Create` 建一份凭据。取值型与签名型的种类要求 `Fields` 含种类声明的各输入字段，可以另带它声明的可选字段，状态为 `StateValid`；签名型的种类另经 `Signer.Check` 校验；目录型的种类不接受 `Fields`，本模块建出空目录，状态为 `StateEmpty`。授权专用的种类只能经 `Authorizer` 建立，在这里答 `ErrInvalidSpec`。`Name` 在同一归属之内唯一，重复答 `ErrNameTaken`；种类不在启用的模块里答 `ErrUnknownKind`；凭据数到了设置里的上限答 `ErrQuotaExceeded`（REQ-credential-065、REQ-credential-066）；`ID` 与一份现有的凭据相同、还在待回收表里、或取用表里还有指向它的行，答 `ErrInvalidSpec`；`Owner.User` 不是这个租户的成员答 `ErrInvalidSpec`，装配里没有 `authn.Memberships` 时不查；目录型的种类而没有配置 `directory-root` 答 `ErrUnsupported`；其余不合法答 `ErrInvalidSpec`。
+- `Create` 建一份凭据。取值型与签名型的种类要求 `Fields` 含种类声明的各输入字段，可以另带它声明的可选字段，状态为 `StateValid`；签名型的种类另经 `Signer.Check` 校验；目录型的种类不接受 `Fields`，本模块建出空目录，状态为 `StateEmpty`。授权专用的种类只能经 `Authorizer` 建立，在这里答 `ErrInvalidSpec`。`Name` 在同一归属之内唯一，重复答 `ErrNameTaken`；种类不在启用的模块里答 `ErrUnknownKind`；凭据数到了设置里的上限答 `ErrQuotaExceeded`（REQ-credential-065、REQ-credential-066）；`ID` 与一份现有的凭据相同、还在待回收表里、或取用表里还有指向它的行，答 `ErrIDTaken`（同时满足 `ErrInvalidSpec`，既有调用方照旧可用；要区分的调用方先判 `ErrIDTaken`，等持有者释放或另选标识）；`Owner.User` 不是这个租户的成员答 `ErrInvalidSpec`，装配里没有 `authn.Memberships` 时不查；目录型的种类而没有配置 `directory-root` 答 `ErrUnsupported`；其余不合法答 `ErrInvalidSpec`。
 - `Replace` 以新的字段替换取值型或签名型凭据的原件，版本加一，状态回到 `StateValid`，随后按“原件变化之后”处理。没有续期器的种类没有可以撤销的取值，它的取用不进待撤销表：静态凭据被替换之后，旧的字段随凭据行的更新消失，使用者下一次取到的就是新的字段。它对目录型凭据与授权得到的凭据答 `ErrInvalidSpec`：授权得到的凭据只能重新授权。并发的两次 `Replace` 后到的生效。
 - `Update` 改名字、说明与本人不在场的许可；名字重复答 `ErrNameTaken`。关掉本人不在场的许可不收回已有的取用，只影响此后的 `Hold`。
 - `Disable` 停用一份凭据，`Enable` 恢复它，见“凭据的生命周期”。两者幂等。
@@ -1007,6 +1008,7 @@ type Signer interface {
 | 删除还有使用者在用的凭据而没有要求强制 | `ErrInUse` |
 | 建立凭据时数量已到上限 | `ErrQuotaExceeded` |
 | 名字在同一归属之内重复 | `ErrNameTaken` |
+| 给出的 `ID` 仍被凭据、待回收行或取用行引用 | `ErrIDTaken`，同时满足 `ErrInvalidSpec` |
 | 目录型凭据的根没有配置或没有挂上 | `Directory` 答 `ErrUnsupported` |
 
 `Hold`、`Release`、`Disable`、`Enable` 与 `Delete` 是幂等的。
@@ -1165,7 +1167,7 @@ type DirState struct {
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、种类的资源类型、哨兵 | 已实现 | `pkg/credential/credential.go` `Credentials`、`Spec`、`Owner`、`Patch`、`DeleteOptions`、`ListQuery`、`Credential`、`Form`、`State`、`Unavailable`、`KindInfo`；`pkg/credential/uses.go` `Uses`、`PublicKey`、`SignRequest`、`HolderSequence`、`Listener`、`Holder`、`HoldOptions`、`NeverIdle`、`User`、`Use`、`Value`、`Snapshot`、`UseState`、`Outcome`、`Reason`、`DirRef`、`Cursor`；`pkg/credential/authorizer.go` `Authorizer`、`AuthRequest`、`AuthSession`、`Flow`、`AuthStatus`；`pkg/credential/kind.go` `Kind`、`Support`、`Renewer`、`Renewed`、`Signer`、`DirKind`、`Dir`、`DirState`、`LoginState`；`pkg/credential/runner.go` `Runner`、`RunSpec`；`pkg/credential/events.go` `EventCredentialChanged`、`EventCredentialInvalidated`、`EventCredentialExpiring`、`EventCredentialWithdrawn`、`EventRenewalFailed`、`EventAccountChanged`、`CredentialChanged`、`CredentialInvalidated`、`CredentialExpiring`、`CredentialWithdrawn`、`RenewalFailed`、`AccountChanged`；`pkg/credential/errors.go` `ErrNotFound`、`ErrInvalidUse`、`ErrInvalidSpec`、`ErrNameTaken`、`ErrUnknownKind`、`ErrNotPermitted`、`ErrUnavailable`、`ErrInUse`、`ErrQuotaExceeded`、`ErrAccountChange`、`ErrUnsupported`、`ErrPending`、`ErrAuthFailed`、`ErrUpstream`、`ErrAddressNotAllowed`、`ErrUnknownKey`、`ErrRejected`、`ErrBadParams` |
+| 接口与根包类型、种类的资源类型、哨兵 | 已实现 | `pkg/credential/credential.go` `Credentials`、`Spec`、`Owner`、`Patch`、`DeleteOptions`、`ListQuery`、`Credential`、`Form`、`State`、`Unavailable`、`KindInfo`；`pkg/credential/uses.go` `Uses`、`PublicKey`、`SignRequest`、`HolderSequence`、`Listener`、`Holder`、`HoldOptions`、`NeverIdle`、`User`、`Use`、`Value`、`Snapshot`、`UseState`、`Outcome`、`Reason`、`DirRef`、`Cursor`；`pkg/credential/authorizer.go` `Authorizer`、`AuthRequest`、`AuthSession`、`Flow`、`AuthStatus`；`pkg/credential/kind.go` `Kind`、`Support`、`Renewer`、`Renewed`、`Signer`、`DirKind`、`Dir`、`DirState`、`LoginState`；`pkg/credential/runner.go` `Runner`、`RunSpec`；`pkg/credential/events.go` `EventCredentialChanged`、`EventCredentialInvalidated`、`EventCredentialExpiring`、`EventCredentialWithdrawn`、`EventRenewalFailed`、`EventAccountChanged`、`CredentialChanged`、`CredentialInvalidated`、`CredentialExpiring`、`CredentialWithdrawn`、`RenewalFailed`、`AccountChanged`；`pkg/credential/errors.go` `ErrNotFound`、`ErrInvalidUse`、`ErrInvalidSpec`、`ErrNameTaken`、`ErrIDTaken`、`ErrUnknownKind`、`ErrNotPermitted`、`ErrUnavailable`、`ErrInUse`、`ErrQuotaExceeded`、`ErrAccountChange`、`ErrUnsupported`、`ErrPending`、`ErrAuthFailed`、`ErrUpstream`、`ErrAddressNotAllowed`、`ErrUnknownKey`、`ErrRejected`、`ErrBadParams` |
 | 凭据的保管 | 已实现 | `pkg/credential/manager/module.go` `Module`；`pkg/credential/manager/config.go` `ModuleName`、`schema`；`pkg/credential/manager/create.go` `Create`；`pkg/credential/manager/replace.go` `Replace`；`pkg/credential/manager/modify.go` `Update`；`pkg/credential/manager/query.go` `Get`、`List`、`Kinds`、`Holders`；`pkg/credential/manager/models.go` `credentialRow`；`pkg/credential/manager/builtin_kinds.go` `builtinStaticKind` |
 | 取用、变更序号与续期 | 已实现 | `pkg/credential/manager/uses_directory.go` `Preview`；`pkg/credential/manager/uses_hold.go` `Hold`；`pkg/credential/manager/uses_value.go` `Value`、`Refresh`；`pkg/credential/manager/uses_snapshot.go` `Snapshot`；`pkg/credential/manager/uses_release.go` `Release`；`pkg/credential/manager/uses_sequences.go` `Sequences`；`pkg/credential/manager/changes.go` `bump`、`notifyListeners`；`pkg/credential/manager/renew.go` `renew`、`renewDue`；`pkg/credential/manager/renew_commit.go` `commitRenewal`；`pkg/credential/manager/round.go` `renewRound`；`pkg/credential/manager/revoke.go` `revokeMarked` |
 | 用户授权 | 已实现 | `pkg/credential/manager/auth.go` `Begin`、`Session`、`Cancel`、`Providers`；`pkg/credential/manager/auth_complete.go` `Complete`、`Poll`；`pkg/credential/manager/oauth.go` `oauthRenewer`；`pkg/credential/manager/builtin_kinds.go` `builtinOAuthKind`；`pkg/credential/manager/providers.go` `checkProviderAddresses` |

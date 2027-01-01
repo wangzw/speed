@@ -19,6 +19,7 @@ const (
 	invalidCode             = "invalid"
 	addressNotAllowedCode   = "address-not-allowed"
 	nameTakenCode           = "name-taken"
+	idTakenCode             = "id-taken"
 	inUseCode               = "in-use"
 	quotaExceededCode       = "quota-exceeded"
 	accountChangedCode      = "account-changed"
@@ -32,10 +33,13 @@ type failureRow struct {
 	typ      string
 }
 
+// failureTable is read in order and the first match wins. ErrIDTaken comes
+// before ErrInvalidSpec because an error for a reused ID satisfies both.
 var failureTable = []failureRow{
 	{credential.ErrNotFound, http.StatusNotFound, typePrefix + notFoundCode},
 	{credential.ErrNotPermitted, http.StatusNotFound, typePrefix + notFoundCode},
 	{credential.ErrUnavailable, http.StatusNotFound, typePrefix + notFoundCode},
+	{credential.ErrIDTaken, http.StatusConflict, typePrefix + idTakenCode},
 	{credential.ErrInvalidUse, http.StatusBadRequest, typePrefix + invalidCode},
 	{credential.ErrInvalidSpec, http.StatusBadRequest, typePrefix + invalidCode},
 	{credential.ErrUnknownKind, http.StatusBadRequest, typePrefix + invalidCode},
