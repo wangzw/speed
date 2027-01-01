@@ -24,6 +24,10 @@ import {
   expectPagerInside,
 } from '../test-utils/browser-overflow.js'
 import { chipsIn } from '../test-utils/audit.js'
+import {
+  expectInputsOnOneLine,
+  expectLabelsOnOutline,
+} from '../test-utils/filter-row.js'
 import { adminUiResources } from './resources.js'
 import type { AdminAuditRecord } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -262,6 +266,47 @@ describe('AuditPage filter bar layout in Chromium', () => {
     )
     expect(new Set(lefts).size).toBe(1)
     await expectNoHorizontalOverflow()
+  })
+
+  it('keeps the five fields on one line with their labels on the outline in a 1512×982 console shell', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve({ entries: [...RECORDS], next: '' }),
+        getAccount: () =>
+          Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
+      }),
+    )
+    renderWithProviders(
+      <AdminShell
+        routes={[
+          {
+            path: '/admin/audit',
+            view: () => <AuditPage />,
+            label: enUS.audit.title,
+          },
+        ]}
+        hasFeature={() => true}
+      >
+        <AuditPage />
+      </AdminShell>,
+      { operations, language: 'en-US' },
+    )
+    await screen.findAllByText('Ada Lovelace')
+    await document.fonts.ready
+    expectInputsOnOneLine([
+      enUS.audit.filters.since,
+      enUS.audit.filters.until,
+      enUS.audit.filters.action,
+      enUS.audit.filters.outcome,
+      enUS.audit.filters.actor,
+    ])
+    expectLabelsOnOutline([
+      enUS.audit.filters.action,
+      enUS.audit.filters.outcome,
+      enUS.audit.filters.actor,
+    ])
   })
 })
 

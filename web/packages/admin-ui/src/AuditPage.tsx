@@ -52,7 +52,7 @@ const EXPORT_APPLY_FIRST_ID = 'audit-export-apply-first'
 
 const EXPORT_NOTHING_ID = 'audit-export-nothing'
 
-const FILTER_FIELD_MIN_WIDTH = '14rem'
+const FILTER_FIELD_MIN_WIDTH = '13rem'
 
 interface ExportResult {
   readonly fileName: string
@@ -803,6 +803,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
                 size="small"
                 label={t('audit.filters.actor')}
                 placeholder={t('audit.filters.valuePlaceholder')}
+                slotProps={{ inputLabel: { shrink: true } }}
               />
             )}
           />

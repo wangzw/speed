@@ -226,6 +226,7 @@ export function AuditTermFilter({
             placeholder={value.length === 0 ? placeholder : undefined}
             slotProps={{
               ...params.slotProps,
+              inputLabel: { ...params.slotProps.inputLabel, shrink: true },
               htmlInput: {
                 ...params.slotProps.htmlInput,
                 onBlur: (event: FocusEvent<HTMLInputElement>) => {
