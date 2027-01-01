@@ -47,7 +47,9 @@ func refusedMount(err error) (sandbox.Mount, bool) {
 
 // ensureWorld is a fake daemon that keeps one container the way a daemon would: Ensure's creation
 // and start calls change what the next inspection answers. It sits on a prestartWorld for the
-// archive calls and is configured with one mount source, "src", bound to /srv/src.
+// archive calls and is configured with one mount source, "src", bound to /srv/src. A container
+// created without a sandbox identity is a probe: it gets the ID "probe-<n>", n counting the probes,
+// and leaves the kept container alone.
 type ensureWorld struct {
 	*prestartWorld
 	cfg  moduleConfig
@@ -58,6 +60,7 @@ type ensureWorld struct {
 	imagePresent bool
 	imageOS      string
 	imageArch    string
+	probes       int
 }
 
 func newEnsureWorld(t *testing.T, edit func(*moduleConfig)) *ensureWorld {
@@ -106,6 +109,10 @@ func newEnsureWorld(t *testing.T, edit func(*moduleConfig)) *ensureWorld {
 	})
 	w.d.on("ContainerCreate", func(c fakeCall) (any, error) {
 		opts := c.Args[0].(client.ContainerCreateOptions)
+		if _, ok := sandboxIDOf(opts.Config.Labels); !ok {
+			w.probes++
+			return client.ContainerCreateResult{ID: "probe-" + strconv.Itoa(w.probes)}, nil
+		}
 		w.current = &container.InspectResponse{
 			Image:      "sha256:the-image",
 			State:      &container.State{Status: container.StateCreated, StartedAt: ensureNeverStarted},
@@ -155,11 +162,17 @@ func (w *ensureWorld) ensureResult(inst sandbox.Instance) (sandbox.EnsureResult,
 
 func (w *ensureWorld) created() client.ContainerCreateOptions {
 	w.t.Helper()
-	calls := w.d.received("ContainerCreate")
-	if len(calls) != 1 {
-		w.t.Fatalf("%d containers were created, want 1", len(calls))
+	var created []client.ContainerCreateOptions
+	for _, c := range w.d.received("ContainerCreate") {
+		opts := c.Args[0].(client.ContainerCreateOptions)
+		if _, ok := sandboxIDOf(opts.Config.Labels); ok {
+			created = append(created, opts)
+		}
 	}
-	return calls[0].Args[0].(client.ContainerCreateOptions)
+	if len(created) != 1 {
+		w.t.Fatalf("%d containers of the sandbox were created, want 1", len(created))
+	}
+	return created[0]
 }
 
 func (w *ensureWorld) instance() sandbox.Instance {
@@ -1367,7 +1380,7 @@ func TestMountRefusalsCarryTheDeclaredMount(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newEnsureWorld(t, two)
-			w.d.fail("CopyFromContainer", daemonAnswer("Error response from daemon: "+tc.answer, errdefs.ErrInternal))
+			refuseContainerArchiveGet(w, daemonAnswer("Error response from daemon: "+tc.answer, errdefs.ErrInternal))
 			inst := w.instance()
 			inst.Mounts = mounts
 			_, err := w.ensure(inst)
@@ -1381,11 +1394,23 @@ func TestMountRefusalsCarryTheDeclaredMount(t *testing.T) {
 	}
 }
 
-// refusalOf runs Ensure for mounts on w while every archive-get meets the daemon's refusal of the
-// missing path named, and returns the mount the refusal carries.
+// refuseContainerArchiveGet makes every archive-get of the sandbox's container meet err, while the
+// container of a probe is read as before.
+func refuseContainerArchiveGet(w *ensureWorld, err error) {
+	get := w.d.handlers["CopyFromContainer"]
+	w.d.on("CopyFromContainer", func(c fakeCall) (any, error) {
+		if c.Args[0] != prestartContainer {
+			return get(c)
+		}
+		return nil, err
+	})
+}
+
+// refusalOf runs Ensure for mounts on w while every archive-get of the sandbox's container meets the
+// daemon's refusal of the missing path named, and returns the mount the refusal carries.
 func refusalOf(t *testing.T, w *ensureWorld, mounts []sandbox.Mount, named string) sandbox.Mount {
 	t.Helper()
-	w.d.fail("CopyFromContainer", daemonAnswer("Error response from daemon: cannot access path "+named+": lstat "+named+": no such file or directory", errdefs.ErrInternal))
+	refuseContainerArchiveGet(w, daemonAnswer("Error response from daemon: cannot access path "+named+": lstat "+named+": no such file or directory", errdefs.ErrInternal))
 	inst := w.instance()
 	inst.Mounts = mounts
 	_, err := w.ensure(inst)
@@ -1436,6 +1461,221 @@ func TestMountRefusalIsNotTiedThroughAParentSubPath(t *testing.T) {
 		if got := refusalOf(t, newEnsureWorld(t, nil), mounts, ensureSrcData+"/"+want.SubPath); got != want {
 			t.Errorf("a refusal of %s carries %+v, want %+v", want.SubPath, got, want)
 		}
+	}
+}
+
+// probeTrail lists in order the containers made without a sandbox identity, as "create" and their
+// mounts, every archive-get, as "read" and the container, and every container removal, as "remove"
+// and the container, up to and including the first archive-get of the sandbox's container.
+func probeTrail(w *ensureWorld) []string {
+	w.d.mu.Lock()
+	defer w.d.mu.Unlock()
+	var out []string
+	for _, c := range w.d.calls {
+		switch c.Method {
+		case "ContainerCreate":
+			opts := c.Args[0].(client.ContainerCreateOptions)
+			if _, ok := sandboxIDOf(opts.Config.Labels); ok {
+				continue
+			}
+			line := "create"
+			for _, m := range opts.HostConfig.Mounts {
+				line += " " + m.Source + ":" + m.Target
+				if m.VolumeOptions != nil {
+					line += ":" + m.VolumeOptions.Subpath
+				}
+			}
+			out = append(out, line)
+		case "CopyFromContainer":
+			out = append(out, "read "+c.Args[0].(string))
+			if c.Args[0] == prestartContainer {
+				return out
+			}
+		case "ContainerRemove":
+			out = append(out, "remove "+c.Args[0].(string))
+		}
+	}
+	return out
+}
+
+// TestEnsureProbesEachSubPathAloneBeforeTheArchiveGet checks the probes an instance with two mounts
+// or more, one with a sub-path, gets before its container is first read: their order, labels,
+// configuration, image and removal, how a refusal or a failed removal ends Ensure, and that a single
+// mount or mounts without a sub-path are not probed.
+func TestEnsureProbesEachSubPathAloneBeforeTheArchiveGet(t *testing.T) {
+	mounts := []sandbox.Mount{
+		{Source: "src", SubPath: "a", Target: "/one"},
+		{Source: "cache", Target: "/two"},
+		{Source: "cache", SubPath: "b/c", Target: "/three"},
+	}
+	run := func(t *testing.T, mounts []sandbox.Mount, edit func(*ensureWorld)) (*ensureWorld, []string, error) {
+		t.Helper()
+		w := newEnsureWorld(t, func(c *moduleConfig) { c.MountSources = map[string]string{"src": "/srv/src", "cache": "/srv/cache"} })
+		mountFS{}.dir("/one", "/two", "/three").install(w.d)
+		if edit != nil {
+			edit(w)
+		}
+		inst := w.instance()
+		inst.Mounts = mounts
+		_, err := w.ensure(inst)
+		return w, probeTrail(w), err
+	}
+	read := "read " + prestartContainer
+	probed := []string{
+		"create speed-prod-src-src:/one:a", "read probe-1", "remove probe-1",
+		"create speed-prod-src-cache:/three:b/c", "read probe-2", "remove probe-2",
+		read,
+	}
+	probeImages := func(w *ensureWorld) []string {
+		var out []string
+		for _, c := range w.d.received("ContainerCreate") {
+			if opts := c.Args[0].(client.ContainerCreateOptions); opts.Config.Labels[labelSandboxID] == "" {
+				out = append(out, opts.Config.Image)
+			}
+		}
+		return out
+	}
+
+	t.Run("each sub-path alone before the archive-get", func(t *testing.T) {
+		w, trail, err := run(t, mounts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(trail, probed) {
+			t.Errorf("calls = %q, want %q", trail, probed)
+		}
+		for _, c := range w.d.received("ContainerCreate") {
+			labels := c.Args[0].(client.ContainerCreateOptions).Config.Labels
+			if _, ok := sandboxIDOf(labels); !ok && labels[labelDeployment] != w.cfg.Deployment {
+				t.Errorf("a probe carries the labels %v, want the deployment %q", labels, w.cfg.Deployment)
+			}
+		}
+	})
+	t.Run("a refused probe ends Ensure before the archive-get", func(t *testing.T) {
+		named := ensureVolumes + "speed-prod-src-cache/_data/b/c"
+		_, trail, err := run(t, mounts, func(w *ensureWorld) {
+			get := w.d.handlers["CopyFromContainer"]
+			w.d.on("CopyFromContainer", func(c fakeCall) (any, error) {
+				if c.Args[0] == "probe-2" {
+					return nil, daemonAnswer("Error response from daemon: cannot access path "+named+": lstat "+named+": no such file or directory", errdefs.ErrInternal)
+				}
+				return get(c)
+			})
+		})
+		if got, ok := refusedMount(err); !errors.Is(err, sandbox.ErrMountNotAllowed) || !ok || got != mounts[2] {
+			t.Errorf("Ensure = %v carrying %+v, want the refusal of %+v", err, got, mounts[2])
+		}
+		if slices.Contains(trail, read) || len(trail) == 0 || trail[len(trail)-1] != "remove probe-2" {
+			t.Errorf("calls = %q, want the refused probe removed and no read of the sandbox's container", trail)
+		}
+	})
+	t.Run("a probe that cannot be removed fails Ensure", func(t *testing.T) {
+		_, trail, err := run(t, mounts, func(w *ensureWorld) { w.d.fail("ContainerRemove", errors.New("connection reset")) })
+		if !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+			t.Errorf("Ensure = %v, want ErrRuntimeUnavailable", err)
+		}
+		if slices.Contains(trail, read) {
+			t.Errorf("calls = %q, want no read of the sandbox's container", trail)
+		}
+	})
+	t.Run("a refused probe that cannot be removed carries both sentinels", func(t *testing.T) {
+		named := ensureSrcData + "/a"
+		_, trail, err := run(t, mounts, func(w *ensureWorld) {
+			get := w.d.handlers["CopyFromContainer"]
+			w.d.on("CopyFromContainer", func(c fakeCall) (any, error) {
+				if c.Args[0] == "probe-1" {
+					return nil, daemonAnswer("Error response from daemon: cannot access path "+named+": lstat "+named+": no such file or directory", errdefs.ErrInternal)
+				}
+				return get(c)
+			})
+			w.d.fail("ContainerRemove", errors.New("connection reset"))
+		})
+		got, ok := refusedMount(err)
+		if !errors.Is(err, sandbox.ErrMountNotAllowed) || !errors.Is(err, sandbox.ErrRuntimeUnavailable) || !ok || got != mounts[0] {
+			t.Errorf("Ensure = %v carrying %+v, want the refusal of %+v with ErrRuntimeUnavailable", err, got, mounts[0])
+		}
+		if slices.Contains(trail, read) {
+			t.Errorf("calls = %q, want no read of the sandbox's container", trail)
+		}
+	})
+	t.Run("a probe is read-only, not pre-filled, off the network, never started and removed with its volumes", func(t *testing.T) {
+		w, _, err := run(t, mounts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range w.d.received("ContainerCreate") {
+			opts := c.Args[0].(client.ContainerCreateOptions)
+			if opts.Config.Labels[labelSandboxID] != "" {
+				continue
+			}
+			ms := opts.HostConfig.Mounts
+			if len(ms) != 1 || !ms[0].ReadOnly || ms[0].VolumeOptions == nil || !ms[0].VolumeOptions.NoCopy || opts.HostConfig.NetworkMode != "none" {
+				t.Errorf("a probe is made with the network %q and mounts %+v, want network none and one read-only mount that is not pre-filled", opts.HostConfig.NetworkMode, ms)
+			}
+		}
+		if got := probeImages(w); !slices.Equal(got, []string{ensureImageName, ensureImageName}) {
+			t.Errorf("the probes of a new container use the images %q, want the instance's", got)
+		}
+		for _, c := range w.d.received("ContainerStart") {
+			if id := c.Args[0].(string); strings.HasPrefix(id, "probe-") {
+				t.Errorf("the probe %s was started", id)
+			}
+		}
+		removed := w.d.received("ContainerRemove")
+		if len(removed) != w.probes {
+			t.Errorf("%d removals for %d probes", len(removed), w.probes)
+		}
+		for _, c := range removed {
+			if opts := c.Args[1].(client.ContainerRemoveOptions); !opts.Force || !opts.RemoveVolumes {
+				t.Errorf("the probe %v is removed with %+v, want Force and RemoveVolumes", c.Args[0], opts)
+			}
+		}
+	})
+	t.Run("a probe that is already gone counts as removed", func(t *testing.T) {
+		_, trail, err := run(t, mounts, func(w *ensureWorld) { w.d.fail("ContainerRemove", errNoSuchObject) })
+		if err != nil {
+			t.Fatalf("Ensure = %v, want success", err)
+		}
+		if !slices.Equal(trail, probed) {
+			t.Errorf("calls = %q, want %q", trail, probed)
+		}
+	})
+	t.Run("a container that exists is probed with its own image before the archive-get", func(t *testing.T) {
+		const existing = "sha256:the-existing-image"
+		w, trail, err := run(t, mounts, func(w *ensureWorld) {
+			w.current = &container.InspectResponse{
+				Image:      existing,
+				State:      &container.State{Status: container.StateCreated, StartedAt: ensureNeverStarted},
+				Config:     &container.Config{Entrypoint: ensureCurrentEntrypoint()},
+				HostConfig: &container.HostConfig{},
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(trail, probed) {
+			t.Errorf("calls = %q, want %q", trail, probed)
+		}
+		if got := probeImages(w); !slices.Equal(got, []string{existing, existing}) {
+			t.Errorf("the probes use the images %q, want the container's %q", got, existing)
+		}
+	})
+	for _, tc := range []struct {
+		name   string
+		mounts []sandbox.Mount
+	}{
+		{"a single mount with a sub-path is not probed", mounts[:1]},
+		{"mounts without a sub-path are not probed", []sandbox.Mount{mounts[1], {Source: "src", Target: "/one"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, trail, err := run(t, tc.mounts, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{read}; !slices.Equal(trail, want) {
+				t.Errorf("calls = %q, want %q", trail, want)
+			}
+		})
 	}
 }
 

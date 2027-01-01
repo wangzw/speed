@@ -73,6 +73,21 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
   It negotiates no version, so the client's state does not change; it touches
   no container or volume and is not retried. The start does not ping: its first
   call is still the connectivity check.
+- **Sub-path probes.** When an instance has at least two mounts and one has a
+  sub-path, `Ensure` tries each mount with a sub-path alone before it first
+  reads the sandbox's container: a container of the image with that mount only
+  (read-only, not pre-filled, network `none`, never started) is made, read once
+  through the archive endpoint and force-removed. The daemon keeps the mounts it
+  laid for an archive call it refuses partway, and the source volume then
+  answers "volume has active mounts" until the daemon restarts; a single mount
+  has nothing laid before it. A refused probe fails `Ensure` with
+  `sandbox.ErrMountNotAllowed` carrying that mount's `Source`, `SubPath` and
+  `Target`, and the sandbox's container is not read; a probe that cannot be
+  removed adds that failure, wrapping `sandbox.ErrRuntimeUnavailable`, so a
+  refused one that cannot be removed carries both sentinels. A probe carries
+  the deployment label and no sandbox identity, so `Observe` does not list it.
+  Each probed mount costs three daemon calls, on a new container and on a
+  restart alike.
 - **Mount refusals that carry the mount.** Every error `Ensure` returns
   wrapping `sandbox.ErrMountNotAllowed` is inside a
   `sandbox.MountNotAllowedError`. An undeclared source carries the mount's

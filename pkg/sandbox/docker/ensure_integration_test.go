@@ -407,6 +407,43 @@ func TestMissingSubPathIsMountNotAllowed(t *testing.T) {
 	}
 }
 
+// TestMountRefusalLeavesTheSourceVolumeRemovable checks that when Ensure refuses one of six mounts of
+// the same source because its sub-path is missing while the five others' exist, removing the
+// sandbox as the manager does after a failed create leaves neither its container nor its record
+// volume, and the source volume can then be removed. The daemon lays a container's mounts in no
+// fixed order, so the five mounts that exist make it likely that one is laid before the refused one.
+func TestMountRefusalLeavesTheSourceVolumeRemovable(t *testing.T) {
+	t.Parallel()
+	b := subPathBed(t)
+	source, err := sourceVolumeName(b.cfg.Deployment, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("the source volume is %s", source)
+	var mounts []sandbox.Mount
+	for i := range 5 {
+		mounts = append(mounts, sandbox.Mount{Source: "repo", SubPath: "inside", Target: "/work" + strconv.Itoa(i)})
+	}
+	inst := b.instance(append(mounts, sandbox.Mount{Source: "repo", SubPath: "gone", Target: "/other"})...)
+	_, err = b.ensure(t, inst)
+	t.Logf("Ensure = %v", err)
+	if !errors.Is(err, sandbox.ErrMountNotAllowed) {
+		t.Fatalf("Ensure = %v, want ErrMountNotAllowed", err)
+	}
+	if err := b.rt.Remove(t.Context(), inst.SandboxID); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := b.cli.ContainerInspect(t.Context(), containerName(b.cfg.Deployment, inst.SandboxID), client.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
+		t.Errorf("the container exists after Remove: %v", err)
+	}
+	if _, err := b.cli.VolumeInspect(t.Context(), recordVolumeName(b.cfg.Deployment, inst.SandboxID), client.VolumeInspectOptions{}); !errdefs.IsNotFound(err) {
+		t.Errorf("the record volume exists after Remove: %v", err)
+	}
+	if _, err := b.cli.VolumeRemove(t.Context(), source, client.VolumeRemoveOptions{}); err != nil {
+		t.Errorf("removing the source volume %s: %v", source, err)
+	}
+}
+
 // TestSubPathThroughARelativeLinkInsideTheRootMounts checks that a sub-path reached through a
 // relative link that stays inside the root mounts, and that a read-only mount refuses writes.
 func TestSubPathThroughARelativeLinkInsideTheRootMounts(t *testing.T) {

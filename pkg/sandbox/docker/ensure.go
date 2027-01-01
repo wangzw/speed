@@ -34,8 +34,9 @@ const defaultRegistryHost = "docker.io"
 // A container that runs only gets the supervisor program put in, and its mounts are not judged
 // again. One that exists but does not run has its mount sources checked as for a creation; one of
 // those that was never started and whose main process is not the instance's current supervisor is
-// removed and made again, keeping the record volume. It is then prepared by
-// prepareContainerForStart, which inspects it, resolves its mount targets (never started) or
+// removed and made again, keeping the record volume. When the instance has two mounts or more and
+// one has a sub-path, probeSubPaths first tries each sub-path alone. The container is then prepared
+// by prepareContainerForStart, which inspects it, resolves its mount targets (never started) or
 // compares them with the record (started before) and only then puts anything into it, and is
 // started. A container that does not exist is made first: every mount source must be
 // declared and its volume must exist bound to the configured root, the image is pulled by the pull
@@ -55,8 +56,8 @@ const defaultRegistryHost = "docker.io"
 // before anything is put into the container.
 //
 // A refusal of the daemon that names a mount's sub-path comes back wrapping
-// sandbox.ErrMountNotAllowed, from the first archive-get before the start as well as from the
-// start, and so does its refusal to lay a mount below a level that is no longer a directory.
+// sandbox.ErrMountNotAllowed, from a probe and the first archive-get before the start as well as
+// from the start, and so does its refusal to lay a mount below a level that is no longer a directory.
 // A pull the daemon answered with an error wraps sandbox.ErrImageUnusable, one that failed without
 // an answer wraps sandbox.ErrRuntimeUnavailable. Every other failure of the daemon wraps
 // sandbox.ErrRuntimeUnavailable.
@@ -78,6 +79,7 @@ func (r *dockerRuntime) ensure(ctx context.Context, inst sandbox.Instance, mount
 	res, err := r.calls.ContainerInspect(ctx, inst.SandboxID, name)
 	var arch string
 	var neverStarted bool
+	image := inst.Image
 	switch {
 	case err == nil && res.Container.State != nil && res.Container.State.Running:
 		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
@@ -88,7 +90,8 @@ func (r *dockerRuntime) ensure(ctx context.Context, inst sandbox.Instance, mount
 		}
 		return r.ensureResult(inst, res.Container, arch)
 	case err == nil:
-		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
+		image = res.Container.Image
+		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, image); err != nil {
 			return sandbox.EnsureResult{}, err
 		}
 		if err = r.checkMountSources(ctx, inst, mountpoints); err != nil {
@@ -109,6 +112,9 @@ func (r *dockerRuntime) ensure(ctx context.Context, inst sandbox.Instance, mount
 		return sandbox.EnsureResult{}, err
 	}
 
+	if err = r.probeSubPaths(ctx, inst, image); err != nil {
+		return sandbox.EnsureResult{}, err
+	}
 	mounts := r.compareMountTargets
 	if neverStarted {
 		mounts = r.prepareMountTargets
@@ -234,6 +240,53 @@ func (r *dockerRuntime) checkMountSources(ctx context.Context, inst sandbox.Inst
 		mountpoints[source] = res.Volume.Mountpoint
 	}
 	return nil
+}
+
+// probeSubPaths tries each mount with a sub-path alone, in a container of image with the deployment
+// label and no sandbox identity, when the instance has two mounts or more and one has a sub-path; a
+// refusal carries its mount, and a probe that cannot be removed adds that failure to the error. It
+// must run before the sandbox's container is read: an archive call the daemon refuses partway
+// leaves the mounts laid before the refusal active, and no removal releases them.
+func (r *dockerRuntime) probeSubPaths(ctx context.Context, inst sandbox.Instance, image string) error {
+	if len(inst.Mounts) < 2 || !slices.ContainsFunc(inst.Mounts, func(m sandbox.Mount) bool { return m.SubPath != "" }) {
+		return nil
+	}
+	for _, m := range inst.Mounts {
+		if m.SubPath == "" {
+			continue
+		}
+		if err := r.probeSubPath(ctx, inst.SandboxID, image, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// probeSubPath makes, reads and removes the probe container of one mount for probeSubPaths.
+func (r *dockerRuntime) probeSubPath(ctx context.Context, sandboxID, image string, m sandbox.Mount) error {
+	volume, err := sourceVolumeName(r.deployment, m.Source)
+	if err != nil {
+		return &sandbox.MountNotAllowedError{Source: m.Source, SubPath: m.SubPath, Target: m.Target, Err: fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err)}
+	}
+	created, err := r.calls.ContainerCreate(ctx, sandboxID, client.ContainerCreateOptions{
+		Config: &container.Config{Image: image, Entrypoint: []string{"probe"}, Labels: deploymentLabels(r.deployment)},
+		HostConfig: &container.HostConfig{NetworkMode: "none", Mounts: []mount.Mount{{
+			Type: mount.TypeVolume, Source: volume, Target: m.Target, ReadOnly: true,
+			VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: m.SubPath},
+		}}},
+	})
+	if err != nil {
+		return err
+	}
+	_, _, err = r.prestartFirstHeader(ctx, sandboxID, created.ID, "/")
+	if err = mountLocationRefusal([]sandbox.Mount{m}, err); errors.Is(err, sandbox.ErrMountNotAllowed) {
+		err = &sandbox.MountNotAllowedError{Source: m.Source, SubPath: m.SubPath, Target: m.Target, Err: err}
+	}
+	removeErr := r.calls.ContainerRemove(ctx, sandboxID, created.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+	if removeErr != nil && !errdefs.IsNotFound(removeErr) {
+		return errors.Join(err, fmt.Errorf("removing the probe container %s: %w", created.ID, removeErr))
+	}
+	return err
 }
 
 // attributeMountRefusal returns err, which wraps sandbox.ErrMountNotAllowed, inside a

@@ -13,8 +13,8 @@ const (
 	// labelDeployment carries the configured deployment name. Containers, record volumes, mount
 	// source volumes and the networks the backend creates all carry it.
 	labelDeployment = "speed.sandbox.deployment"
-	// labelSandboxID carries the sandbox identity. Only containers and record volumes carry it, so
-	// a volume with this label is a record volume.
+	// labelSandboxID carries the sandbox identity. Only a sandbox's container and record volume
+	// carry it, so a volume with this label is a record volume.
 	labelSandboxID = "speed.sandbox.id"
 )
 
@@ -49,7 +49,7 @@ func sourceVolumeName(deployment, source string) (string, error) {
 }
 
 // deploymentLabels are the labels of an object that belongs to the deployment and to no sandbox:
-// a network or a mount source volume.
+// a network, a mount source volume or the probe container of a sub-path.
 func deploymentLabels(deployment string) map[string]string {
 	return map[string]string{labelDeployment: deployment}
 }
