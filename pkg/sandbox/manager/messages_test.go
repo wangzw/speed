@@ -55,8 +55,14 @@ func TestSettingsDeclareTheirTexts(t *testing.T) {
 	if len(items) != 14 {
 		t.Fatalf("the module declares %d settings, want 14", len(items))
 	}
-	if len(en) != 2*len(items) {
-		t.Errorf("the catalog holds %d entries, want %d", len(en), 2*len(items))
+	wantEntries := 2 * len(items)
+	for _, item := range items {
+		if item.RuleKey != "" {
+			wantEntries++
+		}
+	}
+	if len(en) != wantEntries {
+		t.Errorf("the catalog holds %d entries, want %d", len(en), wantEntries)
 	}
 	for name, item := range items {
 		key := settingsNamespace + "." + name
@@ -69,7 +75,11 @@ func TestSettingsDeclareTheirTexts(t *testing.T) {
 		if item.DescriptionKey != key+".description" {
 			t.Errorf("%s has description key %q, want %q", key, item.DescriptionKey, key+".description")
 		}
-		for _, text := range []string{item.TitleKey, item.DescriptionKey} {
+		texts := []string{item.TitleKey, item.DescriptionKey}
+		if item.RuleKey != "" {
+			texts = append(texts, item.RuleKey)
+		}
+		for _, text := range texts {
 			if en[text] == "" {
 				t.Errorf("the English catalog carries no non-empty entry for %q", text)
 			}

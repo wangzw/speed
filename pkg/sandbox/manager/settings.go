@@ -34,6 +34,17 @@ const (
 const (
 	minDefaultPIDs = 16
 	minRecordLimit = 16 << 20
+
+	minCancelGrace   = time.Second
+	maxCancelGrace   = 5 * time.Minute
+	minCallTimeout   = time.Second
+	maxCallTimeout   = 10 * time.Minute
+	minExecTimeout   = time.Second
+	maxExecTimeout   = 10 * time.Minute
+	minStartGrace    = 10 * time.Second
+	maxStartGrace    = time.Hour
+	minLeaseDuration = 10 * time.Second
+	maxLeaseDuration = time.Hour
 )
 
 // sandboxSettings mounts the fourteen settings; its field values are the
@@ -78,7 +89,7 @@ func pidsInDomain(v int64) bool { return v == 0 || v >= minDefaultPIDs }
 
 func timeoutInDomain(d time.Duration) bool { return d >= 0 }
 
-func cancelGraceInDomain(d time.Duration) bool { return d >= time.Second && d <= 5*time.Minute }
+func cancelGraceInDomain(d time.Duration) bool { return d >= minCancelGrace && d <= maxCancelGrace }
 
 func recordLimitInDomain(v int64) bool { return v >= minRecordLimit }
 
@@ -86,13 +97,15 @@ func fileLimitInDomain(v int64) bool { return v > 0 }
 
 func callLimitInDomain(v int64) bool { return v > 0 }
 
-func callTimeoutInDomain(d time.Duration) bool { return d >= time.Second && d <= 10*time.Minute }
+func callTimeoutInDomain(d time.Duration) bool { return d >= minCallTimeout && d <= maxCallTimeout }
 
-func execTimeoutInDomain(d time.Duration) bool { return d >= time.Second && d <= 10*time.Minute }
+func execTimeoutInDomain(d time.Duration) bool { return d >= minExecTimeout && d <= maxExecTimeout }
 
-func startGraceInDomain(d time.Duration) bool { return d >= 10*time.Second && d <= time.Hour }
+func startGraceInDomain(d time.Duration) bool { return d >= minStartGrace && d <= maxStartGrace }
 
-func leaseDurationInDomain(d time.Duration) bool { return d >= 10*time.Second && d <= time.Hour }
+func leaseDurationInDomain(d time.Duration) bool {
+	return d >= minLeaseDuration && d <= maxLeaseDuration
+}
 
 func settingItem(path, description string, domain settings.Domain) settings.Item {
 	return settings.Item{
@@ -103,6 +116,11 @@ func settingItem(path, description string, domain settings.Domain) settings.Item
 	}
 }
 
+func withRuleKey(item settings.Item, key string) settings.Item {
+	item.RuleKey = key
+	return item
+}
+
 func settingsSchema() settings.Schema {
 	return settings.Schema{
 		Namespace: settingsNamespace,
@@ -111,56 +129,56 @@ func settingsSchema() settings.Schema {
 			"max-sandboxes": settingItem(maxSandboxesPath,
 				"the most sandboxes running in the whole deployment, where zero means no limit; "+
 					"read at every create and resume",
-				settings.DomainOf("zero or a positive count", countInDomain)),
+				settings.IntegersAtLeast(0, countInDomain)),
 			"tenant-max-sandboxes": settingItem(tenantMaxSandboxesPath,
 				"the most sandboxes one tenant has running, where zero means no limit; read at "+
 					"every create and resume, and a tenant may hold its own value",
-				settings.DomainOf("zero or a positive count", countInDomain)),
+				settings.IntegersAtLeast(0, countInDomain)),
 			"default-cpu-millis": settingItem(defaultCPUMillisPath,
 				"the CPU limit in thousandths of a core taken when a declaration gives none, "+
 					"where zero means no limit; fixed on the sandbox at creation",
-				settings.DomainOf("zero or a positive count", countInDomain)),
+				settings.IntegersAtLeast(0, countInDomain)),
 			"default-memory-bytes": settingItem(defaultMemoryBytesPath,
 				"the memory limit in bytes taken when a declaration gives none, where zero means "+
 					"no limit; fixed on the sandbox at creation",
-				settings.DomainOf("zero or a positive count", countInDomain)),
-			"default-pids": settingItem(defaultPIDsPath,
+				settings.IntegersAtLeast(0, countInDomain)),
+			"default-pids": withRuleKey(settingItem(defaultPIDsPath,
 				"the process count limit taken when a declaration gives none, where zero means "+
 					"no limit; fixed on the sandbox at creation",
-				settings.DomainOf("zero or at least 16", pidsInDomain)),
+				settings.DomainOf("zero or at least 16", pidsInDomain)), defaultPIDsPath+".rule"),
 			"command-timeout": settingItem(commandTimeoutPath,
 				"the timeout taken when a command gives none, where zero means no limit; read "+
 					"when the command starts",
-				settings.DomainOf("zero or a positive duration", timeoutInDomain)),
+				settings.DurationsAtLeast(0, timeoutInDomain)),
 			"cancel-grace": settingItem(cancelGracePath,
 				"the grace between a request ending and the forced end, and the wait for the "+
 					"rest of the session after the first process exits; read when a command starts",
-				settings.DomainOf("the durations from one second to five minutes", cancelGraceInDomain)),
+				settings.DurationsBetween(minCancelGrace, maxCancelGrace, cancelGraceInDomain)),
 			"record-limit": settingItem(recordLimitPath,
 				"the total of the unread output of all commands in one sandbox, in bytes; read "+
 					"when a command starts",
-				settings.DomainOf("at least 16 MiB", recordLimitInDomain)),
+				settings.BytesAtLeast(minRecordLimit, recordLimitInDomain)),
 			"file-limit": settingItem(fileLimitPath,
 				"the size limit in bytes of a file written or read through the sandbox; read at "+
 					"every file write and read",
-				settings.DomainOf("a positive size", fileLimitInDomain)),
+				settings.BytesAtLeast(1, fileLimitInDomain)),
 			"call-limit": settingItem(callLimitPath,
 				"the size limit in bytes of one request a sandbox sends out and of its answer; "+
 					"read at every request",
-				settings.DomainOf("a positive size", callLimitInDomain)),
+				settings.BytesAtLeast(1, callLimitInDomain)),
 			"call-timeout": settingItem(callTimeoutPath,
 				"the time limit of a call handler on one request from a sandbox; read at every request",
-				settings.DomainOf("the durations from one second to ten minutes", callTimeoutInDomain)),
+				settings.DurationsBetween(minCallTimeout, maxCallTimeout, callTimeoutInDomain)),
 			"exec-timeout": settingItem(execTimeoutPath,
 				"the time limit of one short call to the supervisor; read at every call",
-				settings.DomainOf("the durations from one second to ten minutes", execTimeoutInDomain)),
+				settings.DurationsBetween(minExecTimeout, maxExecTimeout, execTimeoutInDomain)),
 			"start-grace": settingItem(startGracePath,
 				"how long a command may take from its latest start attempt to appear in the "+
 					"sandbox; read at every state query",
-				settings.DomainOf("the durations from ten seconds to one hour", startGraceInDomain)),
+				settings.DurationsBetween(minStartGrace, maxStartGrace, startGraceInDomain)),
 			"lease-duration": settingItem(leaseDurationPath,
 				"the period of one lease on a sandbox; read at every acquisition",
-				settings.DomainOf("the durations from ten seconds to one hour", leaseDurationInDomain)),
+				settings.DurationsBetween(minLeaseDuration, maxLeaseDuration, leaseDurationInDomain)),
 		},
 	}
 }

@@ -159,6 +159,16 @@ func TestSettingsDeclareFourteenItems(t *testing.T) {
 		if item.TenantAccess != settings.TenantNone {
 			t.Errorf("%s declares a tenant surface, want none", name)
 		}
+		wantRuleKey := ""
+		if name == "default-pids" {
+			wantRuleKey = "sandbox.manager.default-pids.rule"
+		}
+		if item.RuleKey != wantRuleKey {
+			t.Errorf("%s has rule key %q, want %q", name, item.RuleKey, wantRuleKey)
+		}
+	}
+	if minDefaultPIDs != 16 {
+		t.Errorf("minDefaultPIDs is %d, want 16, the number the default-pids rule text names", minDefaultPIDs)
 	}
 	if schema.Namespace != "sandbox.manager" || len(schema.Mounts) != 1 || schema.Mounts[0].Path != "" {
 		t.Fatalf("the schema is %+v, want one mount at the root of sandbox.manager", schema)
@@ -173,6 +183,46 @@ func TestSettingsDeclareFourteenItems(t *testing.T) {
 	}
 	if mounted, ok := schema.Mounts[0].Value.(*sandboxSettings); !ok || *mounted != wantDefaults {
 		t.Errorf("the mounted value is %+v, want the declared defaults", schema.Mounts[0].Value)
+	}
+}
+
+// TestSettingsDeclareStructuredRules checks the kind and bounds each item's
+// domain declares; default-pids keeps a text rule.
+func TestSettingsDeclareStructuredRules(t *testing.T) {
+	type rule struct {
+		kind   settings.RuleKind
+		lo, hi any
+	}
+	const sec = time.Second
+	want := map[string]rule{
+		"max-sandboxes":        {settings.RuleIntegersAtLeast, int64(0), nil},
+		"tenant-max-sandboxes": {settings.RuleIntegersAtLeast, int64(0), nil},
+		"default-cpu-millis":   {settings.RuleIntegersAtLeast, int64(0), nil},
+		"default-memory-bytes": {settings.RuleIntegersAtLeast, int64(0), nil},
+		"default-pids":         {settings.RuleText, nil, nil},
+		"command-timeout":      {settings.RuleDurationsAtLeast, time.Duration(0), nil},
+		"cancel-grace":         {settings.RuleDurationsBetween, sec, 5 * time.Minute},
+		"record-limit":         {settings.RuleBytesAtLeast, int64(16 << 20), nil},
+		"file-limit":           {settings.RuleBytesAtLeast, int64(1), nil},
+		"call-limit":           {settings.RuleBytesAtLeast, int64(1), nil},
+		"call-timeout":         {settings.RuleDurationsBetween, sec, 10 * time.Minute},
+		"exec-timeout":         {settings.RuleDurationsBetween, sec, 10 * time.Minute},
+		"start-grace":          {settings.RuleDurationsBetween, 10 * sec, time.Hour},
+		"lease-duration":       {settings.RuleDurationsBetween, 10 * sec, time.Hour},
+	}
+	items := settingsSchema().Items
+	for name, w := range want {
+		item, ok := items[name]
+		if !ok {
+			t.Errorf("the schema declares no item %q", name)
+			continue
+		}
+		if got := item.Domain.Kind(); got != w.kind {
+			t.Errorf("%s has rule kind %q, want %q", name, got, w.kind)
+		}
+		if lo, hi := item.Domain.Bounds(); lo != w.lo || hi != w.hi {
+			t.Errorf("%s has bounds (%v, %v), want (%v, %v)", name, lo, hi, w.lo, w.hi)
+		}
 	}
 }
 

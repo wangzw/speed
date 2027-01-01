@@ -582,7 +582,7 @@ const (
 | `start-grace` | 一条命令从最近一次尝试启动到在沙箱里出现的宽限 | 时长 | `1m` | `10s` 到 `1h` | 每次状态查询 |
 | `lease-duration` | 一次占有的期限 | 时长 | `2m` | `10s` 到 `1h` | 每次取得占有 |
 
-只有 `tenant-max-sandboxes` 可以按租户取值，其余各项只取全局层的值。设置缺席时各项取声明默认值；缺席指装配里没有设置模块，与读取失败不同。取值域随各项一起声明（`settings.DomainOf`，见 [settings](settings/design-settings.md) 的声明接口）：设置模块在落库之前拒绝越域的写入，本模块读取时再判一次。“何时取定”一列说明一次改动对谁生效：创建时取定的资源上限不影响已有的沙箱，命令启动时取定的各项不影响运行中的命令，调低并发上限不停止运行中的沙箱（REQ-sandbox-071）。判定命令没有启动所用的宽限取 `start-grace` 与 `exec-timeout` 中较大的一个，由 `sandbox.manager` 在每次状态查询时算出：宽限小于一次调用的时限时，一次尚未超时的 `run` 调用会被判为没有启动。
+只有 `tenant-max-sandboxes` 可以按租户取值，其余各项只取全局层的值。设置缺席时各项取声明默认值；缺席指装配里没有设置模块，与读取失败不同。取值域随各项一起声明：数量、时长与字节数的界由结构化构造函数声明，界与谓词共用同一个常量；`default-pids` 的“零或不小于下限”用 `settings.DomainOf` 声明文本规则并配 `RuleKey`（见 [settings](settings/design-settings.md) 的声明接口）。设置模块在落库之前拒绝越域的写入，本模块读取时再判一次。“何时取定”一列说明一次改动对谁生效：创建时取定的资源上限不影响已有的沙箱，命令启动时取定的各项不影响运行中的命令，调低并发上限不停止运行中的沙箱（REQ-sandbox-071）。判定命令没有启动所用的宽限取 `start-grace` 与 `exec-timeout` 中较大的一个，由 `sandbox.manager` 在每次状态查询时算出：宽限小于一次调用的时限时，一次尚未超时的 `run` 调用会被判为没有启动。
 
 `sandbox.docker` 的配置里，`deployment` 只含小写字母、数字与连字符，长度不超过 32；`publish-address` 是一个 IP 地址的字面量；`pull` 取 `missing` 或 `always`；`mount-sources` 的源名只含小写字母、数字、连字符与下划线，根目录是绝对路径。不满足时启动以 `ErrInvalidConfig` 失败。
 

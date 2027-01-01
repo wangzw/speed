@@ -7,6 +7,7 @@
   "sandbox.manager.default-cpu-millis.description": "The CPU limit, in thousandths of a core, taken when a sandbox declaration gives none. Zero means no limit, and a negative value is refused. It is fixed on the sandbox at creation and does not change existing sandboxes.",
   "sandbox.manager.default-memory-bytes.title": "Default memory limit",
   "sandbox.manager.default-memory-bytes.description": "The memory limit, in bytes, taken when a sandbox declaration gives none. Zero means no limit, and a negative value is refused. It is fixed on the sandbox at creation and does not change existing sandboxes.",
+  "sandbox.manager.default-pids.rule": "0, or integers of at least 16",
   "sandbox.manager.default-pids.title": "Default process count limit",
   "sandbox.manager.default-pids.description": "The process count limit taken when a sandbox declaration gives none. Zero means no limit; any other value must be at least 16. It is fixed on the sandbox at creation and does not change existing sandboxes.",
   "sandbox.manager.command-timeout.title": "Default command timeout",

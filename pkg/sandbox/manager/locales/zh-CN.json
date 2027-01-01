@@ -7,6 +7,7 @@
   "sandbox.manager.default-cpu-millis.description": "沙箱声明没有给出 CPU 上限时取的值，单位是千分之一核。0 表示不设上限，不接受负数。创建时落在沙箱上，不影响已有的沙箱。",
   "sandbox.manager.default-memory-bytes.title": "默认内存上限",
   "sandbox.manager.default-memory-bytes.description": "沙箱声明没有给出内存上限时取的值，单位是字节。0 表示不设上限，不接受负数。创建时落在沙箱上，不影响已有的沙箱。",
+  "sandbox.manager.default-pids.rule": "0，或不小于 16 的整数",
   "sandbox.manager.default-pids.title": "默认进程数上限",
   "sandbox.manager.default-pids.description": "沙箱声明没有给出进程数上限时取的值。0 表示不设上限，其余取值不得小于 16。创建时落在沙箱上，不影响已有的沙箱。",
   "sandbox.manager.command-timeout.title": "命令的默认超时",
