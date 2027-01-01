@@ -48,7 +48,8 @@ func (m *product) handleMemberList(ctx context.Context, in memberListInput) (Aut
 		return AuthnAdminMemberList{}, m.bad()
 	}
 	query := authn.MemberQuery{
-		Page:  authn.Page{Limit: in.Limit, After: in.After},
+		Limit: in.Limit,
+		After: in.After,
 		Query: in.Query,
 		Kind:  authn.KindUser,
 	}

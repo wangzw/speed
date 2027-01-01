@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
@@ -288,12 +289,5 @@ func (m *product) groupList() string {
 	if len(m.groups) == 0 {
 		return "none"
 	}
-	out := ""
-	for i, g := range m.groups {
-		if i > 0 {
-			out += ", "
-		}
-		out += g
-	}
-	return out
+	return strings.Join(m.groups, ", ")
 }
