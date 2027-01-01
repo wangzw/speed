@@ -810,41 +810,164 @@ const VIEWPORTS = [
 ] as const
 
 describe('the organization row and its submenu', () => {
-  for (const viewport of VIEWPORTS) {
-    it(`opens the submenu beside the row inside the ${viewport.name} viewport, free of accessibility violations`, async () => {
-      await page.viewport(viewport.width, viewport.height)
-      renderAccountEntry({
-        organizations: ORGANIZATIONS,
-        organizationItems: ORGANIZATION_ITEMS,
-      })
-      const trigger = await screen.findByTestId('account-entry-trigger')
-      const menu = await openSettledAccountMenu(trigger)
-      const mainPaper = menu.parentElement as HTMLElement
-      insideViewport(mainPaper)
-      expect(await axeFindings(mainPaper)).toEqual([])
-
-      const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
-      row.focus()
-      await userEvent.setup().keyboard('{ArrowRight}')
-      const submenu = await screen.findByRole('menu', {
-        name: tDemo('userMenu.organizations'),
-      })
-      const paper = submenu.parentElement as HTMLElement
-      await waitFor(() => expect(getComputedStyle(paper).opacity).toBe('1'))
-      insideViewport(paper)
-      expect(await axeFindings(paper)).toEqual([])
-      expect(
-        within(submenu)
-          .getAllByRole('menuitem')
-          .map(visibleLabel),
-      ).toEqual(['Globex', tDemo('organization.create')])
-      if (viewport.name === 'laptop') {
-        expect(paper.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-          row.getBoundingClientRect().right - TOLERANCE,
-        )
-      }
+  it('opens the submenu beside the menu paper inside the laptop viewport, free of accessibility violations', async () => {
+    await page.viewport(1512, 982)
+    renderAccountEntry({
+      organizations: ORGANIZATIONS,
+      organizationItems: ORGANIZATION_ITEMS,
     })
-  }
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const mainPaper = menu.parentElement as HTMLElement
+    insideViewport(mainPaper)
+    expect(await axeFindings(mainPaper)).toEqual([])
+
+    const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
+    row.focus()
+    await userEvent.setup().keyboard('{ArrowRight}')
+    const submenu = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    const paper = submenu.parentElement as HTMLElement
+    await waitFor(() => expect(getComputedStyle(paper).opacity).toBe('1'))
+    insideViewport(paper)
+    expect(await axeFindings(paper)).toEqual([])
+    expect(
+      within(submenu)
+        .getAllByRole('menuitem')
+        .map(visibleLabel),
+    ).toEqual(['Globex', tDemo('organization.create')])
+    expect(paper.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      mainPaper.getBoundingClientRect().right - TOLERANCE,
+    )
+  })
+
+  it('expands the organization list in place inside the menu paper in the mobile viewport, covering no row, free of accessibility violations', async () => {
+    await page.viewport(390, 844)
+    renderAccountEntry({
+      notifications: true,
+      organizations: ORGANIZATIONS,
+      organizationItems: ORGANIZATION_ITEMS,
+    })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const mainPaper = menu.parentElement as HTMLElement
+    const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
+    const messages = within(menu)
+      .getByText(tDemo('userMenu.messages'))
+      .closest('[role="menuitem"]') as HTMLElement
+
+    await userEvent.setup().click(row)
+    const list = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    const listPaper = list.closest('.MuiPaper-root') as HTMLElement
+    await waitFor(() => expect(getComputedStyle(listPaper).opacity).toBe('1'))
+    expect(
+      within(list)
+        .getAllByRole('menuitem')
+        .map(visibleLabel),
+    ).toEqual(['Globex', tDemo('organization.create')])
+    const outer = mainPaper.getBoundingClientRect()
+    const inner = list.getBoundingClientRect()
+    expect(inner.left).toBeGreaterThanOrEqual(outer.left - TOLERANCE)
+    expect(inner.right).toBeLessThanOrEqual(outer.right + TOLERANCE)
+    expect(inner.top).toBeGreaterThanOrEqual(outer.top - TOLERANCE)
+    expect(inner.bottom).toBeLessThanOrEqual(outer.bottom + TOLERANCE)
+    insideViewport(mainPaper)
+    for (const item of [row, messages]) {
+      const rect = item.getBoundingClientRect()
+      const y = (rect.top + rect.bottom) / 2
+      for (const x of [rect.left + 2, (rect.left + rect.right) / 2, rect.right - 2]) {
+        expect(
+          item.contains(document.elementFromPoint(x, y)),
+          `${visibleLabel(item)} is covered at x=${px(x)}`,
+        ).toBe(true)
+      }
+    }
+    expect(await axeFindings(mainPaper)).toEqual([])
+  })
+
+  it('moves focus into the in-place list and keeps the arrows inside it, then hands focus back to the row on Escape or a second click, in the mobile viewport', async () => {
+    await page.viewport(390, 844)
+    renderAccountEntry({
+      organizations: {
+        ...ORGANIZATIONS,
+        tenants: [
+          ...ORGANIZATIONS.tenants,
+          { id: 'zeta', name: 'Zeta', displayName: 'Zeta' },
+        ],
+      },
+    })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const user = userEvent.setup()
+    const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
+    const organizationList = (): HTMLElement | null =>
+      screen.queryByRole('menu', { name: tDemo('userMenu.organizations') })
+    row.focus()
+
+    await user.keyboard('{Enter}')
+    const list = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    expect(menu.contains(list), 'the list opens inside the account menu').toBe(
+      true,
+    )
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(row).toHaveAttribute('aria-controls', list.id)
+    const items = within(list).getAllByRole('menuitem')
+    await waitFor(() => expect(items[0]).toHaveFocus())
+    await user.keyboard('{ArrowUp}')
+    expect(items[items.length - 1]).toHaveFocus()
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    expect(items[1]).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(row).toHaveFocus())
+    expect(organizationList()).toBeNull()
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    expect(row).not.toHaveAttribute('aria-controls')
+    expect(screen.getByRole('menu')).toBe(menu)
+
+    await user.click(row)
+    const reopened = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    await waitFor(() =>
+      expect(within(reopened).getAllByRole('menuitem')[0]).toHaveFocus(),
+    )
+    await user.click(row)
+    await waitFor(() => expect(organizationList()).toBeNull())
+    expect(row).toHaveFocus()
+    expect(screen.getByRole('menu')).toBe(menu)
+  })
+
+  it('collapses the in-place list with ArrowLeft and hands focus back to the row in the mobile viewport', async () => {
+    await page.viewport(390, 844)
+    renderAccountEntry({ organizations: ORGANIZATIONS })
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+    const user = userEvent.setup()
+    const row = within(menu).getByRole('menuitem', { name: 'Acme Inc.' })
+    row.focus()
+
+    await user.keyboard('{ArrowRight}')
+    const list = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    await waitFor(() =>
+      expect(within(list).getAllByRole('menuitem')[0]).toHaveFocus(),
+    )
+    await user.keyboard('{ArrowLeft}')
+
+    await waitFor(() => expect(row).toHaveFocus())
+    expect(
+      screen.queryByRole('menu', { name: tDemo('userMenu.organizations') }),
+    ).toBeNull()
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('menu')).toBe(menu)
+  })
 
   it('draws the focus ring of a menu item inside the menu paper, which clips whatever falls outside it', async () => {
     await page.viewport(1512, 982)
@@ -1049,6 +1172,46 @@ describe('the organization submenu in the narrow-viewport drawer', () => {
     await waitFor(() => expect(drawer).not.toBeVisible())
     expect(document.activeElement).not.toBe(document.body)
     expect(document.activeElement).toBeVisible()
+  })
+
+  it('places the account menu again as the organization list expands, keeping its paper on screen above the account row', async () => {
+    bindRequestFn(<T,>(path: string): Promise<T> => {
+      if (path === '/api/v1/auth/me/tenants') {
+        return Promise.resolve({
+          tenants: [
+            { name: 'acme', display_name: 'Acme Inc.', kind: 'business' },
+            { name: 'globex', display_name: 'Globex', kind: 'business' },
+            { name: 'initech', display_name: 'Initech', kind: 'business' },
+            { name: 'umbrella', display_name: 'Umbrella', kind: 'business' },
+            { name: 'system', display_name: 'Platform', kind: 'business' },
+          ],
+        } as T)
+      }
+      return Promise.reject(new Error(`unexpected request: ${path}`))
+    })
+    await page.viewport(390, 844)
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: layoutEn.appShell.openNav }),
+    )
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const drawer = trigger.closest('.MuiDrawer-paper') as HTMLElement
+    await waitFor(() => expect(getComputedStyle(drawer).transform).toBe('none'))
+    const menu = await openSettledAccountMenu(trigger)
+    const paper = menu.parentElement as HTMLElement
+    const closedBottom = paper.getBoundingClientRect().bottom
+
+    await user.click(within(menu).getByRole('menuitem', { name: 'Acme Inc.' }))
+    const list = await screen.findByRole('menu', {
+      name: tDemo('userMenu.organizations'),
+    })
+    expect(within(list).getAllByRole('menuitem').length).toBeGreaterThanOrEqual(4)
+
+    const bottom = paper.getBoundingClientRect().bottom
+    expect(bottom).toBeLessThanOrEqual(window.innerHeight + TOLERANCE)
+    expect(Math.abs(bottom - closedBottom)).toBeLessThanOrEqual(TOLERANCE)
+    insideViewport(paper)
   })
 })
 

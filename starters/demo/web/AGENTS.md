@@ -167,7 +167,10 @@ program beside this directory embeds with `go:embed` and serves through
   opens a submenu on its right (`ArrowRight` opens it, `ArrowLeft` and `Escape`
   close it, picking an organization or the create entry closes both menus and
   the narrow viewport's drawer) holding the other
-  organizations and the create entry; with one organization, and while
+  organizations and the create entry. Below the theme's `sm` breakpoint the
+  submenu expands in place under the row, inside the account menu, and
+  `Escape`, `ArrowLeft` or a second click on the row collapses it, returning
+  focus to the row with the account menu still open. With one organization, and while
   impersonating, it is a plain context row (an impersonation states only the
   granted organization, by its tenant identifier when the roster does not
   carry it). The row is not rendered while the identity is settling, while an

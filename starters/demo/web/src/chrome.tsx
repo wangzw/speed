@@ -1,15 +1,18 @@
-import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react'
-import type { ReactElement, ReactNode } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
+import MenuList from '@mui/material/MenuList'
+import type { PopoverActions } from '@mui/material/Popover'
 import { useTheme } from '@mui/material/styles'
 import type { SxProps, Theme } from '@mui/material/styles'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import { evictTenantQueries, useAuthState } from '@speed/auth-core'
 import { ImpersonationEndMenuItem } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
@@ -552,6 +555,7 @@ function AccountMenuItems({
   destination,
   unread,
   messages,
+  menuActions,
 }: {
   readonly onNavigate: (path: string) => void
   readonly onSignOut: () => void
@@ -563,6 +567,7 @@ function AccountMenuItems({
   readonly destination?: AccountMenuDestination
   readonly unread?: NotificationUnread
   readonly messages: boolean
+  readonly menuActions?: RefObject<PopoverActions | null>
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
   const notificationsShown =
@@ -592,6 +597,7 @@ function AccountMenuItems({
             organizations={organizations}
             onDismiss={onDismiss ?? onClose}
             itemSx={itemSx}
+            menuActions={menuActions}
           />
           <Divider sx={{ my: 1 }} />
         </>
@@ -765,17 +771,28 @@ function OrganizationMenuEntry({
   organizations,
   onDismiss,
   itemSx,
+  menuActions,
 }: {
   readonly organizations: AccountMenuOrganizations
   readonly onDismiss: () => void
   readonly itemSx?: typeof accountMenuItemSx
+  readonly menuActions?: RefObject<PopoverActions | null>
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
   const [expanded, setExpanded] = useState(false)
+  const beside = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'), {
+    noSsr: true,
+  })
   const rowRef = useRef<HTMLLIElement | null>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
   const submenuId = useId()
-  useInertBackground(expanded, submenuRef)
+  useInertBackground(expanded && beside, submenuRef)
+  useLayoutEffect(() => {
+    // Popover places the menu only as it opens, so a list growing in place would push it off screen.
+    if (!beside) {
+      menuActions?.current?.updatePosition()
+    }
+  }, [beside, expanded, menuActions])
   const personalOrganization = usePersonalOrganization()
   const options: readonly TenantOption[] = organizations.tenants.map(
     (tenant) => ({
@@ -818,6 +835,44 @@ function OrganizationMenuEntry({
     setExpanded(false)
     onDismiss()
   }
+  const handleListKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key === 'ArrowLeft' || (!beside && event.key === 'Escape')) {
+      event.preventDefault()
+      setExpanded(false)
+      if (!beside) {
+        // Stopped here, the Escape leaves the account menu around the list open.
+        event.stopPropagation()
+        rowRef.current?.focus()
+      }
+    }
+    // MenuList's type-ahead ignores defaultPrevented, so a letter would also move the parent menu's focus.
+    if (event.key.length === 1 && event.key !== ' ') {
+      event.stopPropagation()
+    }
+  }
+  const listItems = (
+    <>
+      <TenantMenuItems
+        tenants={others}
+        currentTenantId={null}
+        itemSx={itemSx}
+        leading={(tenant) => (
+          <Box component="span" sx={accountMenuItemIconSx}>
+            <OrganizationTile name={tenant.name} />
+          </Box>
+        )}
+        onDismiss={dismissAll}
+        onSelect={organizations.onSelect}
+      />
+      {organizations.createHref === undefined ? null : (
+        <CreateOrganizationMenuItem
+          href={organizations.createHref}
+          onDismiss={dismissAll}
+          itemSx={itemSx}
+        />
+      )}
+    </>
+  )
   return (
     <>
       <MenuItem
@@ -826,7 +881,7 @@ function OrganizationMenuEntry({
         aria-haspopup="menu"
         aria-expanded={expanded}
         aria-controls={expanded ? submenuId : undefined}
-        onClick={() => setExpanded(true)}
+        onClick={() => setExpanded(!expanded)}
         onKeyDown={(event) => {
           if (event.key === 'ArrowRight') {
             event.preventDefault()
@@ -844,7 +899,11 @@ function OrganizationMenuEntry({
           width={18}
           height={18}
           fill="currentColor"
-          sx={{ flex: '0 0 auto', color: 'text.secondary' }}
+          sx={{
+            flex: '0 0 auto',
+            color: 'text.secondary',
+            transform: beside ? undefined : `rotate(${expanded ? -90 : 90}deg)`,
+          }}
         >
           <path d="M9 6.5 14.5 12 9 17.5z" />
         </Box>
@@ -853,7 +912,7 @@ function OrganizationMenuEntry({
         ref={submenuRef}
         id={submenuId}
         anchorEl={rowRef.current}
-        open={expanded}
+        open={expanded && beside}
         onClose={() => setExpanded(false)}
         anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
@@ -861,37 +920,24 @@ function OrganizationMenuEntry({
           paper: { sx: accountMenuPaperSx },
           list: { 'aria-label': t('userMenu.organizations') },
         }}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowLeft') {
-            event.preventDefault()
-            setExpanded(false)
-          }
-          // MenuList's type-ahead ignores defaultPrevented, so a letter would also move the parent menu's focus.
-          if (event.key.length === 1 && event.key !== ' ') {
-            event.stopPropagation()
-          }
-        }}
+        onKeyDown={handleListKeyDown}
       >
-        <TenantMenuItems
-          tenants={others}
-          currentTenantId={null}
-          itemSx={itemSx}
-          leading={(tenant) => (
-            <Box component="span" sx={accountMenuItemIconSx}>
-              <OrganizationTile name={tenant.name} />
-            </Box>
-          )}
-          onDismiss={dismissAll}
-          onSelect={organizations.onSelect}
-        />
-        {organizations.createHref === undefined ? null : (
-          <CreateOrganizationMenuItem
-            href={organizations.createHref}
-            onDismiss={dismissAll}
-            itemSx={itemSx}
-          />
-        )}
+        {listItems}
       </Menu>
+      {expanded && !beside ? (
+        <Box component="li" role="none">
+          <MenuList
+            id={submenuId}
+            aria-label={t('userMenu.organizations')}
+            autoFocusItem
+            disablePadding
+            onKeyDown={handleListKeyDown}
+            sx={{ pl: 2 }}
+          >
+            {listItems}
+          </MenuList>
+        </Box>
+      ) : null}
       {organizations.notice}
     </>
   )
@@ -952,6 +998,7 @@ export function AccountEntry({
   const menuRef = useRef<HTMLDivElement>(null)
   const entryRef = useRef<HTMLDivElement>(null)
   const menuGap = Number.parseFloat(useTheme().spacing(1))
+  const menuActions = useRef<PopoverActions>(null)
   useInertBackground(menuOpen, menuRef)
   const [switchedTenant, setSwitchedTenant] = useState<string | null>(null)
   const personalOrganization = usePersonalOrganization()
@@ -1081,6 +1128,7 @@ export function AccountEntry({
       </Box>
       <Menu
         ref={menuRef}
+        action={menuActions}
         id={menuId}
         anchorEl={anchorEl}
         open={menuOpen}
@@ -1103,6 +1151,7 @@ export function AccountEntry({
           onClose={closeMenu}
           onDismiss={dismissSurface}
           itemSx={accountMenuItemSx}
+          menuActions={menuActions}
           organizationItems={organizationItems}
           organizations={
             organizations === undefined
