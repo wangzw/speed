@@ -242,17 +242,17 @@ To run this package alone, from `pkg/`:
 go test -race ./authn/admin/...
 ```
 
-The tests need no database: they drive the handlers over a `mounttest.Mounter`
-and stand the capabilities in with fakes that count their calls, so a case can
-assert that an action that was not authorized, or whose audit did not land, was
-never carried out.
+The tests need nothing but the Go toolchain. Most drive the handlers over a
+`mounttest.Mounter` and stand the capabilities in with fakes that count their
+calls, so a case can assert that an action that was not authorized, or whose
+audit did not land, was never carried out.
 
-The property that the mandatory audit is written outside the transaction has no
-test here, and none is possible: this module is a handler that sits on top of the
-capabilities and holds no transaction of its own, so the mandatory audit is
-written before the capability is called and is never inside a transaction this
-module did not open. The property is structural for a handler-only module and is
-held where a transaction is actually held — the impersonation module, whose
-`Start` opens a record transaction and which carries a SQLite file-database test
-for exactly that reason. A management write over a SQLite file database is
-exercised by a host's assembly tests, not by this package's.
+The property that the mandatory audit is written outside any transaction is held
+on a SQLite file database, whose one writer the capabilities and the audit
+journal share: `TestManagementWritesLandWithTheirAuditOnASingleWriterDatabase`
+drives the module with the real audit journal and stand-in account and
+membership capabilities that each write in a transaction of their own on that
+file, and asserts that creating an account and writing and removing a membership
+succeed and leave their mandatory audit rows. A handler that held one
+transaction across the audit and the write would wait on its own write lock
+until the busy timeout and answer 503.

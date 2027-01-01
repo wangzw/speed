@@ -43,7 +43,7 @@
 | [authn-serviceaccount](design-authn-serviceaccount.md) | 已实现 |
 | [authn-sso](design-authn-sso.md) | 已实现 |
 | [authn-impersonation](design-authn-impersonation.md) | 已实现 |
-| [authn-admin](design-authn-admin.md) | 部分实现 |
+| [authn-admin](design-authn-admin.md) | 已实现 |
 | [authn-config](design-authn-config.md) | 已实现 |
 | [authn-events](design-authn-events.md) | 已实现 |
 | [authn-failure](design-authn-failure.md) | 已实现 |
