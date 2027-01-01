@@ -698,6 +698,7 @@ function TotpFields({
           <ActionButton
             type="button"
             emphasis="primary"
+            fullWidth
             busy={busy}
             unavailable={value.trim() === ''}
             unavailableReason={t('signInFlow.totpCodeRequired')}
@@ -874,6 +875,7 @@ function PasskeyFields({
           <ActionButton
             type="button"
             emphasis="primary"
+            fullWidth
             busy={busy}
             onClick={() => void run()}
           >
@@ -1003,7 +1005,7 @@ function ChallengeFields({
               {t('signInFlow.cancelSignIn')}
             </ActionButton>
           )}
-          <ActionButton type="submit" emphasis="primary" busy={busy}>
+          <ActionButton type="submit" emphasis="primary" fullWidth busy={busy}>
             {submit}
           </ActionButton>
         </>
@@ -1209,7 +1211,7 @@ function SignupAccountFields({
                 {t('signInFlow.cancelSignIn')}
               </ActionButton>
             )}
-            <ActionButton type="submit" emphasis="primary" busy={busy}>
+            <ActionButton type="submit" emphasis="primary" fullWidth busy={busy}>
               {submit}
             </ActionButton>
           </>

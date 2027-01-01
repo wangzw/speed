@@ -397,6 +397,7 @@ export function PasswordRegisterForm({
           <ActionButton
             type="button"
             emphasis="primary"
+            fullWidth
             busy={driver.busy}
             onClick={() => void startSignIn()}
           >
@@ -406,6 +407,7 @@ export function PasswordRegisterForm({
           <ActionButton
             type="submit"
             emphasis="primary"
+            fullWidth
             busy={busy}
             unavailable={throttled}
             unavailableDescribedBy={throttled ? throttleNoteId : undefined}

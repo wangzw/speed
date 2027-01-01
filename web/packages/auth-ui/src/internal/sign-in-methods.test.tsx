@@ -681,3 +681,18 @@ describe('sign-in entries keep the initiating control through a write', () => {
     expect(screen.queryByText(zhCN.signInFlow.passkeyRefused)).toBeNull()
   })
 })
+
+describe('PasskeySignIn entry appearance', () => {
+  it('renders the entry as a full-width text button, the look of the social entries', () => {
+    renderWithProviders(
+      <PasskeySignIn
+        session={makeHarness({}).session}
+        method={{ name: 'passkey', kind: 'webauthn', label: 'Passkey' }}
+      />,
+    )
+
+    const entry = screen.getByRole('button', { name: 'Passkey' })
+    expect(entry).toHaveClass('MuiButton-text', 'MuiButton-fullWidth')
+    expect(entry).not.toHaveClass('MuiButton-contained')
+  })
+})

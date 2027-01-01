@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import Typography from '@mui/material/Typography'
 import { page } from 'vitest/browser'
 import {
   LOGIN_START,
@@ -67,7 +68,7 @@ describe('SignInScreen password channel layout in Chromium', () => {
     expect(distance).toBeCloseTo(gap, 0)
   })
 
-  it('place the forgot entry on the submit row, ahead of the submit key', async () => {
+  it('keep the forgot entry in the action row, right-aligned on the line above the full-width submit', async () => {
     await page.viewport(420, 900)
     const harness = makeHarness({})
     renderWithProviders(
@@ -93,17 +94,92 @@ describe('SignInScreen password channel layout in Chromium', () => {
 
     const forgotBox = forgot.getBoundingClientRect()
     const submitBox = submit.getBoundingClientRect()
-    expect(forgotBox.top).toBeLessThan(submitBox.bottom)
-    expect(forgotBox.bottom).toBeGreaterThan(submitBox.top)
-    expect(forgotBox.top).toBeGreaterThan(field.getBoundingClientRect().bottom)
-    expect(forgotBox.right).toBeLessThan(submitBox.left)
-    expect(submitBox.left - forgotBox.right).toBeCloseTo(8, 0)
+    const fieldBox = field.getBoundingClientRect()
+    expect(forgotBox.top).toBeGreaterThan(fieldBox.bottom)
+    expect(submitBox.top - forgotBox.bottom).toBeCloseTo(8, 0)
+    expect(Math.abs(submitBox.width - fieldBox.width)).toBeLessThanOrEqual(1)
     const row = submit.closest<HTMLElement>('[data-action-row]')
     expect(row).not.toBeNull()
     expect(forgot.closest('[data-action-row]')).toBe(row)
     expect(
-      Math.abs(submitBox.right - contentRightOf(row as HTMLElement)),
+      Math.abs(forgotBox.right - contentRightOf(row as HTMLElement)),
     ).toBeLessThanOrEqual(1)
+  })
+})
+
+describe('SignInScreen sign-in card hierarchy in Chromium', () => {
+  it.each([
+    {
+      channel: 'password',
+      discovery: methodList([{ name: 'password', kind: 'form' }]),
+      mode: 'sign-in',
+      submit: enUS.passwordSignIn.submit,
+    },
+    {
+      channel: 'sms',
+      discovery: methodList([{ name: 'sms', kind: 'form' }]),
+      mode: 'sign-in',
+      submit: enUS.smsSignIn.sendCode,
+    },
+    {
+      channel: 'password registration',
+      discovery: methodList([{ name: 'password', kind: 'form' }], {
+        signup: true,
+        signupPassword: true,
+      }),
+      mode: 'register',
+      submit: enUS.register.submit,
+    },
+  ] as const)(
+    'span the $channel primary action across its form',
+    async ({ discovery, mode, submit }) => {
+      await page.viewport(1512, 982)
+      const harness = makeHarness({})
+      renderWithProviders(
+        <SignInScreen
+          session={harness.session}
+          discovery={discovery}
+          mode={mode}
+        />,
+        { language: 'en-US' },
+      )
+
+      const button = screen.getByRole('button', { name: submit })
+      const form = button.closest('form')
+      expect(form).not.toBeNull()
+      expect(
+        Math.abs(
+          button.getBoundingClientRect().width -
+            form!.getBoundingClientRect().width,
+        ),
+      ).toBeLessThanOrEqual(1)
+    },
+  )
+
+  it('set the group divider title at the body2 size', async () => {
+    await page.viewport(1512, 982)
+    const harness = makeHarness({})
+    renderWithProviders(
+      <>
+        <Typography variant="body2" data-testid="body2-reference">
+          {enUS.mode.registerHint}
+        </Typography>
+        <SignInScreen
+          session={harness.session}
+          discovery={methodList([
+            { name: 'password', kind: 'form' },
+            { name: 'passkey', kind: 'webauthn', label: 'Passkey' },
+          ])}
+        />
+      </>,
+      { language: 'en-US' },
+    )
+
+    const title = screen.getByText(enUS.passkey.title)
+    const reference = screen.getByTestId('body2-reference')
+    expect(getComputedStyle(title).fontSize).toBe(
+      getComputedStyle(reference).fontSize,
+    )
   })
 })
 

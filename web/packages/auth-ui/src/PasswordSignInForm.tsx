@@ -220,6 +220,7 @@ export function PasswordSignInForm({
           <ActionButton
             type="submit"
             emphasis="primary"
+            fullWidth
             busy={submitBusy}
           >
             {t('passwordSignIn.submit')}

@@ -267,6 +267,7 @@ export function DescriptorSignInForm({
         <ActionButton
           type="submit"
           emphasis="primary"
+          fullWidth
           // The submit that asked stays mounted and reports the wait on its
           // own proof as busy, so it keeps the focus it had.
           busy={
@@ -477,7 +478,7 @@ export function EnterpriseSignIn({
       ref={surfaceRef}
       sx={{ display: 'flex', flexDirection: 'column', gap: 1, width: '100%' }}
     >
-      <Divider textAlign="center" sx={{ color: 'text.secondary' }}>
+      <Divider textAlign="center" sx={{ color: 'text.secondary', typography: 'body2' }}>
         {t(headingVariant === 'plain' ? 'enterprise.titleFirst' : 'enterprise.title')}
       </Divider>
       <Alert
@@ -642,12 +643,11 @@ export function PasskeySignIn({
       ref={surfaceRef}
       sx={{ display: 'flex', flexDirection: 'column', gap: 1, width: '100%' }}
     >
-      <Divider textAlign="center" sx={{ color: 'text.secondary' }}>
+      <Divider textAlign="center" sx={{ color: 'text.secondary', typography: 'body2' }}>
         {t(headingVariant === 'plain' ? 'passkey.titleFirst' : 'passkey.title')}
       </Divider>
       {driver.step === null ? (
         <ActionButton
-          emphasis="primary"
           fullWidth
           busy={driver.busy}
           onClick={() => void begin()}

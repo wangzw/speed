@@ -603,6 +603,7 @@ export function SMSSignInForm({
             <ActionButton
               type="submit"
               emphasis="primary"
+              fullWidth
               busy={answerInFlight}
               // A held resend is not a write in flight, and the viewer may
               // already hold a code: this submit stays usable. Only the
@@ -616,6 +617,7 @@ export function SMSSignInForm({
           <ActionButton
             type="submit"
             emphasis="primary"
+            fullWidth
             // The control that asked reports the wait on its own proof as
             // busy; it stays mounted, so it keeps the focus it had.
             busy={sendInFlight || pendingSend !== null}

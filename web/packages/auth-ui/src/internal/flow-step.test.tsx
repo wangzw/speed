@@ -1246,6 +1246,71 @@ const TOTP_URI =
   'otpauth://totp/Example%20Co:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Co'
 const TOTP_SECRET_DISPLAY = 'JBSW Y3DP EHPK 3PXP'
 
+describe('FlowStepFields primary action width', () => {
+  const cases: readonly {
+    readonly step: string
+    readonly state: OpenFlowState
+    readonly submit: string
+  }[] = [
+    {
+      step: 'second-factor challenge',
+      state: {
+        seq: 2,
+        state: 'second',
+        next: {
+          kind: 'challenge',
+          fields: [{ name: 'code', kind: 'code', required: true }],
+        },
+      },
+      submit: zhCN.signInFlow.verifySubmit,
+    },
+    {
+      step: 'account opening',
+      state: {
+        seq: 2,
+        state: 'signup',
+        next: {
+          kind: 'challenge',
+          fields: [
+            { name: 'username', kind: 'text', required: true },
+            { name: 'password', kind: 'password', secret: true, required: true },
+          ],
+        },
+      },
+      submit: zhCN.signInFlow.signupAccountSubmit,
+    },
+    {
+      step: 'passkey registration',
+      state: step({
+        kind: 'webauthn',
+        options: { challenge: 'Y2hhbGxlbmdl', user: { id: 'AQID', name: 'ada' } },
+      }),
+      submit: zhCN.signInFlow.enrollPasskeySubmit,
+    },
+    {
+      step: 'authenticator enrolment',
+      state: step({ kind: 'webauthn', options: { otpauth_uri: TOTP_URI } }),
+      submit: zhCN.signInFlow.enrollTotpSubmit,
+    },
+  ]
+
+  it.each(cases)('spans the $step primary action across the card', ({ state, submit }) => {
+    renderWithProviders(
+      <FlowStepFields
+        step={state}
+        busy={false}
+        onAnswer={vi.fn()}
+        onUnsupported={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: submit })).toHaveClass(
+      'MuiButton-fullWidth',
+    )
+  })
+})
+
 describe('FlowStepFields TOTP enrolment', () => {
   function renderTotp(onAnswer: (input: Record<string, string>) => void = vi.fn()) {
     return renderWithProviders(

@@ -147,7 +147,7 @@ export function SocialSignInSection({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, width: '100%' }}>
-      <Divider textAlign="center" sx={{ color: 'text.secondary' }}>
+      <Divider textAlign="center" sx={{ color: 'text.secondary', typography: 'body2' }}>
         {t(
           headingVariant === 'plain' ? 'social.titleFirst' : 'social.title',
         )}
