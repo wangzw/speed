@@ -92,7 +92,6 @@ export function TotpEnrollmentPanel({
 }: TotpEnrollmentPanelProps) {
   const [manualOpen, setManualOpen] = useState(false)
   const manualId = useId()
-  const codeId = useId()
   const hasCodeError = codeError !== undefined && codeError !== ''
   const secretGroups = (secret?.display ?? secret?.value ?? '')
     .split(/\s+/)
@@ -209,17 +208,9 @@ export function TotpEnrollmentPanel({
         </Box>
       )}
       <Box sx={{ mt: 2.5 }}>
-        <Typography
-          component="label"
-          htmlFor={codeId}
-          variant="body2"
-          color="text.secondary"
-          sx={{ display: 'block', mb: 0.5 }}
-        >
-          {codeLabel}
-        </Typography>
         <TextField
-          id={codeId}
+          label={codeLabel}
+          fullWidth
           value={code}
           onChange={(event) => onCodeChange(event.target.value)}
           error={hasCodeError}

@@ -1685,8 +1685,10 @@ manual-entry disclosure with `manualToggleLabel`, `secretLabel` and a
 wording). The secret is laid out as the whitespace-separated groups of
 `display` (falling back to `value`), each group kept on one line with
 wrapping allowed only between groups; copying always hands over `value`
-verbatim. The code field is controlled by `code` / `onCodeChange`, asks
-for a numeric one-time code and holds six characters; `busy` makes it
+verbatim. The code field carries `codeLabel` as its floating label and
+fills the width of the column it sits in. It is controlled by `code` /
+`onCodeChange`, asks for a numeric one-time code and holds six
+characters; `busy` makes it
 read-only, so it stays focusable, and `codeError` marks the field invalid
 and renders the caller's translated error as its description below the
 field (the caller clears it when the code changes). `secondaryAction`

@@ -168,6 +168,18 @@ describe('TotpEnrollmentPanel', () => {
     expect(input).toHaveAttribute('size', '6')
   })
 
+  it('labels the code field with a floating label across the form column', () => {
+    renderWithProviders(<Harness />)
+
+    const control = screen
+      .getByLabelText(CODE_LABEL)
+      .closest('.MuiFormControl-root')
+    expect(control).toHaveClass('MuiFormControl-fullWidth')
+    expect(control?.querySelector('.MuiInputLabel-root')).toHaveTextContent(
+      CODE_LABEL,
+    )
+  })
+
   it('keeps the controlled code to six digits', async () => {
     const user = userEvent.setup()
     renderWithProviders(<Harness />)
