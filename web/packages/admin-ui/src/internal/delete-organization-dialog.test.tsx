@@ -117,6 +117,24 @@ describe('DeleteOrganizationDialog', () => {
     expect(confirmButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
+  it('sets the name hint flush with the dialog text, as the transfer dialog sets its hint', () => {
+    renderWithProviders(
+      <DeleteOrganizationDialog
+        name="acme"
+        displayName="acme"
+        busy={false}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    )
+    const hint = getComputedStyle(screen.getByText('请输入组织名称“acme”。'))
+    const message = getComputedStyle(
+      screen.getByText(zhCN.organizationDelete.message),
+    )
+    expect(hint.marginLeft).toBe(message.marginLeft)
+    expect(hint.marginRight).toBe(message.marginRight)
+  })
+
   it('paints the confirm button in the danger tone', () => {
     renderWithProviders(
       <DeleteOrganizationDialog

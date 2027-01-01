@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useTheme } from '@mui/material/styles'
 import { renderWithProviders } from '../../test-utils/render.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import enUS from '../locales/en-US.json' with { type: 'json' }
@@ -25,6 +26,15 @@ function UnavailableAfterSelect({ initiallyDisabled = false }) {
   ]
   return (
     <RowActionMenu label={TRIGGER} actions={actions} disabled={disabled} />
+  )
+}
+
+function ErrorMainProbe() {
+  return (
+    <span
+      data-testid="error-main"
+      style={{ color: useTheme().palette.error.main }}
+    />
   )
 }
 
@@ -70,21 +80,24 @@ describe('RowActionMenu', () => {
     }
   })
 
-  it('marks a danger-toned item with an error-coloured icon and keeps its label in the body colour', async () => {
+  it('paints a danger-toned item, label and icon alike, in the error colour', async () => {
     const user = userEvent.setup()
     renderWithProviders(
-      <RowActionMenu
-        label={TRIGGER}
-        actions={[
-          { key: 'edit', label: 'Edit', onSelect: () => undefined },
-          {
-            key: 'delete',
-            label: 'Delete',
-            tone: 'danger',
-            onSelect: () => undefined,
-          },
-        ]}
-      />,
+      <>
+        <ErrorMainProbe />
+        <RowActionMenu
+          label={TRIGGER}
+          actions={[
+            { key: 'edit', label: 'Edit', onSelect: () => undefined },
+            {
+              key: 'delete',
+              label: 'Delete',
+              tone: 'danger',
+              onSelect: () => undefined,
+            },
+          ]}
+        />
+      </>,
     )
 
     await user.click(trigger())
@@ -94,10 +107,14 @@ describe('RowActionMenu', () => {
     const icon = danger.querySelector('svg')
     expect(icon).not.toBeNull()
     expect(icon).toHaveAttribute('aria-hidden', 'true')
-    expect(getComputedStyle(danger).color).toBe(getComputedStyle(ordinary).color)
-    const iconColor = getComputedStyle(icon?.parentElement as HTMLElement).color
-    expect(iconColor).not.toBe('')
-    expect(iconColor).not.toBe(getComputedStyle(danger).color)
+    const labelColor = getComputedStyle(danger).color
+    expect(labelColor).not.toBe(getComputedStyle(ordinary).color)
+    expect(labelColor).toBe(
+      getComputedStyle(screen.getByTestId('error-main')).color,
+    )
+    expect(getComputedStyle(icon?.parentElement as HTMLElement).color).toBe(
+      labelColor,
+    )
   })
 
   it('keeps focus on the trigger and refuses reopening once its write starts', async () => {

@@ -64,6 +64,8 @@ export function DeleteOrganizationDialog({
             : t('organizationDelete.nameHint', { name })
         }
         autoComplete="off"
+        // Flush with the dialog text, as the transfer dialog's hints are.
+        slotProps={{ formHelperText: { sx: { mx: 0 } } }}
         sx={{ mt: 2 }}
       />
     </ConfirmDialog>

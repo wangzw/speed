@@ -3,9 +3,10 @@
  * control that carries `aria-disabled="true"` and stays focusable.
  */
 
+import { buttonClasses } from '@mui/material/Button'
 import { switchClasses } from '@mui/material/Switch'
 import { listItemButtonClasses } from '@mui/material/ListItemButton'
-import { darken, lighten } from '@mui/material/styles'
+import { alpha, darken, lighten } from '@mui/material/styles'
 import type { CSSObject, Theme, ThemeOptions } from '@mui/material/styles'
 
 const UNAVAILABLE = '[aria-disabled="true"]'
@@ -29,6 +30,15 @@ function capitalize(value: string): string {
   return `${value.charAt(0).toUpperCase()}${value.slice(1)}`
 }
 
+// An unavailable error button keeps its role colour at the disabled opacity,
+// so a destructive action still reads as one while it cannot run.
+const UNAVAILABLE_ERROR = `&.${buttonClasses.colorError}${UNAVAILABLE}`
+
+function fadedError(theme: Theme): string {
+  const { error, action } = theme.palette
+  return alpha(error.main, action.disabledOpacity)
+}
+
 // `pointer-events` stays: hover is needed to show an unavailable reason in a tooltip.
 function buttonRootStyle({ theme }: { theme: Theme }): CSSObject {
   return {
@@ -38,11 +48,13 @@ function buttonRootStyle({ theme }: { theme: Theme }): CSSObject {
       '&:hover': { backgroundColor: 'transparent' },
       '&:active': { backgroundColor: 'transparent' },
     },
+    [UNAVAILABLE_ERROR]: { color: fadedError(theme) },
   }
 }
 
 function buttonContainedStyle({ theme }: { theme: Theme }): CSSObject {
-  const { action } = theme.palette
+  const { action, error } = theme.palette
+  const errorFill = fadedError(theme)
   return {
     [`&${UNAVAILABLE}`]: {
       color: action.disabled,
@@ -57,15 +69,26 @@ function buttonContainedStyle({ theme }: { theme: Theme }): CSSObject {
         boxShadow: theme.shadows[0],
       },
     },
+    [UNAVAILABLE_ERROR]: {
+      color: error.contrastText,
+      backgroundColor: errorFill,
+      '&:hover': { backgroundColor: errorFill },
+      '&:active': { backgroundColor: errorFill },
+    },
   }
 }
 
 function buttonOutlinedStyle({ theme }: { theme: Theme }): CSSObject {
+  const errorTone = fadedError(theme)
   return {
     [`&${UNAVAILABLE}`]: {
       border: `1px solid ${theme.palette.action.disabledBackground}`,
       '&:hover': { backgroundColor: 'transparent' },
       '&:active': { backgroundColor: 'transparent' },
+    },
+    [UNAVAILABLE_ERROR]: {
+      color: errorTone,
+      border: `1px solid ${errorTone}`,
     },
   }
 }

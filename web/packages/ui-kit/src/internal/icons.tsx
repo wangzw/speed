@@ -109,6 +109,26 @@ export function ErrorIcon({ size = 40 }: IconProps) {
   )
 }
 
+export function WarningIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M10.3 4.7L3.2 17.1a2 2 0 001.7 2.9h14.2a2 2 0 001.7-2.9L13.7 4.7a2 2 0 00-3.4 0z" />
+      <path d="M12 9.5v4.2M12 17h.01" />
+    </svg>
+  )
+}
+
 export function ChevronLeftIcon({ size = 24 }: IconProps) {
   return (
     <svg

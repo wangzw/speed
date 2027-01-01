@@ -3,9 +3,8 @@
  * is open, and closing the menu hands focus back to the row's trigger -- with
  * Escape and after an item is chosen. The trigger is what held focus before
  * the menu opened, so it is the element MUI's focus trap restores to. A
- * danger-toned item keeps a readable label and an error-coloured icon that
- * stands out from the menu surface in every preset and mode, at rest and
- * under keyboard focus.
+ * danger-toned item's error-coloured label and icon stay readable on the
+ * menu surface in every preset and mode, at rest and under keyboard focus.
  */
 
 import { useState } from 'react'
@@ -239,15 +238,15 @@ describe('RowActionMenu danger tone in Chromium', () => {
           expect(getComputedStyle(menuSurface).opacity).toBe('1')
         })
 
-        expect(getComputedStyle(danger).color).toBe(
-          getComputedStyle(ordinary).color,
-        )
+        const labelColor = getComputedStyle(danger).color
+        expect(labelColor).not.toBe(getComputedStyle(ordinary).color)
         const palette = screen
           .getAllByTestId('error-palette')
           .map((probe) => getComputedStyle(probe).color)
+        expect(palette).toContain(labelColor)
         const icon = danger.querySelector('svg')
-        expect(palette).toContain(
-          icon === null ? '' : getComputedStyle(icon).color,
+        expect(icon === null ? '' : getComputedStyle(icon).color).toBe(
+          labelColor,
         )
 
         expect(danger).not.toHaveClass(menuItemClasses.focusVisible)

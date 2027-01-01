@@ -3,12 +3,12 @@ import { describe, expect, it } from 'vitest'
 import type { ReactNode } from 'react'
 import { render, screen } from '@testing-library/react'
 import { ThemeProvider } from '@mui/material/styles'
-import Button from '@mui/material/Button'
+import Button, { buttonClasses } from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import IconButton from '@mui/material/IconButton'
 import ListItemButton from '@mui/material/ListItemButton'
 import Switch from '@mui/material/Switch'
-import { lighten } from '@mui/material/styles'
+import { alpha, lighten } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
@@ -178,6 +178,73 @@ describe('theme unavailable appearance', () => {
       expect(declarationsOf(rule)).not.toContain('outline')
     }
   })
+
+  for (const mode of ['light', 'dark'] as const) {
+    it(`keeps an unavailable error button in its role colour, faded to the disabled opacity, in ${mode} mode`, () => {
+      const { theme } = createAppTheme(undefined, undefined, mode)
+      renderTheme(
+        theme,
+        <>
+          <Button color="error" variant="contained" aria-disabled="true">
+            danger contained
+          </Button>
+          <Button color="error" variant="outlined" aria-disabled="true">
+            danger outlined
+          </Button>
+          <Button variant="contained" aria-disabled="true">
+            primary contained
+          </Button>
+          <Button variant="outlined" aria-disabled="true">
+            primary outlined
+          </Button>
+          <span data-testid="contrast-text" style={{ color: theme.palette.error.contrastText }} />
+          <span
+            data-testid="faded-error"
+            style={{
+              color: alpha(
+                theme.palette.error.main,
+                theme.palette.action.disabledOpacity,
+              ),
+            }}
+          />
+        </>,
+      )
+      const { error, action } = theme.palette
+      const faded = alpha(error.main, action.disabledOpacity)
+      const probe = (id: string) => getComputedStyle(screen.getByTestId(id)).color
+      expect(probe('contrast-text')).not.toBe(probe('faded-error'))
+      expect(
+        getComputedStyle(screen.getByRole('button', { name: 'danger contained' }))
+          .color,
+      ).toBe(probe('contrast-text'))
+      expect(
+        getComputedStyle(screen.getByRole('button', { name: 'danger outlined' }))
+          .color,
+      ).toBe(probe('faded-error'))
+      const rules = unavailableRules()
+      const roleRules = (name: string) =>
+        rulesMatching(screen.getByRole('button', { name }), rules).filter(
+          (rule) => rule.selector.includes(`.${buttonClasses.colorError}`),
+        )
+
+      const contained = roleRules('danger contained')
+      expect(
+        contained.some((rule) => declares(rule, 'background-color', faded)),
+      ).toBe(true)
+      expect(
+        contained.some((rule) => declares(rule, 'color', error.contrastText)),
+      ).toBe(true)
+
+      const outlined = roleRules('danger outlined')
+      expect(
+        outlined.some((rule) => declares(rule, 'border', `1px solid ${faded}`)),
+      ).toBe(true)
+      expect(outlined.some((rule) => declares(rule, 'color', faded))).toBe(true)
+
+      expect(roleRules('primary contained')).toEqual([])
+      expect(roleRules('primary outlined')).toEqual([])
+    })
+  }
 
   it('paints the disabled face on an unavailable ListItemButton', () => {
     const { theme } = createAppTheme()

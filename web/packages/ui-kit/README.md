@@ -636,6 +636,8 @@ so a call site cannot introduce a third button face:
 - `tone="danger"`: the error palette role. It is filled (`contained`)
   when the action carries the primary emphasis and outlined when it is
   secondary, for irreversible actions (delete, revoke, deactivate).
+  While unavailable it keeps the error role, faded to the theme's
+  `palette.action.disabledOpacity`, rather than the neutral disabled face.
 
 `size` is the surface's decision, not the button's: page forms and
 dialogs pass `'medium'` (the default), table rows and menus pass
@@ -731,7 +733,8 @@ The controlled confirmation modal. `open` shows it, `onConfirm` /
 `onCancel`, never `onConfirm`. `confirmLoading` renders the confirm
 button busy and freezes both exits. Variants: `'default'`, and
 `'danger'` for confirmations that take away access or data, which paints
-the confirm button in the error palette role. One click on the confirm
+the confirm button in the error palette role and leads the title with a
+decorative error-coloured warning icon. One click on the confirm
 button fires `onConfirm`; the dialog never re-labels itself and waits for
 a second click. A heavier action is weighted by a precondition instead:
 either the host's own field in `children` gated through

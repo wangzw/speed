@@ -5,6 +5,7 @@
 
 import { forwardRef, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
+import Box from '@mui/material/Box'
 import Checkbox from '@mui/material/Checkbox'
 import Dialog from '@mui/material/Dialog'
 import { useForkRef } from '@mui/material/utils'
@@ -12,12 +13,16 @@ import DialogContent from '@mui/material/DialogContent'
 import DialogContentText from '@mui/material/DialogContentText'
 import DialogTitle from '@mui/material/DialogTitle'
 import FormControlLabel from '@mui/material/FormControlLabel'
+import { WarningIcon } from '../internal/icons.js'
 import { useUiKitTranslation } from '../internal/translation.js'
 import type { RootStyleProps } from '../internal/root-style-props.js'
 import { useInertBackground } from '../inert-background.js'
 import { ActionButton, ActionRow } from './ActionRow.js'
 
-/** The confirm button's role: `'danger'` paints it in the error role. */
+/**
+ * The dialog's tone: `'danger'` paints the confirm button in the error role
+ * and leads the title with an error-coloured warning icon.
+ */
 export type ConfirmDialogVariant = 'default' | 'danger'
 
 export interface ConfirmDialogProps extends RootStyleProps {
@@ -27,7 +32,7 @@ export interface ConfirmDialogProps extends RootStyleProps {
   readonly title?: ReactNode
   /** What exactly will happen. Defaults to the generic caution message. */
   readonly message?: ReactNode
-  /** 'default' or 'danger' (danger paints the confirm button in the error role). */
+  /** 'default' or 'danger' (error-role confirm button and a warning icon before the title). */
   readonly variant?: ConfirmDialogVariant
   /**
    * Label of a required checkbox rendered after the message and children;
@@ -100,11 +105,11 @@ function ConfirmDialogInner(
   }, [open])
 
   const busy = confirmLoading
+  const danger = variant === 'danger'
   const hasAcknowledgement =
     acknowledgement !== undefined && acknowledgement !== null
   const acknowledgementPending = hasAcknowledgement && !acknowledged
-  const resolvedInitialFocus =
-    initialFocus ?? (variant === 'danger' ? 'cancel' : 'host')
+  const resolvedInitialFocus = initialFocus ?? (danger ? 'cancel' : 'host')
   const unavailable = confirmDisabled || acknowledgementPending
   const unavailableReason = confirmDisabled
     ? confirmDisabledReason
@@ -139,7 +144,20 @@ function ConfirmDialogInner(
       maxWidth="xs"
       fullWidth
     >
-      <DialogTitle id={titleId}>{title ?? t('confirmDialog.title')}</DialogTitle>
+      <DialogTitle
+        id={titleId}
+        sx={danger ? { display: 'flex', alignItems: 'center', gap: 1 } : undefined}
+      >
+        {danger ? (
+          <Box
+            component="span"
+            sx={{ display: 'inline-flex', flexShrink: 0, color: 'error.main' }}
+          >
+            <WarningIcon />
+          </Box>
+        ) : null}
+        {title ?? t('confirmDialog.title')}
+      </DialogTitle>
       <DialogContent>
         <DialogContentText id={messageId}>
           {message ?? t('confirmDialog.message')}
@@ -185,7 +203,7 @@ function ConfirmDialogInner(
           unavailable={unavailable}
           unavailableReason={unavailableReason}
           emphasis="primary"
-          tone={variant === 'danger' ? 'danger' : 'default'}
+          tone={danger ? 'danger' : 'default'}
         >
           {confirmLabel ?? t('confirmDialog.confirmLabel')}
         </ActionButton>

@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { buttonClasses } from '@mui/material/Button'
+import { useTheme } from '@mui/material/styles'
 import { switchLanguage } from '@speed/i18n'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import enUS from '../locales/en-US.json' with { type: 'json' }
@@ -24,6 +25,15 @@ function OpenFromPage() {
         onCancel={() => setOpen(false)}
       />
     </>
+  )
+}
+
+function ErrorMainProbe() {
+  return (
+    <span
+      data-testid="error-main"
+      style={{ color: useTheme().palette.error.main }}
+    />
   )
 }
 
@@ -121,6 +131,38 @@ describe('ConfirmDialog', () => {
     expect(getByRole('button', { name: zhCN.confirmDialog.confirmLabel })).toHaveClass(
       buttonClasses.colorPrimary,
     )
+  })
+
+  it('leads the danger variant title with an error-coloured warning icon outside its name', () => {
+    const { getByRole, getByTestId } = renderWithProviders(
+      <>
+        <ErrorMainProbe />
+        <ConfirmDialog
+          open
+          variant="danger"
+          title="Delete Acme?"
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </>,
+    )
+    const title = getByRole('heading', { name: 'Delete Acme?' })
+    const icon = title.querySelector('svg')
+    expect(icon).not.toBeNull()
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    expect(title.firstElementChild?.contains(icon)).toBe(true)
+    expect(getByRole('dialog', { name: 'Delete Acme?' })).toBeInTheDocument()
+    expect(getComputedStyle(icon?.parentElement as HTMLElement).color).toBe(
+      getComputedStyle(getByTestId('error-main')).color,
+    )
+  })
+
+  it('keeps the default variant title to its text alone', () => {
+    const { getByRole } = setup({ title: 'Publish the draft?' })
+    const title = getByRole('heading', { name: 'Publish the draft?' })
+    expect(title.querySelector('svg')).toBeNull()
+    expect(title.childNodes).toHaveLength(1)
+    expect(title.firstChild?.nodeType).toBe(Node.TEXT_NODE)
   })
 
   it('non-danger variant confirms on exactly one click', async () => {
