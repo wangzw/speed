@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { PermissionsPage } from './PermissionsPage.js'
@@ -10,6 +10,13 @@ import {
   tenantFixture,
 } from '../test-utils/operations.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectActionAtRowEnd,
+  expectActionCenteredOnInputs,
+  expectInputsTopAlignedPerLine,
+  expectLabelsOnOutline,
+  expectStackedFilterRow,
+} from '../test-utils/filter-row.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
 import type {
   AdminBinding,
@@ -329,4 +336,140 @@ describe('PermissionsPage row actions at the phone content width in Chromium', (
       })
     })
   }
+})
+
+describe('PermissionsPage read-only grant table in Chromium', () => {
+  // Narrow enough that the grant table scrolls on the capped permission code.
+  const NARROW_CONTAINER_WIDTH = 160
+  const READ_ONLY_ROLE: AdminRole = {
+    ...ROLES[0]!,
+    role: 'tenant-admin',
+    builtin: true,
+  }
+
+  function nextFrame(): Promise<void> {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => resolve())
+    })
+  }
+
+  it('leaves the permission column unpinned while a builtin role grant table scrolls', async () => {
+    await page.viewport(390, 844)
+    seedTenant('acme')
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listPermissions: () => Promise.resolve(LONG_PERMISSIONS),
+        listRoles: () => Promise.resolve([READ_ONLY_ROLE]),
+        listGrants: () =>
+          Promise.resolve([{ ...LONG_GRANTS[0]!, role: READ_ONLY_ROLE.role }]),
+        listBindings: () => Promise.resolve([]),
+      }),
+    )
+    renderWithProviders(
+      <div style={{ width: NARROW_CONTAINER_WIDTH }}>
+        <PermissionsPage />
+      </div>,
+      { operations, language: 'en-US' },
+    )
+    await userEvent.setup().click(
+      await screen.findByRole('button', {
+        name: enUS.permissions.roles.viewGrantsAria.replace(
+          '{{role}}',
+          READ_ONLY_ROLE.role,
+        ),
+      }),
+    )
+    await screen.findByText(enUS.permissions.grants.builtinReadOnly)
+    const grants = screen.getByRole('region', {
+      name: enUS.permissions.grants.title,
+    })
+    await within(grants).findByText(LONG_PERMISSION)
+    await document.fonts.ready
+
+    const permissionCell = () =>
+      within(grants).getByText(LONG_PERMISSION).closest('td')!
+    await waitFor(() => {
+      const container = permissionCell().closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the grant table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+    })
+    await nextFrame()
+    await nextFrame()
+    expect(getComputedStyle(permissionCell()).position).not.toBe('sticky')
+  })
+})
+
+describe('PermissionsPage inline forms in Chromium', () => {
+  const FORMS = [
+    {
+      labels: [
+        enUS.permissions.roles.create.roleLabel,
+        enUS.permissions.roles.create.descriptionLabel,
+      ],
+      action: enUS.permissions.roles.create.submit,
+    },
+    {
+      labels: [enUS.permissions.grants.permissionLabel],
+      action: enUS.permissions.grants.add,
+    },
+    {
+      labels: [
+        enUS.permissions.bindings.accountLabel,
+        enUS.permissions.bindings.roleLabel,
+      ],
+      action: enUS.permissions.bindings.bind,
+    },
+    {
+      labels: [enUS.permissions.lookup.accountLabel],
+      action: enUS.permissions.lookup.apply,
+    },
+  ]
+
+  async function renderFormsAt(width: number, height: number) {
+    await page.viewport(width, height)
+    seedTenant('acme')
+    renderWithProviders(<PermissionsPage />, {
+      operations: platformOperations(),
+      language: 'en-US',
+    })
+    await userEvent.setup().click(
+      await screen.findByRole('button', {
+        name: enUS.permissions.roles.manageGrantsAria.replace(
+          '{{role}}',
+          'editor',
+        ),
+      }),
+    )
+    await screen.findByLabelText(enUS.permissions.grants.permissionLabel)
+    await document.fonts.ready
+  }
+
+  function actionOf(name: string): HTMLElement {
+    return screen.getByRole('button', { name })
+  }
+
+  it('top-aligns the fields, centres the actions on them and keeps the labels on the outline at 1512×982', async () => {
+    await renderFormsAt(1512, 982)
+    for (const form of FORMS) {
+      expectInputsTopAlignedPerLine(form.labels)
+      expectActionCenteredOnInputs(form.labels, actionOf(form.action))
+    }
+    expectLabelsOnOutline([
+      enUS.permissions.roles.create.roleLabel,
+      enUS.permissions.roles.create.descriptionLabel,
+      enUS.permissions.grants.permissionLabel,
+      enUS.permissions.bindings.roleLabel,
+    ])
+  })
+
+  it('gives each field a full line and puts each action below them at the right at 390×844', async () => {
+    await renderFormsAt(390, 844)
+    for (const form of FORMS) {
+      expectStackedFilterRow(form.labels, actionOf(form.action))
+      expectActionAtRowEnd(form.labels, actionOf(form.action))
+    }
+  })
 })

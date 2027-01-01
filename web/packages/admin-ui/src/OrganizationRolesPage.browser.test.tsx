@@ -535,6 +535,66 @@ describe('OrganizationRolesPage grant table actions in Chromium', () => {
   })
 })
 
+describe('OrganizationRolesPage read-only grant table in Chromium', () => {
+  // Narrow enough that the unbreakable column header makes the table scroll.
+  const NARROW_CONTAINER_WIDTH = 120
+
+  it('leaves the permission column unpinned while a builtin role grant table scrolls', async () => {
+    await page.viewport(390, 844)
+    const scripted = makeAdminBackend({
+      listTenantRoles: () => Promise.resolve([ROLE_BUILTIN]),
+      listTenantPermissions: () => Promise.resolve(CATALOG),
+      listTenantGrants: () =>
+        Promise.resolve([{ ...GRANT_READ, role: ROLE_BUILTIN.role }]),
+      listTenantRoleBindings: () => Promise.resolve(HOLDERS),
+    })
+    renderWithProviders(
+      <div style={{ width: NARROW_CONTAINER_WIDTH }}>
+        <OrganizationAdminProvider
+          tenant={TENANT}
+          operations={createAdminOperations(scripted)}
+          hasFeature={() => true}
+        >
+          <OrganizationPermissionsPage />
+        </OrganizationAdminProvider>
+      </div>,
+      { language: 'en-US' },
+    )
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.permissions.roles.actionsAria.replace(
+          '{{role}}',
+          ROLE_BUILTIN.role,
+        ),
+      }),
+    )
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: enUS.permissions.roles.viewGrants,
+      }),
+    )
+    const grants = await screen.findByRole('region', {
+      name: enUS.permissions.grants.title,
+    })
+    await within(grants).findByText(GRANT_READ.permission)
+    await document.fonts.ready
+
+    const permissionCell = () =>
+      within(grants).getByText(GRANT_READ.permission).closest('td')!
+    await waitFor(() => {
+      const container = permissionCell().closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the grant table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+    })
+    await nextFrame()
+    await nextFrame()
+    expect(getComputedStyle(permissionCell()).position).not.toBe('sticky')
+  })
+})
+
 describe('OrganizationRolesPage usage table in Chromium', () => {
   // The console's content column at a 1512x982 viewport, beside the sidebar.
   const DESKTOP_CONTENT_WIDTH = 1150

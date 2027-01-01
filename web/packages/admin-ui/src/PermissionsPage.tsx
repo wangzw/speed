@@ -37,6 +37,7 @@ import { AccountSelector } from './internal/account-selector.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
+import { FilterRow } from './internal/filter-row.js'
 import { AccountsIcon, GrantsIcon, ProfileIcon, RolesIcon } from './internal/icons.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { PermissionCatalogReference } from './internal/roles/PermissionCatalogReference.js'
@@ -1189,21 +1190,35 @@ function PermissionsPageBody({
             contentAligned={false}
             sx={{ mb: 3 }}
           >
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                columnGap: 2,
-                rowGap: 1,
-                mb: 2,
-              }}
+            <FilterRow
+              sx={{ mb: 2 }}
+              actions={
+                <ActionButton
+                  type="button"
+                  emphasis="primary"
+                  busy={pendingRoleWrite?.kind === 'create'}
+                  unavailable={
+                    roleName.trim() === '' ||
+                    (pendingRoleWrite !== null &&
+                      pendingRoleWrite.kind !== 'create')
+                  }
+                  unavailableReason={
+                    roleName.trim() === ''
+                      ? t('permissions.roles.create.roleRequired')
+                      : undefined
+                  }
+                  onClick={saveRole}
+                >
+                  {t('permissions.roles.create.submit')}
+                </ActionButton>
+              }
             >
               <TextField
                 size="small"
                 value={roleName}
                 onChange={(event) => setRoleName(event.target.value)}
                 label={t('permissions.roles.create.roleLabel')}
+                slotProps={{ inputLabel: { shrink: true } }}
               />
               <TextField
                 size="small"
@@ -1215,27 +1230,12 @@ function PermissionsPageBody({
                 label={t('permissions.roles.create.descriptionLabel')}
                 // The server caps a description at 500 characters; the field
                 // stops the input at the same bound.
-                slotProps={{ htmlInput: { maxLength: 500 } }}
+                slotProps={{
+                  htmlInput: { maxLength: 500 },
+                  inputLabel: { shrink: true },
+                }}
               />
-              <ActionButton
-                type="button"
-                emphasis="primary"
-                busy={pendingRoleWrite?.kind === 'create'}
-                unavailable={
-                  roleName.trim() === '' ||
-                  (pendingRoleWrite !== null &&
-                    pendingRoleWrite.kind !== 'create')
-                }
-                unavailableReason={
-                  roleName.trim() === ''
-                    ? t('permissions.roles.create.roleRequired')
-                    : undefined
-                }
-                onClick={saveRole}
-              >
-                {t('permissions.roles.create.submit')}
-              </ActionButton>
-            </Box>
+            </FilterRow>
 
             <AdminAsyncSection
               pending={rolesPending}
@@ -1299,15 +1299,28 @@ function PermissionsPageBody({
                     {t('permissions.grants.builtinReadOnly')}
                   </Typography>
                 ) : (
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'flex-end',
-                      columnGap: 2,
-                      rowGap: 1,
-                      mb: 2,
-                    }}
+                  <FilterRow
+                    sx={{ mb: 2 }}
+                    actions={
+                      <ActionButton
+                        type="button"
+                        emphasis="primary"
+                        busy={pendingGrantWrite?.kind === 'grant'}
+                        unavailable={
+                          grantPermission === '' ||
+                          (pendingGrantWrite !== null &&
+                            pendingGrantWrite.kind !== 'grant')
+                        }
+                        unavailableReason={
+                          grantPermission === ''
+                            ? t('permissions.grants.permissionRequired')
+                            : undefined
+                        }
+                        onClick={grant}
+                      >
+                        {t('permissions.grants.add')}
+                      </ActionButton>
+                    }
                   >
                     <TextField
                       select
@@ -1323,6 +1336,7 @@ function PermissionsPageBody({
                           // PermissionLabel and wraps; render the code alone.
                           renderValue: (value) => value as string,
                         },
+                        inputLabel: { shrink: true },
                       }}
                     >
                       {grantablePermissions.map((entry) => (
@@ -1334,25 +1348,7 @@ function PermissionsPageBody({
                         </MenuItem>
                       ))}
                     </TextField>
-                    <ActionButton
-                      type="button"
-                      emphasis="primary"
-                      busy={pendingGrantWrite?.kind === 'grant'}
-                      unavailable={
-                        grantPermission === '' ||
-                        (pendingGrantWrite !== null &&
-                          pendingGrantWrite.kind !== 'grant')
-                      }
-                      unavailableReason={
-                        grantPermission === ''
-                          ? t('permissions.grants.permissionRequired')
-                          : undefined
-                      }
-                      onClick={grant}
-                    >
-                      {t('permissions.grants.add')}
-                    </ActionButton>
-                  </Box>
+                  </FilterRow>
                 )}
                 <AdminAsyncSection
                   pending={grants.isPending && grants.data === undefined}
@@ -1383,7 +1379,7 @@ function PermissionsPageBody({
                       rows={settled}
                       columns={grantColumns}
                       rowKey={(grant) => `${grant.resource}:${grant.action}`}
-                      pinLastColumn
+                      pinLastColumn={!selectedRoleLocked}
                     />
                   )}
                 </AdminAsyncSection>
@@ -1401,15 +1397,31 @@ function PermissionsPageBody({
             contentAligned={false}
             sx={{ mb: 3 }}
           >
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'flex-end',
-                columnGap: 2,
-                rowGap: 1,
-                mb: 2,
-              }}
+            <FilterRow
+              sx={{ mb: 2 }}
+              actions={
+                <ActionButton
+                  type="button"
+                  emphasis="primary"
+                  busy={pendingBindingWrite?.kind === 'bind'}
+                  unavailable={
+                    bindAccount === null ||
+                    bindRoleName.trim() === '' ||
+                    (pendingBindingWrite !== null &&
+                      pendingBindingWrite.kind !== 'bind')
+                  }
+                  unavailableReason={
+                    bindAccount === null
+                      ? t('permissions.bindings.accountRequired')
+                      : bindRoleName.trim() === ''
+                        ? t('permissions.bindings.roleRequired')
+                        : undefined
+                  }
+                  onClick={bind}
+                >
+                  {t('permissions.bindings.bind')}
+                </ActionButton>
+              }
             >
               <AccountSelector
                 label={t('permissions.bindings.accountLabel')}
@@ -1422,30 +1434,12 @@ function PermissionsPageBody({
                 value={bindRoleName}
                 onChange={(event) => changeBindRole(event.target.value)}
                 label={t('permissions.bindings.roleLabel')}
-                slotProps={{ input: { readOnly: bindingsFeedback.pending } }}
+                slotProps={{
+                  input: { readOnly: bindingsFeedback.pending },
+                  inputLabel: { shrink: true },
+                }}
               />
-              <ActionButton
-                type="button"
-                emphasis="primary"
-                busy={pendingBindingWrite?.kind === 'bind'}
-                unavailable={
-                  bindAccount === null ||
-                  bindRoleName.trim() === '' ||
-                  (pendingBindingWrite !== null &&
-                    pendingBindingWrite.kind !== 'bind')
-                }
-                unavailableReason={
-                  bindAccount === null
-                    ? t('permissions.bindings.accountRequired')
-                    : bindRoleName.trim() === ''
-                      ? t('permissions.bindings.roleRequired')
-                      : undefined
-                }
-                onClick={bind}
-              >
-                {t('permissions.bindings.bind')}
-              </ActionButton>
-            </Box>
+            </FilterRow>
             <AdminAsyncSection
               pending={bindings.isPending && bindings.data === undefined}
               payload={bindings.data}
@@ -1491,15 +1485,23 @@ function PermissionsPageBody({
             contentAligned={false}
             sx={{ mb: 3 }}
           >
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'flex-end',
-                columnGap: 2,
-                rowGap: 1,
-                mb: 2,
-              }}
+            <FilterRow
+              sx={{ mb: 2 }}
+              actions={
+                <ActionButton
+                  type="button"
+                  busy={accountBindings.isFetching}
+                  unavailable={lookupAccount === null || lookupFeedback.pending}
+                  unavailableReason={
+                    lookupAccount === null
+                      ? t('permissions.lookup.accountRequired')
+                      : undefined
+                  }
+                  onClick={applyLookup}
+                >
+                  {t('permissions.lookup.apply')}
+                </ActionButton>
+              }
             >
               <AccountSelector
                 label={t('permissions.lookup.accountLabel')}
@@ -1507,20 +1509,7 @@ function PermissionsPageBody({
                 onChange={setLookupAccount}
                 disabled={lookupFeedback.pending}
               />
-              <ActionButton
-                type="button"
-                busy={accountBindings.isFetching}
-                unavailable={lookupAccount === null || lookupFeedback.pending}
-                unavailableReason={
-                  lookupAccount === null
-                    ? t('permissions.lookup.accountRequired')
-                    : undefined
-                }
-                onClick={applyLookup}
-              >
-                {t('permissions.lookup.apply')}
-              </ActionButton>
-            </Box>
+            </FilterRow>
             {lookupApplied !== '' && (
               <AdminAsyncSection
                 pending={
