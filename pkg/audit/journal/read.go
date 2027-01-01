@@ -18,8 +18,8 @@ import (
 )
 
 // ErrInvalidQuery reports a query this read face cannot read: a cursor
-// that is not one it handed out, or a detail filter on an engine other than
-// SQLite and PostgreSQL.
+// that is not one it handed out, more objects than MaxObjects, or a detail
+// filter on an engine other than SQLite and PostgreSQL.
 var ErrInvalidQuery = errors.New("audit: the query is not one this read face can read")
 
 // ErrReadFailed reports that the audit table could not be read.
@@ -31,6 +31,9 @@ const DefaultPageSize = 50
 // MaxPageSize is the largest page a query can ask for. A query that asks for
 // more is read at this size.
 const MaxPageSize = 200
+
+// MaxObjects is the most objects one query can name.
+const MaxObjects = 100
 
 // Reader is the read surface of the audit table, delivered by this module
 // beside the capture paths.
@@ -70,6 +73,15 @@ type Query struct {
 	// matched as themselves. Given beside Object, both apply, so an Object that
 	// does not begin with it reads an empty page.
 	ObjectPrefix string
+	// Objects, when non-empty, reads only the rows whose object is exactly one of
+	// these, so one page and one cursor span several objects. An item is compared
+	// as given, so the empty string selects the rows with an empty object, as an
+	// Actors item does; Object's empty string sets no condition. It applies beside
+	// Object and ObjectPrefix, each condition set applying, so an Object that is
+	// not listed here reads an empty page. It is a scan of the rows the other
+	// conditions leave, like Object, so a caller narrows by a time window or an
+	// action as well. More than MaxObjects items is refused with ErrInvalidQuery.
+	Objects []string
 	// Detail, when non-empty, reads only the rows whose detail holds every one
 	// of these keys with exactly its value. A key the detail lacks matches no
 	// row, and an empty value matches a key present with an empty value. It is a
@@ -135,6 +147,9 @@ type readModel struct {
 func (readModel) TableName() string { return tableName }
 
 func (j *journal) Query(ctx context.Context, q Query) ([]Row, string, error) {
+	if len(q.Objects) > MaxObjects {
+		return nil, "", fmt.Errorf("%w: %d objects is more than the %d one query can name", ErrInvalidQuery, len(q.Objects), MaxObjects)
+	}
 	limit := pageLimit(q.Limit)
 	tx := j.handle.WithContext(ctx).Model(&readModel{})
 
@@ -155,6 +170,9 @@ func (j *journal) Query(ctx context.Context, q Query) ([]Row, string, error) {
 	}
 	if len(q.Actors) > 0 {
 		tx = tx.Where("actor IN ?", q.Actors)
+	}
+	if len(q.Objects) > 0 {
+		tx = tx.Where("object IN ?", q.Objects)
 	}
 	tx = applyObject(tx, q.Object, q.ObjectPrefix)
 	tx, err := applyDetail(tx, j.handle.Name(), q.Detail)

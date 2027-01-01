@@ -294,6 +294,16 @@ func TestPostgresQueryNarrowsByObjectAndDetail(t *testing.T) {
 	requireObjectAndDetailFilters(t, postgresReadHandle(t))
 }
 
+// A query naming several objects pages as one sequence on PostgreSQL.
+func TestPostgresQueryObjectsPageAsOneSequence(t *testing.T) {
+	requireObjectsPageAsOneSequence(t, postgresReadHandle(t))
+}
+
+// A query naming more than MaxObjects objects is refused on PostgreSQL.
+func TestPostgresQueryObjectsLimit(t *testing.T) {
+	requireObjectsLimit(t, postgresReadHandle(t))
+}
+
 // A masked detail key's original value matches no row on PostgreSQL.
 func TestPostgresQueryDetailNeverMatchesAMaskedValue(t *testing.T) {
 	requireAMaskedValueNeverMatches(t, postgresReadHandle(t))

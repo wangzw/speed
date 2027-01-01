@@ -194,6 +194,13 @@ The API is the package's godoc, the root package's and `journal`'s.
   stored value is the masked text, and its original value never matches. An
   engine other than these two refuses a detail filter with `ErrInvalidQuery`
   rather than dropping the condition.
+- **`Query.Objects` is an exact `IN` over the object column, capped at
+  `MaxObjects`, and it is how one read spans several objects.** The object
+  column has no index, so it is a scan of what the other conditions leave, and a
+  caller narrows by action or time as well. More than `MaxObjects` items is
+  refused with `ErrInvalidQuery`, never truncated. The cursor stays opaque to
+  the caller: a merged page over several objects names them in `Objects` and
+  follows the cursor it is handed, and a caller never builds one.
 
 ## Running it
 

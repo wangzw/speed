@@ -247,6 +247,7 @@ var filterRows = []struct {
 	{name: "underscore", object: `a_b:1`, action: "a.create"},
 	{name: "backslash", object: `a\b:1`, action: "a.create"},
 	{name: "decoy", object: `aXb:1`, action: "a.create"},
+	{name: "noObject", object: "", action: "a.noop"},
 	{name: "naive", object: "naïve:1", action: "a.create"},
 	{
 		name: "agentS1", object: "signature:1", action: "sig.made",
@@ -281,6 +282,57 @@ var filterCases = []struct {
 	{"a prefix counts characters, not bytes", Query{ObjectPrefix: "naïve:"}, []string{"naive"}},
 	{"an object and a prefix both apply", Query{Object: "account:u12", ObjectPrefix: "account:u1"}, []string{"account2"}},
 	{"an object outside the prefix reads nothing", Query{Object: "account:u1", ObjectPrefix: "Account:"}, nil},
+	{
+		"an object set reads the rows of each object",
+		Query{Objects: []string{"account:u1", "signature:1"}},
+		[]string{"account", "agentS1"},
+	},
+	{"a one-item object set reads what Object reads", Query{Objects: []string{"account:u1"}}, []string{"account"}},
+	{
+		"an object set skips an object with no rows",
+		Query{Objects: []string{"account:u1", "absent:1"}},
+		[]string{"account"},
+	},
+	{"an object set of absent objects reads nothing", Query{Objects: []string{"absent:1", "absent:2"}}, nil},
+	{
+		"an object inside the set applies beside it",
+		Query{Object: "account:u1", Objects: []string{"account:u1", "signature:1"}},
+		[]string{"account"},
+	},
+	{
+		"an object outside the set reads nothing",
+		Query{Object: "account:u12", Objects: []string{"account:u1", "signature:1"}},
+		nil,
+	},
+	{"an object set is case-sensitive", Query{Objects: []string{"Account:u1"}}, []string{"upper"}},
+	{
+		"an object set, a prefix and an action set all apply",
+		Query{
+			Objects: []string{"account:u1", "account:u12", "signature:1"}, ObjectPrefix: "account:",
+			Actions: []string{"a.update"},
+		},
+		[]string{"account"},
+	},
+	{"an object set's percent sign is literal", Query{Objects: []string{"a%b:1"}}, []string{"percent"}},
+	{"an object set's underscore is literal", Query{Objects: []string{"a_b:1"}}, []string{"underscore"}},
+	{"an object set's backslash is literal", Query{Objects: []string{`a\b:1`}}, []string{"backslash"}},
+	{"an empty item selects the rows with no object", Query{Objects: []string{""}}, []string{"noObject"}},
+	{
+		"an empty item reads beside a named object",
+		Query{Objects: []string{"", "account:u1"}},
+		[]string{"account", "noObject"},
+	},
+	{
+		"an empty object set sets no condition",
+		Query{Actions: []string{"a.update"}, Objects: []string{}},
+		[]string{"account", "upper"},
+	},
+	{
+		"a nil object set sets no condition",
+		Query{Actions: []string{"a.update"}, Objects: nil},
+		[]string{"account", "upper"},
+	},
+	{"a repeated item reads a row once", Query{Objects: []string{"account:u1", "account:u1"}}, []string{"account"}},
 	{"one detail pair", Query{Detail: map[string]string{"holder_id": "s1"}}, []string{"agentS1", "userS1"}},
 	{
 		"every detail pair must match",
@@ -333,6 +385,110 @@ func requireObjectAndDetailFilters(t *testing.T, handle *gorm.DB) {
 // The object and detail filters read the rows the shared cases name on SQLite.
 func TestQueryNarrowsByObjectAndDetail(t *testing.T) {
 	requireObjectAndDetailFilters(t, readHandle(t))
+}
+
+// objectsPageSequence reads every page of q at the given page size, following
+// the cursors, and returns the row identifiers in the order read. It fails when
+// a cursor is empty before the last page or present on it.
+func objectsPageSequence(t *testing.T, journal *journal, q Query, pageSize int) []uint64 {
+	t.Helper()
+	ctx := tenant.CrossTenant(t.Context())
+	q.Limit = pageSize
+	var got []uint64
+	for pages := 1; ; pages++ {
+		if pages > 100 {
+			t.Fatalf("the cursors never reached a last page after %d pages", pages-1)
+		}
+		page, next, err := journal.Query(ctx, q)
+		if err != nil {
+			t.Fatalf("page %d failed: %v", pages, err)
+		}
+		for _, r := range page {
+			got = append(got, r.ID)
+		}
+		if next == "" {
+			return got
+		}
+		if len(page) != pageSize {
+			t.Fatalf("page %d holds %d row(s) yet carries the cursor %q, want a full page of %d", pages, len(page), next, pageSize)
+		}
+		q.After = next
+	}
+}
+
+// requireObjectsPageAsOneSequence writes the rows of three objects interleaved,
+// unequal in number, and checks that a query naming two of them reads them as
+// one newest-first sequence however it is paged, with no row lost or repeated.
+func requireObjectsPageAsOneSequence(t *testing.T, handle *gorm.DB) {
+	t.Helper()
+	var named []uint64
+	for _, object := range []string{
+		"sandbox:a", "sandbox:b", "sandbox:c", "sandbox:a", "sandbox:c", "sandbox:a", "sandbox:b",
+		"sandbox:c", "sandbox:a", "sandbox:c", "sandbox:c", "sandbox:b", "sandbox:a",
+	} {
+		id := insertEntry(t, handle, row{Object: object, Action: "sandbox.used"})
+		if object != "sandbox:c" {
+			named = append(named, id)
+		}
+	}
+	slices.Reverse(named)
+	journal := newTestJournal(handle, settings{})
+	q := Query{Objects: []string{"sandbox:a", "sandbox:b"}}
+
+	whole := objectsPageSequence(t, journal, q, MaxPageSize)
+	if !slices.Equal(whole, named) {
+		t.Fatalf("one page of the two objects read %v, want every row of both, newest first: %v", whole, named)
+	}
+	for _, size := range []int{1, 2, 3, 4} {
+		if got := objectsPageSequence(t, journal, q, size); !slices.Equal(got, whole) {
+			t.Errorf("pages of %d read %v, want the sequence one page reads: %v", size, got, whole)
+		}
+	}
+
+	// A row written while a reader is paging is newer than every cursor, so the
+	// pages already read and the pages to read are not disturbed.
+	ctx := tenant.CrossTenant(t.Context())
+	first, next, err := journal.Query(ctx, Query{Objects: q.Objects, Limit: 2})
+	if err != nil {
+		t.Fatalf("the first page failed: %v", err)
+	}
+	insertEntry(t, handle, row{Object: "sandbox:a", Action: "sandbox.used"})
+	insertEntry(t, handle, row{Object: "sandbox:c", Action: "sandbox.used"})
+	got := []uint64{first[0].ID, first[1].ID}
+	got = append(got, objectsPageSequence(t, journal, Query{Objects: q.Objects, After: next}, 2)...)
+	if !slices.Equal(got, whole) {
+		t.Errorf("paging across a write read %v, want the sequence before it: %v", got, whole)
+	}
+}
+
+// A query naming several objects pages as one sequence on SQLite.
+func TestQueryObjectsPageAsOneSequence(t *testing.T) {
+	requireObjectsPageAsOneSequence(t, readHandle(t))
+}
+
+// requireObjectsLimit checks that MaxObjects objects read and one more is
+// refused before the table is read.
+func requireObjectsLimit(t *testing.T, handle *gorm.DB) {
+	t.Helper()
+	journal := newTestJournal(handle, settings{})
+	ctx := tenant.CrossTenant(t.Context())
+	objects := make([]string, 0, MaxObjects+1)
+	for i := range MaxObjects {
+		objects = append(objects, "sandbox:"+strconv.Itoa(i))
+	}
+	if _, _, err := journal.Query(ctx, Query{Objects: objects}); err != nil {
+		t.Fatalf("%d objects failed: %v", MaxObjects, err)
+	}
+	objects = append(objects, "sandbox:over")
+	_, _, err := journal.Query(ctx, Query{Objects: objects})
+	if !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("%d objects gave %v, want ErrInvalidQuery", len(objects), err)
+	}
+}
+
+// A query naming more than MaxObjects objects is refused on SQLite.
+func TestQueryObjectsLimit(t *testing.T) {
+	requireObjectsLimit(t, readHandle(t))
 }
 
 func requireAMaskedValueNeverMatches(t *testing.T, handle *gorm.DB) {
@@ -412,7 +568,10 @@ func keepsTheTenantScope(t *testing.T) func(ctx context.Context, reg *core.Regis
 			}
 		}
 		for _, q := range []Query{
-			{Object: "sandbox:s1"}, {ObjectPrefix: "sandbox:s1"}, {Detail: map[string]string{"holder_id": "s1"}},
+			{Object: "sandbox:s1"},
+			{ObjectPrefix: "sandbox:s1"},
+			{Objects: []string{"sandbox:s1"}},
+			{Detail: map[string]string{"holder_id": "s1"}},
 		} {
 			for _, c := range []struct {
 				name string
