@@ -377,9 +377,7 @@ async function disableAccount(page: Page): Promise<void> {
     .click()
   await expect(
     dialog.getByText(
-      copy('adminUi', 'accounts.detail.statusLine', {
-        value: copy('adminUi', 'accounts.status.disabled'),
-      }),
+      `${copy('adminUi', 'accounts.detail.statusLabel')}${copy('adminUi', 'accounts.status.disabled')}`,
       { exact: true },
     ),
   ).toBeVisible()

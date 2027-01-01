@@ -1161,7 +1161,7 @@
     "detail": {
       "displayNameLine": "Display name: {{value}}",
       "usernameLine": "Username: {{value}}",
-      "statusLine": "Status: {{value}}",
+      "statusLabel": "Status: ",
       "kindLine": "Kind: {{value}}",
       "loading": "Loading the account detail",
       "retry": "Retry",
@@ -1843,12 +1843,12 @@
     "column": {
       "name": "Name",
       "protocol": "Protocol",
-      "enabled": "Enabled",
+      "enabled": "Status",
       "version": "Version",
       "actions": "Actions"
     },
-    "enabledYes": "Yes",
-    "enabledNo": "No",
+    "enabledYes": "Enabled",
+    "enabledNo": "Disabled",
     "refreshProviderListAria": "Refresh the provider list",
     "refreshMetadata": "Refresh metadata",
     "refreshMetadataAria": "Refresh metadata ({{name}})",
@@ -1952,7 +1952,7 @@
       "source": "Source",
       "locales": "Languages",
       "approvals": "Approvals",
-      "enabled": "Sendable",
+      "enabled": "Status",
       "actions": "Actions"
     },
     "source": {
@@ -1965,8 +1965,8 @@
       "rejected": "Rejected",
       "withdrawn": "Withdrawn"
     },
-    "enabledYes": "Yes",
-    "enabledNo": "No",
+    "enabledYes": "Enabled",
+    "enabledNo": "Disabled",
     "enable": "Enable",
     "disable": "Disable",
     "enableAria": "Enable template {{name}}",

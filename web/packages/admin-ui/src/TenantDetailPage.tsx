@@ -31,6 +31,7 @@ import {
   adminRouteById,
   useAdminRouteTable,
 } from './internal/route-table.js'
+import { StatusTag } from './internal/status-tag.js'
 import { TENANT_QUERY_PARAM } from './internal/tenant-scope.js'
 import { useSectionHeadingFocus, removedControlHeldFocus } from './internal/section-heading-focus.js'
 import {
@@ -335,7 +336,10 @@ export function TenantDetailPage({
                     columnGap: 1,
                   }}
                 >
-                  <span>{statusLabel(settled.status, t)}</span>
+                  <StatusTag
+                    label={statusLabel(settled.status, t)}
+                    tone={settled.status === 'active' ? 'success' : 'default'}
+                  />
                   <TenantStatusControl
                     tenant={settled}
                     onSuccess={handleSuccess}

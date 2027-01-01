@@ -1161,7 +1161,7 @@
     "detail": {
       "displayNameLine": "显示名：{{value}}",
       "usernameLine": "用户名：{{value}}",
-      "statusLine": "状态：{{value}}",
+      "statusLabel": "状态：",
       "kindLine": "类型：{{value}}",
       "loading": "正在加载账户详情",
       "retry": "重试",
@@ -1843,12 +1843,12 @@
     "column": {
       "name": "名称",
       "protocol": "协议",
-      "enabled": "已启用",
+      "enabled": "状态",
       "version": "版本",
       "actions": "操作"
     },
-    "enabledYes": "是",
-    "enabledNo": "否",
+    "enabledYes": "已启用",
+    "enabledNo": "已停用",
     "refreshProviderListAria": "刷新提供方列表",
     "refreshMetadata": "刷新元数据",
     "refreshMetadataAria": "刷新元数据（{{name}}）",
@@ -1952,7 +1952,7 @@
       "source": "来源",
       "locales": "语言",
       "approvals": "审核状态",
-      "enabled": "可发送",
+      "enabled": "状态",
       "actions": "操作"
     },
     "source": {
@@ -1965,8 +1965,8 @@
       "rejected": "已拒绝",
       "withdrawn": "已撤回"
     },
-    "enabledYes": "是",
-    "enabledNo": "否",
+    "enabledYes": "已启用",
+    "enabledNo": "已停用",
     "enable": "启用",
     "disable": "停用",
     "enableAria": "启用模板 {{name}}",

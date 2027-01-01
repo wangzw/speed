@@ -355,6 +355,35 @@ describe('SsoPage', () => {
     expect(screen.getByText('oidc')).toBeInTheDocument()
   })
 
+  it('shows whether a provider is enabled as a status tag', async () => {
+    const user = userEvent.setup()
+    const operations = withProviders({
+      listSsoProviders: () =>
+        Promise.resolve([
+          providerFixture({ id: 'idp-on', name: 'On IdP', enabled: true }),
+          providerFixture({ id: 'idp-off', name: 'Off IdP', enabled: false }),
+        ]),
+    })
+    renderWithProviders(<SsoPage />, { operations })
+    await pickTenant(user)
+    expect(
+      await screen.findByRole('columnheader', { name: '状态' }),
+    ).toBeInTheDocument()
+    const tagIn = async (provider: string, label: string) => {
+      const row = (await screen.findByText(provider)).closest('tr')
+      expect(row).not.toBeNull()
+      return within(row as HTMLElement)
+        .getByText(label)
+        .closest('.MuiChip-root')
+    }
+    const on = await tagIn('On IdP', '已启用')
+    expect(on).not.toBeNull()
+    expect(on!.className).toContain('MuiChip-colorSuccess')
+    const off = await tagIn('Off IdP', '已停用')
+    expect(off).not.toBeNull()
+    expect(off!.className).toContain('MuiChip-colorDefault')
+  })
+
   it('declares the designed column priorities and caps the primary identity', async () => {
     const user = userEvent.setup()
     const name = 'A-very-long-enterprise-provider-name-for-acme'

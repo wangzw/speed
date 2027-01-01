@@ -28,6 +28,7 @@ import { useAdminUiErrorText } from './internal/error-text.js'
 import { FilterRow } from './internal/filter-row.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
+import { StatusTag } from './internal/status-tag.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   failureTextOf,
@@ -375,7 +376,11 @@ export function SmsPage() {
       priority: 'high',
       cellWrap: 'nowrap',
       cell: (template) =>
-        template.enabled ? t('sms.enabledYes') : t('sms.enabledNo'),
+        template.enabled ? (
+          <StatusTag label={t('sms.enabledYes')} tone="success" />
+        ) : (
+          <StatusTag label={t('sms.enabledNo')} />
+        ),
     },
     {
       id: 'actions',

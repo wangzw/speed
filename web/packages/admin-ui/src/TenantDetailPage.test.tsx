@@ -353,6 +353,28 @@ describe('TenantDetailPage', () => {
     expect(getTenant).toHaveBeenCalledWith({ name: 'acme' })
   })
 
+  it.each([
+    ['active', zhCN.tenants.status.active, 'MuiChip-colorSuccess'],
+    ['disabled', zhCN.tenants.status.disabled, 'MuiChip-colorDefault'],
+  ] as const)(
+    'shows a %s organization status as a status tag beside the switch',
+    async (status, label, tone) => {
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          getTenant: () =>
+            Promise.resolve(tenantFixture({ name: 'acme', status })),
+        }),
+      )
+      renderWithProviders(<TenantDetailPage name="acme" />, { operations })
+      const tag = (await screen.findByText(label)).closest('.MuiChip-root')
+      expect(tag).not.toBeNull()
+      expect(tag!.className).toContain(tone)
+      expect(
+        screen.getByRole('switch', { name: switchName() }),
+      ).toBeInTheDocument()
+    },
+  )
+
   it('disables the tenant through the main-column control after confirmation', async () => {
     const user = userEvent.setup()
     const calls: string[] = []

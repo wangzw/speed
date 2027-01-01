@@ -315,6 +315,69 @@ describe('ServiceAccountsPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows each account status in the table as a status tag', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({
+            entries: [
+              serviceAccountFixture({
+                id: 'sa-on',
+                display_name: 'On agent',
+                status: 'active',
+              }),
+              serviceAccountFixture({
+                id: 'sa-off',
+                display_name: 'Off agent',
+                status: 'disabled',
+              }),
+              serviceAccountFixture({
+                id: 'sa-odd',
+                display_name: 'Odd agent',
+                status: 'mystery' as never,
+              }),
+            ],
+            next_cursor: '',
+          }),
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    const tagIn = async (name: string, label: string) => {
+      const row = (await screen.findByText(name)).closest('tr')
+      expect(row).not.toBeNull()
+      return within(row as HTMLElement)
+        .getByText(label)
+        .closest('.MuiChip-root')
+    }
+    const on = await tagIn('On agent', zhCN.serviceAccounts.status.active)
+    expect(on).not.toBeNull()
+    expect(on!.className).toContain('MuiChip-colorSuccess')
+    const off = await tagIn('Off agent', zhCN.serviceAccounts.status.disabled)
+    expect(off).not.toBeNull()
+    expect(off!.className).toContain('MuiChip-colorDefault')
+    const odd = await tagIn('Odd agent', zhCN.serviceAccounts.status.other)
+    expect(odd).not.toBeNull()
+    expect(odd!.className).toContain('MuiChip-colorDefault')
+  })
+
+  it('shows the detail status as a status tag beside the toggle', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const tag = within(panel)
+      .getByText(zhCN.serviceAccounts.status.active)
+      .closest('.MuiChip-root')
+    expect(tag).not.toBeNull()
+    expect(tag!.className).toContain('MuiChip-colorSuccess')
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    ).toBeInTheDocument()
+  })
+
   it('pages the list with TablePager and no total count', async () => {
     const user = userEvent.setup()
     const listServiceAccounts = vi.fn(

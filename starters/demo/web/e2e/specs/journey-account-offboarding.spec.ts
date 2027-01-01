@@ -115,7 +115,7 @@ function disableConfirmDialog(page: Page): Locator {
 
 function statusLine(panel: Locator, status: string): Locator {
   return panel.getByText(
-    copy('adminUi', 'accounts.detail.statusLine', { value: status }),
+    `${copy('adminUi', 'accounts.detail.statusLabel')}${status}`,
     { exact: true },
   )
 }

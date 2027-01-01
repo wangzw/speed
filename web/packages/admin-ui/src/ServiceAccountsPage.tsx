@@ -45,6 +45,7 @@ import { AdminPageHeader } from './internal/page-header.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { FilterRow } from './internal/filter-row.js'
 import { useAdminSession } from './internal/session.js'
+import { StatusTag } from './internal/status-tag.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
@@ -80,6 +81,15 @@ function statusLabel(
     return t('serviceAccounts.status.disabled')
   }
   return t('serviceAccounts.status.other')
+}
+
+function statusTag(status: string, t: (key: string) => string) {
+  return (
+    <StatusTag
+      label={statusLabel(status, t)}
+      tone={status === 'active' ? 'success' : 'default'}
+    />
+  )
 }
 
 function displayNameOfAccount(
@@ -448,9 +458,7 @@ function ServiceAccountDetailWrites({
             rowGap: 1,
           }}
         >
-          <Typography variant="body2">
-            {statusLabel(currentStatus, t)}
-          </Typography>
+          {statusTag(currentStatus, t)}
           <ActionButton
             type="button"
             tone={nextStatus === 'disabled' ? 'danger' : 'default'}
@@ -895,7 +903,7 @@ function ServiceAccountsPageContent({
       header: t('serviceAccounts.column.status'),
       priority: 'high',
       cellWrap: 'nowrap',
-      cell: (row) => statusLabel(row.status, t),
+      cell: (row) => statusTag(row.status, t),
     },
     {
       id: 'createdAt',

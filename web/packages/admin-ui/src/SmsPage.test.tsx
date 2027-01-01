@@ -120,6 +120,35 @@ describe('SmsPage', () => {
     expect(screen.getByRole('switch', { name: text(zhCN.sms.disableAria, { name: 'login-code' }) })).toBeInTheDocument()
   })
 
+  it('shows whether a template is enabled as a status tag', async () => {
+    const operations = withTemplates({
+      listSmsTemplates: () =>
+        Promise.resolve(
+          page([
+            template({ name: 'tpl-on', enabled: true }),
+            template({ name: 'tpl-off', enabled: false }),
+          ]),
+        ),
+    })
+    renderWithProviders(<SmsPage />, { operations })
+    expect(
+      await screen.findByRole('columnheader', { name: '状态' }),
+    ).toBeInTheDocument()
+    const tagIn = async (name: string, label: string) => {
+      const row = (await screen.findByText(name)).closest('tr')
+      expect(row).not.toBeNull()
+      return within(row as HTMLElement)
+        .getByText(label)
+        .closest('.MuiChip-root')
+    }
+    const on = await tagIn('tpl-on', '已启用')
+    expect(on).not.toBeNull()
+    expect(on!.className).toContain('MuiChip-colorSuccess')
+    const off = await tagIn('tpl-off', '已停用')
+    expect(off).not.toBeNull()
+    expect(off!.className).toContain('MuiChip-colorDefault')
+  })
+
   it('caps the primary name column at the shared primary-column width', async () => {
     const operations = withTemplates()
     renderWithProviders(<SmsPage />, { operations })

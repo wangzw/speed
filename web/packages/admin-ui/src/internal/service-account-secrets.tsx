@@ -25,6 +25,7 @@ import { AdminAsyncSection } from './async-section.js'
 import { identityLabel } from './account-identity.js'
 import { PendingConfirmDialog, usePendingConfirm } from './confirm.js'
 import { useAdminSession } from './session.js'
+import { StatusTag } from './status-tag.js'
 import { StepUpChallenge } from './step-up-challenge.js'
 import { useAdminUiTranslation } from './translation.js'
 import { WriteFeedbackRegion } from './write-feedback.js'
@@ -400,7 +401,12 @@ export function ServiceAccountSecretsSection({
       id: 'status',
       header: t('serviceAccounts.secrets.column.status'),
       cellWrap: 'nowrap',
-      cell: (row) => secretStatusLabel(row.status, t),
+      cell: (row) => (
+        <StatusTag
+          label={secretStatusLabel(row.status, t)}
+          tone={row.status === 'active' ? 'success' : 'default'}
+        />
+      ),
     },
     {
       id: 'actions',

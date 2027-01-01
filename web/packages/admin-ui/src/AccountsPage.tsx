@@ -1411,10 +1411,12 @@ export function AccountsPage({
                       })}
                     </Typography>
                   )}
-                  <Typography variant="body2">
-                    {t('accounts.detail.statusLine', {
-                      value: statusLabel(settled.status, t),
-                    })}
+                  <Typography component="div" variant="body2">
+                    {t('accounts.detail.statusLabel')}
+                    <StatusTag
+                      label={statusLabel(settled.status, t)}
+                      tone={settled.status === 'active' ? 'success' : 'default'}
+                    />
                   </Typography>
                   <Typography variant="body2">
                     {t('accounts.detail.kindLine', {

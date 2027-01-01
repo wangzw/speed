@@ -36,6 +36,7 @@ import { useAdminHasFeature } from './internal/features.js'
 import { FilterRow } from './internal/filter-row.js'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { useAdminSession } from './internal/session.js'
+import { StatusTag } from './internal/status-tag.js'
 import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
@@ -322,7 +323,11 @@ export function SsoPage({
       priority: 'medium',
       cellWrap: 'nowrap',
       cell: (provider) =>
-        provider.enabled ? t('sso.enabledYes') : t('sso.enabledNo'),
+        provider.enabled ? (
+          <StatusTag label={t('sso.enabledYes')} tone="success" />
+        ) : (
+          <StatusTag label={t('sso.enabledNo')} />
+        ),
     },
     {
       id: 'version',

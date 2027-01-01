@@ -956,12 +956,9 @@ describe('AccountsPage', () => {
     const alert = await within(panel).findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.cannot_disable_self)
     expect(alert).not.toHaveTextContent(zhCN.errors.unknown)
+    const statusLine = within(panel).getByText(zhCN.accounts.detail.statusLabel)
     expect(
-      within(panel).getByText(
-        fill(zhCN.accounts.detail.statusLine, {
-          value: zhCN.accounts.status.active,
-        }),
-      ),
+      within(statusLine).getByText(zhCN.accounts.status.active),
     ).toBeInTheDocument()
   })
 })

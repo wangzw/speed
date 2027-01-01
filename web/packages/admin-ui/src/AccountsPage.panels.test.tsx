@@ -612,6 +612,30 @@ describe('AccountsPage', () => {
     expect(unknown!.className).toContain('MuiChip-colorDefault')
   })
 
+  it.each([
+    ['active', zhCN.accounts.status.active, 'MuiChip-colorSuccess'],
+    ['disabled', zhCN.accounts.status.disabled, 'MuiChip-colorDefault'],
+  ] as const)(
+    'shows a %s account in the detail summary as a status tag',
+    async (status, label, tone) => {
+      const user = userEvent.setup()
+      const operations = withAccounts({
+        getAccount: () => Promise.resolve(accountFixture({ status })),
+      })
+      renderWithProviders(<AccountsPage />, { operations })
+      await openDetail(user)
+      const panel = await screen.findByRole('dialog', {
+        name: DETAIL_PANEL_NAME,
+      })
+      const line = await within(panel).findByText(
+        zhCN.accounts.detail.statusLabel,
+      )
+      const tag = within(line).getByText(label).closest('.MuiChip-root')
+      expect(tag).not.toBeNull()
+      expect(tag!.className).toContain(tone)
+    },
+  )
+
   it("applies the designed priorities and caps to the panel's two tables", async () => {
     const user = userEvent.setup()
     const sessionId = 'sess-0123456789abcdef'

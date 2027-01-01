@@ -197,6 +197,24 @@ describe('ServiceAccountSecretsSection', () => {
     expect(
       screen.getByText(zhCN.serviceAccounts.secrets.status.revoked),
     ).toBeInTheDocument()
+    const toneOf = (label: string, status: string): string => {
+      const row = screen.getByText(label).closest('tr')
+      expect(row).not.toBeNull()
+      const tag = within(row as HTMLElement)
+        .getByText(status)
+        .closest('.MuiChip-root')
+      expect(tag).not.toBeNull()
+      return tag!.className
+    }
+    expect(toneOf('ci', zhCN.serviceAccounts.secrets.status.active)).toContain(
+      'MuiChip-colorSuccess',
+    )
+    expect(
+      toneOf('deploy', zhCN.serviceAccounts.secrets.status.expired),
+    ).toContain('MuiChip-colorDefault')
+    expect(
+      toneOf('retired', zhCN.serviceAccounts.secrets.status.revoked),
+    ).toContain('MuiChip-colorDefault')
 
     expect(
       screen.getByRole('button', {
