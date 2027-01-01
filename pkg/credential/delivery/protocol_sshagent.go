@@ -3,7 +3,9 @@ package delivery
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/vislake/speed/pkg/credential"
 	"github.com/vislake/speed/pkg/credential/internal/helperwire"
@@ -35,7 +37,7 @@ func (a agentConvention) answer(ctx context.Context, env Environment, helper Hel
 	msg := r.Stdin
 	if withdrawn {
 		if _, err := helperwire.ParseSignRequest(msg); err == nil {
-			a.audit(ctx, env, helper, answerNone, nil)
+			a.audit(ctx, env, helper, answerNone, nil, "")
 		}
 		return helperwire.Failure(), agentOutcomeNoCredential
 	}
@@ -66,9 +68,11 @@ func (a agentConvention) list(ctx context.Context, env Environment, aliases []st
 	for _, alias := range aliases {
 		keys, err := a.d.uses.Keys(ctx, env, alias)
 		if err != nil {
+			a.failed(ctx, env, alias, agentOpList, err)
 			failed = true
 			continue
 		}
+		a.served(env, alias, agentOpList)
 		for _, k := range keys {
 			if !slices.ContainsFunc(ids, func(id helperwire.AgentIdentity) bool { return bytes.Equal(id.Blob, k.Blob) }) {
 				ids = append(ids, helperwire.AgentIdentity{Blob: k.Blob, Comment: k.Comment})
@@ -89,13 +93,15 @@ func (a agentConvention) list(ctx context.Context, env Environment, aliases []st
 // sign hands req to the first alias, in route order, that holds its key. A
 // request no alias holds is audited here; one that reaches Sign is not.
 func (a agentConvention) sign(ctx context.Context, env Environment, helper HelperTarget, req helperwire.AgentSignReq, hostKey []byte) ([]byte, string) {
-	var failed []string
+	var failed, reasons []string
 	for _, alias := range agentAliases(helper) {
 		keys, err := a.d.uses.Keys(ctx, env, alias)
 		if err != nil {
 			failed = append(failed, alias)
+			reasons = append(reasons, a.failed(ctx, env, alias, agentOpKeys, err))
 			continue
 		}
+		a.served(env, alias, agentOpKeys)
 		if !slices.ContainsFunc(keys, func(k credential.PublicKey) bool { return bytes.Equal(k.Blob, req.Key) }) {
 			continue
 		}
@@ -106,25 +112,55 @@ func (a agentConvention) sign(ctx context.Context, env Environment, helper Helpe
 			HostKey: hostKey,
 		})
 		if err != nil {
+			a.failed(ctx, env, alias, agentOpSign, err)
 			return helperwire.Failure(), agentOutcomeFailed
 		}
+		a.served(env, alias, agentOpSign)
 		return helperwire.SignResponse(sig), agentOutcomeSuccess
 	}
 	if len(failed) > 0 {
-		a.audit(ctx, env, helper, answerUnavailable, failed)
+		slices.Sort(reasons)
+		a.audit(ctx, env, helper, answerUnavailable, failed, strings.Join(slices.Compact(reasons), ","))
 		return helperwire.Failure(), agentOutcomeFailed
 	}
-	a.audit(ctx, env, helper, answerNone, nil)
+	a.audit(ctx, env, helper, answerNone, nil, "")
 	return helperwire.Failure(), agentOutcomeNoCredential
 }
 
-func (a agentConvention) audit(ctx context.Context, env Environment, helper HelperTarget, result answerResult, aliases []string) {
+func (a agentConvention) audit(ctx context.Context, env Environment, helper HelperTarget, result answerResult, aliases []string, reason string) {
 	a.d.answers.record(ctx, env, answerRecord{
 		Path:     helper.Path,
 		Protocol: protocolSSHAgent,
 		Aliases:  aliases,
 		Result:   result,
+		Reason:   reason,
 	})
+}
+
+// failed logs that op of alias failed with err and returns its reason. The
+// record carries the reason, never the text of err. It is written at most once
+// per failNoteQuiet for the same reason, and not at all once ctx has ended.
+func (a agentConvention) failed(ctx context.Context, env Environment, alias, op string, err error) string {
+	reason := reasonOf(ctx, err)
+	if reason == reasonCanceled || !a.d.notes.allow(noteKey{env.Kind, env.ID, alias, op}, reason, a.d.clock.Now()) {
+		return reason
+	}
+	level := slog.LevelWarn
+	if reason == reasonUnavailable {
+		level = slog.LevelInfo
+	}
+	a.d.logger.LogAttrs(ctx, level, "credential.delivery: an ssh-agent request could not be served",
+		slog.String("kind", env.Kind),
+		slog.String("environment_id", env.ID),
+		slog.String("alias", alias),
+		slog.String("op", op),
+		slog.String("reason", reason))
+	return reason
+}
+
+// served forgets the failure of op of alias, so that its next one is logged.
+func (a agentConvention) served(env Environment, alias, op string) {
+	a.d.notes.clear(noteKey{env.Kind, env.ID, alias, op})
 }
 
 // agentAliases returns the aliases the key slots of helper's routes name, each

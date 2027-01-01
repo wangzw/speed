@@ -8,9 +8,11 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"net"
 	"slices"
@@ -51,15 +53,16 @@ type agentRig struct {
 	reader *sdkmetric.ManualReader
 }
 
-// agentNewRig builds an agentRig on the SQLite engine.
-func agentNewRig(t *testing.T) agentRig {
+// agentNewRig builds an agentRig on the SQLite engine; opts change what the
+// delivery is built with.
+func agentNewRig(t *testing.T, opts ...testOption) agentRig {
 	t.Helper()
 	i := slices.IndexFunc(engines, func(e engine) bool { return e.name == "sqlite" })
 	if i < 0 {
 		t.Fatal("the engine list has no sqlite entry")
 	}
 	reader, meter := readerFor(t)
-	td := newTestDeliveries(t, engines[i], withRealConstructors("newAgentAnswerer"), withMeter(meter))
+	td := newTestDeliveries(t, engines[i], append([]testOption{withRealConstructors("newAgentAnswerer"), withMeter(meter)}, opts...)...)
 	return agentRig{td: td, ctx: td.enter(t, "tenant-agent"), reader: reader}
 }
 
@@ -84,8 +87,9 @@ func (r agentRig) expectNoAudit(t *testing.T) {
 }
 
 // expectAudit fails the case unless exactly one answer row was written for
-// agentEnv with outcome and, when aliases is not empty, those aliases.
-func (r agentRig) expectAudit(t *testing.T, outcome, aliases string) {
+// agentEnv with outcome and, when they are not empty, those aliases and that
+// reason.
+func (r agentRig) expectAudit(t *testing.T, outcome, aliases, reason string) {
 	t.Helper()
 	entries := r.td.audit.taken()
 	if len(entries) != 1 {
@@ -94,6 +98,9 @@ func (r agentRig) expectAudit(t *testing.T, outcome, aliases string) {
 	want := map[string]string{auditPathKey: agentPath, auditProtocolKey: protocolSSHAgent}
 	if aliases != "" {
 		want[auditAliasesKey] = aliases
+	}
+	if reason != "" {
+		want[auditReasonKey] = reason
 	}
 	e := entries[0]
 	if e.Action != auditHelperAnswered || e.Object != agentEnv.Kind+":"+agentEnv.ID || e.Outcome != outcome ||
@@ -254,6 +261,7 @@ func TestAnswerAgentListSkipsFailingAlias(t *testing.T) {
 	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{KeysErr: fmt.Errorf("disabled: %w", credential.ErrUnavailable)})
 	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{Keys: []credential.PublicKey{k.pub}})
 	helper := agentTarget(agentRoute("", "a"), agentRoute("", "b"), agentRoute("", "missing"))
+	r.td.expectLogs(t, agentFailedLog("missing", "list", "error", "the holder has no alias missing, so its Keys answers ErrNotFound"))
 
 	got := r.ask(t, helper, false, agentListMsg, nil)
 	if want := helperwire.IdentitiesAnswer([]helperwire.AgentIdentity{{Blob: k.pub.Blob, Comment: "b"}}); !bytes.Equal(got, want) {
@@ -336,10 +344,19 @@ func TestAnswerAgentSignPassesRequest(t *testing.T) {
 // the agent's failure and no audit row.
 func TestAnswerAgentSignCoreErrorFails(t *testing.T) {
 	k := agentEd25519(t, 1, "a")
-	for _, cause := range []error{credential.ErrUnavailable, credential.ErrUnknownKey} {
-		t.Run(cause.Error(), func(t *testing.T) {
+	for _, tc := range []struct {
+		cause  error
+		warned bool
+	}{
+		{credential.ErrUnavailable, false},
+		{credential.ErrUnknownKey, true},
+	} {
+		t.Run(tc.cause.Error(), func(t *testing.T) {
 			r := agentNewRig(t)
-			r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, SignErr: fmt.Errorf("signing: %w", cause)})
+			r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, SignErr: fmt.Errorf("signing: %w", tc.cause)})
+			if tc.warned {
+				r.td.expectLogs(t, agentFailedLog("a", "sign", "error", "Sign answers an error that is neither unavailable nor upstream"))
+			}
 			got := r.ask(t, agentTarget(agentRoute("", "a")), false, agentSignMsg(k.pub.Blob, []byte("data"), 0), nil)
 			if !bytes.Equal(got, helperwire.Failure()) {
 				t.Errorf("the reply is %x, want the agent's failure", got)
@@ -367,7 +384,7 @@ func TestAnswerAgentSignNoHolderAudited(t *testing.T) {
 	if n := r.td.uses.signCalls.count(); n != 0 {
 		t.Errorf("Sign was called %d times, want never", n)
 	}
-	r.expectAudit(t, auditNoCredential, "")
+	r.expectAudit(t, auditNoCredential, "", "")
 }
 
 // TestAnswerAgentSignKeysErrorAudited checks that a signing request no alias
@@ -386,7 +403,7 @@ func TestAnswerAgentSignKeysErrorAudited(t *testing.T) {
 	if got := r.ask(t, helper, false, agentSignMsg(other.pub.Blob, []byte("data"), 0), nil); !bytes.Equal(got, helperwire.Failure()) {
 		t.Errorf("the reply is %x, want the agent's failure", got)
 	}
-	r.expectAudit(t, audit.OutcomeFailed, "a,c")
+	r.expectAudit(t, audit.OutcomeFailed, "a,c", "unavailable")
 
 	held := agentNewRig(t)
 	held.td.uses.setAlias("tenant-agent", agentEnv, "a", failing)
@@ -474,7 +491,7 @@ func TestAnswerAgentWithdrawnFails(t *testing.T) {
 	if n := r.td.uses.keysCalls.count() + r.td.uses.signCalls.count(); n != 0 {
 		t.Errorf("Uses was called %d times, want never", n)
 	}
-	r.expectAudit(t, auditNoCredential, "")
+	r.expectAudit(t, auditNoCredential, "", "")
 }
 
 // TestAnswerAgentAuditCarriesNoData checks that the audit rows of signing
@@ -506,7 +523,7 @@ func TestAnswerAgentAuditCarriesNoData(t *testing.T) {
 			t.Errorf("row %d carries a host", i)
 		}
 		for key := range e.Detail {
-			if key != auditPathKey && key != auditProtocolKey && key != auditAliasesKey {
+			if key != auditPathKey && key != auditProtocolKey && key != auditAliasesKey && key != auditReasonKey {
 				t.Errorf("row %d carries the detail key %q", i, key)
 			}
 		}
@@ -689,4 +706,227 @@ func TestAnswerAgentRecordsHelperRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+// agentSocketPath stands for the host's agent socket in the errors the failure
+// cases script; no log record or audit row may carry it.
+const agentSocketPath = "/run/agent.sock"
+
+// msgAgentRequestFailed is the message of the record a failed Keys or Sign call
+// is logged with.
+const msgAgentRequestFailed = "credential.delivery: an ssh-agent request could not be served"
+
+// agentCause returns an error that names agentSocketPath and wraps sentinel,
+// or wraps nothing when sentinel is nil.
+func agentCause(sentinel error) error {
+	if sentinel == nil {
+		return fmt.Errorf("ssh-agent: dial unix %s: connect: connection refused", agentSocketPath)
+	}
+	return fmt.Errorf("%w: ssh-agent: dial unix %s: connect: connection refused", sentinel, agentSocketPath)
+}
+
+// agentFailedLog expects the warning that op of alias failed in agentEnv for
+// reason.
+func agentFailedLog(alias, op, reason, why string) logExpect {
+	return logExpect{msg: msgAgentRequestFailed, why: why, fields: map[string]string{
+		"kind": agentEnv.Kind, "environment_id": agentEnv.ID, "alias": alias, "op": op, "reason": reason,
+	}}
+}
+
+// agentLoggedRig builds an agentRig whose delivery writes every record, as
+// JSON lines, to the returned log rather than to the checked capture.
+func agentLoggedRig(t *testing.T) (agentRig, *leaseLog) {
+	t.Helper()
+	logged := &leaseLog{}
+	r := agentNewRig(t, withLogger(slog.New(slog.NewJSONHandler(logged, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	return r, logged
+}
+
+// agentFailureRecords returns the records of logged that carry
+// msgAgentRequestFailed, in order.
+func agentFailureRecords(t *testing.T, logged *leaseLog) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for _, line := range logged.lines() {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("the log line %q is not JSON: %v", line, err)
+		}
+		if record[slog.MessageKey] == msgAgentRequestFailed {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// agentFailure is what one record of a failed call says besides agentEnv.
+type agentFailure struct{ level, alias, op, reason string }
+
+// expectFailures fails the case unless logged holds exactly the failure
+// records want, in order, each carrying agentEnv and no other field, and
+// nothing in logged names agentSocketPath.
+func expectFailures(t *testing.T, logged *leaseLog, want ...agentFailure) {
+	t.Helper()
+	records := agentFailureRecords(t, logged)
+	if len(records) != len(want) {
+		t.Fatalf("%d failure records were logged, want %d: %v", len(records), len(want), records)
+	}
+	for i, w := range want {
+		got := maps.Clone(records[i])
+		delete(got, slog.TimeKey)
+		expected := map[string]any{
+			slog.LevelKey: w.level, slog.MessageKey: msgAgentRequestFailed, "kind": agentEnv.Kind,
+			"environment_id": agentEnv.ID, "alias": w.alias, "op": w.op, "reason": w.reason,
+		}
+		if !maps.Equal(got, expected) {
+			t.Errorf("failure record %d = %v, want %v", i, got, expected)
+		}
+	}
+	for _, line := range logged.lines() {
+		if strings.Contains(line, agentSocketPath) {
+			t.Errorf("a log record names the socket path of the error: %s", line)
+		}
+	}
+}
+
+// TestSignKeysFailureAuditCarriesReason checks that the audit row of a signing
+// request no alias could answer gives the reasons the failing aliases' Keys
+// failed for, each once and sorted, beside the aliases.
+func TestSignKeysFailureAuditCarriesReason(t *testing.T) {
+	other := agentEd25519(t, 2, "x")
+	for _, tc := range []struct {
+		name    string
+		causes  map[string]error
+		aliases string
+		reason  string
+	}{
+		{"disabled", map[string]error{"a": agentCause(credential.ErrUnavailable)}, "a", "unavailable"},
+		{"unreachable", map[string]error{"a": agentCause(credential.ErrUpstream)}, "a", "upstream"},
+		{"other", map[string]error{"a": agentCause(nil)}, "a", "error"},
+		{"several", map[string]error{
+			"a": agentCause(credential.ErrUpstream), "b": agentCause(credential.ErrUnavailable), "c": agentCause(credential.ErrUpstream),
+		}, "a,b,c", "unavailable,upstream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := agentLoggedRig(t)
+			helper := agentTarget()
+			for _, alias := range slices.Sorted(maps.Keys(tc.causes)) {
+				r.td.uses.setAlias("tenant-agent", agentEnv, alias, fakeAlias{KeysErr: tc.causes[alias]})
+				helper.Routes = append(helper.Routes, agentRoute("", alias))
+			}
+			if got := r.ask(t, helper, false, agentSignMsg(other.pub.Blob, []byte("data"), 0), nil); !bytes.Equal(got, helperwire.Failure()) {
+				t.Errorf("the reply is %x, want the agent's failure", got)
+			}
+			r.expectAudit(t, audit.OutcomeFailed, tc.aliases, tc.reason)
+		})
+	}
+}
+
+// TestSignNoHolderAuditHasNoReason checks that the audit row of a signing
+// request whose key no alias holds, every Keys having answered, carries no
+// reason.
+func TestSignNoHolderAuditHasNoReason(t *testing.T) {
+	k, other := agentEd25519(t, 1, "a"), agentEd25519(t, 2, "x")
+	r, logged := agentLoggedRig(t)
+	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}})
+	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{})
+	r.ask(t, agentTarget(agentRoute("", "a"), agentRoute("", "b")), false, agentSignMsg(other.pub.Blob, []byte("data"), 0), nil)
+	r.expectAudit(t, auditNoCredential, "", "")
+	expectFailures(t, logged)
+}
+
+// TestListKeysFailureIsLoggedByReason checks that listing logs each alias
+// whose Keys failed with its reason, a disabled credential at Info and any
+// other failure at Warn, without the error's text.
+func TestListKeysFailureIsLoggedByReason(t *testing.T) {
+	k := agentEd25519(t, 3, "c")
+	r, logged := agentLoggedRig(t)
+	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{KeysErr: agentCause(credential.ErrUnavailable)})
+	r.td.uses.setAlias("tenant-agent", agentEnv, "b", fakeAlias{KeysErr: agentCause(credential.ErrUpstream)})
+	r.td.uses.setAlias("tenant-agent", agentEnv, "c", fakeAlias{Keys: []credential.PublicKey{k.pub}})
+	r.td.uses.setAlias("tenant-agent", agentEnv, "d", fakeAlias{KeysErr: agentCause(nil)})
+	r.ask(t, agentTarget(agentRoute("", "a"), agentRoute("", "b"), agentRoute("", "c"), agentRoute("", "d")), false, agentListMsg, nil)
+	expectFailures(t, logged,
+		agentFailure{"INFO", "a", "list", "unavailable"},
+		agentFailure{"WARN", "b", "list", "upstream"},
+		agentFailure{"WARN", "d", "list", "error"})
+	r.expectNoAudit(t)
+}
+
+// TestSignFailureIsLogged checks that a failed Sign is logged with its alias
+// and reason and leaves the audit row to the core.
+func TestSignFailureIsLogged(t *testing.T) {
+	k := agentEd25519(t, 1, "a")
+	r, logged := agentLoggedRig(t)
+	r.td.uses.setAlias("tenant-agent", agentEnv, "a", fakeAlias{Keys: []credential.PublicKey{k.pub}, SignErr: agentCause(credential.ErrUpstream)})
+	if got := r.ask(t, agentTarget(agentRoute("", "a")), false, agentSignMsg(k.pub.Blob, []byte("data"), 0), nil); !bytes.Equal(got, helperwire.Failure()) {
+		t.Errorf("the reply is %x, want the agent's failure", got)
+	}
+	expectFailures(t, logged, agentFailure{"WARN", "a", "sign", "upstream"})
+	r.expectNoAudit(t)
+}
+
+// TestFailureLogIsBoundedPerReason checks that the same failure of the same
+// alias and operation is logged once an hour, and again at once when its
+// reason changes or after the operation succeeded, each alias on its own.
+func TestFailureLogIsBoundedPerReason(t *testing.T) {
+	k := agentEd25519(t, 1, "k")
+	r, logged := agentLoggedRig(t)
+	causes := map[string]error{}
+	r.td.uses.keysFn = func(_ context.Context, _ credential.Holder, alias string) ([]credential.PublicKey, error) {
+		if err := causes[alias]; err != nil {
+			return nil, err
+		}
+		return []credential.PublicKey{k.pub}, nil
+	}
+	list := func(alias string, times int) {
+		t.Helper()
+		for range times {
+			r.ask(t, agentTarget(agentRoute("", alias)), false, agentListMsg, nil)
+		}
+	}
+	unavailable, upstream := agentCause(credential.ErrUnavailable), agentCause(credential.ErrUpstream)
+
+	causes["a"] = unavailable
+	list("a", 50)
+	causes["a"] = upstream
+	list("a", 50)
+	causes["a"] = nil
+	list("a", 1)
+	causes["a"] = upstream
+	list("a", 50)
+	r.td.manual.Advance(time.Hour - time.Minute)
+	list("a", 1)
+	r.td.manual.Advance(time.Minute)
+	list("a", 50)
+	causes["b"] = upstream
+	list("b", 50)
+
+	expectFailures(t, logged,
+		agentFailure{"INFO", "a", "list", "unavailable"},
+		agentFailure{"WARN", "a", "list", "upstream"},
+		agentFailure{"WARN", "a", "list", "upstream"},
+		agentFailure{"WARN", "a", "list", "upstream"},
+		agentFailure{"WARN", "b", "list", "upstream"})
+}
+
+// TestCanceledRequestLogsNothing checks that a failure under a context that
+// has ended is not logged, and that the audit row of such a signing request
+// gives canceled as its reason.
+func TestCanceledRequestLogsNothing(t *testing.T) {
+	other := agentEd25519(t, 2, "x")
+	r, logged := agentLoggedRig(t)
+	r.td.uses.keysFn = func(ctx context.Context, _ credential.Holder, _ string) ([]credential.PublicKey, error) {
+		return nil, fmt.Errorf("%w: ssh-agent: could not list the keys: %w", credential.ErrUpstream, ctx.Err())
+	}
+	ctx, cancel := context.WithCancel(r.ctx)
+	cancel()
+	r.ctx = ctx
+	helper := agentTarget(agentRoute("", "a"))
+	r.ask(t, helper, false, agentListMsg, nil)
+	r.ask(t, helper, false, agentSignMsg(other.pub.Blob, []byte("data"), 0), nil)
+	if lines := logged.lines(); len(lines) != 0 {
+		t.Errorf("%d records were logged for requests whose context had ended, want none: %v", len(lines), lines)
+	}
+	r.expectAudit(t, audit.OutcomeFailed, "a", "canceled")
 }

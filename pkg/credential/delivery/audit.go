@@ -24,6 +24,7 @@ const (
 	auditProtocolKey = "protocol"
 	auditAliasesKey  = "aliases"
 	auditHostKey     = "host"
+	auditReasonKey   = "reason"
 )
 
 // vocabulary declares the audit action and the outcome of this module.
@@ -67,6 +68,9 @@ func (a answerAuditor) record(ctx context.Context, env Environment, rec answerRe
 	}
 	if rec.Host != "" {
 		detail[auditHostKey] = rec.Host
+	}
+	if rec.Reason != "" {
+		detail[auditReasonKey] = rec.Reason
 	}
 	err := d.audit.Record(context.WithoutCancel(ctx), audit.Entry{
 		Action:  auditHelperAnswered,

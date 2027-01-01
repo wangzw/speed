@@ -66,6 +66,7 @@ records what a contributor to the package needs and does not restate it.
 | `protocol_git.go`, `protocol_aws.go`, `protocol_docker.go` | the `git-credential`, `aws-credential-process` and `docker-credential` conventions |
 | `shared.go` | `tenantOf`, `readPlan` |
 | `protocol_sshagent.go` | `agentConvention`, `newAgentAnswerer`, `answerAgent` and `agentAliases`: the `ssh-agent` calling convention |
+| `failnotes.go` | `reasonOf`, the reason words and `failNotes`, the bound on the logs of failed `ssh-agent` calls |
 | `lease.go` | `planLeaser` and `planLease`, the environment lease |
 | `converge.go` | `convergeEngine`, `newConverger`, the entry `converge`, steps 1 and 2 |
 | `converge_need.go` | `needsConvergence`, `configDigest` |
@@ -354,10 +355,12 @@ are. `tenantScope` asks once per tenant in a round.
   nothing, and a `converger` that is not a `tallyKeeper`, such as a test
   double, reports nothing either. A nil meter registers nothing.
 - Logs carry the kind, the environment id, the path and the cause, never a
-  value, rendered content or a helper request. A write the environment could not
-  take is logged at `Warn`, an environment that no longer exists at `Info`, the
-  end of a convergence round at `Debug` with `duration_ms`, `converged` and
-  `failed`, and a queued environment that did not converge at `Debug`.
+  value, rendered content or a helper request; a failed call of the `ssh-agent`
+  convention carries the alias, the operation and the reason instead of the path
+  and the cause. A write the environment could not take is logged at `Warn`, an
+  environment that no longer exists at `Info`, the end of a convergence round at
+  `Debug` with `duration_ms`, `converged` and `failed`, and a queued environment
+  that did not converge at `Debug`.
 
 ## Assembly
 
@@ -465,16 +468,31 @@ zero and `answerAgent` never returns an error: every failure is
   A slot that does not parse, or is not a lone `${alias.key}`, names none.
 - **Listing** asks `Uses.Keys` of each alias in order, merges the keys by their
   blob so that each is listed once with the comment it first came with, and
-  leaves out an alias whose `Keys` fails. It writes no answer row.
+  leaves out an alias whose `Keys` fails, logging it with the operation `list`.
+  It writes no answer row.
 - **Signing** asks `Keys` alias by alias and gives the request to the first
   alias that holds the key, with the request's key, data and flags and the
   `HostKey` of `HelperRequest`; the aliases after it are not asked. A request
   that reaches `Uses.Sign` is audited by the core, so `answerAgent` writes no
-  answer row for it, whether `Sign` succeeds or fails. It writes one row when no
-  alias holds the key: `answerNone` with no aliases when every `Keys` call
-  succeeded, `answerUnavailable` with the aliases whose `Keys` failed when some
-  did. In both rows `Host` is empty and the row carries no key, data or
-  signature. A sign request that does not parse is not audited.
+  answer row for it, whether `Sign` succeeds or fails; a failed `Keys` is logged
+  with the operation `keys` and a failed `Sign` with `sign`. It writes one row
+  when no alias holds the key: `answerNone` with no aliases when every `Keys`
+  call succeeded, `answerUnavailable` with the aliases whose `Keys` failed when
+  some did, its `Reason` the distinct reasons of those aliases, sorted and
+  joined by commas, under the detail key `reason`. In both rows `Host` is empty
+  and the row carries no key, data or signature. A sign request that does not
+  parse is not audited.
+- **Failure logs.** `reasonOf(ctx, err)` names the reason of a failed `Keys` or
+  `Sign`: `canceled` once ctx has ended, whatever err wraps, else
+  `unavailable` for `credential.ErrUnavailable`, `upstream` for
+  `credential.ErrUpstream` and `error` for anything else. `agentConvention.failed`
+  logs `kind`, `environment_id`, `alias`, `op` and `reason`, `unavailable` at
+  `Info` and the others at `Warn`, never the error's text, and logs nothing for
+  `canceled`. `deliverer.notes`, a `failNotes` keyed by kind, environment,
+  alias and operation, lets the same reason through once an hour on
+  `deliverer.clock`; a success of the operation for the alias clears its entry,
+  and a new entry first drops those an hour old, then empties the table when it
+  holds `failNotesLimit` (4096) entries.
 - **Withdrawn environments** answer failure to every request, call `Uses` not
   at all, and write an `answerNone` row without aliases for a sign request that
   parses.

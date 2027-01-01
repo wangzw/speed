@@ -103,6 +103,10 @@ type answerRecord struct {
 	// request names none.
 	Host   string
 	Result answerResult
+	// Reason says why the credential could not be given: the reasons of the
+	// failing aliases, each once, sorted and joined by commas. Empty when the
+	// answer gives none.
+	Reason string
 }
 
 // answerResult is how an answer ended.

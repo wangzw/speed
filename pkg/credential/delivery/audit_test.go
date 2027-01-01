@@ -182,11 +182,12 @@ func TestAnswerAuditDetailKeysUnmasked(t *testing.T) {
 
 	d.answers.record(context.Background(), credential.Holder{Kind: "local", ID: "e"}, answerRecord{
 		Path: "/bin/helper", Protocol: "git-credential", Aliases: []string{"a"}, Host: "h", Result: answerGiven,
+		Reason: reasonUnavailable,
 	})
 
 	got := w.written()
-	if len(got) != 1 || len(got[0].Detail) != 4 {
-		t.Fatalf("written = %v, want one row with all four detail keys", got)
+	if len(got) != 1 || len(got[0].Detail) != 5 {
+		t.Fatalf("written = %v, want one row with all five detail keys", got)
 	}
 	for key := range got[0].Detail {
 		if slices.Contains(maskedDetailKeys, key) {

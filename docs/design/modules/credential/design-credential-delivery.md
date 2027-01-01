@@ -230,7 +230,7 @@ var (
 
 主机在比较之前规整为小写的 `主机名` 或 `主机名:端口`，去掉协议名、路径与用户名。`Answer` 取 `Routes` 里第一条 `Host` 规整之后相同或为空的路由，渲染各槽位后作答；没有路由匹配、路由所用的别名给不出取值时，按该约定表示没有凭据：`git-credential` 以零退出、不输出任何内容，git 接着去问它配置里的下一个助手；`docker-credential` 在标准输出里写 `credentials not found in native keychain` 并以退出码 1 结束，docker 凭这段文字认出没有凭据并改为匿名访问；`aws-credential-process` 与 `plain` 标准输出为空，以退出码 1 结束；`ssh-agent` 见“签名入口”。
 
-**每一次应答都留痕。** 发起调用的是执行环境里的进程，没有别的一方为它留痕。装配里有 `audit.Audit` 时，`Answer` 为每一次取凭据的调用记一行 `credential.delivery.helper.answered`，明细是环境、助手项的路径、调用约定、用到的各别名与结果，结果是给出了取值、没有凭据或给不出三者之一；不含取值、请求里主机之外的内容与应答。行的租户与环境取自载体，主体为空。审计写不进只记 `Error`，不挡应答。走到了 `Uses.Sign` 的签名请求由核心记，不在这里重复；没有走到的在这里记一行：没有别名持有那把公钥的结果是没有凭据，有别名的 `Keys` 答了错误的结果是给不出。没有路由匹配的调用用不到任何别名，那一行里没有别名；明细带请求里的主机。列出密钥的请求不记：它不交出任何东西。
+**每一次应答都留痕。** 发起调用的是执行环境里的进程，没有别的一方为它留痕。装配里有 `audit.Audit` 时，`Answer` 为每一次取凭据的调用记一行 `credential.delivery.helper.answered`，明细是环境、助手项的路径、调用约定、用到的各别名与结果，结果是给出了取值、没有凭据或给不出三者之一；不含取值、请求里主机之外的内容与应答。行的租户与环境取自载体，主体为空。审计写不进只记 `Error`，不挡应答。走到了 `Uses.Sign` 的签名请求由核心记，不在这里重复；没有走到的在这里记一行：没有别名持有那把公钥的结果是没有凭据，有别名的 `Keys` 答了错误的结果是给不出。给不出的这一行另带明细 `reason`，值是答了错误的各别名的原因，去重后升序、以逗号连接：`unavailable` 是核心答 `ErrUnavailable`，凭据停用、已删除或正在删除、租户停用、提供方缺失都属此类；`upstream` 是核心答 `ErrUpstream`，连不上宿主的 SSH agent 或与它的交换没有完成；`canceled` 是调用的 `ctx` 已结束，不论核心答的是什么；其余为 `error`。明细只写原因词，不写错误的文本；核心的 `ErrUpstream` 文本带 agent 的名字，不带宿主的套接字路径。`reason` 不在审计模块的脱敏键集之内，管理台的审计明细已有它的译文。没有路由匹配的调用用不到任何别名，那一行里没有别名；明细带请求里的主机。列出密钥的请求不记：它不交出任何东西。
 
 `git-credential` 与 `docker-credential` 只回答取凭据的调用，对保存与清除的调用不做任何事、以零退出；`docker-credential` 的列举答空表。槽位渲染出的内容含换行时，`git-credential` 按没有凭据作答：换行会在应答里造出别的字段。
 
@@ -582,9 +582,12 @@ sequenceDiagram
 | 存活核对发现没有计划的使用者并释放它 | `Info` | `kind`、`environment_id` |
 | 收敛一个环境失败 | `Warn` | `kind`、`environment_id`、`cause` |
 | 核对一个环境失败 | `Warn` | `kind`、`environment_id`、`cause` |
+| `ssh-agent` 约定下一个别名列密钥或签名失败 | 原因为 `unavailable` 时 `Info`，其余 `Warn`，`canceled` 不写 | `kind`、`environment_id`、`alias`、`op`、`reason` |
 | 收敛循环的一轮结束 | `Debug` | `duration_ms`、`converged`、`failed` |
 
 模块正在停止时收敛与核对的失败只记 `Debug`。
+
+签名入口失败的那一行里，`op` 是 `list`（列出密钥的请求）、`keys`（签名请求里列密钥）或 `sign`（签名），`reason` 的取值与审计明细相同，不写错误的文本。它按环境、别名、`op` 与原因限量：同一项上次写下不满一小时且原因没变就不写，原因变了或满了一小时再写一行，这一操作对这个别名成功一次即清掉这一项；一个进程记着的项至多 4096 个，写入新项时先清掉一小时之前的，仍满则整表清空。记录量因此与连接次数无关（REQ-credential-delivery-026）。
 
 **指标。** 装配里有 `observability.MeterProvider` 时报：
 
@@ -616,7 +619,7 @@ sequenceDiagram
 - **计划落下之后，为该环境取环境变量的调用不再判断使用许可。**
 - **文件的上级目录经过符号链接时可能写不进去。** 沙箱代建上级目录时遇到符号链接即拒绝，镜像里这样的路径上的文件项一直是未送达。
 - **撤回收不回环境里的进程已经读到的值；停用收不回已经交给环境的目录。**
-- **审计的量由环境里的进程决定。** 每一次取凭据、每一次签名各记一行，环境里的任何进程都可以反复触发。
+- **审计的量由环境里的进程决定。** 每一次取凭据、每一次签名各记一行，环境里的任何进程都可以反复触发。签名入口失败的日志不在此列：每个副本对每个环境、别名、操作与原因每小时至多写一行，多个副本各写各的。
 - **以 `ssh-add -h` 限定了目标主机的密钥经签名入口签不了。**
 - **环境恢复之后到文件重写完成之间，先启动的命令读到的是恢复之前的内容或读不到。** 调用方在执行命令之前自己调 `Sync`。
 - **迟到的写入可能盖回旧内容。** 一次对载体的写入发出之后租约过期、别的副本写了新的内容，先前那一次才落地时，环境里是旧内容而投放表记着新的；下一次变更时改正。
@@ -647,6 +650,6 @@ sequenceDiagram
 | 助手程序 `pkg/credential/helper` | 已实现 | `pkg/credential/helper/main.go` `main`；`pkg/credential/helper/fetch.go` `fetchMain`；`pkg/credential/helper/channel.go` `exchange` |
 | 沙箱载体 `credential.sandbox` | 已实现 | `pkg/credential/sandbox/module.go` `Module`；`pkg/credential/sandbox/product.go` `ModuleName`、`Kind`；`pkg/credential/sandbox/carrier.go` `Stat`、`WriteFile`、`RemoveFile`、`DeclareDir`、`CheckDir`、`HelperChannel`；`pkg/credential/sandbox/handler.go` `HandleCall`；`pkg/credential/sandbox/runner.go` `Run`；`pkg/credential/sandbox/events.go` `eventsOnResumed`、`eventsOnDestroyed` |
 | 本机载体 `credential.local` | 已实现 | `pkg/credential/local/module.go` `Module`、`ModuleName`；`pkg/credential/local/local.go` `Kind`、`Locals`、`LocalSpec`；`pkg/credential/local/lifecycle.go` `Open`、`Close`；`pkg/credential/local/carrier.go` `Stat`；`pkg/credential/local/helper_socket.go` `HelperChannel` |
-| 签名入口（`ssh-agent` 约定） | 已实现 | `pkg/credential/delivery/protocol_sshagent.go` `answerAgent`；`pkg/credential/helper/serve.go` `serveMain`；`pkg/credential/sandbox/carrier.go` `SocketAddress`；`pkg/credential/local/signing_socket.go` `SocketAddress`、`PlaceSocket`、`RemoveSocket` |
+| 签名入口（`ssh-agent` 约定） | 已实现 | `pkg/credential/delivery/protocol_sshagent.go` `answerAgent`；`pkg/credential/delivery/failnotes.go` `reasonOf`、`failNotes`；`pkg/credential/helper/serve.go` `serveMain`；`pkg/credential/sandbox/carrier.go` `SocketAddress`；`pkg/credential/local/signing_socket.go` `SocketAddress`、`PlaceSocket`、`RemoveSocket` |
 | 助手程序应答的审计与连不上平台时的重试 | 已实现 | `pkg/credential/delivery/audit.go` `vocabulary`、`answerAuditor`；`pkg/credential/helper/channel.go` `retryUnreachable`；`pkg/credential/helper/main.go` `exitUnreachable` |
 | 存活核对与经 `credential.Listener` 的告知 | 已实现 | `pkg/credential/delivery/liveness.go` `livenessRound`；`pkg/credential/delivery/queue.go` `HolderChanged` |

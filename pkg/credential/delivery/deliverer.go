@@ -55,6 +55,9 @@ type deliverer struct {
 	agent     agentAnswerer
 	answers   answerAudit
 
+	// notes keeps the logs of failed ssh-agent requests bounded.
+	notes failNotes
+
 	// wakeTarget is what wakeQueue calls; the module's Start stores it and Stop
 	// clears it.
 	wakeTarget atomic.Pointer[func()]
