@@ -31,6 +31,7 @@
   "authn.account.throttle-decay.description": "How long a key may go without a failed attempt, once its wait is over, before its failure count returns to zero.",
   "authn.account.reserved-usernames.title": "Reserved usernames",
   "authn.account.reserved-usernames.description": "Usernames a deployment keeps for the system in addition to the built-in list, as a JSON array. Each element is normalized when the set is read, and an element that is not a username is ignored and reported once.",
+  "authn.account.reserved-usernames.rule": "a JSON array of usernames, each normalized when the set is read",
   "authn.account.signup.option.closed": "Closed",
   "authn.account.signup.option.open": "Open",
   "authn.account.password-signup.option.closed": "Closed",

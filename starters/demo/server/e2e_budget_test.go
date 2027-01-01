@@ -2,7 +2,6 @@ package main
 
 import (
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,8 +25,6 @@ var e2eWidenedBudgets = []e2eWidenedBudget{
 	{"authn.login", "email-per-source-hourly"},
 	{"authn.login", "email-per-source-daily"},
 }
-
-var wholeNumberRange = regexp.MustCompile(`^whole numbers from ([0-9]+) to ([0-9]+)$`)
 
 // TestE2EWidensTheSendBudgets holds that each widened key is seeded, inside its declared domain, and
 // above the declared default.
@@ -58,19 +55,15 @@ func TestE2EWidensTheSendBudgets(t *testing.T) {
 			t.Errorf("the e2e configuration seeds %s as %d, which is not above the declared default %d",
 				key, value, fallback)
 		}
-		rule := item.Domain.Rule()
-		if rule == "" {
+		kind := item.Domain.Kind()
+		if kind == settings.RuleNone {
 			continue
 		}
-		match := wholeNumberRange.FindStringSubmatch(rule)
-		if match == nil {
-			t.Errorf("the setting %s states the domain %q in a shape this case cannot read", key, rule)
-			continue
-		}
-		low, lowErr := strconv.Atoi(match[1])
-		high, highErr := strconv.Atoi(match[2])
-		if lowErr != nil || highErr != nil {
-			t.Errorf("the setting %s states the domain %q, whose bounds are not whole numbers", key, rule)
+		lo, hi := item.Domain.Bounds()
+		low, lowOK := lo.(int)
+		high, highOK := hi.(int)
+		if kind != settings.RuleIntegersBetween || !lowOK || !highOK {
+			t.Errorf("the setting %s states a domain of kind %q, which this case cannot read", key, kind)
 			continue
 		}
 		if value < low || value > high {
@@ -116,7 +109,7 @@ func mountIntegerDefault(mounts []settings.Mount, key string) (int, bool) {
 			if tag != key {
 				continue
 			}
-			fallback, ok := value.Field(i).Interface().(int)
+			fallback, ok := reflect.TypeAssert[int](value.Field(i))
 			return fallback, ok
 		}
 	}

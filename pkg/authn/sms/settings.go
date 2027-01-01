@@ -239,71 +239,74 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: allowedPrefixesPath + ".description",
 				Description: "the E.164 prefixes a code may be sent to, as a JSON array of strings; " +
 					"empty admits no number",
-				Domain: settings.DomainOf("a JSON array of E.164 prefixes", allowedPrefixesTextInDomain),
+				Domain:  settings.DomainOf("a JSON array of E.164 prefixes", allowedPrefixesTextInDomain),
+				RuleKey: allowedPrefixesPath + ".rule",
 			},
 			codeLengthKey: {
 				TitleKey:       codeLengthPath + ".title",
 				DescriptionKey: codeLengthPath + ".description",
 				Description:    "how many decimal digits a verification code has",
-				Domain:         settings.DomainOf("whole numbers from 6 to 8", codeLengthInDomain),
+				Domain:         settings.IntegersBetween(minCodeLength, maxCodeLength, codeLengthInDomain),
 			},
 			codeTTLKey: {
 				TitleKey:       codeTTLPath + ".title",
 				DescriptionKey: codeTTLPath + ".description",
 				Description:    "how long a code stays valid",
-				Domain:         settings.DomainOf("durations from 1m0s to 10m0s", codeTTLInDomain),
+				Domain:         settings.DurationsBetween(minCodeTTL, maxCodeTTL, codeTTLInDomain),
 			},
 			codeAttemptsKey: {
 				TitleKey:       codeAttemptsPath + ".title",
 				DescriptionKey: codeAttemptsPath + ".description",
 				Description:    "the most comparisons one code may take, after which the row is spent",
-				Domain:         settings.DomainOf("whole numbers from 1 to 10", codeAttemptsInDomain),
+				Domain:         settings.IntegersBetween(minCodeAttempts, maxCodeAttempts, codeAttemptsInDomain),
 			},
 			resendIntervalKey: {
 				TitleKey:       resendIntervalPath + ".title",
 				DescriptionKey: resendIntervalPath + ".description",
 				Description:    "how long after one send to the same number the next send has to wait",
-				Domain:         settings.DomainOf("durations from 30s to 10m0s", resendIntervalInDomain),
+				Domain:         settings.DurationsBetween(minResendInterval, maxResendInterval, resendIntervalInDomain),
 			},
 			perPhoneHourlyKey: {
 				TitleKey:       perPhoneHourlyPath + ".title",
 				DescriptionKey: perPhoneHourlyPath + ".description",
 				Description:    "the most sends to one number in an hour",
-				Domain:         settings.DomainOf("whole numbers from 1 to 60", perPhoneHourlyInDomain),
+				Domain:         settings.IntegersBetween(minPerPhoneHourly, maxPerPhoneHourly, perPhoneHourlyInDomain),
 			},
 			perPhoneDailyKey: {
 				TitleKey:       perPhoneDailyPath + ".title",
 				DescriptionKey: perPhoneDailyPath + ".description",
 				Description:    "the most sends to one number in a day",
-				Domain:         settings.DomainOf("whole numbers from 1 to 200", perPhoneDailyInDomain),
+				Domain:         settings.IntegersBetween(minPerPhoneDaily, maxPerPhoneDaily, perPhoneDailyInDomain),
 			},
 			perSourceHourlyKey: {
 				TitleKey:       perSourceHourlyPath + ".title",
 				DescriptionKey: perSourceHourlyPath + ".description",
 				Description: "the most sends from one source address in an hour; a send with no " +
 					"source address is not counted, because no trustworthy origin is known",
-				Domain: settings.DomainOf("whole numbers from 1 to 10000", perSourceHourlyInDomain),
+				Domain: settings.IntegersBetween(minPerSourceHourly, maxPerSourceHourly, perSourceHourlyInDomain),
 			},
 			perSourceDailyKey: {
 				TitleKey:       perSourceDailyPath + ".title",
 				DescriptionKey: perSourceDailyPath + ".description",
 				Description: "the most sends from one source address in a day; a send with no " +
 					"source address is not counted, because no trustworthy origin is known",
-				Domain: settings.DomainOf("whole numbers from 1 to 100000", perSourceDailyInDomain),
+				Domain: settings.IntegersBetween(minPerSourceDaily, maxPerSourceDaily, perSourceDailyInDomain),
 			},
 			perSourceDistinctHourlyKey: {
 				TitleKey:       perSourceDistinctHourlyPath + ".title",
 				DescriptionKey: perSourceDistinctHourlyPath + ".description",
 				Description: "the most different numbers one source address may send to in an hour; " +
 					"a send with no source address is not counted, because no trustworthy origin is known",
-				Domain: settings.DomainOf("whole numbers from 1 to 10000", perSourceDistinctHourlyInDomain),
+				Domain: settings.IntegersBetween(minPerSourceDistinctHourly, maxPerSourceDistinctHourly,
+					perSourceDistinctHourlyInDomain),
 			},
 			perSourceDistinctDailyKey: {
 				TitleKey:       perSourceDistinctDailyPath + ".title",
 				DescriptionKey: perSourceDistinctDailyPath + ".description",
 				Description: "the most different numbers one source address may send to in a day; " +
 					"a send with no source address is not counted, because no trustworthy origin is known",
-				Domain: settings.DomainOf("whole numbers from 1 to 100000", perSourceDistinctDailyInDomain),
+				Domain: settings.IntegersBetween(minPerSourceDistinctDaily, maxPerSourceDistinctDaily,
+					perSourceDistinctDailyInDomain),
 			},
 			perSourceAttemptHourlyKey: {
 				TitleKey:       perSourceAttemptHourlyPath + ".title",
@@ -311,38 +314,39 @@ func settingsSchema() settings.Schema {
 				Description: "the most failed sends from one source address in an hour, counted only when " +
 					"the send was refunded after a definitive failure; a send with no source address is " +
 					"not counted, because no trustworthy origin is known",
-				Domain: settings.DomainOf("whole numbers from 1 to 100000", perSourceAttemptHourlyInDomain),
+				Domain: settings.IntegersBetween(minPerSourceAttemptHourly, maxPerSourceAttemptHourly,
+					perSourceAttemptHourlyInDomain),
 			},
 			globalLoginKey: {
 				TitleKey:       globalLoginPath + ".title",
 				DescriptionKey: globalLoginPath + ".description",
 				Description:    "the most login codes sent in an hour, across every number",
-				Domain:         settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain:         settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalMFAKey: {
 				TitleKey:       globalMFAPath + ".title",
 				DescriptionKey: globalMFAPath + ".description",
 				Description:    "the most multi-factor codes sent in an hour, across every number",
-				Domain:         settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain:         settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalEnrollKey: {
 				TitleKey:       globalEnrollPath + ".title",
 				DescriptionKey: globalEnrollPath + ".description",
 				Description:    "the most enrollment codes sent in an hour, across every number",
-				Domain:         settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain:         settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalResetKey: {
 				TitleKey:       globalResetPath + ".title",
 				DescriptionKey: globalResetPath + ".description",
 				Description:    "the most password reset codes sent in an hour, across every number",
-				Domain:         settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain:         settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalAttemptLoginKey: {
 				TitleKey:       globalAttemptLoginPath + ".title",
 				DescriptionKey: globalAttemptLoginPath + ".description",
 				Description: "the most failed login sends in an hour, across every number, counted only " +
 					"when the send was refunded after a definitive failure; suppressed rows are not counted",
-				Domain: settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain: settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalAttemptMFAKey: {
 				TitleKey:       globalAttemptMFAPath + ".title",
@@ -350,14 +354,14 @@ func settingsSchema() settings.Schema {
 				Description: "the most failed multi-factor sends in an hour, across every number, " +
 					"counted only when the send was refunded after a definitive failure; suppressed rows " +
 					"are not counted",
-				Domain: settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain: settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalAttemptEnrollKey: {
 				TitleKey:       globalAttemptEnrollPath + ".title",
 				DescriptionKey: globalAttemptEnrollPath + ".description",
 				Description: "the most failed enrollment sends in an hour, across every number, counted " +
 					"only when the send was refunded after a definitive failure; suppressed rows are not counted",
-				Domain: settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain: settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			globalAttemptResetKey: {
 				TitleKey:       globalAttemptResetPath + ".title",
@@ -365,21 +369,21 @@ func settingsSchema() settings.Schema {
 				Description: "the most failed password reset sends in an hour, across every number, " +
 					"counted only when the send was refunded after a definitive failure; suppressed rows " +
 					"are not counted",
-				Domain: settings.DomainOf("whole numbers from 1 to 1000000", globalHourlyInDomain),
+				Domain: settings.IntegersBetween(minGlobalHourly, maxGlobalHourly, globalHourlyInDomain),
 			},
 			perFlowSendsKey: {
 				TitleKey:       perFlowSendsPath + ".title",
 				DescriptionKey: perFlowSendsPath + ".description",
 				Description: "the most sends one login flow may make; declared here and checked by the " +
 					"caller, which holds the flow record",
-				Domain: settings.DomainOf("whole numbers from 1 to 10", perFlowSendsInDomain),
+				Domain: settings.IntegersBetween(minPerFlowSends, maxPerFlowSends, perFlowSendsInDomain),
 			},
 			perAccountHourlyKey: {
 				TitleKey:       perAccountHourlyPath + ".title",
 				DescriptionKey: perAccountHourlyPath + ".description",
 				Description: "the most mfa and enroll codes sent for one account in an hour; the login " +
 					"purpose, which has no account, is not counted by it",
-				Domain: settings.DomainOf("whole numbers from 1 to 60", perAccountHourlyInDomain),
+				Domain: settings.IntegersBetween(minPerAccountHourly, maxPerAccountHourly, perAccountHourlyInDomain),
 			},
 		},
 	}

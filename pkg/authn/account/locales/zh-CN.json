@@ -31,6 +31,7 @@
   "authn.account.throttle-decay.description": "一个键在等待结束后，多久没有再失败，失败计数就回到零。",
   "authn.account.reserved-usernames.title": "保留用户名",
   "authn.account.reserved-usernames.description": "部署额外留给系统的用户名，写成用户名的 JSON 数组。内置名单继续有效，这里只追加。读取时逐个规范化，不是用户名的元素会被忽略并报告一次。",
+  "authn.account.reserved-usernames.rule": "用户名的 JSON 数组，读取时逐个规范化",
   "authn.account.signup.option.closed": "关闭",
   "authn.account.signup.option.open": "开放",
   "authn.account.password-signup.option.closed": "关闭",

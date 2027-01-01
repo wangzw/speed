@@ -56,6 +56,31 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 			t.Errorf("%s has description key %q, want %q", full, item.DescriptionKey, full+".description")
 		}
 		keys := []string{item.TitleKey, item.DescriptionKey}
+		wantRule := ""
+		if name == disabledMethodsKey || name == deliveryModesKey {
+			wantRule = full + ".rule"
+			keys = append(keys, wantRule)
+			if item.Domain.Kind() != settings.RuleText {
+				t.Errorf("%s has domain kind %q, want %q", full, item.Domain.Kind(), settings.RuleText)
+			}
+		} else {
+			switch item.Domain.Kind() {
+			case settings.RuleNone:
+			case settings.RuleIntegersBetween, settings.RuleDurationsBetween:
+				if lo, hi := item.Domain.Bounds(); lo == nil || hi == nil {
+					t.Errorf("%s declares no bounds for its range", full)
+				}
+			case settings.RuleOneOf:
+				if len(item.Domain.Values()) == 0 {
+					t.Errorf("%s declares no values for its closed set", full)
+				}
+			default:
+				t.Errorf("%s has domain kind %q, want a structured rule", full, item.Domain.Kind())
+			}
+		}
+		if item.RuleKey != wantRule {
+			t.Errorf("%s has rule key %q, want %q", full, item.RuleKey, wantRule)
+		}
 		for _, opt := range item.Options {
 			if opt.LabelKey != "" && opt.LabelKey != full+".option."+opt.Value {
 				t.Errorf("%s option %q has label key %q", full, opt.Value, opt.LabelKey)

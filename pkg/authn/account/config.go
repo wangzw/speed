@@ -233,7 +233,8 @@ func settingsSchema() settings.Schema {
 				},
 				Description: "the algorithm a new password hash is written with, argon2id or " +
 					"pbkdf2-sha256; a deployment that has to run in FIPS 140 mode takes the second",
-				Domain: settings.DomainOf("argon2id or pbkdf2-sha256", algorithmInDomain),
+				Domain: settings.OneOf([]string{string(password.Argon2id), string(password.PBKDF2SHA256)},
+					algorithmInDomain),
 			},
 			signupKey: {
 				TitleKey:       signupPath + ".title",
@@ -247,7 +248,7 @@ func settingsSchema() settings.Schema {
 					"matches no account opens one, closed or open; closed refuses such a login, and " +
 					"open relaxes the check that a login matches an existing account and lets it go " +
 					"on to open an account",
-				Domain: settings.DomainOf("closed or open", signupInDomain),
+				Domain: settings.OneOf([]string{signupClosed, signupOpen}, signupInDomain),
 			},
 			passwordSignupKey: {
 				TitleKey:       passwordSignupPath + ".title",
@@ -261,34 +262,34 @@ func settingsSchema() settings.Schema {
 					"and password, closed or open; closed refuses every self-registration request, " +
 					"and open relaxes the check that an anonymous visitor may not register and lets " +
 					"anonymous visitors submit a registration",
-				Domain: settings.DomainOf("closed or open", passwordSignupInDomain),
+				Domain: settings.OneOf([]string{signupClosed, signupOpen}, passwordSignupInDomain),
 			},
 			signupIPLimitKey: {
 				TitleKey:       signupIPLimitPath + ".title",
 				DescriptionKey: signupIPLimitPath + ".description",
 				Description: "how many self-registrations one source address may make in a minute, zero " +
 					"turning the budget off",
-				Domain: settings.DomainOf("whole numbers from 0 to 10000", signupIPLimitInDomain),
+				Domain: settings.IntegersBetween(0, signupIPLimitCeil, signupIPLimitInDomain),
 			},
 			signupHourlyKey: {
 				TitleKey:       signupHourlyPath + ".title",
 				DescriptionKey: signupHourlyPath + ".description",
 				Description:    "how many self-registrations the whole deployment may make in an hour",
-				Domain:         settings.DomainOf("whole numbers from 1 to 1000000", signupHourlyInDomain),
+				Domain:         settings.IntegersBetween(signupHourlyFloor, signupHourlyCeil, signupHourlyInDomain),
 			},
 			unverifiedTTLKey: {
 				TitleKey:       unverifiedTTLPath + ".title",
 				DescriptionKey: unverifiedTTLPath + ".description",
 				Description: "how long a self-registered account that proved no email address may stay " +
 					"before it is deleted, zero turning the sweep off",
-				Domain: settings.DomainOf("durations from 0s to "+unverifiedTTLCeil.String(), unverifiedTTLInDomain),
+				Domain: settings.DurationsBetween(0, unverifiedTTLCeil, unverifiedTTLInDomain),
 			},
 			unverifiedSweepKey: {
 				TitleKey:       unverifiedSweepPath + ".title",
 				DescriptionKey: unverifiedSweepPath + ".description",
 				Description:    "how often the sweep of self-registered accounts without a proved address runs",
-				Domain: settings.DomainOf("durations from "+minUnverifiedSweep.String()+" to "+
-					maxUnverifiedSweep.String(), unverifiedSweepInDomain),
+				Domain: settings.DurationsBetween(minUnverifiedSweep, maxUnverifiedSweep,
+					unverifiedSweepInDomain),
 			},
 			minLengthKey: {
 				TitleKey:       minLengthPath + ".title",
@@ -296,7 +297,7 @@ func settingsSchema() settings.Schema {
 				Description: "the fewest characters a newly set password may have; it is checked " +
 					"when an account is opened or a password is changed or reset, and passwords " +
 					"already stored are not affected",
-				Domain: settings.DomainOf("whole numbers from 8 to 64", minLengthInDomain),
+				Domain: settings.IntegersBetween(minPasswordLengthFloor, minPasswordLengthCeil, minLengthInDomain),
 			},
 			argonMemoryKey: {
 				TitleKey:       argonMemoryPath + ".title",
@@ -304,46 +305,45 @@ func settingsSchema() settings.Schema {
 				Description: "the memory in KiB an Argon2id password hash is written with; when the " +
 					"memory, the iterations and the parallelism combine below what OWASP recommends, " +
 					"new hashes use the default value of all three",
-				Domain: settings.DomainOf("whole numbers from 1 to 262144", argonMemoryInDomain),
+				Domain: settings.IntegersBetween(1, password.MaxMemoryKiB, argonMemoryInDomain),
 			},
 			argonIterationKey: {
 				TitleKey:       argonIterationPath + ".title",
 				DescriptionKey: argonIterationPath + ".description",
 				Description:    "the iterations an Argon2id password hash is written with",
-				Domain:         settings.DomainOf("whole numbers from 1 to 10", argonIterationsInDomain),
+				Domain:         settings.IntegersBetween(1, password.MaxIterations, argonIterationsInDomain),
 			},
 			argonLanesKey: {
 				TitleKey:       argonLanesPath + ".title",
 				DescriptionKey: argonLanesPath + ".description",
 				Description:    "the lanes an Argon2id password hash is written with",
-				Domain:         settings.DomainOf("whole numbers from 1 to 16", argonLanesInDomain),
+				Domain:         settings.IntegersBetween(1, password.MaxParallelism, argonLanesInDomain),
 			},
 			pbkdf2IterKey: {
 				TitleKey:       pbkdf2IterPath + ".title",
 				DescriptionKey: pbkdf2IterPath + ".description",
 				Description:    "the iterations a PBKDF2-SHA256 password hash is written with",
-				Domain:         settings.DomainOf("whole numbers from 600000 to 10000000", pbkdf2IterationsInDomain),
+				Domain: settings.IntegersBetween(password.DefaultPBKDF2Iterations, password.MaxPBKDF2Iterations,
+					pbkdf2IterationsInDomain),
 			},
 			freeAttemptsKey: {
 				TitleKey:       freeAttemptsPath + ".title",
 				DescriptionKey: freeAttemptsPath + ".description",
 				Description:    "how many failed attempts one key may make before it is held back",
-				Domain:         settings.DomainOf("whole numbers from 1 to 10", freeAttemptsInDomain),
+				Domain:         settings.IntegersBetween(minThrottleFree, maxThrottleFree, freeAttemptsInDomain),
 			},
 			maxDelayKey: {
 				TitleKey:       maxDelayPath + ".title",
 				DescriptionKey: maxDelayPath + ".description",
 				Description:    "the longest a key is held back",
-				Domain: settings.DomainOf("durations from "+minThrottleDelay.String()+" to "+
-					maxThrottleDelay.String(), maxDelayInDomain),
+				Domain:         settings.DurationsBetween(minThrottleDelay, maxThrottleDelay, maxDelayInDomain),
 			},
 			decayKey: {
 				TitleKey:       decayPath + ".title",
 				DescriptionKey: decayPath + ".description",
 				Description: "how long a key may go without a failed attempt, once the wait its " +
 					"failures earned is over, before its count returns to zero",
-				Domain: settings.DomainOf("durations from "+minThrottleDecay.String()+" to "+
-					maxThrottleDecay.String(), decayInDomain),
+				Domain: settings.DurationsBetween(minThrottleDecay, maxThrottleDecay, decayInDomain),
 			},
 			reservedKey: {
 				TitleKey:       reservedPath + ".title",
@@ -354,6 +354,7 @@ func settingsSchema() settings.Schema {
 					"ignored and reported once",
 				Domain: settings.DomainOf("a JSON array of usernames, each normalized when the set is read",
 					reservedTextInDomain),
+				RuleKey: reservedPath + ".rule",
 			},
 		},
 	}

@@ -58,7 +58,28 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.Control != settings.ControlNone || len(item.Options) != 0 {
 			t.Errorf("%s declares a control or options and no setting in this module does", full)
 		}
-		for _, key := range []string{item.TitleKey, item.DescriptionKey} {
+		keys := []string{item.TitleKey, item.DescriptionKey}
+		wantRule := ""
+		if name == allowedPrefixesKey {
+			wantRule = full + ".rule"
+			keys = append(keys, wantRule)
+			if item.Domain.Kind() != settings.RuleText {
+				t.Errorf("%s has domain kind %q, want %q", full, item.Domain.Kind(), settings.RuleText)
+			}
+		} else {
+			switch item.Domain.Kind() {
+			case settings.RuleIntegersBetween, settings.RuleDurationsBetween:
+				if lo, hi := item.Domain.Bounds(); lo == nil || hi == nil {
+					t.Errorf("%s declares no bounds for its range", full)
+				}
+			default:
+				t.Errorf("%s has domain kind %q, want a structured range", full, item.Domain.Kind())
+			}
+		}
+		if item.RuleKey != wantRule {
+			t.Errorf("%s has rule key %q, want %q", full, item.RuleKey, wantRule)
+		}
+		for _, key := range keys {
 			if text, ok := en[key]; !ok || text == "" {
 				t.Errorf("the English catalog carries no %q", key)
 			}

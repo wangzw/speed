@@ -295,16 +295,14 @@ func settingsSchema() settings.Schema {
 				DescriptionKey: flowTTLPath + ".description",
 				Description: "how long a login flow lives before it expires; the flow record and the flow " +
 					"cookie both expire with it, and a change applies to flows started afterwards",
-				Domain: settings.DomainOf("durations from "+minFlowTTL.String()+" to "+maxFlowTTL.String(),
-					flowTTLInDomain),
+				Domain: settings.DurationsBetween(minFlowTTL, maxFlowTTL, flowTTLInDomain),
 			},
 			callBudgetKey: {
 				TitleKey:       callBudgetPath + ".title",
 				DescriptionKey: callBudgetPath + ".description",
 				Description: "how long one call to a login method may take, covering an external " +
 					"provider's round trips; a call that runs past it is canceled",
-				Domain: settings.DomainOf("durations from "+minCallBudget.String()+" to "+maxCallBudget.String(),
-					callBudgetInDomain),
+				Domain: settings.DurationsBetween(minCallBudget, maxCallBudget, callBudgetInDomain),
 			},
 			defaultReturnToKey: {
 				TitleKey:       defaultReturnToPath + ".title",
@@ -330,6 +328,7 @@ func settingsSchema() settings.Schema {
 					"the password method is not among them and a write naming it is refused",
 				Domain: settings.DomainOf("a JSON array of login method names other than password",
 					disabledMethodsTextInDomain),
+				RuleKey: disabledMethodsPath + ".rule",
 			},
 			deliveryModesKey: {
 				TitleKey:       deliveryModesPath + ".title",
@@ -338,13 +337,14 @@ func settingsSchema() settings.Schema {
 					"of session and token; token also needs the token capability in the assembly",
 				Domain: settings.DomainOf("a JSON array of a non-empty subset of session and token",
 					deliveryModesTextInDomain),
+				RuleKey: deliveryModesPath + ".rule",
 			},
 			ipLimitKey: {
 				TitleKey:       ipLimitPath + ".title",
 				DescriptionKey: ipLimitPath + ".description",
 				Description: "a coarse cap on the verification messages one source address may trigger per " +
 					"minute, zero turning the layer off, counted by clock minute",
-				Domain: settings.DomainOf("whole numbers from 0 to 10000", ipLimitInDomain),
+				Domain: settings.IntegersBetween(0, maxIPLimit, ipLimitInDomain),
 			},
 			passwordResetKey: {
 				TitleKey:       passwordResetPath + ".title",
@@ -358,31 +358,29 @@ func settingsSchema() settings.Schema {
 					"code, closed or open; closed refuses every anonymous reset request, and open relaxes " +
 					"the check that a user who is not signed in may not reset a password and lets such a " +
 					"user reset it with an email or SMS code",
-				Domain: settings.DomainOf("closed or open", passwordResetInDomain),
+				Domain: settings.OneOf([]string{passwordResetClosed, passwordResetOpen}, passwordResetInDomain),
 			},
 			passwordResetTicketTTLKey: {
 				TitleKey:       passwordResetTicketTTLPath + ".title",
 				DescriptionKey: passwordResetTicketTTLPath + ".description",
 				Description: "how long a proved anonymous password reset may wait before the new password is " +
 					"written; past it the reset has to start over",
-				Domain: settings.DomainOf("durations from "+minPasswordResetTicketTTL.String()+" to "+
-					maxPasswordResetTicketTTL.String(), passwordResetTicketTTLInDomain),
+				Domain: settings.DurationsBetween(minPasswordResetTicketTTL, maxPasswordResetTicketTTL,
+					passwordResetTicketTTLInDomain),
 			},
 			emailCodeTTLKey: {
 				TitleKey:       emailCodeTTLPath + ".title",
 				DescriptionKey: emailCodeTTLPath + ".description",
 				Description: "how long an email verification code sent for adding an email address or for " +
 					"an anonymous password reset lives",
-				Domain: settings.DomainOf("durations from "+minEmailCodeTTL.String()+" to "+maxEmailCodeTTL.String(),
-					emailCodeTTLInDomain),
+				Domain: settings.DurationsBetween(minEmailCodeTTL, maxEmailCodeTTL, emailCodeTTLInDomain),
 			},
 			emailResendKey: {
 				TitleKey:       emailResendPath + ".title",
 				DescriptionKey: emailResendPath + ".description",
 				Description: "how soon another email verification code may be asked for when adding an email " +
 					"address or resetting a password anonymously",
-				Domain: settings.DomainOf("durations from "+minEmailResend.String()+" to "+maxEmailResend.String(),
-					emailResendInDomain),
+				Domain: settings.DurationsBetween(minEmailResend, maxEmailResend, emailResendInDomain),
 			},
 			emailPerAddressHourlyKey: {
 				TitleKey:       emailPerAddressHourlyPath + ".title",
@@ -390,8 +388,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes one normalized address may be sent in an hour, " +
 					"across sessions and accounts; adding an email address and an anonymous password reset " +
 					"are counted separately, by UTC hour",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailPerAddressHourly)+" to "+fmt.Sprint(maxEmailPerAddressHourly),
+				Domain: settings.IntegersBetween(minEmailPerAddressHourly, maxEmailPerAddressHourly,
 					emailPerAddressHourlyInDomain),
 			},
 			emailPerAddressDailyKey: {
@@ -400,8 +397,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes one normalized address may be sent in a day, " +
 					"across sessions and accounts; adding an email address and an anonymous password reset " +
 					"are counted separately, by UTC day",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailPerAddressDaily)+" to "+fmt.Sprint(maxEmailPerAddressDaily),
+				Domain: settings.IntegersBetween(minEmailPerAddressDaily, maxEmailPerAddressDaily,
 					emailPerAddressDailyInDomain),
 			},
 			emailPerAccountHourlyKey: {
@@ -410,8 +406,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes one account may ask for in an hour, whatever " +
 					"addresses it names; adding an email address and an anonymous password reset are " +
 					"counted separately, by UTC hour",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailPerAccountHourly)+" to "+fmt.Sprint(maxEmailPerAccountHourly),
+				Domain: settings.IntegersBetween(minEmailPerAccountHourly, maxEmailPerAccountHourly,
 					emailPerAccountHourlyInDomain),
 			},
 			emailPerAccountDailyKey: {
@@ -420,8 +415,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes one account may ask for in a UTC day, " +
 					"whatever addresses it names; adding an email address and an anonymous password reset " +
 					"are counted separately",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailPerAccountDaily)+" to "+fmt.Sprint(maxEmailPerAccountDaily),
+				Domain: settings.IntegersBetween(minEmailPerAccountDaily, maxEmailPerAccountDaily,
 					emailPerAccountDailyInDomain),
 			},
 			emailPerSourceHourlyKey: {
@@ -430,8 +424,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes one request source address may ask for in an " +
 					"hour, whatever addresses, accounts or sessions it names; adding an email address and an " +
 					"anonymous password reset are counted separately, by UTC hour",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailPerSourceHourly)+" to "+fmt.Sprint(maxEmailPerSourceHourly),
+				Domain: settings.IntegersBetween(minEmailPerSourceHourly, maxEmailPerSourceHourly,
 					emailPerSourceHourlyInDomain),
 			},
 			emailPerSourceDailyKey: {
@@ -440,8 +433,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes one request source address may ask for in a " +
 					"UTC day, whatever addresses, accounts or sessions it names; adding an email address and " +
 					"an anonymous password reset are counted separately",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailPerSourceDaily)+" to "+fmt.Sprint(maxEmailPerSourceDaily),
+				Domain: settings.IntegersBetween(minEmailPerSourceDaily, maxEmailPerSourceDaily,
 					emailPerSourceDailyInDomain),
 			},
 			emailGlobalHourlyKey: {
@@ -450,8 +442,7 @@ func settingsSchema() settings.Schema {
 				Description: "how many email verification codes the whole deployment may send in an hour, " +
 					"across every account and address; adding an email address and an anonymous password " +
 					"reset are counted separately, by UTC hour",
-				Domain: settings.DomainOf("whole numbers from "+
-					fmt.Sprint(minEmailGlobalHourly)+" to "+fmt.Sprint(maxEmailGlobalHourly),
+				Domain: settings.IntegersBetween(minEmailGlobalHourly, maxEmailGlobalHourly,
 					emailGlobalHourlyInDomain),
 			},
 		},

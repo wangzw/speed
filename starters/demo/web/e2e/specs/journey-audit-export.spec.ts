@@ -37,7 +37,7 @@ const DEFAULT_LIMIT = '100'
 const RAISED_LIMIT = '200'
 
 const INVALID_VALUE = '0'
-const SETTING_RULE = 'whole numbers from 1 to 1000000'
+const SETTING_RULE = 'integers from 1 to 1,000,000'
 
 const OTHER_NAMESPACE = 'ratelimit'
 const OTHER_SETTING_KEY = 'ratelimit.limit'
