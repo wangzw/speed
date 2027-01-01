@@ -51,7 +51,7 @@ func TestTheClaimBatchInTheStoreSetsHowManyOneClaimTakes(t *testing.T) {
 	e.on(t, host{depth: core.StageInit, jobs: stayingJobs(), extra: queueSettingsModules()}).
 		drive(t, func(_ context.Context, reg *core.Registry) error {
 			writeQueueSetting(t, queueSettingsStoreOf(t, reg), claimBatchSetting, 2)
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				insertJob(t, reg, fmt.Sprintf("batch-%d", i), string(jobs.StatusPending), "", 0)
 			}
 
@@ -156,6 +156,24 @@ func TestTheQueueDeclaresExactlyItsRuntimeTunables(t *testing.T) {
 	for _, key := range []string{pollIntervalSetting, claimBatchSetting, leaseSetting, retryBaseSetting, retryMaxSetting} {
 		if _, ok := declared[key]; !ok {
 			t.Errorf("%s is not declared as a setting", key)
+		}
+	}
+	for _, c := range []struct {
+		key  string
+		kind speedsettings.RuleKind
+		lo   any
+	}{
+		{pollIntervalSetting, speedsettings.RuleDurationsAtLeast, time.Nanosecond},
+		{claimBatchSetting, speedsettings.RuleIntegersAtLeast, 1},
+		{leaseSetting, speedsettings.RuleDurationsAtLeast, time.Millisecond},
+		{retryBaseSetting, speedsettings.RuleDurationsAtLeast, time.Millisecond},
+		{retryMaxSetting, speedsettings.RuleDurationsAtLeast, time.Millisecond},
+	} {
+		domain := declared[c.key].Domain
+		lo, hi := domain.Bounds()
+		if domain.Kind() != c.kind || lo != c.lo || hi != nil {
+			t.Errorf("%s declares the rule %q with bounds (%v, %v), want %q of at least %v",
+				c.key, domain.Kind(), lo, hi, c.kind, c.lo)
 		}
 	}
 	for key := range declared {
