@@ -233,8 +233,8 @@ const (
 )
 
 // Deliver runs every handler subscribed to evt's type, in subscription order,
-// on ctx. A handler's failure is logged at Error, or at Debug once ctx has been
-// cancelled.
+// on ctx. A handler's failure marks its span as an error and is logged at Error;
+// once ctx has been cancelled it leaves the span unmarked and is logged at Debug.
 func (t *Table) Deliver(ctx context.Context, evt event.Event) {
 	t.mu.Lock()
 	handlers := slices.Clone(t.handlers[evt.Type])
@@ -242,12 +242,12 @@ func (t *Table) Deliver(ctx context.Context, evt event.Event) {
 	for i, sub := range handlers {
 		spanCtx, span := t.startSpan(ctx, sub.name, evt)
 		err := run(spanCtx, sub.handler, evt)
-		span.End(err)
+		marked, level := err, slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			marked, level = nil, slog.LevelDebug
+		}
+		span.End(marked)
 		if err != nil {
-			level := slog.LevelError
-			if errors.Is(ctx.Err(), context.Canceled) {
-				level = slog.LevelDebug
-			}
 			t.logger.Log(context.Background(), level, t.name+": a subscriber failed; the publisher is not told",
 				"event", evt.Type, "handler", i, "name", sub.name, "err", err)
 		}

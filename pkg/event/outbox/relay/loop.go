@@ -226,8 +226,12 @@ func (r *relay) relayOne(row staged) {
 	delay := r.timing.retryAfter(attempts)
 	if uerr := r.exec(r.sql.refuse, truncate(err.Error(), lastErrorLimit), delay.Milliseconds(), row.id,
 		r.token); uerr != nil {
-		r.logger.Error("outbox: a refused event's row could not be given back; it is published again once "+
-			"its claim runs out", "event_id", row.eventID, "type", row.typ, "err", uerr)
+		level := r.failureLevel()
+		r.logger.Log(context.Background(), level, "outbox: a refused event's row could not be given back; it is "+
+			"published again once its claim runs out", "event_id", row.eventID, "type", row.typ, "err", uerr)
+		if level == slog.LevelDebug {
+			return
+		}
 	}
 	r.logger.Warn("outbox: the bus refused a staged event; it stays staged and is published again",
 		"event_id", row.eventID, "type", row.typ, "tenant_id", row.tenant, "attempts", attempts,
