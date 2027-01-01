@@ -333,6 +333,23 @@ function overlayPaperStyle(theme: Theme): CSSObject {
   }
 }
 
+/** MUI's default elevation for a popover paper, menus included. */
+const POPOVER_ELEVATION = 8
+
+/**
+ * The autocomplete listbox paper: the popover face. MUI renders it as a
+ * Paper at elevation 1, so where the overlay role gives no elevation it
+ * takes the popover's own shadow to stand off the card beneath it.
+ */
+function autocompletePaperStyle(theme: Theme): CSSObject {
+  return {
+    ...overlayPaperStyle(theme),
+    ...(theme.surface.overlay.elevation === undefined
+      ? { boxShadow: theme.shadows[POPOVER_ELEVATION] }
+      : {}),
+  }
+}
+
 /**
  * The role tint a standard alert lays over the container fill, per mode. The
  * dark alpha keeps the role tone readable at 4.5:1 on the tinted container
@@ -405,6 +422,9 @@ export const surfaceComponents: ThemeOptions['components'] = {
   },
   MuiPopover: {
     styleOverrides: { paper: ({ theme }) => overlayPaperStyle(theme) },
+  },
+  MuiAutocomplete: {
+    styleOverrides: { paper: ({ theme }) => autocompletePaperStyle(theme) },
   },
   MuiBackdrop: {
     styleOverrides: {

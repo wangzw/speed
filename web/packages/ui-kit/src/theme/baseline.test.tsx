@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import CssBaseline from '@mui/material/CssBaseline'
-import { createTheme, ThemeProvider } from '@mui/material/styles'
+import { alpha, createTheme, ThemeProvider } from '@mui/material/styles'
 import type { CSSInterpolation, Theme } from '@mui/material/styles'
 import { enUS } from '@mui/material/locale'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
@@ -197,5 +197,52 @@ describe('page baseline', () => {
     expect(theme.components?.MuiCard).toBeDefined()
     expect(theme.components?.MuiSkeleton).toBeDefined()
     expect(theme.components?.MuiCssBaseline).toBeDefined()
+  })
+})
+
+function baselineStyles(theme: Theme): Record<string, unknown> {
+  const overrides = theme.components?.MuiCssBaseline?.styleOverrides
+  return (overrides as (theme: Theme) => CSSInterpolation)(theme) as Record<string, unknown>
+}
+
+describe('page baseline scrollbars and selection', () => {
+  it('thins every scrollbar and draws its thumb in the body ink over a transparent track', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { theme } = createAppTheme(undefined, undefined, mode)
+      const styles = baselineStyles(theme)
+      expect(styles.html, mode).toMatchObject({
+        scrollbarColor: `${alpha(theme.palette.text.primary, 0.4)} transparent`,
+      })
+      expect(styles['*'], mode).toEqual({ scrollbarWidth: 'thin' })
+    }
+  })
+
+  it('tints selected text with the primary role, stronger in dark mode', () => {
+    for (const [mode, strength] of [
+      ['light', 0.24],
+      ['dark', 0.36],
+    ] as const) {
+      const { theme } = createAppTheme(undefined, undefined, mode)
+      expect(baselineStyles(theme)['::selection'], mode).toEqual({
+        backgroundColor: alpha(theme.palette.primary.main, strength),
+      })
+    }
+  })
+
+  it('emits the scrollbar and selection rules through the rendered baseline', () => {
+    const { theme } = createAppTheme()
+    render(
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+      </ThemeProvider>,
+    )
+    const css = emittedStyleText().replace(/\s+/g, '')
+    expect(css).toContain('scrollbar-width:thin')
+    expect(css).toContain(
+      `scrollbar-color:${alpha(theme.palette.text.primary, 0.4).replace(/\s+/g, '')}transparent`,
+    )
+    expect(css).toContain(
+      `::selection{background-color:${alpha(theme.palette.primary.main, 0.24).replace(/\s+/g, '')}`,
+    )
   })
 })

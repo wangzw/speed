@@ -1128,6 +1128,39 @@ describe('component map merge', () => {
   })
 })
 
+/** The paper style the theme paints on `component`, evaluated for `theme`. */
+function paperStyle(theme: Theme, component: 'MuiAutocomplete' | 'MuiPopover'): Record<string, unknown> {
+  const paper = theme.components?.[component]?.styleOverrides?.paper
+  return (typeof paper === 'function' ? paper({ theme } as never) : (paper ?? {})) as Record<
+    string,
+    unknown
+  >
+}
+
+describe('autocomplete paper', () => {
+  it('paints the popover face, with the popover elevation where the overlay role gives none', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { theme } = createAppTheme(undefined, undefined, mode)
+      expect(theme.surface.overlay.elevation, mode).toBeUndefined()
+      expect(paperStyle(theme, 'MuiAutocomplete'), mode).toEqual({
+        ...paperStyle(theme, 'MuiPopover'),
+        boxShadow: theme.shadows[8],
+      })
+    }
+  })
+
+  it('takes the overlay role whole where it gives an elevation, glass included', () => {
+    const glass = themePresets.find(({ id }) => id === 'glass')
+    for (const mode of ['light', 'dark'] as const) {
+      const { theme } = createAppTheme(glass?.tokens, undefined, mode)
+      const style = paperStyle(theme, 'MuiAutocomplete')
+      expect(style, mode).toEqual(paperStyle(theme, 'MuiPopover'))
+      expect(style.backgroundColor, mode).toBe(theme.surface.overlay.fill)
+      expect(style.backdropFilter, mode).toBe(theme.surface.overlay.backdropFilter)
+    }
+  })
+})
+
 /** The standard alert style the theme paints for `severity`, evaluated for `theme`. */
 function alertStandardStyle(theme: Theme, severity: AlertColor): Record<string, unknown> {
   const standard = theme.components?.MuiAlert?.styleOverrides?.standard
