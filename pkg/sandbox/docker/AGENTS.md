@@ -73,6 +73,12 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
   or as nested by their cleaned paths only. The daemon may be on another host,
   so no symbolic link is resolved, and two roots that reach the same directory
   through a link are not found.
+- **Mount source roots on macOS must lie inside the directories the runtime
+  shares with its virtual machine.** The Docker engine runs in that machine,
+  and a root outside the shared directories (for example the file sharing list
+  of Docker Desktop or the mount configuration of Colima) is mounted into the
+  container as an empty directory. The design states this under "Assembly
+  contract".
 - **Symbolic links on the sub-path of a mount.** The daemon joins the sub-path
   to the volume's root at every start. A link that is relative and still lands
   inside the root is followed as usual. An absolute link is refused even when,

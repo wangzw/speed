@@ -477,7 +477,7 @@ const (
 - **`sandbox.manager` 的配置**：`images`（字符串列表，镜像允许清单，必填且不为空）、`allow-root`（布尔，缺省假；为真即放弃“沙箱的运行身份不能改写监督程序”这一层保护，除非后端以只读的方式提供它）、`reconcile-interval`（时长，缺省 `1m`，`≤0` 即关闭对账，后果见“对账”）、`supervisor`（架构名到监督程序文件路径的映射，架构名取 `GOARCH` 的写法，至少一项；文件在启动时读入）。
 - **`sandbox.manager` 的设置**：见下表。
 - **`sandbox.manager` 的配置的取值域**：`reconcile-interval` 为正时不得小于 `1s`；`supervisor` 的键是 `GOARCH` 的取值，文件须存在且可读。不满足时启动以 `ErrInvalidConfig` 失败。
-- **`sandbox.docker` 的配置**：`host`（守护进程地址，缺省本机的 unix 套接字）、`tls-ca`、`tls-cert`、`tls-key`（文件路径，`host` 为 TCP 地址时用于双向 TLS）、`deployment`（部署名，必填）、`mount-sources`（源名到根目录的映射；根目录互不相同，也互不包含，否则启动以 `ErrInvalidConfig` 失败）、`network`（未隔离的沙箱所接网络的名字，缺省 `speed-sandbox`，不存在时建立）、`isolation`（布尔，缺省假；为真表示部署者已核实守护进程管理着主机的防火墙规则，`Capabilities` 的 `Isolation` 取它的值）、`isolated-network`（声明了 `Isolated` 的沙箱所接网络的名字，缺省 `speed-sandbox-isolated`，不存在时建立）、`publish-address`（已发布端口在守护进程所在主机上绑定的地址，缺省 `127.0.0.1`）、`registries`（镜像仓库地址到用户名与口令的映射，整项是敏感项）、`pull`（`missing` 或 `always`，缺省 `missing`）、`disk-limit`（布尔，缺省假，见“后端适配”；`Capabilities` 的 `DiskLimit` 取它的值）。
+- **`sandbox.docker` 的配置**：`host`（守护进程地址，缺省本机的 unix 套接字）、`tls-ca`、`tls-cert`、`tls-key`（文件路径，`host` 为 TCP 地址时用于双向 TLS）、`deployment`（部署名，必填）、`mount-sources`（源名到根目录的映射；根目录互不相同，也互不包含，否则启动以 `ErrInvalidConfig` 失败；macOS 上根目录须在 Docker 虚拟机的共享目录之内，见“装配契约”）、`network`（未隔离的沙箱所接网络的名字，缺省 `speed-sandbox`，不存在时建立）、`isolation`（布尔，缺省假；为真表示部署者已核实守护进程管理着主机的防火墙规则，`Capabilities` 的 `Isolation` 取它的值）、`isolated-network`（声明了 `Isolated` 的沙箱所接网络的名字，缺省 `speed-sandbox-isolated`，不存在时建立）、`publish-address`（已发布端口在守护进程所在主机上绑定的地址，缺省 `127.0.0.1`）、`registries`（镜像仓库地址到用户名与口令的映射，整项是敏感项）、`pull`（`missing` 或 `always`，缺省 `missing`）、`disk-limit`（布尔，缺省假，见“后端适配”；`Capabilities` 的 `DiskLimit` 取它的值）。
 - **审计动作的类型名**：`sandbox.sandbox.created`、`sandbox.sandbox.destroyed`。
 - **状态变化事件的类型名**：`sandbox.state.suspended`、`sandbox.state.resumed`、`sandbox.state.destroyed`。
 
@@ -509,7 +509,7 @@ const (
 没有编译期护栏，正确性由启动诊断与这份清单承载。
 
 1. 命令树上点名 `sandbox.manager` 与一个后端模块，并为数据库模块配置字段级加密的密钥。
-2. `mount-sources` 里的根目录按**守护进程所在主机**的文件系统解释。调用方与守护进程不在同一台主机时，这些目录须在守护进程那台主机上存在。
+2. `mount-sources` 里的根目录按**守护进程所在主机**的文件系统解释。调用方与守护进程不在同一台主机时，这些目录须在守护进程那台主机上存在。macOS 上 Docker 引擎运行在虚拟机里，根目录还须落在运行时共享给虚拟机的目录之内，例如 Docker Desktop 的文件共享列表或 Colima 的挂载配置，缺省一般是用户主目录；落在共享目录之外的根目录，挂进沙箱后看到的是空目录。
 3. 挂载源的根目录之下不得含调用方不愿让沙箱读写的内容：沙箱里的进程对读写挂载有完整的写权限。
 4. 沙箱里的进程可以在自己的读写挂载之内放符号链接、把目录换成符号链接。经它越出挂载源根目录的挂载由守护进程拒绝；相对写法、解析之后仍在根目录之内的照常跟随，绝对写法的即使指向根目录之内也被拒：一个挂载源的根目录之下，任何一处都可能经相对写法的符号链接被挂进以该源挂载的沙箱。互不信任的各方各用各的挂载源；要求某条路径上没有符号链接的调用方，在创建与恢复之前自己查看。
 5. 同一个守护进程服务多套部署时，各套部署的 `deployment` 互不相同：对账只删带本部署名的计算实例。
