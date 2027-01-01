@@ -1,7 +1,9 @@
 package journal
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/audit"
+	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/catalog"
@@ -56,8 +59,6 @@ func insertEntry(t *testing.T, handle *gorm.DB, e row) uint64 {
 	}
 	return e.ID
 }
-
-func ptr(s string) *string { return &s }
 
 // Query reads newest first and pages by an opaque cursor.
 func TestQueryReadsNewestFirstAndPagesByCursor(t *testing.T) {
@@ -233,12 +234,234 @@ func TestQueryNarrowsByOutcomeAndActor(t *testing.T) {
 	}
 }
 
+// filterRows are the rows every engine's object and detail cases seed, under
+// the names filterCases read them back by.
+var filterRows = []struct {
+	name, object, action string
+	detail               map[string]string
+}{
+	{name: "account", object: "account:u1", action: "a.update"},
+	{name: "account2", object: "account:u12", action: "a.create"},
+	{name: "upper", object: "Account:u1", action: "a.update"},
+	{name: "percent", object: `a%b:1`, action: "a.create"},
+	{name: "underscore", object: `a_b:1`, action: "a.create"},
+	{name: "backslash", object: `a\b:1`, action: "a.create"},
+	{name: "decoy", object: `aXb:1`, action: "a.create"},
+	{name: "naive", object: "naïve:1", action: "a.create"},
+	{
+		name: "agentS1", object: "signature:1", action: "sig.made",
+		detail: map[string]string{"holder_kind": "agent", "holder_id": "s1"},
+	},
+	{
+		name: "agentS2", object: "signature:2", action: "sig.made",
+		detail: map[string]string{"holder_kind": "agent", "holder_id": "s2"},
+	},
+	{
+		name: "userS1", object: "signature:3", action: "sig.checked",
+		detail: map[string]string{"holder_kind": "user", "holder_id": "s1"},
+	},
+	{name: "emptyValue", object: "note:1", action: "a.create", detail: map[string]string{"note": ""}},
+	{
+		name: "specialKeys", object: "note:2", action: "a.create",
+		detail: map[string]string{"a.b": "dot", "it's": "quote", `say "x"`: "dq", "$.k": "dollar"},
+	},
+}
+
+var filterCases = []struct {
+	name string
+	q    Query
+	want []string
+}{
+	{"an exact object", Query{Object: "account:u1"}, []string{"account"}},
+	{"a prefix", Query{ObjectPrefix: "account:u1"}, []string{"account", "account2"}},
+	{"a prefix is case-sensitive", Query{ObjectPrefix: "account:"}, []string{"account", "account2"}},
+	{"a prefix's percent sign is literal", Query{ObjectPrefix: "a%b"}, []string{"percent"}},
+	{"a prefix's underscore is literal", Query{ObjectPrefix: "a_b"}, []string{"underscore"}},
+	{"a prefix's backslash is literal", Query{ObjectPrefix: `a\b`}, []string{"backslash"}},
+	{"a prefix counts characters, not bytes", Query{ObjectPrefix: "naïve:"}, []string{"naive"}},
+	{"an object and a prefix both apply", Query{Object: "account:u12", ObjectPrefix: "account:u1"}, []string{"account2"}},
+	{"an object outside the prefix reads nothing", Query{Object: "account:u1", ObjectPrefix: "Account:"}, nil},
+	{"one detail pair", Query{Detail: map[string]string{"holder_id": "s1"}}, []string{"agentS1", "userS1"}},
+	{
+		"every detail pair must match",
+		Query{Detail: map[string]string{"holder_kind": "agent", "holder_id": "s1"}},
+		[]string{"agentS1"},
+	},
+	{"a key the detail lacks matches nothing", Query{Detail: map[string]string{"absent": ""}}, nil},
+	{
+		"an empty value matches a key present and empty",
+		Query{Detail: map[string]string{"note": ""}},
+		[]string{"emptyValue"},
+	},
+	{"keys are matched as themselves", Query{Detail: map[string]string{
+		"a.b": "dot", "it's": "quote", `say "x"`: "dq", "$.k": "dollar",
+	}}, []string{"specialKeys"}},
+	{"object and detail combine with the action set", Query{
+		Actions: []string{"sig.made"}, ObjectPrefix: "signature:", Detail: map[string]string{"holder_id": "s1"},
+	}, []string{"agentS1"}},
+	{"empty filters set no condition", Query{
+		Actions: []string{"a.update"}, Object: "", ObjectPrefix: "", Detail: map[string]string{},
+	}, []string{"account", "upper"}},
+}
+
+func requireObjectAndDetailFilters(t *testing.T, handle *gorm.DB) {
+	t.Helper()
+	names := map[uint64]string{}
+	for _, r := range filterRows {
+		names[insertEntry(t, handle, row{Object: r.object, Action: r.action, Detail: encodeDetail(r.detail)})] = r.name
+	}
+	journal := newTestJournal(handle, settings{})
+	ctx := tenant.CrossTenant(t.Context())
+	for _, c := range filterCases {
+		t.Run(c.name, func(t *testing.T) {
+			page, _, err := journal.Query(ctx, c.q)
+			if err != nil {
+				t.Fatalf("query %+v failed: %v", c.q, err)
+			}
+			got := make([]string, 0, len(page))
+			for _, r := range page {
+				got = append(got, names[r.ID])
+			}
+			slices.Sort(got)
+			if want := slices.Sorted(slices.Values(c.want)); !slices.Equal(got, want) {
+				t.Errorf("query %+v read %v, want %v", c.q, got, want)
+			}
+		})
+	}
+}
+
+// The object and detail filters read the rows the shared cases name on SQLite.
+func TestQueryNarrowsByObjectAndDetail(t *testing.T) {
+	requireObjectAndDetailFilters(t, readHandle(t))
+}
+
+func requireAMaskedValueNeverMatches(t *testing.T, handle *gorm.DB) {
+	t.Helper()
+	journal := newTestJournal(handle, settings{})
+	if err := journal.Record(t.Context(), audit.Entry{
+		Action: "a.login", Object: "session:1", Detail: map[string]string{"token": "raw", "note": "kept"},
+	}); err != nil {
+		t.Fatalf("recording through the seam: %v", err)
+	}
+	ctx := tenant.CrossTenant(t.Context())
+	for _, c := range []struct {
+		detail map[string]string
+		want   int
+	}{{map[string]string{"note": "kept"}, 1}, {map[string]string{"token": "raw"}, 0}} {
+		page, _, err := journal.Query(ctx, Query{Detail: c.detail})
+		if err != nil {
+			t.Fatalf("query on %v failed: %v", c.detail, err)
+		}
+		if len(page) != c.want {
+			t.Errorf("query on %v read %d row(s), want %d", c.detail, len(page), c.want)
+		}
+	}
+}
+
+// A masked detail key holds the masked text, so its original value matches no
+// row.
+func TestQueryDetailNeverMatchesAMaskedValue(t *testing.T) {
+	requireAMaskedValueNeverMatches(t, readHandle(t))
+}
+
+// keepsTheTenantScope records a matching and a non-matching row in each of two
+// tenants and checks that every object and detail filter reads the entered
+// tenant's match alone, and both tenants' matches across tenants.
+func keepsTheTenantScope(t *testing.T) func(ctx context.Context, reg *core.Registry) error {
+	return func(ctx context.Context, reg *core.Registry) error {
+		roster, err := core.Resolve[tenant.Catalog](reg)
+		if err != nil {
+			t.Errorf("resolving the tenant roster: %v", err)
+			return errCaseFailed
+		}
+		recorder, err := core.Resolve[audit.Audit](reg)
+		if err != nil {
+			t.Errorf("resolving the audit capability: %v", err)
+			return errCaseFailed
+		}
+		reader, err := core.Resolve[Reader](reg)
+		if err != nil {
+			t.Errorf("resolving the read face: %v", err)
+			return errCaseFailed
+		}
+		var acme context.Context
+		for _, registered := range []tenant.Tenant{
+			{ID: "t_acme", Name: "acme", Status: tenant.StatusActive},
+			{ID: "t_globex", Name: "globex", Status: tenant.StatusActive},
+		} {
+			id := registered.ID
+			if putErr := roster.Put(ctx, registered); putErr != nil {
+				t.Errorf("registering %s: %v", id, putErr)
+				return errCaseFailed
+			}
+			at, enterErr := roster.Enter(ctx, id)
+			if enterErr != nil {
+				t.Errorf("entering %s: %v", id, enterErr)
+				return errCaseFailed
+			}
+			if id == "t_acme" {
+				acme = at
+			}
+			for _, holder := range []string{"s1", "s2"} {
+				if recordErr := recorder.Record(at, audit.Entry{
+					Action: "sig.made", Object: "sandbox:" + holder, Detail: map[string]string{"holder_id": holder},
+				}); recordErr != nil {
+					t.Errorf("recording in %s: %v", id, recordErr)
+					return errCaseFailed
+				}
+			}
+		}
+		for _, q := range []Query{
+			{Object: "sandbox:s1"}, {ObjectPrefix: "sandbox:s1"}, {Detail: map[string]string{"holder_id": "s1"}},
+		} {
+			for _, c := range []struct {
+				name string
+				ctx  context.Context
+				want []string
+			}{
+				{"in t_acme", acme, []string{"t_acme"}},
+				{"across tenants", tenant.CrossTenant(ctx), []string{"t_acme", "t_globex"}},
+			} {
+				page, _, queryErr := reader.Query(c.ctx, q)
+				if queryErr != nil {
+					t.Errorf("query %+v %s failed: %v", q, c.name, queryErr)
+					continue
+				}
+				got := make([]string, 0, len(page))
+				for _, r := range page {
+					got = append(got, r.Tenant)
+				}
+				slices.Sort(got)
+				if !slices.Equal(got, c.want) {
+					t.Errorf("query %+v %s read the tenants %v, want %v", q, c.name, got, c.want)
+				}
+			}
+		}
+		return nil
+	}
+}
+
+// The object and detail filters keep the tenant scope the context gives on
+// SQLite.
+func TestObjectAndDetailFiltersKeepTheTenantScope(t *testing.T) {
+	assembled(t, []core.Module{catalog.Module()}, keepsTheTenantScope(t))
+}
+
+// A detail filter on an engine this read face has no detail reading for is
+// refused rather than dropped.
+func TestQueryRefusesADetailFilterOnAnotherEngine(t *testing.T) {
+	_, err := applyDetail(sharedMemory(t), "mysql", map[string]string{"k": "v"})
+	if !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("a detail filter on another engine gave %v, want ErrInvalidQuery", err)
+	}
+}
+
 // A cross-tenant read reaches every tenant's rows and the rows that belong to
 // no tenant, and a row written without a tenant reads back with an empty one.
 func TestCrossTenantReadsEveryTenantAndNoTenant(t *testing.T) {
 	handle := readHandle(t)
-	alpha := insertEntry(t, handle, row{Action: "a.create", TenantID: ptr("alpha")})
-	beta := insertEntry(t, handle, row{Action: "a.create", TenantID: ptr("beta")})
+	alpha := insertEntry(t, handle, row{Action: "a.create", TenantID: new("alpha")})
+	beta := insertEntry(t, handle, row{Action: "a.create", TenantID: new("beta")})
 	none := insertEntry(t, handle, row{Action: "a.create"})
 	journal := newTestJournal(handle, settings{})
 
@@ -265,7 +488,7 @@ func TestCrossTenantReadsEveryTenantAndNoTenant(t *testing.T) {
 // the tenancy capability.
 func TestQueryWithoutATenantIsRefused(t *testing.T) {
 	handle := readHandle(t)
-	insertEntry(t, handle, row{Action: "a.create", TenantID: ptr("alpha")})
+	insertEntry(t, handle, row{Action: "a.create", TenantID: new("alpha")})
 	journal := newTestJournal(handle, settings{})
 
 	_, _, err := journal.Query(t.Context(), Query{})

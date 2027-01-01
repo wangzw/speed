@@ -20,6 +20,7 @@ import (
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
 	"github.com/vislake/speed/pkg/internal/pgpool/pgtest"
+	"github.com/vislake/speed/pkg/tenant/catalog"
 )
 
 const pgDialect = "postgres"
@@ -138,12 +139,10 @@ func TestPostgresAnEventDeliveredToEveryReplicaIsRecordedOnce(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			_ = buses[i%2].Publish(context.Background(), evt)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -279,6 +278,32 @@ func TestPostgresAConnectionOpenedOntoAnotherAuditTableRecordsInTheDeliveredOne(
 			})
 		})
 	}
+}
+
+func postgresReadHandle(t *testing.T) *gorm.DB {
+	t.Helper()
+	handle := connectPostgres(t, pgtest.Acquire(t))
+	applyMigrations(t, handle, pgDialect)
+	installTenancy(t, handle)
+	return handle
+}
+
+// The object and detail filters read the rows the shared cases name on
+// PostgreSQL.
+func TestPostgresQueryNarrowsByObjectAndDetail(t *testing.T) {
+	requireObjectAndDetailFilters(t, postgresReadHandle(t))
+}
+
+// A masked detail key's original value matches no row on PostgreSQL.
+func TestPostgresQueryDetailNeverMatchesAMaskedValue(t *testing.T) {
+	requireAMaskedValueNeverMatches(t, postgresReadHandle(t))
+}
+
+// The object and detail filters keep the tenant scope the context gives on
+// PostgreSQL.
+func TestPostgresObjectAndDetailFiltersKeepTheTenantScope(t *testing.T) {
+	assembledOn(t, dbpostgres.Module(), pgDialect, pgtest.Acquire(t), []core.Module{catalog.Module()},
+		keepsTheTenantScope(t))
 }
 
 // The migration adding the event column keeps a table the first one built.

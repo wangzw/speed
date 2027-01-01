@@ -49,16 +49,19 @@ type Reader interface {
     Query(ctx context.Context, q Query) ([]Row, string, error)
 }
 
-// Query 是一次读的窄化条件。
+// Query 是一次读的窄化条件，条件之间取且。
 type Query struct {
-    ID       uint64    // 非零时只读这一行
-    Since    time.Time // 零值表示无下界
-    Until    time.Time // 零值表示无上界
-    Actions  []string  // 空表示不过滤动作
-    Outcomes []string  // 空表示不过滤结果
-    Actors   []string  // 空表示不过滤操作者
-    After    string    // 上一页的游标；空表示从最新一行起
-    Limit    int       // 页大小；非正取缺省，超过上限取上限
+    ID           uint64            // 非零时只读这一行
+    Since        time.Time         // 零值表示无下界
+    Until        time.Time         // 零值表示无上界
+    Actions      []string          // 空表示不过滤动作
+    Outcomes     []string          // 空表示不过滤结果
+    Actors       []string          // 空表示不过滤操作者
+    Object       string            // 非空时只读对象与它相等的行；空串不加条件
+    ObjectPrefix string            // 非空时只读对象以它开头的行；空串不加条件
+    Detail       map[string]string // 非空时只读明细含全部这些键、各键的值都相等的行；空表示不过滤明细
+    After        string            // 上一页的游标；空表示从最新一行起
+    Limit        int               // 页大小；非正取缺省，超过上限取上限
 }
 
 // Row 是审计表上的一行，按列读出：行标识、时间、主体、主体种类、租户、来源通路、
@@ -67,6 +70,12 @@ type Row struct {
     ...
 }
 ```
+
+**对象与明细过滤与其余条件取且。** `Object` 按原值精确比对；`ObjectPrefix` 按前缀比对，其中的 `%`、`_`、`\` 都按字面比，两个引擎上都区分大小写；两者同时给出时各自施加，`Object` 不以 `ObjectPrefix` 开头就读出空页。`Detail` 的每一对都要满足：明细缺这个键的行不匹配，值为空串时只匹配带这个键且值为空串的行。键名不限字符，键和值都作为参数绑定，不拼进语句：SQLite 上经 `json_each` 逐键比对，PostgreSQL 上把明细转成 `jsonb` 后按键取值比对；其余引擎上带明细条件的读以 `ErrInvalidQuery` 拒绝。
+
+**明细过滤是扫描。** 对象列与明细都没有索引；明细的编码保持可以演进（[ADR-audit-table-contract](../../../adr/adr-audit-table-contract.md)），读接口不在它上面建表达式索引。调用方带明细条件读时，应同时给出动作集、对象或时间窗，由这些条件先缩小扫描的范围。被遮蔽的键落库的是遮蔽文本（[design-audit](design-audit.md) 的脱敏），按原值过滤永远匹配不到。
+
+**管理路由不提供这三个条件。** 列表与导出路由的查询参数不含对象、对象前缀与明细，这三个条件只经读接口可用。
 
 **读用的是租户模块认可的只读模型。** 读接口经一个内嵌租户约定、表名取 `audit_entries` 的模型读，只发读语句：审计表由审计模块写，经读模型的写会是一行没有捕获通路产生、在读接口的视角里与审计模块写下的行分不出的数据（[design-tenant](../tenant/design-tenant.md) 的只读模型）。这个模型另声明一个可空的租户字段，好让跨租户的读把没有租户的行与租户标识为空串区分开。
 
@@ -267,7 +276,7 @@ sequenceDiagram
 | 页 | `{entries, next}` | `entries` 是记录视图的列表，`next` 是下一页游标，末页为空串 |
 | 导出行 | 记录视图的 JSON 对象，一行一条，行尾换行 | 与记录视图一致；`detail` 是键值表 |
 | 词汇视图 | `{actions: [{name, title, aliases}], outcomes: [{name, title, kind, aliases}]}` | 装配期从可用集里的 `audit.Vocabulary` 合并，标题按请求语言渲染 |
-| 读接口查询 | `journal.Query` | 时间窗、动作集、结果集、操作者集、行标识、游标与页大小（见“外部接口契约”的读接口） |
+| 读接口查询 | `journal.Query` | 时间窗、动作集、结果集、操作者集、对象、对象前缀、明细、行标识、游标与页大小（见“外部接口契约”的读接口） |
 
 视图与查询都是本模块自己的类型，不是读接口的 `Row`：`Row` 是审计表上的一行（含行标识、主体、主体种类、租户、来源通路、动作、对象、结果、用途与明细），而交出去的是它的字段化视图、收进来的是解析过的查询。导出的正文也是记录视图，只是每条一行，没有页容器。
 
@@ -352,4 +361,5 @@ sequenceDiagram
 | 静态特性 `audit.admin` 的 `feature.Spec` 声明 | 已实现 | `pkg/audit/admin/admin.go` `Module`；`pkg/audit/admin/feature_test.go` `TestTheModuleDeclaresTheAuditAdminFeature` |
 | 审计实现子包的读接口 `journal.Reader`、`journal.Query`、`journal.Row` | 已实现 | `pkg/audit/journal/read.go` `Reader`、`Query`、`Row`；`pkg/audit/journal/journal.go` `Module` |
 | 读接口的行与记录视图带 `actor_kind` | 已实现 | `pkg/audit/journal/read.go` `Row`；`pkg/audit/admin/views.go` `recordViewOf` |
+| 读接口的对象与明细过滤 | 已实现 | `pkg/audit/journal/read.go` `Query`、`applyObject`、`applyDetail`；`pkg/audit/journal/read_test.go` `TestQueryNarrowsByObjectAndDetail` |
 | 词汇路由 `GET /api/v1/system/audit/vocabulary`（装配期合并与校验、按请求语言渲染标题、通用结果的声明） | 已实现 | `pkg/audit/admin/vocabulary.go` `mergeVocabulary`、`vocabularyView`；`pkg/audit/admin/admin.go` `takeUpVocabulary`；`pkg/audit/admin/messages.go` `generalOutcomes`；`pkg/audit/admin/handlers.go` `handleVocabulary`；`pkg/audit/admin/views.go` `AuditAdminVocabulary`；`pkg/audit/admin/operations.go` `vocabularyOperation`；片段 `pkg/audit/admin/openapi/audit.admin.json` |

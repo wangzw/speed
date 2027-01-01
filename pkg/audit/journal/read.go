@@ -5,14 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/tenant"
 )
 
 // ErrInvalidQuery reports a query this read face cannot read: a cursor
-// that is not one it handed out.
+// that is not one it handed out, or a detail filter on an engine other than
+// SQLite and PostgreSQL.
 var ErrInvalidQuery = errors.New("audit: the query is not one this read face can read")
 
 // ErrReadFailed reports that the audit table could not be read.
@@ -33,7 +40,8 @@ type Reader interface {
 	Query(ctx context.Context, q Query) ([]Row, string, error)
 }
 
-// Query narrows one read.
+// Query narrows one read. A row is read when it meets every condition that is
+// set.
 type Query struct {
 	// ID, when non-zero, reads that one row. The row identifier is unique over
 	// the whole table, so this needs no tenant.
@@ -53,6 +61,22 @@ type Query struct {
 	// An actor is the acting identity's key; a row with no actor holds the empty
 	// string, so an item that is the empty string selects those rows.
 	Actors []string
+	// Object, when non-empty, reads only the rows whose object is exactly this.
+	// The empty string sets no condition; it does not select the rows with an
+	// empty object.
+	Object string
+	// ObjectPrefix, when non-empty, reads only the rows whose object begins
+	// with it, compared case-sensitively on every engine, with "%", "_" and "\"
+	// matched as themselves. Given beside Object, both apply, so an Object that
+	// does not begin with it reads an empty page.
+	ObjectPrefix string
+	// Detail, when non-empty, reads only the rows whose detail holds every one
+	// of these keys with exactly its value. A key the detail lacks matches no
+	// row, and an empty value matches a key present with an empty value. It is a
+	// scan of the rows the other conditions leave, so a caller narrows by
+	// Actions, Object or a time window as well. A masked key's stored value is
+	// the masked text, so its original value never matches.
+	Detail map[string]string
 	// After is the previous page's cursor. Empty starts at the newest row.
 	After string
 	// Limit is the page size. A non-positive value takes DefaultPageSize; a
@@ -132,6 +156,11 @@ func (j *journal) Query(ctx context.Context, q Query) ([]Row, string, error) {
 	if len(q.Actors) > 0 {
 		tx = tx.Where("actor IN ?", q.Actors)
 	}
+	tx = applyObject(tx, q.Object, q.ObjectPrefix)
+	tx, err := applyDetail(tx, j.handle.Name(), q.Detail)
+	if err != nil {
+		return nil, "", err
+	}
 	if q.After != "" {
 		after, err := strconv.ParseUint(q.After, 10, 64)
 		if err != nil {
@@ -178,6 +207,44 @@ func (j *journal) Query(ctx context.Context, q Query) ([]Row, string, error) {
 		})
 	}
 	return rows, next, nil
+}
+
+func applyObject(tx *gorm.DB, object, prefix string) *gorm.DB {
+	if object != "" {
+		tx = tx.Where("object = ?", object)
+	}
+	if prefix != "" {
+		// SQLite's LIKE folds ASCII case, so the substring comparison is what
+		// keeps the prefix case-sensitive there.
+		tx = tx.Where(`object LIKE ? ESCAPE '\'`, escapeLike(prefix)+"%").
+			Where("substr(object, 1, ?) = ?", utf8.RuneCountInString(prefix), prefix)
+	}
+	return tx
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLike(s string) string { return likeEscaper.Replace(s) }
+
+// detailMatch binds the key as a parameter on both engines and never writes it
+// into a JSON path, where a dot or a quote in it would read as path syntax.
+var detailMatch = map[string]string{
+	sqliteDialector:   "EXISTS (SELECT 1 FROM json_each(" + tableName + ".detail) WHERE key = ? AND value = ?)",
+	postgresDialector: "(detail::jsonb ->> ?) = ?",
+}
+
+func applyDetail(tx *gorm.DB, dialect string, detail map[string]string) (*gorm.DB, error) {
+	if len(detail) == 0 {
+		return tx, nil
+	}
+	match, ok := detailMatch[dialect]
+	if !ok {
+		return nil, fmt.Errorf("%w: a detail filter has no reading on the %q engine", ErrInvalidQuery, dialect)
+	}
+	for _, key := range slices.Sorted(maps.Keys(detail)) {
+		tx = tx.Where(match, key, detail[key])
+	}
+	return tx, nil
 }
 
 func pageLimit(limit int) int {

@@ -181,6 +181,16 @@ The API is the package's godoc, the root package's and `journal`'s.
   and one that carries neither leaves those columns empty without a signal. A
   publisher wanting its events recorded reads that list in `event.go`; nothing
   checks the two ends against each other.
+- **The read face's detail filter is a scan, and its keys and values reach the
+  engine only as bound parameters.** `applyDetail` matches each pair through
+  `json_each` on SQLite and `detail::jsonb ->> ?` on PostgreSQL, so a key with a
+  dot, a quote or a `$` in it matches itself; a JSON path built from the key
+  would read those as path syntax, and a key written into the statement is an
+  injection. No index is built on the detail encoding, which stays free to
+  change, so a caller narrows by action, object or time as well. A masked key's
+  stored value is the masked text, and its original value never matches. An
+  engine other than these two refuses a detail filter with `ErrInvalidQuery`
+  rather than dropping the condition.
 
 ## Running it
 
