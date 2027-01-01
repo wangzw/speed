@@ -25,6 +25,7 @@ import { AdminAsyncSection } from './internal/async-section.js'
 import type { DataTableColumn } from '@speed/ui-kit'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
+import { FilterRow } from './internal/filter-row.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { useAdminUiTranslation } from './internal/translation.js'
@@ -460,14 +461,19 @@ export function SmsPage() {
       </Typography>
 
       <SectionCard title={t('sms.register.title')} sx={{ mb: 3 }}>
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-          }}
+        <FilterRow
+          actions={
+            <ActionButton
+              type="button"
+              emphasis="primary"
+              busy={registerFeedback.pending}
+              unavailable={!registerReady}
+              unavailableReason={missingFieldsReason(registerMissing)}
+              onClick={register}
+            >
+              {t('sms.register.submit')}
+            </ActionButton>
+          }
         >
           <TextField
             size="small"
@@ -488,31 +494,26 @@ export function SmsPage() {
             label={t('sms.register.codesLabel')}
             placeholder={t('sms.register.codesPlaceholder')}
           />
-          <ActionButton
-            type="button"
-            emphasis="primary"
-            busy={registerFeedback.pending}
-            unavailable={!registerReady}
-            unavailableReason={missingFieldsReason(registerMissing)}
-            onClick={register}
-          >
-            {t('sms.register.submit')}
-          </ActionButton>
-        </Box>
+        </FilterRow>
         <Box ref={registerRegionRef}>
           <WriteFeedbackRegion outcome={registerFeedback.outcome} />
         </Box>
       </SectionCard>
 
       <SectionCard title={t('sms.offer.title')} sx={{ mb: 3 }}>
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-          }}
+        <FilterRow
+          actions={
+            <ActionButton
+              type="button"
+              emphasis="primary"
+              busy={offerFeedback.pending}
+              unavailable={!offerReady}
+              unavailableReason={missingFieldsReason(offerMissing)}
+              onClick={offer}
+            >
+              {t('sms.offer.submit')}
+            </ActionButton>
+          }
         >
           <TextField
             size="small"
@@ -551,17 +552,7 @@ export function SmsPage() {
             label={t('sms.offer.contentLabel')}
             sx={{ minWidth: 220 }}
           />
-          <ActionButton
-            type="button"
-            emphasis="primary"
-            busy={offerFeedback.pending}
-            unavailable={!offerReady}
-            unavailableReason={missingFieldsReason(offerMissing)}
-            onClick={offer}
-          >
-            {t('sms.offer.submit')}
-          </ActionButton>
-        </Box>
+        </FilterRow>
         <Box ref={offerRegionRef}>
           <WriteFeedbackRegion outcome={offerFeedback.outcome} />
         </Box>

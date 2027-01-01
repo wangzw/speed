@@ -11,6 +11,12 @@ import {
   tenantFixture,
 } from '../test-utils/operations.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectActionAtRowEnd,
+  expectActionCenteredOnInputs,
+  expectInputsTopAlignedPerLine,
+  expectStackedFilterRow,
+} from '../test-utils/filter-row.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
@@ -101,6 +107,69 @@ describe('SsoPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+})
+
+describe('SsoPage inline forms in Chromium', () => {
+  const FORMS = [
+    {
+      labels: [
+        enUS.sso.provider.protocolLabel,
+        enUS.sso.provider.nameLabel,
+        enUS.sso.provider.provisioningLabel,
+        enUS.sso.provider.enabledLabel,
+        enUS.sso.provider.trustIdpMfaLabel,
+        enUS.sso.provider.allowIdpInitiatedLabel,
+        enUS.sso.provider.allowSha1Label,
+        enUS.sso.provider.mergeExistingLabel,
+        enUS.sso.provider.configLabel,
+        enUS.sso.provider.clientSecretLabel,
+      ],
+      action: enUS.sso.provider.createSubmit,
+    },
+    {
+      labels: [enUS.sso.domains.domainLabel],
+      action: enUS.sso.domains.claim,
+    },
+  ]
+  const SELECTORS = [enUS.sso.provider.editLabel, enUS.sso.domains.providerLabel]
+
+  async function renderFormsAt(width: number, height: number) {
+    await page.viewport(width, height)
+    seedTenant('acme')
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listSsoProviders: () => Promise.resolve(PROVIDERS),
+      }),
+    )
+    renderWithProviders(<SsoPage />, { operations, language: 'en-US' })
+    await screen.findByText('Acme Corporate Identity Provider')
+    await screen.findByLabelText(enUS.sso.domains.domainLabel)
+    await document.fonts.ready
+  }
+
+  function actionOf(name: string): HTMLElement {
+    return screen.getByRole('button', { name })
+  }
+
+  it('top-aligns the fields on each line and centres each action on them at 1512×982', async () => {
+    await renderFormsAt(1512, 982)
+    for (const form of FORMS) {
+      expectInputsTopAlignedPerLine(form.labels)
+      expectActionCenteredOnInputs(form.labels, actionOf(form.action))
+    }
+  })
+
+  it('gives each field and selector a full line and puts each action below them at the right at 390×844', async () => {
+    await renderFormsAt(390, 844)
+    for (const label of SELECTORS) {
+      expectStackedFilterRow([label])
+    }
+    for (const form of FORMS) {
+      expectStackedFilterRow(form.labels, actionOf(form.action))
+      expectActionAtRowEnd(form.labels, actionOf(form.action))
+    }
+  })
 })
 
 describe('SsoPage pinned actions column in Chromium', () => {

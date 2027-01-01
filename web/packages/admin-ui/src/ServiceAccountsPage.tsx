@@ -43,6 +43,7 @@ import { identifierPrefix } from './internal/identifier-prefix.js'
 import { DefinitionRow } from './internal/layout.js'
 import { AdminPageHeader } from './internal/page-header.js'
 import { useAdminHasFeature } from './internal/features.js'
+import { FilterRow } from './internal/filter-row.js'
 import { useAdminSession } from './internal/session.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAdminUiTranslation } from './internal/translation.js'
@@ -398,14 +399,18 @@ function ServiceAccountDetailWrites({
         >
           {t('serviceAccounts.name.title')}
         </Typography>
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-          }}
+        <FilterRow
+          actions={
+            <ActionButton
+              type="button"
+              busy={feedback.name.pending}
+              unavailable={trimmedName === '' || nameUnchanged}
+              unavailableReason={t('serviceAccounts.name.unavailable')}
+              onClick={() => saveName()}
+            >
+              {t('serviceAccounts.name.submit')}
+            </ActionButton>
+          }
         >
           <TextField
             size="small"
@@ -414,16 +419,7 @@ function ServiceAccountDetailWrites({
             label={t('serviceAccounts.name.label')}
             slotProps={{ input: { readOnly: feedback.name.pending } }}
           />
-          <ActionButton
-            type="button"
-            busy={feedback.name.pending}
-            unavailable={trimmedName === '' || nameUnchanged}
-            unavailableReason={t('serviceAccounts.name.unavailable')}
-            onClick={() => saveName()}
-          >
-            {t('serviceAccounts.name.submit')}
-          </ActionButton>
-        </Box>
+        </FilterRow>
         <WriteFeedbackRegion outcome={feedback.name.outcome} />
       </Box>
 

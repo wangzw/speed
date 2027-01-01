@@ -21,6 +21,11 @@ import { escapeRegExp } from '../test-utils/escape-regexp.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { expectPagerInside } from '../test-utils/browser-overflow.js'
 import {
+  expectActionAtRowEnd,
+  expectActionCenteredOnInputs,
+  expectStackedFilterRow,
+} from '../test-utils/filter-row.js'
+import {
   AUTHENTICATED_SNAPSHOT,
   createStepUpSession,
 } from '../test-utils/session.js'
@@ -869,6 +874,30 @@ describe('ServiceAccountsPage layout in Chromium', () => {
         `${element.tagName} "${element.textContent ?? ''}" ends right of the panel`,
       ).toBeLessThanOrEqual(panelRect.right + 1)
     }
+  })
+
+  it('centres the display-name save on its field at 1512 x 982', async () => {
+    await page.viewport(1512, 982)
+    await openPage()
+    const panel = await openDetail()
+    await document.fonts.ready
+    const save = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.name.submit,
+    })
+    expectActionCenteredOnInputs([zhCN.serviceAccounts.name.label], save, panel)
+  })
+
+  it('gives the display-name field a full line and puts its save below it at the right at 390 x 844', async () => {
+    await page.viewport(390, 844)
+    await openPage()
+    const panel = await openDetail()
+    await document.fonts.ready
+    const labels = [zhCN.serviceAccounts.name.label]
+    const save = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.name.submit,
+    })
+    expectStackedFilterRow(labels, save, panel)
+    expectActionAtRowEnd(labels, save, panel)
   })
 })
 

@@ -6,6 +6,12 @@ import { SmsPage } from './SmsPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { createAdminOperations, makeAdminBackend } from '../test-utils/operations.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectActionAtRowEnd,
+  expectActionCenteredOnInputs,
+  expectInputsTopAlignedPerLine,
+  expectStackedFilterRow,
+} from '../test-utils/filter-row.js'
 import type { AdminSmsTemplate } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
 
@@ -80,6 +86,65 @@ describe('SmsPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+})
+
+describe('SmsPage inline forms in Chromium', () => {
+  const FORMS = [
+    {
+      title: enUS.sms.register.title,
+      labels: [
+        enUS.sms.register.nameLabel,
+        enUS.sms.register.paramsLabel,
+        enUS.sms.register.codesLabel,
+      ],
+      action: enUS.sms.register.submit,
+    },
+    {
+      title: enUS.sms.offer.title,
+      labels: [
+        enUS.sms.offer.nameLabel,
+        enUS.sms.offer.kindLabel,
+        enUS.sms.offer.localeLabel,
+        enUS.sms.offer.paramsLabel,
+        enUS.sms.offer.remarkLabel,
+        enUS.sms.offer.contentLabel,
+      ],
+      action: enUS.sms.offer.submit,
+    },
+  ]
+
+  async function renderFormsAt(width: number, height: number) {
+    await page.viewport(width, height)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSmsTemplates: () =>
+          Promise.resolve({ templates: [...TEMPLATES], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<SmsPage />, { operations, language: 'en-US' })
+    await screen.findByText('authn-login-code')
+    await document.fonts.ready
+  }
+
+  it('top-aligns the fields and centres each action on them at 1512×982', async () => {
+    await renderFormsAt(1512, 982)
+    for (const form of FORMS) {
+      const scope = screen.getByRole('region', { name: form.title })
+      const action = within(scope).getByRole('button', { name: form.action })
+      expectInputsTopAlignedPerLine(form.labels, scope)
+      expectActionCenteredOnInputs(form.labels, action, scope)
+    }
+  })
+
+  it('gives each field a full line and puts each action below them at the right at 390×844', async () => {
+    await renderFormsAt(390, 844)
+    for (const form of FORMS) {
+      const scope = screen.getByRole('region', { name: form.title })
+      const action = within(scope).getByRole('button', { name: form.action })
+      expectStackedFilterRow(form.labels, action, scope)
+      expectActionAtRowEnd(form.labels, action, scope)
+    }
+  })
 })
 
 describe('SmsPage row actions at the phone content width in Chromium', () => {

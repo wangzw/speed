@@ -33,6 +33,7 @@ import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { SsoIcon } from './internal/icons.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
 import { useAdminHasFeature } from './internal/features.js'
+import { FilterRow } from './internal/filter-row.js'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { useAdminSession } from './internal/session.js'
 import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
@@ -482,25 +483,27 @@ export function SsoPage({
             icon={<SsoIcon size={24} />}
             sx={{ mb: 3 }}
           >
-            {/* A selection control is natively disabled while its scope writes;
-                the button-shaped-control lint rule does not judge a TextField select. */}
-            <TextField
-              select
-              slotProps={{ select: editProviderMenu }}
-              size="small"
-              value={editProvider}
-              disabled={formFeedback.pending}
-              onChange={(event) => selectEditProvider(event.target.value)}
-              label={t('sso.provider.editLabel')}
-              sx={{ minWidth: 220, mb: 1 }}
-            >
-              <MenuItem value="">{t('sso.provider.newOption')}</MenuItem>
-              {(rows ?? []).map((provider) => (
-                <MenuItem key={provider.id} value={provider.id}>
-                  {provider.name}
-                </MenuItem>
-              ))}
-            </TextField>
+            <FilterRow sx={{ mb: 1 }}>
+              {/* A selection control is natively disabled while its scope writes;
+                  the button-shaped-control lint rule does not judge a TextField select. */}
+              <TextField
+                select
+                slotProps={{ select: editProviderMenu }}
+                size="small"
+                value={editProvider}
+                disabled={formFeedback.pending}
+                onChange={(event) => selectEditProvider(event.target.value)}
+                label={t('sso.provider.editLabel')}
+                sx={{ minWidth: 220 }}
+              >
+                <MenuItem value="">{t('sso.provider.newOption')}</MenuItem>
+                {(rows ?? []).map((provider) => (
+                  <MenuItem key={provider.id} value={provider.id}>
+                    {provider.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </FilterRow>
             <SsoProviderWriteForm
               key={editProvider}
               tenant={tenant}
@@ -524,22 +527,24 @@ export function SsoPage({
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               {t('sso.domains.note')}
             </Typography>
-            <TextField
-              select
-              slotProps={{ select: domainProviderMenu }}
-              size="small"
-              value={domainProvider}
-              disabled={domainsFeedback.pending}
-              onChange={(event) => selectDomainProvider(event.target.value)}
-              label={t('sso.domains.providerLabel')}
-              sx={{ minWidth: 200, mb: 2 }}
-            >
-              {(rows ?? []).map((provider) => (
-                <MenuItem key={provider.id} value={provider.id}>
-                  {provider.name}
-                </MenuItem>
-              ))}
-            </TextField>
+            <FilterRow sx={{ mb: 2 }}>
+              <TextField
+                select
+                slotProps={{ select: domainProviderMenu }}
+                size="small"
+                value={domainProvider}
+                disabled={domainsFeedback.pending}
+                onChange={(event) => selectDomainProvider(event.target.value)}
+                label={t('sso.domains.providerLabel')}
+                sx={{ minWidth: 200 }}
+              >
+                {(rows ?? []).map((provider) => (
+                  <MenuItem key={provider.id} value={provider.id}>
+                    {provider.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </FilterRow>
 
             {domainProvider === '' ? (
               <Typography
@@ -644,14 +649,21 @@ export function SsoPage({
               </Box>
             )}
 
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'flex-end',
-                columnGap: 2,
-                rowGap: 1,
-              }}
+            <FilterRow
+              actions={
+                <ActionButton
+                  type="button"
+                  emphasis="primary"
+                  busy={busyDomainAction?.action === 'claim'}
+                  unavailable={domainsFeedback.pending || !domainReady}
+                  unavailableReason={
+                    !domainReady ? t('sso.domains.claimUnavailable') : undefined
+                  }
+                  onClick={requestClaimDomain}
+                >
+                  {t('sso.domains.claim')}
+                </ActionButton>
+              }
             >
               <TextField
                 size="small"
@@ -659,19 +671,7 @@ export function SsoPage({
                 onChange={(event) => setDomain(event.target.value)}
                 label={t('sso.domains.domainLabel')}
               />
-              <ActionButton
-                type="button"
-                emphasis="primary"
-                busy={busyDomainAction?.action === 'claim'}
-                unavailable={domainsFeedback.pending || !domainReady}
-                unavailableReason={
-                  !domainReady ? t('sso.domains.claimUnavailable') : undefined
-                }
-                onClick={requestClaimDomain}
-              >
-                {t('sso.domains.claim')}
-              </ActionButton>
-            </Box>
+            </FilterRow>
             {claimToken !== null && (
               <ClaimTokenNotice
                 key={claimToken.token}
@@ -980,14 +980,19 @@ function SsoProviderWriteForm({
 
   return (
     <Box>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          columnGap: 2,
-          rowGap: 1,
-        }}
+      <FilterRow
+        actions={
+          <ActionButton
+            type="button"
+            emphasis="primary"
+            busy={feedback.pending}
+            unavailable={configInvalid || requiredMissing}
+            {...submitExplanation}
+            onClick={submitWrite}
+          >
+            {provider === undefined ? t('sso.provider.createSubmit') : t('sso.provider.updateSubmit')}
+          </ActionButton>
+        }
       >
         <TextField
           size="small"
@@ -1085,17 +1090,7 @@ function SsoProviderWriteForm({
           onChange={(event) => setClientSecret(event.target.value)}
           label={t('sso.provider.clientSecretLabel')}
         />
-        <ActionButton
-          type="button"
-          emphasis="primary"
-          busy={feedback.pending}
-          unavailable={configInvalid || requiredMissing}
-          {...submitExplanation}
-          onClick={submitWrite}
-        >
-          {provider === undefined ? t('sso.provider.createSubmit') : t('sso.provider.updateSubmit')}
-        </ActionButton>
-      </Box>
+      </FilterRow>
     </Box>
   )
 }
