@@ -145,6 +145,16 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   waiting, and `Close` itself never waits. `ConnectionsHeldError` is an error
   type returned at shutdown, not a sentinel, and the sentinel table stays at
   five entries.
+- **A declaration's `InForce` is asked once, in `New`, after the enablement
+  check.** A declaration from a module that does not run is dropped before its
+  condition is asked; an `AllResources` override passes the enablement check,
+  not the condition. An error from the condition fails the startup under
+  `ErrPluginFailed`, naming the declaring module, before the connection is
+  opened; false drops the declaration. `Open` reuses the list `New` collected
+  and asks nothing again, so the delivered handle and every connection built
+  from it carry the same plugins. What the condition reads is the declaring
+  module's business: one that misreads its own configuration leaves its plugin
+  off, and nothing here can tell.
 - **The mark `Open` installs lives in the connection's plugin table, ahead of
   the declared plugins.** It names the delivered handle, and `OpenedFrom` reads
   it. The plugin table is the one piece of a handle every derived session — a

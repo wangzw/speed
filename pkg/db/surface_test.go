@@ -34,6 +34,7 @@ var exportedSurface = []string{
 	"field PlannedMigration.Body",
 	"field PlannedMigration.File",
 	"field PlannedMigration.Module",
+	"field Plugin.InForce",
 	"field Plugin.Plugin",
 	"field Spec.Busy",
 	"field Spec.ConfigNamespace",

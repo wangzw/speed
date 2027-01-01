@@ -286,11 +286,14 @@ type BeforeMigrate struct {
 
 ```go
 type Plugin struct {
-    Plugin gorm.Plugin
+    Plugin  gorm.Plugin
+    InForce func(reg *core.Registry) (bool, error)
 }
 ```
 
 本模块原样安装，不解释其内容。
+
+**`InForce` 是声明方为本次运行给出的条件。** 为 nil 时，声明方的模块在本次运行里即安装这个插件；不为 nil 时，本模块在启用集判定之后、建立连接之前以本次运行的注册表调用它：答 `false` 则这条声明不装，交付句柄与 `Open` 建的连接上都没有它；出错判 `ErrPluginFailed` 并点名声明它的模块，此时连接都还没开。本模块不解释条件的含义：条件读哪一项配置、读错了会怎样，都在声明方那一侧（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。审计的语句级捕获即以它读自己的开关（见 [audit](audit/design-audit.md) 的配置）。
 
 同样包一层结构体，理由与 `Migrations` 相同而强度不同：`gorm.Plugin` 要求 `Initialize(*gorm.DB) error`，无关声明不易意外满足它，包装在这里主要是让资源的声明形态一致。
 
@@ -445,6 +448,7 @@ classDiagram
     }
     class Plugin {
         +Plugin gorm.Plugin
+        +InForce func
     }
     class Pending {
         +Run(ctx)
@@ -470,12 +474,13 @@ sequenceDiagram
     R->>D: Prepare
     D->>D: 无 dsn 则报故障，否则表态启用
     R->>D: New
+    D->>R: 查询 Plugin 资源与启用结果
+    D->>D: 对启用集内的声明问条件，答否的不装
     D->>R: 取用 Logger（可选），取不到则回退到进程根 logger
     D->>D: 把 dsn 与根密钥登记为日志的字面量匹配器
     D->>G: 建立连接并校验连通
     D->>D: 注册加密序列化器
-    D->>R: 查询 Plugin 资源与启用结果
-    D->>D: 按依赖序安装，只留启用集内的
+    D->>D: 按依赖序安装留下的插件
     D-->>R: 交付 Database
     R->>D: Migrate
     D->>D: 核对实例出自本模块的 New，不是则拒收
@@ -529,13 +534,15 @@ sequenceDiagram
 
 **本消费点的取材域是启用集**（架构不变量 15、[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。从 `core.Resources[db.Plugin](reg)` 取得声明，只留启用集内的；启用集之外的一律不安装，即消解落选的、只被静态级纳入的，以及未被本次命令纳入、也没有预置实例的。插件改写的是本次运行发出的每一条语句，一个本次不运行的模块的声明不生效。迁移集的取材域是声明集，与此不同（见迁移的应用）。
 
-宿主可以用 `AllResources` 令某个静态级纳入的模块全部声明生效，那会把这个模块的插件也装上（见 [config](design-config.md)）。那是宿主写下的一次显式覆盖，不改变本消费点的默认取材域。
+**取材域之内，一条声明还要过声明方的条件**（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。带 `InForce` 的声明过了取材域这一关才被问，取材域之外的声明不问；答 `false` 的不装，出错即以 `ErrPluginFailed` 终止启动。条件只能去掉取材域里的声明，不能让取材域之外的声明装上，取材域因此不变。收取在 `New` 里做一次，交付句柄与此后 `Open` 建的连接用同一份结果，条件不再被问。
+
+宿主可以用 `AllResources` 令某个静态级纳入的模块全部声明生效，那会把这个模块的插件也装上，带条件的声明照样先问条件（见 [config](design-config.md)）。那是宿主写下的一次显式覆盖，不改变本消费点的默认取材域。
 
 **代价**：一个只声明插件、自己不访问库的模块未进入本次启用集时，它提供的那项横切能力静默消失，依赖方随后发出的语句在无人过滤、无人审计的状态下照常执行。它不在启用集里，本模块就没有向它要过那项能力。
 
 插件装在本模块 `New` 构造的句柄上。宿主为某个实现预置了实例时，这一次驱动里 `New` 不执行，本模块不向预置实例的句柄安装任何插件：它出自本模块的 `New` 时，句柄上是那次 `New` 收取并安装的插件；不出自本模块的 `New` 的实例在 `Migrate` 被拒收，推进过 `Migrate` 的驱动因而不会带着一个未经本模块装配的实例运行下去。那次 `New` 收取的插件与本次运行的启用集不一定相同，`Migrate` 之前的取用也不经这道核对：插件承担的横切能力（租户过滤、语句级审计）缺席时没有任何一层报出，本次不启用的模块的插件在场时同样没有（见本模块自身的阶段行为）。
 
-**宿主在驱动之外、对一个尚未消解的注册表调用本模块的 `New` 时，本消费点的取材域是那个注册表的可用集。** 尚未消解时启用结果查询对每个名字都答不出，本消费点因而一条声明也不丢弃，收取的是那个注册表里全部已登记模块的插件声明。宿主先自己造出实例、再把它预置进来，走的就是这条路；驱动里的 `New` 照常按启用集取材。这样装进句柄的插件里，属于本次运行不启用的模块的那些照样生效，这是预置一侧接受的代价（见本模块自身的阶段行为、[ADR-supplied-instance](../../adr/adr-supplied-instance.md)）。`New` 要从注册表取读取接口，经命令树执行的宿主因而只能在另建的注册表上这样调用：同一个注册表在 `Execute` 之前还没有读取接口，宿主先自己预置读取接口又会让 `Execute` 里的那次预置 panic（见 [config](design-config.md)）。
+**宿主在驱动之外、对一个尚未消解的注册表调用本模块的 `New` 时，本消费点的取材域是那个注册表的可用集。** 尚未消解时启用结果查询对每个名字都答不出，本消费点因而不按启用结果丢弃声明，收取的是那个注册表里全部已登记模块的插件声明，带条件的照样以那个注册表问过条件。宿主先自己造出实例、再把它预置进来，走的就是这条路；驱动里的 `New` 照常按启用集取材。这样装进句柄的插件里，属于本次运行不启用的模块的那些照样生效，这是预置一侧接受的代价（见本模块自身的阶段行为、[ADR-supplied-instance](../../adr/adr-supplied-instance.md)）。`New` 要从注册表取读取接口，经命令树执行的宿主因而只能在另建的注册表上这样调用：同一个注册表在 `Execute` 之前还没有读取接口，宿主先自己预置读取接口又会让 `Execute` 里的那次预置 panic（见 [config](design-config.md)）。
 
 资源查询按模块名字典序返回，而安装次序影响 GORM 回调链的次序，因此按声明它们的模块的依赖序重排：依赖序由各模块 `Requires` 构成的偏序给出，从 `reg.Modules()` 得到。同层之间没有依赖关系，仍按模块名字典序，使结果在各次构建之间稳定。
 
@@ -610,7 +617,7 @@ sequenceDiagram
 | 哨兵错误 | 触发条件 |
 |---|---|
 | `ErrConnectFailed` | 驱动打开失败，连通性校验未通过，`Open` 收到空白定位符，SQLite 的定位符把连接放进共享缓存模式，或 `Listen` 开监听连接、发出 `LISTEN` 失败 |
-| `ErrPluginFailed` | 一个已声明的插件安装失败，或一条插件声明里没有可安装的东西 |
+| `ErrPluginFailed` | 一个已声明的插件安装失败，一条插件声明里没有可安装的东西，或一条插件声明的条件出错 |
 | `ErrMigrationFailed` | 一条迁移执行失败，迁移记录表读写失败，迁移目录含非 `.sql` 项，同一模块的声明之间有同名迁移文件，迁移前的步骤返回错误或没有给出 `Run`，或释放互斥失败 |
 | `ErrMigrationLockTimeout` | 超时仍未取得迁移互斥 |
 | `ErrForeignInstance` | `Migrate` 收到的预置实例不是本模块的 `New` 构造的 |
@@ -649,7 +656,7 @@ sequenceDiagram
 
 ## 扩展点
 
-**插件。** 语句级的横切能力经此接入：声明一条 `Plugin` 资源，本模块在交付句柄之前安装它。这是[租户隔离](tenant/design-tenant.md)、[审计](audit/design-audit.md)这类需要上层概念的能力作用于本模块所交付句柄的唯一途径，也是本模块把它们排除在自身职责之外的前提（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。
+**插件。** 语句级的横切能力经此接入：声明一条 `Plugin` 资源，本模块在交付句柄之前安装它；声明可带本次运行的条件 `InForce`，由声明方按自己的配置决定这次装不装（见插件的安装）。这是[租户隔离](tenant/design-tenant.md)、[审计](audit/design-audit.md)这类需要上层概念的能力作用于本模块所交付句柄的唯一途径，也是本模块把它们排除在自身职责之外的前提（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。
 
 本模块不校验插件装对了：它不认识插件的内容，一个声明了却对某类模型不生效的插件，在这里表现为安装成功。这一层的校验属于声明该插件的模块。
 
@@ -683,6 +690,7 @@ sequenceDiagram
 | SQLite 文件的完整性检查与一致快照 | 已实现 | `pkg/db/sqlite/integrity.go` `CheckIntegrity`、`ErrCorrupt`、`ErrIO`、`ErrUnreadable`、`ErrHotJournal`、`pkg/db/sqlite/snapshot.go` `Snapshot` |
 | SQLite 语句被中断后的事务状态 | 已实现 | `pkg/db/sqlite/transactions.go` `transactionConn`、`transaction` |
 | 插件的安装 | 已实现 | `pkg/db/plugins.go` `collectPlugins`、`installPlugins`、`pkg/db/handle.go` `newDatabase` |
+| 插件声明的条件 | 已实现 | `pkg/db/resources.go` `Plugin.InForce`、`pkg/db/plugins.go` `collectPlugins` |
 | 预置实例的拒收与 `ErrForeignInstance` | 已实现 | `pkg/db/module.go` `NewModule`、`Spec.ownProduct`、`closeInstance`、`deliveredHandle`、`pkg/db/errors.go` `ErrForeignInstance` |
 | 迁移的查询 | 已实现 | `pkg/db/migrate.go` `AppliedMigrations`、`DeclaredMigrations`、`MigrationRecord`、`PlannedMigration` |
 | 未声明记录的报告 | 已实现 | `pkg/db/migrate.go` `applyMigrations` |

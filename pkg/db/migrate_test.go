@@ -322,6 +322,38 @@ func TestAllResourcesPutsADeclarationLevelModulesPluginInForce(t *testing.T) {
 	}
 }
 
+// TestAllResourcesStillAsksTheCondition pins that the host's override takes a declaration-level
+// module's plugin past the enablement check and not past its condition.
+func TestAllResourcesStillAsksTheCondition(t *testing.T) {
+	asked := false
+	outsider := declaring("outsider")
+	outsider.Resources = append(outsider.Resources, Plugin{
+		Plugin: silentPlugin("outsider"),
+		InForce: func(*core.Registry) (bool, error) {
+			asked = true
+			return false, nil
+		},
+	})
+
+	reg := registryOf(outsider)
+	if err := reg.Drive(t.Context(), core.Drive{
+		DeclaringOnly: []core.Declaration{{Name: "outsider", AllResources: true}},
+	}); err != nil {
+		t.Fatalf("settling the sets: %v", err)
+	}
+
+	installs, err := collectPlugins(reg)
+	if err != nil {
+		t.Fatalf("collecting plugins: %v", err)
+	}
+	if !asked {
+		t.Error("the condition of a declaration taken in under AllResources was never asked")
+	}
+	if len(installs) != 0 {
+		t.Errorf("collecting a declaration whose condition answered false gave %+v, want nothing", installs)
+	}
+}
+
 // TestOnlyCurrentDialectSubdirectoryIsRead pins that a declaration covering several engines
 // contributes only the running one's files.
 func TestOnlyCurrentDialectSubdirectoryIsRead(t *testing.T) {
