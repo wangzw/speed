@@ -353,6 +353,26 @@ describe('MfaSection', () => {
     ).toBeNull()
   })
 
+  it('outlines the add and replace action of each method', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === METHODS_PATH) {
+        return jsonResponse(200, methodsDoc(['totp', 'webauthn']))
+      }
+      if (call.method === 'GET' && call.path === FACTORS_PATH) {
+        return jsonResponse(200, { factors: [factor({ status: 'active' })] })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mount(respond)
+
+    const replace = await screen.findByTestId('mfa-add-totp')
+    expect(replace).toHaveClass('MuiButton-outlined', 'MuiButton-colorPrimary')
+    expect(replace).not.toHaveClass('MuiButton-text')
+    const add = screen.getByTestId('mfa-add-webauthn')
+    expect(add).toHaveClass('MuiButton-outlined', 'MuiButton-colorPrimary')
+    expect(add).not.toHaveClass('MuiButton-text')
+  })
+
   it('does not render a pending factor as a row', async () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === METHODS_PATH) {

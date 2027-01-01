@@ -1172,6 +1172,7 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
                           {open !== null || !enrollable || impersonating ? null : (
                             <ActionButton
                               ref={addRefFor(kind)}
+                              emphasis="moderate"
                               size="small"
                               unavailable={writeInFlight}
                               data-testid={`mfa-add-${kind}`}
