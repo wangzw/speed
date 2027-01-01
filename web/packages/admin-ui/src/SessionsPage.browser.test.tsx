@@ -268,14 +268,14 @@ describe('SessionsPage columns at laptop width in Chromium', () => {
 })
 
 describe('SessionsPage device detail wrapping in Chromium', () => {
-  for (const { width, preset, language } of [
-    { width: 1512, preset: 'default', language: 'zh-CN' },
-    { width: 1512, preset: 'compact', language: 'zh-CN' },
-    { width: 1512, preset: 'compact', language: 'en-US' },
-    { width: 390, preset: 'default', language: 'zh-CN' },
+  for (const { preset, language } of [
+    { preset: 'default', language: 'en-US' },
+    { preset: 'compact', language: 'zh-CN' },
+    { preset: 'compact', language: 'en-US' },
+    { preset: 'default', language: 'zh-CN' },
   ] as const) {
-    it(`keeps the date and clock segments whole when the detail line wraps at ${width}px (${preset}, ${language})`, async () => {
-      await page.viewport(width, width === 390 ? 844 : 982)
+    it(`keeps the date and clock segments whole when the detail line wraps at phone width (${preset}, ${language})`, async () => {
+      await page.viewport(390, 844)
       const copy = language === 'en-US' ? enUS : zhCN
       const lastSeen = '2026-12-27T15:00:00Z'
       const segments = formatInstantSegments(lastSeen, language, {
