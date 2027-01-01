@@ -33,6 +33,12 @@ type Registry struct {
 
 	running      bool
 	constructing bool
+
+	observer     func(PhaseEvent)
+	observerSite string
+	// watching is the observer the drive calls. The drive takes it from observer when it begins
+	// and clears it once it panics; only the driving goroutine touches it afterwards.
+	watching func(PhaseEvent)
 }
 
 type registration struct {

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 )
 
@@ -19,13 +18,11 @@ func (r *Registry) shutdown(ctx context.Context, primary error) error {
 		if !ok || m.Stop == nil {
 			continue
 		}
-		err, panicked := recoverCallback(name, "Stop", func() error {
+		call := r.callObserved(name, PhaseStop, func() error {
 			return m.Stop(ctx, r, r.instanceOf(name))
 		})
-		if panicked {
+		if err := call.failure(name, PhaseStop); err != nil {
 			failures = append(failures, err)
-		} else if err != nil {
-			failures = append(failures, fmt.Errorf("core: module %q Stop: %w", name, err))
 		}
 	}
 	for _, name := range order {
@@ -33,13 +30,11 @@ func (r *Registry) shutdown(ctx context.Context, primary error) error {
 		if !ok || m.Close == nil {
 			continue
 		}
-		err, panicked := recoverCallback(name, "Close", func() error {
+		call := r.callObserved(name, PhaseClose, func() error {
 			return m.Close(ctx, r, r.instanceOf(name))
 		})
-		if panicked {
+		if err := call.failure(name, PhaseClose); err != nil {
 			failures = append(failures, err)
-		} else if err != nil {
-			failures = append(failures, fmt.Errorf("core: module %q Close: %w", name, err))
 		}
 	}
 	return errors.Join(failures...)

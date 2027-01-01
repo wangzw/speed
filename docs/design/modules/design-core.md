@@ -887,8 +887,8 @@ func (p *CallbackPanic) Unwrap() error // 只给出 ErrCallbackPanicked
 | 依赖解析与顺序 | 已实现 | `pkg/core/depgraph.go` `(*Registry).Closure`、`planConstruction`、`newDependencyGraph`、`missingProviderError`、`fixingActions`、`lackingNewAmong`，`pkg/core/registry.go` `(*Registry).origins` |
 | 生命周期驱动与回滚 | 已实现 | `pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).withSupplied`、`(*Registry).construct`、`assertDelivered`，`pkg/core/stage.go` `callbackFor`，`pkg/core/rollback.go` `(*Registry).shutdown`、`(*Registry).constructionOrder` |
 | 停机先后：入口先停，`Close` 在全部 `Stop` 之后 | 已实现 | `pkg/core/rollback.go` `(*Registry).shutdown`、`(*Registry).constructionOrder`、`(*Registry).entryPointsFirst`，`pkg/core/depgraph.go` `dependencyOrder` |
-| 回调 panic 转为错误后照常回滚 | 已实现 | `pkg/core/panic.go` `CallbackPanic`，`pkg/core/errors.go` `ErrCallbackPanicked`，`pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).prepare`、`(*Registry).construct`，`pkg/core/rollback.go` `(*Registry).shutdown` |
-| 阶段观察者：`ObservePhases`、`Phase`、`PhaseEvent` | 未实现 | 无 |
+| 回调 panic 转为错误后照常回滚 | 已实现 | `pkg/core/panic.go` `CallbackPanic`，`pkg/core/errors.go` `ErrCallbackPanicked`，`pkg/core/phase.go` `(*Registry).callObserved`，`pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).prepare`、`(*Registry).construct`，`pkg/core/rollback.go` `(*Registry).shutdown` |
+| 阶段观察者：`ObservePhases`、`Phase`、`PhaseEvent` | 已实现 | `pkg/core/phase.go` `(*Registry).ObservePhases`、`Phase`、`PhaseEvent`、`(*Registry).notify`、`(*Registry).callObserved`，`pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).prepare`、`(*Registry).construct`，`pkg/core/rollback.go` `(*Registry).shutdown`，`pkg/core/panic.go` `(*CallbackPanic).Error` |
 | 启动诊断 | 已实现 | `pkg/core/diagnostics.go` |
 | 哨兵错误 | 已实现 | `pkg/core/errors.go` |
 | 纳入分级与参与结果查询 | 已实现 | `pkg/core/query.go` `(*Registry).Participating`、`(*Registry).Declaring`、`(*Registry).AllResourcesInForce`，`pkg/core/run.go` `(*Registry).recordDeclarationSets`、`(*Registry).withSupplied` |

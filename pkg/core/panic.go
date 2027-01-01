@@ -6,14 +6,15 @@ import (
 	"strings"
 )
 
-// CallbackPanic reports a panic recovered from one lifecycle callback or from the drive's action.
+// CallbackPanic reports a panic recovered from one lifecycle callback, the drive's action or the
+// phase observer.
 // It matches ErrCallbackPanicked through Unwrap, and errors.As yields it; the panic value is read
 // from Value rather than through the error chain.
 type CallbackPanic struct {
-	// Module is the name the module registered under, empty for the action.
+	// Module is the name the module registered under, empty for the action and the phase observer.
 	Module string
-	// Callback is the callback's name: Prepare, New, Migrate, Init, Start, Serve, Stop, Close, or
-	// Action.
+	// Callback is the callback's name: Prepare, New, Migrate, Init, Start, Serve, Stop, Close,
+	// Action, or PhaseObserver.
 	Callback string
 	// Value is the panic value recover returned.
 	Value any
@@ -21,13 +22,21 @@ type CallbackPanic struct {
 	Stack []byte
 }
 
-// Error returns a first line naming the module and callback, or the action, and the panic value,
-// followed by the recovered stack.
+const (
+	actionCallback   = "Action"
+	observerCallback = "PhaseObserver"
+)
+
+// Error returns a first line naming the module and callback, the action or the phase observer, and
+// the panic value, followed by the recovered stack.
 func (p *CallbackPanic) Error() string {
 	var b strings.Builder
-	if p.Module == "" {
+	switch p.Callback {
+	case actionCallback:
 		fmt.Fprintf(&b, "core: action: panicked: %v", p.Value)
-	} else {
+	case observerCallback:
+		fmt.Fprintf(&b, "core: phase observer: panicked: %v", p.Value)
+	default:
 		fmt.Fprintf(&b, "core: module %q %s: panicked: %v", p.Module, p.Callback, p.Value)
 	}
 	if len(p.Stack) > 0 {

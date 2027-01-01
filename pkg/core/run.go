@@ -41,6 +41,8 @@ type Drive struct {
 // A panic raised by a stage callback, Stop, Close or d.Action is recovered on the driving
 // goroutine and reported as a *CallbackPanic matching ErrCallbackPanicked, followed by the usual
 // shutdown; a panic Drive raises itself before any callback is not recovered.
+// The observer handed over with ObservePhases, if any, is called before and after every module
+// callback, not around d.Action.
 func (r *Registry) Drive(ctx context.Context, d Drive) error {
 	if d.Depth > StageServe {
 		panic(fmt.Sprintf("core: Drive asked to advance to stage %d, which is not one of "+
@@ -57,6 +59,7 @@ func (r *Registry) Drive(ctx context.Context, d Drive) error {
 			"instances reused. To run a second command, build another registry with New")
 	}
 	r.running = true
+	r.watching = r.observer
 	r.mu.Unlock()
 
 	if err := r.advance(ctx, d); err != nil {
@@ -68,7 +71,7 @@ func (r *Registry) Drive(ctx context.Context, d Drive) error {
 		}
 		return r.shutdown(ctx, nil)
 	}
-	err, panicked := recoverCallback("", "Action", func() error {
+	err, panicked := recoverCallback("", actionCallback, func() error {
 		return d.Action(ctx, r)
 	})
 	var failure error
@@ -151,14 +154,11 @@ func (r *Registry) advance(ctx context.Context, d Drive) error {
 			if callback == nil {
 				continue
 			}
-			err, panicked := recoverCallback(name, stage.String(), func() error {
+			call := r.callObserved(name, Phase(stage), func() error {
 				return callback(ctx, r, r.instanceOf(name))
 			})
-			if panicked {
+			if err := call.failure(name, Phase(stage)); err != nil {
 				return err
-			}
-			if err != nil {
-				return fmt.Errorf("core: module %q %s: %w", name, stage, err)
 			}
 		}
 	}
@@ -259,16 +259,13 @@ func (r *Registry) prepare(ctx context.Context, participants []Module) ([]stance
 			state = Enablement{State: StateEnabled}
 		case m.Prepare != nil:
 			var stated Enablement
-			err, panicked := recoverCallback(m.Name, "Prepare", func() error {
+			call := r.callObserved(m.Name, PhasePrepare, func() error {
 				var callErr error
 				stated, callErr = m.Prepare(ctx, r)
 				return callErr
 			})
-			if panicked {
+			if err := call.failure(m.Name, PhasePrepare); err != nil {
 				return nil, err
-			}
-			if err != nil {
-				return nil, fmt.Errorf("core: module %q Prepare: %w", m.Name, err)
 			}
 			state = stated
 		}
@@ -279,24 +276,23 @@ func (r *Registry) prepare(ctx context.Context, participants []Module) ([]stance
 
 func (r *Registry) construct(ctx context.Context, m Module) error {
 	var instance any
+	var observerPanic error
 	supplied := r.isSupplied(m.Name)
 	switch {
 	case supplied:
 		instance = r.instanceOf(m.Name)
 	case m.New != nil:
 		var product any
-		err, panicked := recoverCallback(m.Name, "New", func() error {
+		call := r.callObserved(m.Name, PhaseNew, func() error {
 			var callErr error
 			product, callErr = m.New(ctx, r)
 			return callErr
 		})
-		if panicked {
-			return err
-		}
-		if err != nil {
-			return fmt.Errorf("core: module %q New: %w", m.Name, err)
+		if !call.ran || call.err != nil || call.panicked {
+			return call.failure(m.Name, PhaseNew)
 		}
 		instance = product
+		observerPanic = call.observer
 	}
 
 	r.mu.Lock()
@@ -306,6 +302,9 @@ func (r *Registry) construct(ctx context.Context, m Module) error {
 	r.lifecycle = append(r.lifecycle, m.Name)
 	r.mu.Unlock()
 
+	if observerPanic != nil {
+		return observerPanic
+	}
 	return assertDelivered(m, instance)
 }
 
