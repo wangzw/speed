@@ -11,6 +11,7 @@
 - **维持沙箱的记录与状态。** 创建落一行沙箱记录并使它进入运行状态；挂起释放它占用的 CPU 与内存；恢复使它回到运行状态；销毁删除计算实例与记录目录，并把行置为墓碑。调用方拿到的是沙箱标识，不是容器标识。
 - **在沙箱里执行命令并保留其结果。** 一条命令落一行记录，由注入沙箱的监督程序启动；它的 stdout、stderr 与退出状态写在记录目录里。调用方凭命令标识查状态、按偏移读输出、向标准输入写入、调整终端尺寸、取消。命令不随发起它的调用结束，也不随本进程的重启结束。
 - **按声明发布沙箱里的端口。** 调用方在创建时声明要发布的端口，沙箱运行期间每个端口有一个沙箱之外可达的地址，记在沙箱记录上。发布与否由调用方决定，不声明即不发布。
+- **在计算实例每一次启动之前写下声明的准备项。** 调用方可以在创建时要求为运行身份补一条 `/etc/passwd` 条目、在 `LinkDir` 下为只读挂载里的文件建符号链接；后端在沙箱里还没有任何进程时写下它们，建出的文件、链接与目录属主与属组都是 0（见“准备步骤”，REQ-sandbox-088、REQ-sandbox-089）。
 - **校验创建时的声明。** 镜像须在部署者配置的允许清单内，挂载须出自部署者声明的挂载源，运行身份的用户与组缺省都不得是 0。
 - **兑现并发上限。** 每个租户运行中的沙箱数与整个部署运行中的沙箱数各有上限，到上限时创建与恢复以各自的哨兵拒绝。
 - **对账。** 后台循环比较行与后端的计算实例：计算实例已不在运行的沙箱记为挂起，其下运行中的命令记为丢失；没有对应行的计算实例删除。
@@ -30,6 +31,7 @@
 - **不提供附着在一条连接上的终端会话。** 命令的标准输入与伪终端由沙箱内的监督程序持有，调用方经 `WriteInput`、`Resize` 与 `Output` 分次读写；本能力不提供把调用方的终端直接接到命令上的双向流。
 - **不管理挂载目录里的内容与用量。** 目录由部署者与调用方在主机上准备，沙箱里的进程对读写挂载的改动没有回滚。
 - **不构建镜像，不规定镜像里装什么**，只要求镜像满足“对镜像的要求”一节。
+- **不提供以 root 执行命令或写任意路径的途径。** 准备项只有补 `/etc/passwd` 条目与在 `LinkDir` 下建链接，不写 `/etc/group` 与 `/etc/shadow`；沙箱里的命令从不以声明之外的身份运行，`allow-root` 的含义不因准备项改变。
 - **不写审计行。** 根包声明审计动作的类型名，由宿主发布事件（见“审计动作”）。
 - **不排队、不重试。** 到上限的创建与恢复立即以哨兵拒绝，是否等待归调用方。
 - **不调度多个守护进程。** `sandbox.docker` 面对配置给出的那一个守护进程。
@@ -46,6 +48,7 @@
 | 占有 | lease | 本文档与 `pkg/sandbox` | 沙箱行上的一个带期限的标记，说明有一次后端操作正在这个沙箱上进行；持有它的一方才可以调用后端改动该沙箱的计算实例，期限过了它自动失效。 |
 | 调用方 | caller | 本文档 | 经 `Sandboxes` 使用沙箱的业务代码，需求文档里称业务模块。 |
 | 监督进程 | supervising process | 本文档与 `pkg/sandbox` | 监督程序为一条命令启动的一个进程，与该命令同寿，不依赖发起它的调用存活。 |
+| 准备项 | preparation | 本文档与 `pkg/sandbox` | 声明里要求后端在计算实例每一次启动之前以 root 写进其文件系统的一项改动。闭集：为运行身份补一条 `/etc/passwd` 条目；在 `LinkDir` 下建一个符号链接。 |
 
 ## 外部接口契约
 
@@ -116,8 +119,10 @@ type Declaration struct {
     // 它与同样未隔离的沙箱互通。
     Isolated bool
     // Calls 为真时沙箱里的进程可以经 CallPath 向业务模块发请求。
-    Calls  bool
-    Labels map[string]string // 不透明，本模块不解释
+    Calls bool
+    // Preparation 是计算实例每一次启动之前由后端以 root 写下的准备项，零值即没有。
+    Preparation Preparation
+    Labels      map[string]string // 不透明，本模块不解释
 }
 
 type Protocol string
@@ -153,6 +158,26 @@ type Mount struct {
     ReadOnly bool
 }
 
+// Preparation 是声明里的准备项，见“准备步骤”。
+type Preparation struct {
+    Passwd *PasswdEntry // 非空时为运行身份补 /etc/passwd 条目
+    Links  []Link       // 在 LinkDir 下建的符号链接
+}
+
+// PasswdEntry 是要补的 /etc/passwd 条目里由调用方给出的各栏。uid 与 gid
+// 取 Declaration.User，口令一栏固定为 x，注释一栏为空。
+type PasswdEntry struct {
+    Name  string
+    Home  string
+    Shell string
+}
+
+// Link 是 LinkDir 之下的一个符号链接。
+type Link struct {
+    Name   string // LinkDir 之下的文件名，一个路径段
+    Target string // 链接的内容：沙箱内的绝对路径，落在一条只读挂载之内
+}
+
 // Limits 里 CPUMillis、MemoryBytes 与 PIDs 为零时取设置里的缺省值，缺省值
 // 也为零即不设上限；DiskBytes 没有缺省值。缺省值在创建时取定，
 // Sandbox.Limits 是取定之后、实际生效的值：后端不兑现磁盘上限时，其中的
@@ -178,6 +203,7 @@ type Sandbox struct {
     Limits         Limits
     Isolated       bool
     Calls          bool
+    Preparation    Preparation
     Arch           string // 计算实例的处理器架构，GOARCH 的写法；计算实例从未建立时为空
     Labels         map[string]string
     CreatedAt      time.Time
@@ -283,11 +309,12 @@ type OutputQuery struct {
 // Runtime 是后端接口：计算实例的建立、释放、删除与命令的执行经它进出。
 type Runtime interface {
     Name() string
-    // Capabilities 说明这个后端按当前的配置兑现 Limits 里的哪些可选项。
+    // Capabilities 说明这个后端按当前的配置兑现哪些可选项。
     Capabilities() Capabilities
     // Ensure 使这个沙箱的计算实例存在并在运行，带上 Instance 里的镜像、身份、
     // 挂载、环境变量、端口与上限，交回各端口当前发布的地址。计算实例每一次
-    // 启动之前，Instance.Generation 写进 GenerationPath；
+    // 启动之前，Instance.Generation 写进 GenerationPath，Instance.Preparation
+    // 按“准备步骤”写下；
     // 返回时 Instance.Supervisor 里相符的一份在 SupervisorPath 给出的路径上，
     // 已有的各份不动。
     Ensure(ctx context.Context, inst Instance) (EnsureResult, error)
@@ -308,19 +335,21 @@ type Runtime interface {
 }
 
 type Capabilities struct {
-    DiskLimit bool // 兑现 Limits.DiskBytes
-    Isolation bool // 兑现 Isolated
+    DiskLimit   bool // 兑现 Limits.DiskBytes
+    Isolation   bool // 兑现 Isolated
+    Preparation bool // 兑现 Declaration.Preparation
 }
 
 type Instance struct {
-    SandboxID string
-    Image     string
-    User      User
-    Mounts    []Mount
-    Env       map[string]string
-    Ports     []Port
-    Limits    Limits
-    Isolated  bool
+    SandboxID   string
+    Image       string
+    User        User
+    Mounts      []Mount
+    Env         map[string]string
+    Ports       []Port
+    Limits      Limits
+    Isolated    bool
+    Preparation Preparation
     // Generation 是沙箱行这一次取得占有之后的序号。
     Generation int64
     // Supervisor 是各架构的监督程序，键取 GOARCH 的写法。后端取与计算实例
@@ -362,6 +391,9 @@ const CallPath = SupervisorDir + "/call"
 // ScratchDir 是每个计算实例里归沙箱运行身份的一处目录：可写，其中的文件可以执行，
 // 不与其他沙箱共用。它在计算实例的可写层里，计算实例被重建之后是空的。
 const ScratchDir = "/.speed-scratch"
+
+// LinkDir 是准备项里符号链接所在的目录。
+const LinkDir = "/usr/local/bin"
 
 // CallHandler 承接一个服务名之下的请求。业务一侧的模块各交付自己的，可以并立；
 // sandbox.manager 在 Init 里取用全部，不把它列进依赖声明。
@@ -415,7 +447,7 @@ var (
     ErrQuotaExceeded       error // 本租户运行中的沙箱数已到上限
     ErrCapacityExceeded    error // 整个部署运行中的沙箱数已到上限
     ErrImageNotAllowed     error // 镜像不在允许清单内
-    ErrImageUnusable       error // 镜像取不到，不是 Linux 镜像，或计算实例里根目录、SupervisorDir、RecordDir、ScratchDir、已有的监督程序不满足要求
+    ErrImageUnusable       error // 镜像取不到，不是 Linux 镜像，或计算实例里根目录、SupervisorDir、RecordDir、ScratchDir、已有的监督程序、准备项要写的路径不满足要求，或计算实例里已有的内容与准备项冲突
     ErrMountNotAllowed     error // 挂载源未声明，路径经符号链接越出源的根，沙箱内的挂载位置已被换成符号链接，或要挂的路径不存在
     ErrInvalidRequest      error // 声明或请求的格式不合法
     ErrFileNotFound        error // ReadFile 的路径或 WriteFile 的上级目录不存在
@@ -431,7 +463,7 @@ var (
 - `Get` 返回该沙箱；已销毁与不存在相同，答 `ErrSandboxNotFound`（REQ-sandbox-002、REQ-sandbox-027）。
 - `List` 返回本租户未销毁、标签与 `Labels` 的每一对都相等的沙箱（REQ-sandbox-018），按标识升序，即创建的次序，`Limit` 为零取 50，超过 200 按 200。取下一页时把上一页最后一个沙箱的 ID 填进 `After`；返回的条数少于生效的条数即已到末尾，生效的条数是 `Limit` 经缺省与封顶之后的值。`After` 只用来定位，不要求那个沙箱仍然存在，翻页途中销毁上一页的沙箱不影响取全其余的。`Limit` 为负或 `After` 不合标识的格式答 `ErrInvalidRequest`。
 - `Suspend` 在沙箱里有运行中的命令时答 `ErrCommandsRunning`，不结束它们（REQ-sandbox-023）；否则把行置为 `suspended`、挂起原因记 `requested`、清空已发布的地址、归还名额，再经 `Runtime.Release` 释放计算实例。`opts.Force` 为真时先在 `exec-timeout` 之内尽力问一次命令的状态、把已结束的落库，问不通照样继续，也不因命令在运行而拒绝：行同样置为 `suspended`，挂起原因记 `forced`，`Release` 成功之后其下运行中的命令记为 `lost`（REQ-sandbox-024）。沙箱里的进程数已到上限、监督程序因此调用不了时，这是不销毁沙箱而结束其中进程的途径，没有读走的输出在恢复之后仍可读。对 `suspended` 的沙箱不改行，但仍调一次 `Runtime.Release`，使上一次没有释放成功的计算实例得到释放。
-- `Resume` 对 `suspended` 的沙箱先按当前的配置重新校验存下的声明：镜像仍在允许清单内，`allow-root` 仍容得下它的运行身份，声明了 `Isolated` 时后端仍兑现隔离；不过即以创建时相应的哨兵拒绝，行不变（REQ-sandbox-077）。挂载源是否仍然声明由后端在 `Ensure` 时判定。对 `running` 的沙箱不做这一步，配置的改动不打断运行中的沙箱。随后占用名额、把行置为 `running`，再经 `Runtime.Ensure` 使计算实例运行，并把它交回的发布地址写到行上。对 `running` 的沙箱只执行 `Runtime.Ensure` 并刷新发布地址，`Ensure` 失败时返回错误而不改变沙箱的状态。每次恢复之后发布地址都可能与上一次不同，调用方须重新读取。到上限时答 `ErrQuotaExceeded` 或 `ErrCapacityExceeded`，行不变（REQ-sandbox-016、REQ-sandbox-017）。
+- `Resume` 对 `suspended` 的沙箱先按当前的配置重新校验存下的声明：镜像仍在允许清单内，`allow-root` 仍容得下它的运行身份，声明了 `Isolated` 时后端仍兑现隔离，声明了准备项时后端仍兑现准备项；不过即以创建时相应的哨兵拒绝，行不变（REQ-sandbox-077）。挂载源是否仍然声明由后端在 `Ensure` 时判定。对 `running` 的沙箱不做这一步，配置的改动不打断运行中的沙箱。随后占用名额、把行置为 `running`，再经 `Runtime.Ensure` 使计算实例运行，并把它交回的发布地址写到行上。对 `running` 的沙箱只执行 `Runtime.Ensure` 并刷新发布地址，`Ensure` 失败时返回错误而不改变沙箱的状态。每次恢复之后发布地址都可能与上一次不同，调用方须重新读取。到上限时答 `ErrQuotaExceeded` 或 `ErrCapacityExceeded`，行不变（REQ-sandbox-016、REQ-sandbox-017）。
 - `Destroy` 把行置为墓碑、归还它占着的名额、把其下运行中的命令记为 `destroyed`，再经 `Runtime.Remove` 删除计算实例与记录目录。对本租户看不见的沙箱，即未知、他人租户与已销毁的，一律成功返回，不答 `ErrSandboxNotFound`；已销毁而上一次没有删除成功的，再调一次 `Runtime.Remove`。
 - `Suspend`、`Resume` 与对已有沙箱执行恢复的 `Create` 在另一次操作正占有这个沙箱时答 `ErrSandboxBusy`（见“占有”）；`Destroy` 不等，直接接管。计算实例里还没有本进程带的那一份监督程序时，要调用监督程序的方法先取得占有把它放进去，此时也可能答 `ErrSandboxBusy`；`Command` 与 `Commands` 例外，取不到占有即按问不通处理，交回存下的行。
 - `Run` 要求沙箱为 `running`，否则答 `ErrStateConflict`；落一行 `running` 的命令记录，经 `Runtime.Exec` 让监督程序启动命令，随即返回，不等命令结束（REQ-sandbox-030、REQ-sandbox-031）。`Argv` 为空，`TTY` 的行数或列数为零，`Timeout` 为负，`NoTimeout` 为真而 `Timeout` 非零，`Dir` 非空而不是绝对路径，或 `Env` 的键为空或含 `=`，答 `ErrInvalidRequest`。声明了 `NoTimeout` 的命令不限时：不读 `command-timeout`，取定的超时是 0，`Command.Timeout` 与发给监督程序的超时都是 0。命令的环境由镜像的环境、`Declaration.Env`、`CommandSpec.Env` 依次覆盖而成；`Argv` 的首项不含斜杠时按这份环境里的 `PATH` 查找。`Stdin` 与 `TTY` 都不声明时，命令的标准输入接空设备，不分配终端。带幂等键而该键已被这个沙箱的一条命令占用时，命令相同即交回那条命令，命令在这个键之下至多启动一次（见“启动的幂等”）（REQ-sandbox-032），命令不同答 `ErrIdempotencyConflict`；是否相同按 `Argv`、`Dir`、`Timeout`、`NoTimeout`、`Stdin`、`TTY` 与 `NoOutput` 逐项与存下的内容比较，`Timeout` 取声明的原值，没有给出超时与声明 `NoTimeout` 是不同的命令，`Env` 不参与。命令行已落库而此后的步骤失败时，带着标识的 `Command` 与错误一并返回，调用方凭标识查询或取消它（REQ-sandbox-033）。
@@ -448,6 +480,7 @@ var (
 - 声明了 `Calls` 的沙箱在 `running` 期间承接沙箱里发出的请求，见“沙箱向外的请求”。`Calls` 参与同键的声明是否相同的比较。
 - `Sandbox.Arch` 是后端在建立计算实例时得知的架构（REQ-sandbox-086），此后不变。
 - `ScratchDir` 在每个计算实例里都存在（REQ-sandbox-087）：后端在计算实例每次启动之前把它建出，归沙箱的运行身份，权限 `0700`；已存在的目录把属主与权限改正，那个路径上是别的类型即答 `ErrImageUnusable`。Docker 后端在“启动之前的查看”里经 archive 端点查看并放入这个目录项，与它把记录卷的根交给运行身份的做法相同。升级之前已在运行的计算实例要到下一次启动才有它。镜像里没有运行身份可写的目录时，业务模块要放进沙箱并执行的程序放在这里。它不是持久的：计算实例被重建之后其中的内容不在。
+- `Declaration.Preparation` 里的准备项在计算实例每一次启动之前写下，对运行中的计算实例不写，见“准备步骤”。准备项只随 `Create` 的声明给出，此后不能增改；已有的沙箱要用准备项，须销毁后重建。
 - 沙箱被挂起、恢复与销毁之后各发布一个事件，见“状态变化的事件”。
 - 本模块与各后端写的日志不含 `Declaration.Env` 与 `CommandSpec.Env` 的取值、命令行、工作目录、写进标准输入的字节与命令的输出（REQ-sandbox-078）；诊断凭沙箱与命令的标识。
 
@@ -455,7 +488,7 @@ var (
 
 | 包 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
-| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，镜像允许清单的判定 `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`，后端工厂与哨兵 | — |
+| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`、`LinkDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，镜像允许清单的判定 `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`，后端工厂与哨兵 | — |
 | `pkg/sandbox/supervisor` | 不登记 | 监督程序的源码，一个 `main` 包 | — |
 | `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | 排他 |
 | `pkg/sandbox/docker` | `sandbox.docker` | `Runtime`（Docker 后端，REQ-sandbox-073） | 排他 |
@@ -475,11 +508,15 @@ Kubernetes 后端（REQ-sandbox-074）尚未设计，不在本设计范围内，
 - `Limits` 的各项不为负。
 - `Isolated` 为真而后端的 `Capabilities` 不兑现隔离时答 `ErrInvalidRequest`，不落行（REQ-sandbox-021）：声明了隔离的沙箱不会在没有隔离的情况下建立。
 - `Labels` 与 `Env` 的键非空。
-- 声明是否与已有沙箱相同，按 `Image`、`User`、`Mounts`、`Ports`、`Limits`、`Isolated`、`Calls` 与 `Labels` 逐项与存下的内容比较：`Image` 取补全之后的形式，`Limits` 取声明的原值，不取换成缺省值之后的值，`Env` 不参与。
+- `Preparation.Passwd` 非空时，`Name` 以小写字母或下划线开头，其余是小写字母、数字、下划线或连字符，长度不超过 32；`Home` 与 `Shell` 是规整的绝对路径，不含冒号与控制字符。不满足答 `ErrInvalidRequest`。条目的 uid 与 gid 只取 `User`，声明里没有别的途径给出。
+- `Preparation.Links` 的每一项：`Name` 是一个路径段，即非空、不是 `.` 或 `..`、不含斜杠与控制字符、不超过 255 字节，各项的 `Name` 互不相同；`Target` 是规整的绝对路径，落在至少一条挂载之内，即某条挂载的 `Target` 与它相同或是它的上级，这样的挂载里 `Target` 最长的一条是只读的。不满足答 `ErrInvalidRequest`。
+- 准备项要写的路径，即声明了 `Passwd` 时的 `/etc/passwd` 与声明了 `Links` 时的 `LinkDir`，不得与任何一条挂载的 `Target` 相同，也不得是它的上级或在它之内；不满足答 `ErrInvalidRequest`。
+- 声明了准备项，即 `Preparation.Passwd` 非空或 `Preparation.Links` 非空，而后端的 `Capabilities` 不兑现准备项时答 `ErrInvalidRequest`，不落行：声明了准备项的沙箱不会在准备项写不下的情况下建立。
+- 声明是否与已有沙箱相同，按 `Image`、`User`、`Mounts`、`Ports`、`Limits`、`Isolated`、`Calls`、`Preparation` 与 `Labels` 逐项与存下的内容比较：`Image` 取补全之后的形式，`Limits` 取声明的原值，不取换成缺省值之后的值，`Env` 不参与。
 
 ### 对镜像的要求
 
-镜像不需要带 shell 或任何工具：`sandbox.manager`在沙箱内做的每一件事都经监督程序完成，监督程序静态链接，不依赖镜像里的 C 库。镜像须是 Linux 镜像，它的架构须在配置 `supervisor` 给出的各架构之列；它的根目录不得归沙箱的运行身份所有，也不得可被该身份写，否则该身份可以把 `SupervisorDir` 整个换掉；运行身份是 uid 0 的沙箱不查这一条，`allow-root` 已放弃了这层保护。各挂载的 `Target` 可以经过镜像里的符号链接，后端在建立计算实例时按镜像的内容解析一次。根目录这一条由后端在计算实例每次启动之前查看，不满足答 `ErrImageUnusable`。
+镜像不需要带 shell 或任何工具：`sandbox.manager`在沙箱内做的每一件事都经监督程序完成，监督程序静态链接，不依赖镜像里的 C 库。镜像须是 Linux 镜像，它的架构须在配置 `supervisor` 给出的各架构之列；它的根目录不得归沙箱的运行身份所有，也不得可被该身份写，否则该身份可以把 `SupervisorDir` 整个换掉；运行身份是 uid 0 的沙箱不查这一条，`allow-root` 已放弃了这层保护。各挂载的 `Target` 可以经过镜像里的符号链接，后端在建立计算实例时按镜像的内容解析一次。根目录这一条由后端在计算实例每次启动之前查看，不满足答 `ErrImageUnusable`。声明了准备项的沙箱对镜像另有要求，见“准备步骤”。
 
 ### 审计动作
 
@@ -548,7 +585,7 @@ const (
 
 ### 对外接口
 
-- `Sandboxes`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`，镜像允许清单的补全与匹配规则（`NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`）与全部哨兵，是与调用方及后端实现之间的接口。
+- `Sandboxes`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`LinkDir`，镜像允许清单的补全与匹配规则（`NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`）与全部哨兵，是与调用方及后端实现之间的接口。
 - `CallPath` 的调用方式与退出码，状态变化事件的类型名与载荷的字段，同样是接口。
 - 记录目录之内的文件布局，以及`sandbox.manager`与监督程序之间的调用约定，是本能力的内部约定，后端与调用方都不得依赖；`idle` 子命令例外，它不带版本号、不读请求，供后端用作计算实例的主进程。
 - 本包处于早期阶段，接口不做稳定性承诺（[ADR-no-stability-promise](../../adr/adr-no-stability-promise.md)）。
@@ -703,7 +740,7 @@ sequenceDiagram
 | `tenant_id` | 租户列 |
 | `state` | `running`／`suspended`／`destroyed` 的闭集；`destroyed` 是墓碑，从不交给调用方，计算实例与记录目录删净之后这一行连同它的标签行与命令行一并删除 |
 | `idempotency_key` | 调用方给的幂等键，可空 |
-| `image`、`uid`、`gid`、`mounts`、`env`、`ports`、`limits`、`isolated` | 重建计算实例所需的声明内容；`limits` 是创建时取定缺省值之后的值，此后改动设置不影响已有的沙箱 |
+| `image`、`uid`、`gid`、`mounts`、`env`、`ports`、`limits`、`isolated`、`preparation` | 重建计算实例所需的声明内容；`preparation` 是准备项编码成的文本，不加密；`limits` 是创建时取定缺省值之后的值，此后改动设置不影响已有的沙箱 |
 | `declared_limits` | 声明里 `Limits` 的原值，只用于判定同键的声明是否相同 |
 | `suspend_reason`、`suspended_at` | 最近一次挂起的原因与时刻，恢复时不清除，只在 `suspended` 时交给调用方 |
 | `published` | 各端口当前发布的地址，`running` 时由最近一次 `Ensure` 的结果写入，每一次离开 `running` 时清空；`running` 而还没有写下时为空值，与“没有发布任何端口”的空列表不同 |
@@ -831,6 +868,56 @@ RowsAffected == 0 → 该范围到上限
 占用与归还都和沙箱行的状态转换在同一个事务里，加锁的次序固定：先沙箱行，再整个部署的那一行，最后租户的那一行。占用时任一条影响行数为零即回滚，分别答 `ErrCapacityExceeded` 与 `ErrQuotaExceeded`。归还是对应的减一，只在行原来的状态是 `running` 时做：销毁一个 `suspended` 的沙箱不归还。范围的行在首次占用时建立。对账每一轮核对各范围的计数：一个事务里先锁住该范围的行，再数 `sandboxes` 里 `running` 的行数，不一致时以行数为准改正并记一条 `Warn`。
 
 整个部署与租户的上限都在每次占用时读自设置，调低上限不影响已在运行的沙箱。
+
+### 准备步骤
+
+准备项让只读挂载进来的程序在沙箱里像装在镜像里一样可用。有的程序要查运行身份 uid 的 `/etc/passwd` 条目，OpenSSH 的 ssh 查不到即退出（REQ-sandbox-088）；命令按 `PATH` 找程序，要靠 `LinkDir` 下的链接（REQ-sandbox-089）。这两处归 root，沙箱的运行身份写不了，`WriteFile` 也只以运行身份写，因此由后端在沙箱之外写下。
+
+**写下的时机。** 准备项在计算实例每一次启动之前写下：`Create` 建立计算实例之后的首次启动、`Resume` 使挂起的沙箱运行、计算实例丢失之后的重建，都经 `Runtime.Ensure` 启动计算实例，写下在启动之前完成。这时沙箱里还没有任何进程；计算实例不在运行时后端拒绝建立 exec，`Run` 因此不会先于准备项执行。创建与恢复共用这一段：`sandbox.manager` 在两者里都只调 `Runtime.Ensure`，把存下的准备项放进 `Instance.Preparation`；Docker 后端在“启动之前的查看”里查看准备项，在放入文件的那一步里写下它们，新建的容器与原样启动的容器走同一段。对运行中的计算实例，`Resume`、对账第 10 步与补放监督程序的 `Ensure` 都不写：它启动时已经写过，其后一直在运行。
+
+**由后端写入，沙箱里不起 root 进程。** `sandbox.docker` 的 `Capabilities` 里 `Preparation` 恒为真。它在容器启动之前经 archive 端点逐级取首个头部判断各级的类型，与查看 `RecordDir` 的做法相同；`/etc/passwd` 经 archive-get 读出，改好之后连同原头部里的属主、属组与权限位放回；链接与缺少的各级目录同样经 archive 端点放入，只打包缺少的各级，与放入监督程序的做法相同。建出的文件、链接与目录属主与属组都是 0，已存在的各级目录不改属主与权限。这个过程不在计算实例里执行任何进程，镜像也不需要带 shell 或工具。沙箱里的命令、监督进程与主进程照旧以声明的运行身份运行。`allow-root` 的含义不变，运行身份是 uid 0 的声明仍要它放开。准备项只写 `/etc/passwd`、`LinkDir` 之下声明的名字与它们缺少的上级目录，不写 `SupervisorDir`、`RecordDir` 与 `ScratchDir`，“沙箱的运行身份不能改写监督程序”这层保护不受影响。
+
+**passwd 条目。** `Passwd` 非空时，后端读出 `/etc/passwd`，超过 1 MiB 即答 `ErrImageUnusable` 并点名这个路径，不读其余部分。它按 uid 查找已有的条目：一行的第三栏是十进制数且等于 `User.UID` 即算已有。注释行只看一行的第一个字符是否为 `#`：这样的行与第三栏不是十进制数的行原样保留，既不参与按 uid 的查找，也不参与下面按名字的比较。这与 glibc 有一处差别：glibc 先跳过行首的空白再看 `#`，这里不跳。行首先是空白、其后才是 `#` 的行，例如在 `#x:x:1000:1000::/:/bin/sh` 前加一个空格，在 glibc 里是注释，在这里却算作条目；`User.UID` 为 1000 时，后端认为条目已经存在，不再补写。
+
+- 已有条目时整个文件不动，声明的名字、家目录与 shell 不生效；条目是镜像自带的还是上一次启动补上的，处置相同。
+- 没有条目，而第三栏是十进制数的另一行第一栏与 `Name` 相同时，答 `ErrImageUnusable`，错误点名这个名字：补上之后同一个名字对应两个 uid，按名字查用户会查到另一个。
+- 两者都不是时，在文件末尾补一行 `Name:x:UID:GID::Home:Shell`，UID 与 GID 取 `User`；原文件非空且不以换行结尾时先补一个换行。文件的属主、属组与权限位保持原样。`/etc/passwd` 不存在时只以这一行建出，权限 `0644`；`/etc` 不存在时一并建出，权限 `0755`。
+
+后端不建出 `Home` 指向的目录。`ScratchDir` 每次启动都存在并归运行身份，可以用作 `Home`。
+
+**链接。** `Links` 的每一项在 `LinkDir` 之下建一个名为 `Name` 的符号链接，内容是 `Target` 的原样写法。`LinkDir` 及其上级 `/usr`、`/usr/local` 里不存在的各级以权限 `0755` 建出。链接的路径上已有内容时：
+
+- 是符号链接且内容与 `Target` 逐字节相同：视为已做，不动。Docker 后端挂起时保留容器的可写层，恢复时上一次建的链接还在，准备项因此可以重复写下。
+- 其余情形，即普通文件、目录、内容不同的符号链接或别的类型：答 `ErrImageUnusable`，错误点名这个路径。这个名字上已有镜像或沙箱放下的东西，替换它会改变镜像原有的行为，保留它又会使命令执行的不是声明的程序，后端两者都不做。
+
+后端不打开 `Target`，也不查它是否存在；不存在时链接悬空，执行它的命令得到找不到文件的错误。
+
+**防越界。** 声明的结构在 `Create` 时校验，不看文件系统（见“声明的校验”）：uid 与 gid 只取 `User`，补上的条目只能属于这个沙箱的运行身份；链接的名字是一个路径段，写不进斜杠与 `..`，链接因此只能在 `LinkDir` 之下；`Target` 须落在一条只读挂载之内；准备项要写的路径与各条挂载互不重叠。后端不依赖这一步：Docker 后端在放入任何内容之前自己再查一遍，链接名须是单个路径段，passwd 的名字、家目录与 shell 不含冒号与换行，不合即答 `ErrInvalidRequest`，什么也不放入；`LinkDir` 整条不存在时链接放在 `/` 之下，带 `..` 的名字会越出。计算实例每一次启动之前，后端另查文件系统，查看全在写入之前，不过即答 `ErrImageUnusable` 并点名路径：
+
+- 声明了 `Passwd` 时，`/etc` 是目录，`/etc/passwd` 是普通文件，两者都可以不存在。
+- 声明了 `Links` 时，`/usr`、`/usr/local` 与 `LinkDir` 各是目录，都可以不存在。
+
+符号链接既不算目录，也不算普通文件。挂载解析出的路径同样不得与准备项要写的路径重叠，见“后端适配”的目标路径的解析。途经的各级都不是符号链接，后端的写入就不会被引到 `SupervisorDir` 或计算实例里的别处；各级都不在挂载之内，写入就不会落到主机的目录里。查看与写入都在容器启动之前，其间沙箱里没有进程，途经各级都不在挂载之内时，查看的结果到写入时仍然成立。写入中途失败时，已写下的部分留着，下一次启动按已有的条目与视为已做的链接处理。
+
+链接的内容到沙箱里的命令用它时才由内核解析，解析与执行都以运行身份的权限进行，它最终指向哪里都不给运行身份增加权限。`Target` 落在只读挂载之内是对声明的约束，不是解析之后的保证，见“非保证”。
+
+**失败。** 准备项的查看与写入是 `Ensure` 的一部分，失败时计算实例不启动，沙箱不会在缺少准备项的情况下执行命令。它按 `Ensure` 的失败处理（见“恢复”）：`Create` 撤销新建的沙箱，不留下它；`Resume` 把这次调用置为 `running` 的行置回 `suspended`，挂起原因与时刻不变，不发恢复的事件；行本来就是 `running` 而计算实例不在运行的，行不动，计算实例仍不运行，其间的 `Run` 答 `ErrRuntimeUnavailable`，对账随后把沙箱置为挂起。返回的错误包裹下列哨兵：
+
+| 成因 | 哨兵 |
+|---|---|
+| 准备项的声明不合法，或后端的 `Capabilities` 不兑现准备项：`Create` 时即拒，不落行；`Resume` 重新校验时不兑现，行留在 `suspended` | `ErrInvalidRequest` |
+| 准备项要写的路径上已有冲突的内容，途经的一级不是目录，`/etc/passwd` 超过 1 MiB，或 passwd 条目的名字已属于另一个 uid | `ErrImageUnusable` |
+| 挂载解析出的路径与准备项要写的路径重叠 | `ErrMountNotAllowed` |
+| 读写计算实例的文件系统时守护进程的调用失败 | `ErrRuntimeUnavailable` |
+
+冲突的内容在镜像里，或在保留下来的可写层里，再次恢复时仍在；调用方销毁沙箱，换一个声明或镜像重建。
+
+**例。** 运行身份的 uid 与 gid 都是 1000，主机上的工具目录只读挂在 `/opt/tools`；声明的 `Passwd` 是 `agent`、`/.speed-scratch`、`/bin/sh`，`Links` 里有一项 `git`，指向 `/opt/tools/bin/git`。镜像的 `/etc/passwd` 里没有 uid 1000，`/usr/local/bin` 下没有 `git`。
+
+1. `Create` 建立容器；启动之前，`/etc/passwd` 末尾补上 `agent:x:1000:1000::/.speed-scratch:/bin/sh`，`/usr/local/bin/git` 建成内容为 `/opt/tools/bin/git` 的符号链接，随后容器启动。
+2. `Suspend` 停下容器，可写层保留。
+3. `Resume` 在启动之前再查一遍：uid 1000 已有条目，`git` 已是内容相同的链接，两项都不动。
+4. 容器被删掉之后，对账把沙箱置为挂起；`Resume` 重建容器，可写层回到镜像的内容，两项重新写下。
 
 ### 命令的监督
 
@@ -1003,8 +1090,8 @@ RowsAffected == 0 → 该范围到上限
 - **识别。** 容器名与卷名由沙箱标识导出；容器与记录卷都带标签 `speed.sandbox.deployment`（取配置 `deployment`）与 `speed.sandbox.id`。`Observe` 按第一个标签过滤列举容器与卷，已停止的容器与没有容器的记录卷都列出。
 - **`Ensure`。** 按名字查看容器：在运行即只补放监督程序与 `CallPath`，不再判定挂载；存在而未运行即启动；不存在即建立再启动。之后读出容器当前的端口映射并交回，主机一侧的端口在容器每次启动时由守护进程重新分配。建立之前按 `pull` 拉取镜像，带 `registries` 里匹配的凭据。挂载的源名在 `mount-sources` 里找不到，或挂载被“挂载”与“启动之前的查看”拒绝，答 `ErrMountNotAllowed`。已有的容器不随配置的改动而重建：`publish-address`、`network` 一类的配置只对此后建立的容器生效。例外是从未启动过、主进程又不是当前那一份监督程序的容器：后端删掉它（记录卷保留），按建立的路径重建再启动。
 - **挂载。** 每个挂载源在守护进程里是一个绑定到其根目录的卷，卷名由部署名与源名导出，后端在启动时使它存在并指向配置的根目录。一条挂载是这个卷加 `SubPath` 作卷内子路径，子路径与根的拼接由守护进程在容器每次启动时完成（[REF-docker-engine-api](../../references.md)）：拼接结果经符号链接越出根目录，或子路径不存在，守护进程在启动之前的查看或启动时拒绝，后端都答 `ErrMountNotAllowed`；它不代建子路径。每条挂载都以不预填充的方式声明：缺省时守护进程会在建立容器时把镜像里 `Target` 处的内容拷进空的挂载源，只读的挂载也不例外。子路径上的符号链接由守护进程在它自己的卷挂载点上逐级解析，是否越出根目录也按这个挂载点判断：相对写法的照常跟随，解析结果仍在挂载点之内即接受；绝对写法的按守护进程所在主机的路径解析，即使按主机路径指向根目录之内，也落在挂载点之外，守护进程一样拒绝。本模块不查看子路径上的符号链接。挂载源的根目录按规整之后的字面写法比较，有包含关系或相同，启动以 `ErrInvalidConfig` 失败；根目录按守护进程所在的主机解释，后端不解析其中的符号链接，只经符号链接才相同或相互包含的两个根目录查不出来。
-- **目标路径的解析。** 容器以声明的 `Target` 作挂载的目标建立，守护进程在启动时自己顺着容器文件系统里的符号链接把挂载落到实处；`Target` 经过 `/var/run`、`/bin` 一类镜像自带的符号链接时因此照常可用，沙箱里按声明的写法访问得到。从未启动过的容器，即状态里没有启动时刻的，后端在启动之前依次做下面几件事，它们可以重复执行，中途失败的下一次整个重做。其一，经 archive 端点逐级查看各 `Target`，按其中的符号链接解析出不含符号链接的路径；解析出的路径是 `/`，与 `RecordDir`、`SupervisorDir` 或 `ScratchDir` 相同、在它们之内或是它们的上级，或有挂载解析出同一个路径，答 `ErrMountNotAllowed`。其二，取容器的文件系统差异，把其中标为新增、且是某条 `Target` 解析出的路径的上级的目录改为归沙箱的运行身份：archive 端点每次调用都会先放好各挂载，并以 root 建出缺少的挂载位置，凭查看分不出哪一级是镜像自带的，而文件系统差异只比较容器的可写层与镜像，不经过挂载。`Target` 自身不改属主，它在 archive 的视图里就是挂载源；不在差异里的各级是镜像自带的，或在另一条挂载之内，都不动。其三，把解析结果记在 `SupervisorDir` 下后端自己的一个文件里。容器丢失之后重建时重新解析、重新记下。交给调用方的 `Mount.Target` 仍是声明的写法。
-- **启动之前的查看。** 容器每次启动之前，新建与原样启动都在内，后端先查看、后放入文件。它经 archive 端点读出目录项的类型、属主与权限位：根目录不可被沙箱的运行身份写；`SupervisorDir` 已存在时须是归 root、不可被沙箱的运行身份写的目录，其下各摘要目录同样如此，不存在时由后端在查看之后建出；`RecordDir` 不是符号链接；否则答 `ErrImageUnusable`。“可被运行身份写”指属主是该身份的用户，或属组是该身份的组而组可写，或其他人可写；运行身份是 uid 0 时不查根目录这一条。`SupervisorDir` 与 `RecordDir` 都直接在根目录之下，根目录不可写，它们就改不了名、换不成符号链接。已经启动过的容器，各挂载的 `Target` 从根目录起逐级重新解析一次，每一级都查看而不只看末级：结果与记下的不同，或有一级不再是目录，答 `ErrMountNotAllowed`：前者错误点名是哪一级；后者守护进程放好各挂载时就拒绝了读取，后端只认得出是哪个挂载位置，错误点名这个 `Target`。有一级已不存在的，守护进程放挂载时把缺的各级按 root、`0755` 建出，挂载仍落在记下的位置，不算不同。启动过而记下的文件不存在同样答 `ErrMountNotAllowed`。**这项比对是尽力而为的。** 沙箱里的进程可以在自己可写的目录下把挂载位置的上级换成符号链接，下一次启动时守护进程会照着链接把挂载落到别处，包括 `SupervisorDir`；比对拦得住不经意的改动与简单的调包，拦不住精心的布置：archive 端点在查看之前先顺着容器里现有的符号链接放好各挂载，后放的挂载可以遮住先前的符号链接，见“非保证”。
+- **目标路径的解析。** 容器以声明的 `Target` 作挂载的目标建立，守护进程在启动时自己顺着容器文件系统里的符号链接把挂载落到实处；`Target` 经过 `/var/run`、`/bin` 一类镜像自带的符号链接时因此照常可用，沙箱里按声明的写法访问得到。从未启动过的容器，即状态里没有启动时刻的，后端在启动之前依次做下面几件事，它们可以重复执行，中途失败的下一次整个重做。其一，经 archive 端点逐级查看各 `Target`，按其中的符号链接解析出不含符号链接的路径；解析出的路径是 `/`，与 `RecordDir`、`SupervisorDir`、`ScratchDir` 或准备项要写的路径相同、在它们之内或是它们的上级，或有挂载解析出同一个路径，答 `ErrMountNotAllowed`。其二，取容器的文件系统差异，把其中标为新增、且是某条 `Target` 解析出的路径的上级的目录改为归沙箱的运行身份：archive 端点每次调用都会先放好各挂载，并以 root 建出缺少的挂载位置，凭查看分不出哪一级是镜像自带的，而文件系统差异只比较容器的可写层与镜像，不经过挂载。准备项要写的路径的各级上级不在此列，即声明了 `Passwd` 时的 `/etc`、声明了 `Links` 时的 `/usr` 与 `/usr/local`：它们保持守护进程建出时的 root，“准备步骤”所说建出的目录属主与属组都是 0 因此仍然成立。`Target` 自身不改属主，它在 archive 的视图里就是挂载源；不在差异里的各级是镜像自带的，或在另一条挂载之内，都不动。其三，把解析结果记在 `SupervisorDir` 下后端自己的一个文件里。容器丢失之后重建时重新解析、重新记下。交给调用方的 `Mount.Target` 仍是声明的写法。
+- **启动之前的查看。** 容器每次启动之前，新建与原样启动都在内，后端先查看、后放入文件。它经 archive 端点读出目录项的类型、属主与权限位：根目录不可被沙箱的运行身份写；`SupervisorDir` 已存在时须是归 root、不可被沙箱的运行身份写的目录，其下各摘要目录同样如此，不存在时由后端在查看之后建出；`RecordDir` 不是符号链接；声明了准备项时，另按“准备步骤”查看它要用到的各级与路径；否则答 `ErrImageUnusable`。“可被运行身份写”指属主是该身份的用户，或属组是该身份的组而组可写，或其他人可写；运行身份是 uid 0 时不查根目录这一条。`SupervisorDir` 与 `RecordDir` 都直接在根目录之下，根目录不可写，它们就改不了名、换不成符号链接。已经启动过的容器，各挂载的 `Target` 从根目录起逐级重新解析一次，每一级都查看而不只看末级：结果与记下的不同，或有一级不再是目录，答 `ErrMountNotAllowed`：前者错误点名是哪一级；后者守护进程放好各挂载时就拒绝了读取，后端只认得出是哪个挂载位置，错误点名这个 `Target`。有一级已不存在的，守护进程放挂载时把缺的各级按 root、`0755` 建出，挂载仍落在记下的位置，不算不同。启动过而记下的文件不存在同样答 `ErrMountNotAllowed`。**这项比对是尽力而为的。** 沙箱里的进程可以在自己可写的目录下把挂载位置的上级换成符号链接，下一次启动时守护进程会照着链接把挂载落到别处，包括 `SupervisorDir`；比对拦得住不经意的改动与简单的调包，拦不住精心的布置：archive 端点在查看之前先顺着容器里现有的符号链接放好各挂载，后放的挂载可以遮住先前的符号链接，见“非保证”。
 - **监督程序。** 按镜像的架构从 `Instance.Supervisor` 里取对应的一份，经 archive 端点放到容器文件系统里 `SupervisorPath` 给出的路径：文件与各级目录归 root 所有，别的身份只能读与执行。路径里有内容的摘要，放入的总是一个新文件，已有的各份不动；路径上已有文件时核对它归 root 且内容与要放的一份相同，不同即答 `ErrImageUnusable`，正在执行它们的进程不受影响。没有对应架构的一份答 `ErrSupervisorUnavailable`。容器每次启动之前，新建与原样启动都在内，另把 `Instance.Generation` 写进 `GenerationPath`。记录卷的根目录经一次拷入归沙箱的运行身份所有。
 - **容器的固定配置。** 主进程是建立容器时那一份监督程序的 `idle` 子命令，由守护进程提供的 init 进程带起，命令退出后留下的进程由它回收；以 `uid:gid` 的数字形式指定用户；去掉全部 capability；设置 `no-new-privileges`；不设特权模式；挂载只有声明的挂载与记录卷；容器的日志关闭，沙箱里的进程写到主进程标准流的内容不落盘；未声明 `Isolated` 的接入 `network`，声明了的接入 `isolated-network`；声明的端口发布到 `publish-address` 上由守护进程分配的端口，未声明的端口不发布；`Limits` 的 CPU、内存与进程数映射到容器的对应上限。
 - **隔离。** `isolated-network` 是一个关闭了容器间通信的桥接网络（[REF-docker-engine-api](../../references.md)）：接在其上的容器彼此不可达，与 `network` 上的容器也互不可达，出站照常。`Capabilities` 的 `Isolation` 取配置 `isolation` 的值：关闭容器间通信靠守护进程写主机的防火墙规则，这项管理是否开着后端无从察觉：守护进程信息里的 `FirewallBackend` 只说明用的是哪种防火墙后端，关闭了这项管理照样给出，不能据此判断。由部署者核实后再开启（REQ-sandbox-020、REQ-sandbox-021）。名字已存在而没有关闭容器间通信的网络，启动以 `ErrInvalidConfig` 失败。
@@ -1090,7 +1177,7 @@ RowsAffected == 0 → 该范围到上限
 | 读取输出途中连接断开，或沙箱被挂起、销毁 | `Read` 交回包裹 `ErrRuntimeUnavailable` 的错误，不交回 `io.EOF` |
 | `Suspend` 时有运行中的命令 | `ErrCommandsRunning`，命令不受影响；`Force` 为真时不拒绝，这些命令记为 `lost` |
 | 要取得占有的调用遇到另一次操作正占有这个沙箱，或进行中的操作被 `Destroy` 接管 | `ErrSandboxBusy`，稍后重试；持有者已崩溃的，至多等一个 `lease-duration` |
-| `Resume` 时沙箱的镜像已不在允许清单内，运行身份已不被允许，或隔离已不被兑现 | `ErrImageNotAllowed` 或 `ErrInvalidRequest`，行留在 `suspended`；配置改回之后可以恢复 |
+| `Resume` 时沙箱的镜像已不在允许清单内，运行身份已不被允许，隔离已不被兑现，或准备项已不被兑现 | `ErrImageNotAllowed` 或 `ErrInvalidRequest`，行留在 `suspended`；配置改回之后可以恢复 |
 | 对 `running` 的沙箱 `Resume` 而 `Ensure` 失败 | 返回 `ErrRuntimeUnavailable` 或后端给出的哨兵，沙箱的状态不变 |
 | `Suspend` 的 `Release` 或 `Destroy` 的 `Remove` 失败 | 返回 `ErrRuntimeUnavailable`，行已是 `suspended` 或墓碑；再调一次即再试，对账也会重试 |
 | 后端缺席、不可达，或一次后端调用失败 | `ErrRuntimeUnavailable`，后端自己的错误包裹其中 |
@@ -1098,7 +1185,7 @@ RowsAffected == 0 → 该范围到上限
 | `Run` 调监督程序失败 | 返回 `ErrRuntimeUnavailable` 或 `ErrSupervisorUnavailable`，连同带着标识的 `Command`，命令行留在 `running`；命令已启动的照常运行，没有启动的在宽限（`start-grace` 与 `exec-timeout` 中较大的一个）过后由状态查询判为 `lost`，此后不会再启动 |
 | 没有与计算实例架构相符的监督程序 | `ErrSupervisorUnavailable`；`Resume` 时行留在 `suspended`，`Create` 不留下沙箱 |
 | 计算实例里没有本进程带的那一份监督程序，放进去之后仍调不通 | `ErrSupervisorUnavailable` |
-| 镜像不是 Linux 镜像，根目录可被沙箱的运行身份写，`SupervisorDir` 不是归 root 且不可被运行身份写的目录，`RecordDir` 是符号链接，`ScratchDir` 的路径上不是目录，或监督程序的路径上已有一份属主或内容不符的文件 | `ErrImageUnusable`；`Resume` 时行留在 `suspended`，`Create` 不留下沙箱 |
+| 镜像不是 Linux 镜像，根目录可被沙箱的运行身份写，`SupervisorDir` 不是归 root 且不可被运行身份写的目录，`RecordDir` 是符号链接，`ScratchDir` 的路径上不是目录，监督程序的路径上已有一份属主或内容不符的文件，或准备项与计算实例里已有的内容冲突（见“准备步骤”） | `ErrImageUnusable`；`Resume` 时行留在 `suspended`，`Create` 不留下沙箱 |
 | 调用方的 `ctx` 在调用途中结束 | 返回的错误包裹 `ctx` 的错误；已做的转换照常撤销 |
 | 命令的可执行文件找不到或不可执行，工作目录不存在 | `Run` 成功返回，命令以 `exited` 结束，退出码 127 或 126，成因在标准错误的输出里；声明了 `TTY` 时在 stdout 里，声明了 `NoOutput` 时不保存 |
 | 幂等键已被这个沙箱里一条内容不同的命令占用 | `ErrIdempotencyConflict` |
@@ -1143,6 +1230,8 @@ RowsAffected == 0 → 该范围到上限
 - **挂载之外的文件系统改动只是尽力保留。** Docker 后端挂起时停止容器而不删除它，恢复之后这些改动通常都在；计算实例丢失后的恢复会重建容器，这些改动随之丢失。调用方必须留下的内容放在挂载的内容里。
 - **`Declaration.Env` 留在容器的配置里。** 库里存的是密文，但能访问守护进程的一方读得到容器的配置；不愿如此的机密随 `CommandSpec.Env` 给出。`CommandSpec.Env` 只避开容器的配置，同一个沙箱里的其他进程读得到它，与同一个用户的进程互读环境相同。
 - **同一个沙箱里的各条命令彼此之间等同于同一台主机上同一个用户的进程。** 本能力没有在这之上加隔离，也没有比它更弱。由此而来：一条命令读得到另一条命令启动时的环境变量，改得了它的输出与状态文件，连得上它的 `ctl`，换得掉记录目录里的套接字 `calls` 而截走别的进程发出的请求并伪造应答，结束得了看着它的监督进程；一条命令的状态、退出码、输出与超时因此可以被同一个沙箱里的另一条命令改动。互不信任的工作放在不同的沙箱里。
+- **准备项不是保护。** 镜像让运行身份写得了 `/etc/passwd` 或 `LinkDir`，或运行身份是 uid 0 时，沙箱里的进程可以改掉补上的条目与链接：删掉的在下一次启动时重新写下，换了内容的链接在下一次启动时按冲突处理，沙箱因此恢复不了。
+- **链接指向只读挂载，只在声明里成立。** 挂载位置的上级被换成符号链接而启动之前的比对没有查出时，链接的 `Target` 解析到别处，执行的是沙箱自己放下的程序，权限仍只有运行身份的；同样的布置也可以使一条读写挂载落在准备项要写的路径上，这时后端写进的是这个沙箱本来就写得了的主机目录。
 - **沙箱以 uid 0 运行时，监督程序也可以被改写。** `allow-root` 为真的部署里，可以被沙箱里的代码拿到的范围扩大到 `sandbox.manager` 交给监督程序的全部内容：之后每一条命令的命令行、环境变量与写入的字节。
 - **`lost` 的命令没有输出的完整性保证。** 计算实例丢失时命令被强行结束，已写入而没有读走的输出仍可读，退出状态无从得知。
 - **已结束命令的目录留到沙箱销毁。** 其中的输出随读取删除，`boot`、`claim`、`status` 与 `proc` 等小文件留着，它们是命令至多启动一次的凭据。
@@ -1179,7 +1268,7 @@ RowsAffected == 0 → 该范围到上限
 - `Ensure` 幂等，并在计算实例里提供 `RecordDir`：沙箱的运行身份可写，内容在 `Release` 与 `Ensure` 之间保留，包括计算实例被重建的情形，`Remove` 时删除。
 - `Ensure` 按挂载源的名字解析挂载；未声明的源答 `ErrMountNotAllowed`。源名在各后端里指向什么由后端自己的配置决定。后端在每一次使计算实例运行时都保证挂进去的位置没有经符号链接越出挂载源，只在建立计算实例时保证一次不够。
 - `Ensure` 每一次返回时，`SupervisorPath` 给出的路径上都是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此，已有的各份不动；沙箱的运行身份可以执行它们而不能改写它们。怎样把它放进计算实例由后端决定。没有相符的一份答 `ErrSupervisorUnavailable`。
-- 计算实例每一次启动之前，`Instance.Generation` 写进 `GenerationPath`，各挂载落在建立计算实例时按镜像解析出的位置上，后端尽力查出这个位置此后被换成符号链接的情形；落在另一条挂载之内的 `Target` 只保证到查看的那一刻。建立计算实例时目标路径上不存在的各级目录归沙箱的运行身份，落在另一条挂载之内的各级除外；它们此后被改名或删掉、由守护进程在下一次启动时重新建出的，归 root。解析出的路径同样不得是 `/`，不得与 `RecordDir`、`SupervisorDir` 或 `ScratchDir` 相同、在它们之内或是它们的上级，各条挂载解析出的路径互不相同。
+- 计算实例每一次启动之前，`Instance.Generation` 写进 `GenerationPath`，各挂载落在建立计算实例时按镜像解析出的位置上，后端尽力查出这个位置此后被换成符号链接的情形；落在另一条挂载之内的 `Target` 只保证到查看的那一刻。建立计算实例时目标路径上不存在的各级目录归沙箱的运行身份，落在另一条挂载之内的各级与准备项要写的路径的各级上级除外；它们此后被改名或删掉、由守护进程在下一次启动时重新建出的，归 root。解析出的路径同样不得是 `/`，不得与 `RecordDir`、`SupervisorDir` 或 `ScratchDir` 相同、在它们之内或是它们的上级，各条挂载解析出的路径互不相同。
 - `Exec` 以沙箱的运行身份执行，命令留下的后台进程在 `Exec` 返回之后继续运行，直到计算实例被释放或删除。`ctx` 结束或调用方进程退出时那个进程的标准输入被关闭。进程没有启动起来时交回错误，与进程自己的非零退出码可区分；要执行的文件不存在时错误包裹 `ErrSupervisorUnavailable`，别的成因不用它。`ExecRequest.Stdin` 没有读到末尾而进程已退出时 `Exec` 照常返回。
 - 同一个计算实例里各次 `Exec` 的进程彼此可见，读得到同一份 `/proc` 与 cgroup 的 `memory.events`；计算实例的主进程回收孤儿进程。
 - `RecordDir` 所在的文件系统支持 unix 套接字、排他创建与原子改名。
@@ -1196,12 +1285,14 @@ RowsAffected == 0 → 该范围到上限
 - `Ensure` 每一次返回时，`CallPath` 上是一个归 root 的普通文件，内容是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此；沙箱的运行身份可以执行它，不是 uid 0 时不能改写它。已有的一份在归 root、其他人可读可执行、运行身份写不了、内容逐字节相同这四条都成立时保留，否则换成这一份；运行身份是 uid 0 时本来就能改写，“运行身份写不了”这一条不查。它不是普通文件时答 `ErrImageUnusable`，既不跟随也不替换。
 - `Ensure` 交回计算实例的处理器架构。
 - 计算实例每一次启动之前，`ScratchDir` 存在，归沙箱的运行身份，权限 `0700`，不是符号链接。
+- `Capabilities` 的 `Preparation` 为真的后端，在计算实例每一次启动之前按“准备步骤”写下 `Instance.Preparation`：查看全在写入之前，查看不过时不写入，计算实例不启动；建出的文件、链接与目录属主与属组都是 0，已存在的各级目录不改属主与权限；写完之前计算实例里不运行沙箱的任何进程。对运行中的计算实例不写。
 - `Exec` 的一次调用可以保持到计算实例被释放为止，其间标准输入与标准输出双向传送；后端的连接有空闲时限时由后端自己保活。
 
 Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ-sandbox-075 对应的后端另行设计，同样须满足上面的准入条件。Kubernetes（[REF-kubernetes](../../references.md)）与 Docker 有这些差异，设计该后端时须处理：
 
 - 卷的子路径不存在时由节点代为建立，后端须在建立 Pod 之前自己查看并拒绝。
 - 没有向尚未启动的容器拷入文件的接口，监督程序经后端自己的途径到达 `SupervisorDir`，例如由一个先行的容器写进只读挂给命令容器的卷；这只覆盖 Pod 启动之时，给运行中的 Pod 补放新的一份须另有途径，在设计该后端时给出。
+- 准备项与监督程序一样要在容器启动之前写进它的文件系统，途径在设计该后端时给出；给出之前它的 `Capabilities` 不兑现准备项。
 - 容器内存不足时，节点缺省结束容器里的全部进程，监督进程与主进程也在其中：各条命令记为 `lost`，不是 `oom`，`OOMKilled` 无从写下，沙箱随之按计算实例丢失记为挂起。
 
 ## 实现状态
@@ -1218,3 +1309,4 @@ Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ
 | 沙箱的处理器架构 | 已实现 | `pkg/sandbox/docker/ensure.go` `imageArchitecture`、`ensureResult`；`pkg/sandbox/docker/prestart.go` `placeSupervisorCopy`；`pkg/sandbox/manager/resume.go` `writeEnsured` |
 | 归运行身份的私有目录 `ScratchDir` | 已实现 | `pkg/sandbox/docker/prestart.go` `giveScratchDirToIdentity` |
 | 镜像允许清单的判定 | 已实现 | `pkg/sandbox/images.go` `NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`；`pkg/sandbox/manager/config.go` `readConfig`；`pkg/sandbox/manager/declaration.go` `completeDeclaration`、`revalidateStoredDeclaration` |
+| 启动之前的准备项 | 未实现 | — |
