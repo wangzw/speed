@@ -37,6 +37,7 @@
 | [注册表有两个驱动入口，`Run` 是 `Drive` 的一种取值](adr-drive-entry.md) |
 | [停机时入口先于其余模块停止](adr-lifecycle-shutdown-order.md) |
 | [阶段回调与动作的 panic 由驱动接住，转为错误后照常回滚](adr-lifecycle-panic.md) |
+| [宿主经注册表注册一个阶段观察者，驱动同步通知每次模块回调的起止](adr-core-phase-observer.md) |
 
 ## 配置
 

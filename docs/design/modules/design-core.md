@@ -21,7 +21,7 @@
 - **不编码应用形态。** 一个应用可能是 HTTP 服务、gRPC 服务，或者不对外暴露任何入口的后台进程。`core` 驱动阶段，形态由模块与宿主自己决定，驱动入口不认识形态，也不为形态提供选项（[ADR-core-scope](../../adr/adr-core-scope.md)）。
 - **不解释任何资源。** 模块声明的资源由 `core` 原样保存并供查询，它不认识其中任何一种的含义。配置 schema、命令行参数、API spec、i18n 资源，各自由需要它的模块定义类型并自行解释。
 - **不认识任何具体功能。** `core` 中不出现任何功能接口的类型名。依赖取用借助泛型与反射完成，类型由调用方给出。
-- **不提供任何具体功能。** 日志、数据库、键值、事件、HTTP 服务等一律由各自的模块承担。
+- **不提供任何具体功能。** 日志、数据库、键值、事件、HTTP 服务等一律由各自的模块承担。阶段观察者只把回调的起止交给宿主，`core` 自己不写日志（见外部接口契约一节的阶段观察者）。
 - **不接管程序入口。** 宿主编写自己的 `main`，`core` 被调用，不调用宿主。
 - **不提供运行期参数。** 归设置承载的那些参数由独立模块提供，`core` 不介入；配置与设置的划界判据见 [ADR-config-scope](../../adr/adr-config-scope.md)。
 
@@ -228,7 +228,7 @@ func Resources[T any](r *Registry) []Resource[T]      // 泛型封装
 func (r *Registry) Enablement(name string) (Enablement, bool)
 ```
 
-返回的是最终结果：自行关闭的模块表现为 `StateDisabled`，原因是它自己给出的那一条；被消解禁用的模块表现为 `StateDisabled`，原因是消解给出的那一条。**已登记但不在本次参与集里的模块同样表现为 `StateDisabled`**，原因说明它不在这条命令的参与集里：它确实不会运行，而“这个模块这次跑不跑”正是这个查询要答的。`Run` 入口下没有这一档：全部已登记模块都在参与集里。**它不回答“为什么没跑”的成因分类**：自行关闭、消解落选、未被纳入且没有预置实例、只被静态级纳入，落在同一个取值上，原因串则是各自给出的那条。要区分的消费点用下面的参与结果查询取另一半，不比对原因文本。消解尚未发生，以及消解失败时，一律返回 `false`，与查一个未登记的名字相同：它承诺的是最终结果，而最终结果此时并不存在，给出任何值都会被当成结论。尤其不能给出零值表态，那会把“没算出来”读成“表态为 `StateAuto`”。启动诊断固定写 `os.Stderr`，宿主无法重定向它，因为传入一个接收端只能经由 `Run` 的参数或包级设值，两者都被架构不变量排除。这个查询是宿主把同一批信息接进自己日志的合法途径：诊断保证信息不会无人察觉，查询让它可被程序取用。
+返回的是最终结果：自行关闭的模块表现为 `StateDisabled`，原因是它自己给出的那一条；被消解禁用的模块表现为 `StateDisabled`，原因是消解给出的那一条。**已登记但不在本次参与集里的模块同样表现为 `StateDisabled`**，原因说明它不在这条命令的参与集里：它确实不会运行，而“这个模块这次跑不跑”正是这个查询要答的。`Run` 入口下没有这一档：全部已登记模块都在参与集里。**它不回答“为什么没跑”的成因分类**：自行关闭、消解落选、未被纳入且没有预置实例、只被静态级纳入，落在同一个取值上，原因串则是各自给出的那条。要区分的消费点用下面的参与结果查询取另一半，不比对原因文本。消解尚未发生，以及消解失败时，一律返回 `false`，与查一个未登记的名字相同：它承诺的是最终结果，而最终结果此时并不存在，给出任何值都会被当成结论。尤其不能给出零值表态，那会把“没算出来”读成“表态为 `StateAuto`”。启动诊断固定写 `os.Stderr`，宿主无法重定向它：`Run` 的参数与包级设值都被架构不变量排除，注册表也不提供设定诊断去处的方法。这个查询是宿主把同一批信息接进自己日志的合法途径：诊断保证信息不会无人察觉，查询让它可被程序取用。
 
 **参与结果查询**。这次驱动把哪些模块纳到了哪一级，可按名取得：
 
@@ -318,11 +318,86 @@ func (r *Registry) Run(ctx context.Context) error
 
 **折叠这份清单是 `core` 的事，命令树不代做。** 两条规则在这里实现一次：重名的条目合并，两条都保留各自的调整（宿主写了两遍就是两个请求，丢掉任一个都无从察觉）；被运行级同时纳入的，以及预置了实例的，按运行级处置，那一份调整随之作废。
 
-归属的理由不是“谁先看到”，而是**这条规则必须在它承重的那一层**。`Drive` 是宿主可以手工构造的契约（包外测试装配一个小注册表时就是这么用的，字段文档也写明一个名字同时出现在两处不是错误）因此一个 `Drive` 的含义不能取决于它是谁构造的。`core` 要给任何 `Drive` 同样的答案；命令树只能对它自己造出来的那些负责。`Participants` 早就是这个结构：命令树展开之后，注册表仍自行排序去重。
+归属的理由不是“谁先看到”，而是**这条规则必须在它承重的那一层**。`Drive` 是宿主可以手工构造的契约（包外测试装配一个小注册表时就是这么用的，字段文档也写明一个名字同时出现在两处不是错误）因此一个 `Drive` 的含义不能取决于它是谁构造的。`core` 要给任何 `Drive` 同样的答案；命令树只能对它自己造出来的那些负责。`Participants` 也是这个结构：命令树展开之后，注册表仍自行排序去重。
 
 代价是命令树交给驱动的是一份**累积**而非折叠过的清单，同一个模块被写几遍就有几条，因此它不能拿这份清单去回答“这个模块被静态级纳入了吗”以外的问题。它自己读这份清单的地方（参数归属、那条未知参数的诊断）都对重复不敏感，两边不会因重复的条目对同一个 `Drive` 得出不同结论。预置了实例的模块不在此列：命令树不知道预置，对它的静态级纳入照静态级处置，注册表把它按运行级处置（见 [config](design-config.md)）。
 
 **字段叫 `DeclaringOnly` 而查询叫 `Declaring`，两者指的不是同一个集合**：字段是差集（仅静态级），查询答的是并集（声明集，参与集与静态级纳入的都算）。命名上把这个差别写进字段名，是因为一个照字段名实现的查询（直接在 `DeclaringOnly` 里找名字）能编译、能跑，而对每一个运行级纳入的模块都答错，按声明集取材的消费点会据此丢掉全部运行级模块的声明。`core` 对这份清单只做两件事：记住它，以及把它与参与集合起来回答 `Declaring`；它不知道声明集会被谁拿去做什么。
+
+**阶段观察者**。宿主可以在驱动之前交给注册表一个观察者：驱动为某个模块调用回调时，在调用之前与之后各把一个事件同步交给它（[ADR-core-phase-observer](../../adr/adr-core-phase-observer.md)）：
+
+```go
+type Phase uint8 // 回调所在的阶段：可作驱动深度的那些，加上 Stop 与 Close
+
+const (
+    PhasePrepare = Phase(StagePrepare)
+    PhaseNew     = Phase(StageNew)
+    PhaseMigrate = Phase(StageMigrate)
+    PhaseInit    = Phase(StageInit)
+    PhaseStart   = Phase(StageStart)
+    PhaseServe   = Phase(StageServe)
+    PhaseStop    = PhaseServe + 1
+    PhaseClose   = PhaseServe + 2
+)
+
+func (p Phase) String() string // 回调名：Prepare、New、Migrate、Init、Start、Serve、Stop、Close
+
+type PhaseEvent struct {
+    Module  string        // 回调所属模块的名字
+    Phase   Phase         // 回调所在的阶段
+    Done    bool          // 假：回调即将调用；真：回调已返回，或它的 panic 已被接住
+    Elapsed time.Duration // 结束事件：回调的耗时；开始事件为零
+    Err     error         // 结束事件：回调返回的错误原值，panic 时为 *CallbackPanic；开始事件为 nil
+}
+
+func (r *Registry) ObservePhases(observer func(PhaseEvent))
+```
+
+**驱动为模块调用的每一个回调都发一对事件，不调用的不发。** 事件与驱动的调用点一一对应：`Prepare` 只对参与集里声明了它、又没有预置实例的模块调用；`New` 只对启用集里声明了它、又没有预置实例的模块调用；`Migrate` 到 `Serve` 只在推进到的阶段里、对声明了该回调的模块调用；`Stop` 与 `Close` 在关闭里对声明了它们的已构造实例调用，预置实例在内。正常停机与回滚走的是同一段关闭，回滚里的 `Stop` 与 `Close` 同样发事件。`Action` 不发事件：它不属于任何模块，由宿主自己写，要计时或记录就在它里面做，它的起止落在推进途中最后一个结束事件之后、关闭里第一个开始事件之前。消解、依赖解析与交付核对是注册表自己的步骤，不发事件，它们的失败只经驱动的返回值报告：`New` 返回之后交付核对失败时，`New` 的结束事件的 `Err` 为 `nil`。
+
+**`Phase` 的取值是全部阶段，`Stage` 是其中可作驱动深度的那些。** `PhasePrepare` 到 `PhaseServe` 与同名的 `Stage` 常量数值相同，`Phase(s)` 就是阶段 `s`；`PhaseStop` 与 `PhaseClose` 在 `Stage` 的取值域之外。`Drive.Depth` 的类型是 `Stage`，编译器拒收 `Phase` 类型的值；强转成 `Stage` 的 `PhaseStop` 与 `PhaseClose` 大于 `StageServe`，落进 `Drive` 的深度越界 panic。
+
+**开始事件在回调调用之前交给观察者，结束事件在回调返回或它的 panic 被接住之后。** `Elapsed` 从观察者交还开始事件时量起，到回调返回或 panic 被接住时为止，观察者处理事件的时间不计在内；它取标准库时间的单调读数，不经 [clock](design-clock.md) 模块，宿主为时钟模块预置的实例不影响它（`core` 不认识任何功能，架构不变量 2）。`Err` 是回调返回的原值，不带驱动返回值里 `core: module "<模块名>" <回调名>:` 这层包装：事件已带模块名与阶段，包装在这里只是重复，原值还保留了按 `==` 的比较，`errors.Is` 与 `errors.As` 对两种形式结论相同。回调 panic 时 `Err` 是驱动从这次 panic 得到的 `*CallbackPanic`，与并入驱动返回值的是同一个。
+
+**观察者在驱动所在的协程上同步调用，次序与回调一致。** 观察者不返回，驱动就不往下走：它拖慢多久，驱动就慢多久；它挂住，驱动与关闭一起挂住，注册表不为它设超时，与不肯结束的 `Stop` 相同。驱动调用它时不持有注册表的锁，回调里能用的查询在观察者里同样能用。它收不到 `ctx`，也收不到注册表，要用的东西由宿主在闭包里持有。驱动开始之后调用 `Register`、`Supply`、`ObservePhases` 或再次驱动，在观察者里同样 panic，按下文观察者的 panic 处置。
+
+**一个注册表只接受一个观察者，且只在驱动开始之前接受。** `ObservePhases` 只在以下情形 panic，信息带调用方的包路径并写明怎样改：
+
+- 驱动已经开始，驱动已经返回的同样算；
+- 这个注册表已有观察者：信息点名前一次调用的包路径，提示把多个消费方合进同一个函数里分发；
+- `observer` 为 nil。
+
+判据与登记期其余缺陷相同，仅凭这一次调用与注册表已记下的内容即可确定（见错误与失败语义一节）。出自回调或 `Action` 的这种 panic 由驱动接住，按回调 panic 处置。驱动开始时取走观察者，`Run`、`Drive` 与经命令树发起的驱动都照此通知；没有观察者时驱动不发任何事件，其余行为不受影响。
+
+**观察者 panic 是这次驱动的失败，不跳过任何 `Stop` 或 `Close`。** 驱动接住它，转成 `Module` 为空串、`Callback` 为 `PhaseObserver` 的 `*CallbackPanic`（见错误与失败语义），此后这次驱动不再调用这个观察者：panic 过的观察者可能只更新了一半状态，或还持有它自己的锁，再调用它可能再次 panic，也可能让驱动阻塞在它身上。推进途中的观察者 panic 与回调 panic 同样处置：它是首个失败时推进停止，全部已构造的实例照常回滚。开始事件上 panic，这次回调不再调用；结束事件上 panic，这次回调的结果照常记下，`New` 的产物照常成为实例，在回滚里照常收到 `Stop` 与 `Close`；回调本身已经失败的，首个失败仍是回调的失败，观察者的 panic 附在其后。关闭途中的观察者 panic 并入清理错误，每一个 `Stop` 与 `Close` 照常调用，开始事件上 panic 的那一次也不例外。推进与 `Action` 都成功的驱动，也会因观察者 panic 返回错误。
+
+**观察者不是日志，也不是订阅。** `core` 不写日志，不把事件发到事件总线，事件写不写、写到哪里由宿主决定。不提供多个观察者，也不提供取消观察。
+
+**用法。** 宿主在闭包里持有注册表，写命令树的宿主在 `Execute` 之前注册，不写命令树的在 `Run` 之前。要让事件进日志模块配置的目的地，有两段时间要处理：日志模块构造之前，`log.NamedFor` 取不到 logger（宿主为日志模块预置了实例的除外），宿主自己缓冲，取到之后先补写缓冲；日志模块的 `Close` 开始之后，经它写出的记录被丢弃（见 [log](design-log.md) 的关停期的写入），观察者见到这个开始事件就改回自己的去处。驱动返回之后仍在缓冲里的事件，例如日志模块还没构造驱动就失败时的那些，由宿主写到标准错误：
+
+```go
+var lg *slog.Logger
+var pending []core.PhaseEvent
+logClosing := false
+reg.ObservePhases(func(e core.PhaseEvent) {
+    if e.Module == log.ModuleName && e.Phase == core.PhaseClose {
+        logClosing = true
+    }
+    if lg == nil && !logClosing {
+        if l, err := log.NamedFor(reg, "host"); err == nil {
+            lg = l // 取到之后先补写 pending
+        }
+    }
+    if lg == nil || logClosing {
+        pending = append(pending, e)
+        return
+    }
+    lg.Info("phase", "module", e.Module, "phase", e.Phase, "done", e.Done,
+        "elapsed", e.Elapsed, "err", e.Err)
+})
+err := app.Execute(ctx) // 不写命令树的宿主是 reg.Run(ctx)
+// pending 里剩下的写到标准错误
+```
 
 宿主的 `main` 因此负责 import 所需模块、声明自己的宿主身份（见 [config](design-config.md)）、发起装配（写出命令树并由它发起驱动，或不写命令树而直接调用 `Run`，见 [ADR-drive-entry](../../adr/adr-drive-entry.md)），以及决定 `ctx` 何时取消；把退出信号转成取消的运行器由独立包 [hostrun](design-hostrun.md) 提供，不在 `core`（[ADR-core-scope](../../adr/adr-core-scope.md)）。
 
@@ -747,7 +822,7 @@ flowchart LR
 | `ErrDependencyCycle` | `Requires` 构成的依赖图有环 |
 | `ErrUndeliveredCapability` | 构造完成，但声明的 `Provides` 功能未交付 |
 | `ErrUnknownParticipant` | 参与集、声明集或闭包展开中出现一个未登记的名字 |
-| `ErrCallbackPanicked` | 阶段回调、`Stop`、`Close` 或 `Action` panic，驱动接住后转成 `*CallbackPanic` |
+| `ErrCallbackPanicked` | 阶段回调、`Stop`、`Close`、`Action` 或阶段观察者 panic，驱动接住后转成 `*CallbackPanic` |
 
 `ErrMissingProvider` 的错误文本要区分成因：没有任何模块交付该功能，修法是 import 一个提供者。文本能给出的是功能接口的类型名与它所在的包，**不是要 import 的那个包**：要 import 的是某个实现子包，而实现子包与接口包一般不同，注册表无从知道存在哪些实现。接口包恰好即实现包的情形有，但那是特例不是通例。其余成因：有模块交付但它排在调用方之后构造，修法是把它声明进 `Requires` 或推迟到 `Init` 再取；提供者被关闭，修法见它被关闭的原因；提供者已登记而本次命令没有纳入它，修法是把它加进需要它的那条命令的纳入；它只被静态级纳入，修法是改为运行级纳入；它声明排他而命令树一个都没有点名，修法见依赖与顺序一节；取用时该功能的提供者都还没有构造（预置实例自 `Supply` 起就存在，不在此列），即驱动尚未开始、正处在 `Prepare`，或这次驱动止于 `Prepare` 而在动作里取用，这时声明 `Requires` 什么也改变不了，文本按所处的时机指出该到哪一步去取；唯一声明它的模块没有 `New`，宿主也没有预置它的实例，文本指出该实例只能由宿主 `Supply`。**这一成因优先于时机、构造次序与纳入**：那个模块在任何时机都不会自己生成实例，把它声明进 `Requires`、推迟到 `New` 或 `Init` 再取都无济于事，纳入它也一样（纳入不给它实例，预置本身就把它并入参与集）文本因此只指向 `Supply`。修法按声明者分别给出：时机、次序与纳入上的修法只给将由 `New` 构造的声明者，没有 `New` 的声明者只给 `Supply`，被关闭的声明者照旧指向它被关闭的原因。判断所需的信息在描述符的交付声明里，注册表现成就有。
 
@@ -765,8 +840,8 @@ flowchart LR
 var ErrCallbackPanicked = errors.New("core: a lifecycle callback panicked")
 
 type CallbackPanic struct {
-    Module   string // 回调所属模块的名字；Action 的 panic 为空串
-    Callback string // 回调名：Prepare、New、Migrate、Init、Start、Serve、Stop、Close，或 Action
+    Module   string // 回调所属模块的名字；Action 与阶段观察者的 panic 为空串
+    Callback string // 回调名：Prepare、New、Migrate、Init、Start、Serve、Stop、Close、Action，或 PhaseObserver
     Value    any    // recover 取回的值
     Stack    []byte // panic 时驱动所在协程的堆栈
 }
@@ -775,9 +850,9 @@ func (p *CallbackPanic) Error() string
 func (p *CallbackPanic) Unwrap() error // 只给出 ErrCallbackPanicked
 ```
 
-`errors.Is(err, ErrCallbackPanicked)` 在 `Drive`、`Run` 与命令树返回的错误上成立，`errors.As` 取得 `*CallbackPanic`。错误文本的第一行沿用回调错误的前缀：模块回调为 `core: module "<模块名>" <回调名>: panicked: <值>`，`Action` 为 `core: action: panicked: <值>`；其后各行是堆栈，宿主只打印错误时也不丢定位信息。`Unwrap` 只给出哨兵，不给出 panic 值：值是一个错误时它不进错误链，`errors.Is(err, context.Canceled)` 这类判别因而不会把一次 panic 认成宿主自己发出的取消；要读值，经 `errors.As` 取 `Value`。判定以这次调用没有正常返回为准，不以 recover 取回的值非空为准：`GODEBUG=panicnil=1` 下的 `panic(nil)` 取回空值，同样报成 `*CallbackPanic`，`Value` 为空。
+`errors.Is(err, ErrCallbackPanicked)` 在 `Drive`、`Run` 与命令树返回的错误上成立，`errors.As` 取得 `*CallbackPanic`。错误文本的第一行沿用回调错误的前缀：模块回调为 `core: module "<模块名>" <回调名>: panicked: <值>`，`Action` 为 `core: action: panicked: <值>`，阶段观察者为 `core: phase observer: panicked: <值>`；其后各行是堆栈，宿主只打印错误时也不丢定位信息。`Unwrap` 只给出哨兵，不给出 panic 值：值是一个错误时它不进错误链，`errors.Is(err, context.Canceled)` 这类判别因而不会把一次 panic 认成宿主自己发出的取消；要读值，经 `errors.As` 取 `Value`。判定以这次调用没有正常返回为准，不以 recover 取回的值非空为准：`GODEBUG=panicnil=1` 下的 `panic(nil)` 取回空值，同样报成 `*CallbackPanic`，`Value` 为空。
 
-阶段回调或 `Action` 的 panic 是原始错误；`Stop` 与 `Close` 的 panic 与它们返回的错误一样附在原始错误之后，其余模块的 `Stop` 与 `Close` 照常执行。登记、预置与取用在调用处的 panic 出自回调或 `Action` 时同样被接住，panic 信息在 `Value` 里；驱动自己在调用点的 panic（深度越界、第二次驱动）发生在任何回调之外，照旧 panic。`New` panic 时该模块没有实例，与 `New` 返回错误时一样，它在 panic 之前取得的资源无人释放。
+阶段回调或 `Action` 的 panic 是原始错误；`Stop` 与 `Close` 的 panic 与它们返回的错误一样附在原始错误之后，其余模块的 `Stop` 与 `Close` 照常执行；阶段观察者的 panic 归入哪一处，见外部接口契约一节的阶段观察者。登记、预置与取用在调用处的 panic 出自回调、`Action` 或阶段观察者时同样被接住，panic 信息在 `Value` 里；驱动自己在调用点的 panic（深度越界、第二次驱动）发生在任何回调之外，照旧 panic。`New` panic 时该模块没有实例，与 `New` 返回错误时一样，它在 panic 之前取得的资源无人释放。
 
 `Migrate` 已经施加的数据变更不在回滚范围内，也无法回滚。该阶段之前失败不会改动库结构，而该阶段内部失败会留下已施加的部分，这是迁移这件事本身的性质，不是驱动能补上的缺口。
 
@@ -786,6 +861,8 @@ func (p *CallbackPanic) Unwrap() error // 只给出 ErrCallbackPanicked
 ## 并发与事务边界
 
 注册表的描述符部分在 `Run` 之前写入，此后只读。生命周期驱动本身是单协程的：阶段之间严格有序，同一阶段内按顺序逐个调用回调。驱动只在这个协程上接住回调 panic：模块在自己起的协程里 panic，驱动接不住，进程照旧终止。
+
+阶段观察者同样在这个协程上、在它通知的那次回调前后同步调用，它自己起的协程里的 panic 驱动同样接不住。`ObservePhases` 可以在驱动之前从任意协程调用；驱动在标记自己已开始的同一次加锁里取走观察者，此后的 `ObservePhases` 一律 panic，驱动途中观察者不会被换掉。
 
 实例部分在驱动完成后可被多协程并发读取。模块实例自身的并发安全由模块负责。
 
@@ -811,6 +888,7 @@ func (p *CallbackPanic) Unwrap() error // 只给出 ErrCallbackPanicked
 | 生命周期驱动与回滚 | 已实现 | `pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).withSupplied`、`(*Registry).construct`、`assertDelivered`，`pkg/core/stage.go` `callbackFor`，`pkg/core/rollback.go` `(*Registry).shutdown`、`(*Registry).constructionOrder` |
 | 停机先后：入口先停，`Close` 在全部 `Stop` 之后 | 已实现 | `pkg/core/rollback.go` `(*Registry).shutdown`、`(*Registry).constructionOrder`、`(*Registry).entryPointsFirst`，`pkg/core/depgraph.go` `dependencyOrder` |
 | 回调 panic 转为错误后照常回滚 | 已实现 | `pkg/core/panic.go` `CallbackPanic`，`pkg/core/errors.go` `ErrCallbackPanicked`，`pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).prepare`、`(*Registry).construct`，`pkg/core/rollback.go` `(*Registry).shutdown` |
+| 阶段观察者：`ObservePhases`、`Phase`、`PhaseEvent` | 未实现 | 无 |
 | 启动诊断 | 已实现 | `pkg/core/diagnostics.go` |
 | 哨兵错误 | 已实现 | `pkg/core/errors.go` |
 | 纳入分级与参与结果查询 | 已实现 | `pkg/core/query.go` `(*Registry).Participating`、`(*Registry).Declaring`、`(*Registry).AllResourcesInForce`，`pkg/core/run.go` `(*Registry).recordDeclarationSets`、`(*Registry).withSupplied` |
