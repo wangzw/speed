@@ -2,13 +2,16 @@ package manager
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -311,6 +314,50 @@ func TestRemovedEventKeepsCredentialsWhenMembershipReadFails(t *testing.T) {
 		if logs := v.logs.String(); !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "could not be handled") {
 			t.Errorf("the failure was not logged as a Warn: %q", logs)
 		}
+	})
+}
+
+// TestACancelledMemberEventFailureIsLoggedAtDebug checks that a handler that
+// fails under a cancelled delivery context logs the failure at Debug and still
+// answers it, while a deadline, a failing account read and a cancellation
+// error under a live context are still logged as a Warn. The account read
+// fails before the handler reaches the database.
+func TestACancelledMemberEventFailureIsLoggedAtDebug(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		check := func(ctx context.Context, fail error, level string) {
+			t.Helper()
+			accounts := &memberFakeAccounts{getFn: func(ctx context.Context, _ authn.AccountID) (authn.Account, error) {
+				return authn.Account{}, cmp.Or(fail, ctx.Err())
+			}}
+			v := memberSubscribe(t, e, accounts, nil)
+			var logs bytes.Buffer
+			v.tm.m.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			err := v.bus.Publish(ctx, memberStatusEvent(memberAlice, authn.StatusDisabled.String()))
+			if !errors.Is(err, cmp.Or(fail, ctx.Err())) {
+				t.Errorf("the handler answered %v, want the failure", err)
+			}
+			if got := accounts.getCalls.count(); got != 1 {
+				t.Errorf("the account was read %d times, want once", got)
+			}
+			var lines []string
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, "could not be handled") {
+					lines = append(lines, line)
+				}
+			}
+			if len(lines) != 1 || !strings.Contains(lines[0], "level="+level) {
+				t.Errorf("with %v and %v the failure lines are %q, want one at %s", ctx.Err(), fail, lines, level)
+			}
+		}
+		cancelled, cancel := context.WithCancel(t.Context())
+		cancel()
+		expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+		defer stop()
+		check(cancelled, nil, "DEBUG")
+		check(expired, nil, "WARN")
+		check(t.Context(), errors.New("the account table cannot be read"), "WARN")
+		check(t.Context(), fmt.Errorf("an account read: %w", context.Canceled), "WARN")
 	})
 }
 

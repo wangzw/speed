@@ -121,14 +121,14 @@ func (n *notifier) notify(ctx context.Context, evt event.Event, typeKey, id stri
 ) {
 	entered, err := n.catalog.Enter(ctx, tenant.ID(evt.TenantID))
 	if err != nil {
-		n.logger.Warn(ModuleName+": the credential's tenant could not be entered; the notice was not sent",
+		n.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn), ModuleName+": the credential's tenant could not be entered; the notice was not sent",
 			"type", typeKey, "tenant", evt.TenantID, "cause", err.Error())
 		return
 	}
 	c, err := n.credentials.Get(entered, id)
 	if err != nil {
 		if !errors.Is(err, credential.ErrNotFound) {
-			n.logger.Error(ModuleName+": the credential could not be read; the notice was not sent",
+			n.logger.Log(ctx, stopLevel(ctx, slog.LevelError), ModuleName+": the credential could not be read; the notice was not sent",
 				"type", typeKey, "tenant", evt.TenantID, "credential", id, "cause", err.Error())
 		}
 		return
@@ -146,9 +146,19 @@ func (n *notifier) notify(ctx context.Context, evt event.Event, typeKey, id stri
 		OccurrenceID: evt.ID,
 	})
 	if err != nil {
-		n.logger.Error(ModuleName+": the notice could not be dispatched",
+		n.logger.Log(ctx, stopLevel(ctx, slog.LevelError), ModuleName+": the notice could not be dispatched",
 			"type", typeKey, "tenant", evt.TenantID, "credential", id, "cause", err.Error())
 	}
+}
+
+// stopLevel returns the level of a failure logged under ctx: slog.LevelDebug
+// once ctx is canceled, as the event bus's Stop cancels a delivery, and level
+// otherwise. A passed deadline keeps level.
+func stopLevel(ctx context.Context, level slog.Level) slog.Level {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return slog.LevelDebug
+	}
+	return level
 }
 
 // recipient answers the owning user of a user-level credential, and the
@@ -167,7 +177,7 @@ func (n *notifier) recipient(ctx context.Context, tenantID, typeKey string, c cr
 	member, present, err := n.memberships.Membership(ctx, tenantID, account)
 	switch {
 	case err != nil:
-		n.logger.Error(ModuleName+": the creator's membership could not be read; the notice was not sent",
+		n.logger.Log(ctx, stopLevel(ctx, slog.LevelError), ModuleName+": the creator's membership could not be read; the notice was not sent",
 			"type", typeKey, "tenant", tenantID, "credential", c.ID, "cause", err.Error())
 		return "", false
 	case !present || !member.Active:

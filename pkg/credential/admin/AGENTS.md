@@ -352,6 +352,11 @@ redelivers; every failure is logged and the notice is dropped. Its steps:
    with `OccurrenceID` set to the event's identifier, so the notification
    module deduplicates a redelivered event. A failed dispatch logs `Error`.
 
+A failure these steps log at `Warn` or `Error` is logged at `Debug` instead
+once the delivery context is canceled, as the event bus's Stop cancels it
+(`stopLevel`); a passed deadline, or a cancellation error under a live
+context, keeps its level (`TestACancelledNotificationFailureIsLoggedAtDebug`).
+
 The log lines carry the type, the tenant, the credential identifier and the
 cause, and never the recipient. The parameters carry the credential's name
 and the reason or deadline (a UTC `time.Time`) and nothing else.

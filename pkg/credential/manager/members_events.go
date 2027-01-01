@@ -25,8 +25,9 @@ const (
 // act on, so that a hook that did not run to the end is made up for. It
 // subscribes to nothing without a bus. An event is a hint: every handler acts
 // on the state it reads now, and handling the same event twice is the same as
-// handling it once. A handler that fails logs a Warn and returns the error; the
-// bus does not redeliver, and the periodic reconciliation makes up for it.
+// handling it once. A handler that fails logs a Warn, a Debug once the delivery
+// context is canceled, and returns the error; the bus does not redeliver, and
+// the periodic reconciliation makes up for it.
 func (m *manager) subscribeMembers(bus event.Bus) error {
 	if bus == nil {
 		return nil
@@ -37,12 +38,13 @@ func (m *manager) subscribeMembers(bus event.Bus) error {
 	return nil
 }
 
-// memberHandler logs a Warn for the error handle returns and returns it.
+// memberHandler logs the error handle returns at the level stopLevel gives a
+// Warn and returns it.
 func (m *manager) memberHandler(handle event.Handler) event.Handler {
 	return func(ctx context.Context, evt event.Event) error {
 		err := handle(ctx, evt)
 		if err != nil {
-			m.logger.Warn("credential.manager: an authn event could not be handled",
+			m.logger.Log(ctx, stopLevel(ctx, slog.LevelWarn), "credential.manager: an authn event could not be handled",
 				slog.String("event", evt.Type), slog.String("tenant_id", evt.TenantID),
 				slog.String("cause", err.Error()))
 		}

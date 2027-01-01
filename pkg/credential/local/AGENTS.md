@@ -155,8 +155,10 @@ taken. A path over the limit fails.
   stop gives the same reply. Any other `Answer` error, a request that does not
   decode and a tenant that cannot be entered close the connection without a
   reply. The `Answer` error and the tenant that cannot be entered each log a
-  `Warn` with `environment_id` and `error`; a request that does not decode logs
-  nothing.
+  `Warn` with `environment_id` and `error`, a `Debug` once the socket's answer
+  context is canceled, by the stop or by a removal that gave up waiting; a
+  request that does not decode logs nothing
+  (`TestHelperFailureUnderACancelledAnswerIsLoggedAtDebug`).
 - `HelperChannel` returns `helperwire.EncodeChannel` of a `unix` channel on the
   socket's path. An environment without an open helper socket answers
   `ErrNotRunning` when it has a row and `ErrGone` when it has none.
@@ -202,9 +204,13 @@ For a helper item of the `ssh-agent` convention.
   is written back with its prefix. While stopping, on an `Answer` error and on
   an empty `Stdout` the reply is `helperwire.Failure()` and the connection stays
   open. An error from `Answer` logs a `Warn` with `environment_id` and the
-  error, unless the carrier is stopping. Messages of one connection are handled
-  in turn, connections concurrently. A connection counts as being served only
-  while a message is answered, so an idle one does not hold up `Stop`.
+  error, unless the carrier is stopping. A tenant that cannot be entered gives
+  the same reply and logs a `Warn` with `environment_id` and the error, a
+  `Debug` once the stop has canceled the answer context
+  (`TestSigningTenantEntryAStopCancelsIsLoggedAtDebug`). Messages of one
+  connection are handled in turn, connections concurrently. A connection counts
+  as being served only while a message is answered, so an idle one does not
+  hold up `Stop`.
 
 ## Closing stale environments
 
@@ -233,7 +239,7 @@ default backoff.
 |---|---|
 | `local.go` | the package comment, `Locals`, `LocalSpec`, `Kind`, `ErrElsewhere` |
 | `module.go`, `config.go` | the module descriptor, the configuration and its validation |
-| `carrier.go` | `carrier`, the environment table, `Stat`, the directory declarations, the stop framework |
+| `carrier.go` | `carrier`, the environment table, `Stat`, the directory declarations, the stop framework, and `stopLevel`, which gives the level of a failure on a socket, Debug once its answer context is canceled |
 | `models.go`, `migrations/` | the row type and the migrations |
 | `writes.go` | the write, removal and directory methods |
 | `helper_socket.go` | the helper socket and `HelperChannel` |

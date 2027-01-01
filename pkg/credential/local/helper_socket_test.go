@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -484,6 +485,93 @@ func TestHelperAnswerErrorClosesWithoutReply(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestHelperFailureUnderACancelledAnswerIsLoggedAtDebug checks that a tenant
+// that cannot be entered and an Answer that fails because the socket's answer
+// context was cancelled, by a removal that abandons the answers or, past the
+// stop check, by Stop, close the connection with no reply and a Debug line,
+// while a passed deadline, a failing dependency and a cancellation error under
+// a live context are still logged as a Warn.
+func TestHelperFailureUnderACancelledAnswerIsLoggedAtDebug(t *testing.T) {
+	stages := map[string]string{
+		"entering the tenant": "helper socket cannot enter the tenant",
+		"answering":           "helper socket answer failed",
+	}
+	runs := []struct {
+		name  string
+		level string
+		// enterOnly marks a run the answering stage does not log: Stop makes a
+		// failed Answer a retry.
+		enterOnly bool
+		// fail answers the stage's failure under ctx, ending s's context first
+		// where the run says so.
+		fail func(t *testing.T, s *helperSockServer) func(ctx context.Context) error
+	}{
+		{"a removal that abandons the answers", "DEBUG", false, func(t *testing.T, s *helperSockServer) func(context.Context) error {
+			return func(ctx context.Context) error {
+				expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+				defer stop()
+				_ = s.abandon(expired)
+				return ctx.Err()
+			}
+		}},
+		{"a stop that cancels the answer context", "DEBUG", true, func(t *testing.T, s *helperSockServer) func(context.Context) error {
+			return func(ctx context.Context) error {
+				if err := s.c.shutdown.stop(context.Background()); err != nil {
+					t.Errorf("stop = %v", err)
+				}
+				return ctx.Err()
+			}
+		}},
+		{"a passed deadline", "WARN", false, func(t *testing.T, s *helperSockServer) func(context.Context) error {
+			expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+			t.Cleanup(stop)
+			s.ctx = expired
+			return func(ctx context.Context) error { return ctx.Err() }
+		}},
+		{"a failing dependency", "WARN", false, func(*testing.T, *helperSockServer) func(context.Context) error {
+			return func(context.Context) error { return errors.New("the dependency is down") }
+		}},
+		{"a cancellation error under a live context", "WARN", false, func(*testing.T, *helperSockServer) func(context.Context) error {
+			return func(context.Context) error { return fmt.Errorf("a call: %w", context.Canceled) }
+		}},
+	}
+	for stage, msg := range stages {
+		for _, run := range runs {
+			if run.enterOnly && stage != "entering the tenant" {
+				continue
+			}
+			t.Run(stage+"/"+run.name, func(t *testing.T) {
+				var logged helperSockLog
+				roster := &enterCatalog{enter: func(context.Context) error { return nil }}
+				helpers := &fakeHelpers{}
+				c := newCarrier(deps{
+					Catalog: roster,
+					Helpers: helpers,
+					Logger:  slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})),
+				})
+				ctx, cancel := context.WithCancel(c.shutdown.answerContext())
+				t.Cleanup(cancel)
+				s := &helperSockServer{c: c, key: envKey{tenant: "ten-one", id: "env-x"}, ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}}
+				fail := run.fail(t, s)
+				if stage == "entering the tenant" {
+					roster.enter = fail
+				} else {
+					helpers.AnswerFunc = func(ctx context.Context, _ delivery.Environment, _ delivery.HelperRequest) (delivery.HelperReply, error) {
+						return delivery.HelperReply{}, fail(ctx)
+					}
+				}
+				if reply, ok := s.answer(helperwire.Request{Path: "/p"}); ok || !reflect.DeepEqual(reply, helperwire.Reply{}) {
+					t.Errorf("the answer is %+v, %t, want no reply", reply, ok)
+				}
+				lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+				if len(lines) != 1 || !strings.Contains(lines[0], "level="+run.level) || !strings.Contains(lines[0], msg) {
+					t.Errorf("the log is %q, want one %s line saying %q", lines, run.level, msg)
+				}
+			})
+		}
+	}
 }
 
 // TestHelperMalformedRequestClosed checks that a request that cannot be

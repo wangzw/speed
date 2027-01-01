@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -322,9 +323,10 @@ func (s *signingListener) answer(msg, hostKey []byte) []byte {
 	if c.shutdown.stopping() {
 		return helperwire.Failure()
 	}
-	ctx, err := c.catalog.EnterRegistered(c.shutdown.answerContext(), tenant.ID(s.key.tenant))
+	answerCtx := c.shutdown.answerContext()
+	ctx, err := c.catalog.EnterRegistered(answerCtx, tenant.ID(s.key.tenant))
 	if err != nil {
-		c.logger.Warn("entering the tenant of a signing connection failed",
+		c.logger.Log(answerCtx, stopLevel(answerCtx, slog.LevelWarn), "entering the tenant of a signing connection failed",
 			"environment_id", s.key.id, "error", err)
 		return helperwire.Failure()
 	}

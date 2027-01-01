@@ -130,7 +130,7 @@
 | `credential.admin.credential.invalidated` | `credential.credential.invalidated` | 凭据的名字、失效的归类原因 |
 | `credential.admin.credential.expiring` | `credential.credential.expiring` | 凭据的名字、截止时刻 |
 
-收件人是凭据的主人：用户级凭据是它所归的用户，租户级凭据是登记它的账户。登记它的账户为空，或经 `authn.Memberships` 查得它已不是这个租户的成员时不发；此时没有人收到这份凭据的通知。订阅的处理经 `tenant.Catalog.Enter` 进入事件所属的租户，语言经 `i18n.Resolver.LocaleFor` 取收件人的偏好，派发的 `OccurrenceID` 取事件的标识：事件总线可以把同一个事件投给每个副本，通知模块据它只派发一次。通知的参数不含秘密。装配里没有通知模块、事件总线、租户目录或 i18n 引擎时本模块不订阅这些事件；派发失败只记 `Error`。
+收件人是凭据的主人：用户级凭据是它所归的用户，租户级凭据是登记它的账户。登记它的账户为空，或经 `authn.Memberships` 查得它已不是这个租户的成员时不发；此时没有人收到这份凭据的通知。订阅的处理经 `tenant.Catalog.Enter` 进入事件所属的租户，语言经 `i18n.Resolver.LocaleFor` 取收件人的偏好，派发的 `OccurrenceID` 取事件的标识：事件总线可以把同一个事件投给每个副本，通知模块据它只派发一次。通知的参数不含秘密。装配里没有通知模块、事件总线、租户目录或 i18n 引擎时本模块不订阅这些事件；派发失败只记 `Error`。投递所用的上下文因取消而结束时（事件总线 `Stop` 的宽限期耗尽时即是），派发失败，以及进不去租户、读不出凭据、读不出登记者的成员关系时写的日志，都只记调试日志；判据与分发层处理订阅者错误的相同，只看这个上下文（见 [design-event](../event/design-event.md#投递承诺的下界)）。
 
 ### 宿主可见的接口
 

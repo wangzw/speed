@@ -164,6 +164,11 @@ round.
   round. `onAccountStatusChanged` still treats `ErrAccountNotFound` and a
   `deleted` status as a deletion. Of `authn.membership.changed` only `removed`,
   `suspended` and `resumed` are acted on.
+- **A handler that fails logs and returns its error.** `memberHandler` logs it
+  at Warn, at Debug once the delivery context is canceled as the event bus's
+  Stop cancels it (`stopLevel`), and hands it back to the dispatcher; a passed
+  deadline, or a cancellation error under a live context, stays a Warn
+  (`TestACancelledMemberEventFailureIsLoggedAtDebug`).
 - **`reconcileMembers` does nothing without both `authn.Accounts` and
   `authn.Memberships`.** Its pairs and personal tenants are read a page at a
   time, keyed on the last row of the page. A state it cannot read is logged with

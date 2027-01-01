@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -389,6 +391,73 @@ func TestNotificationFailuresAreLoggedNotReturned(t *testing.T) {
 				}
 				if tc.noLevel != "" && strings.Contains(logs, tc.noLevel) {
 					t.Errorf("the log %q has a %s line", logs, tc.noLevel)
+				}
+			})
+		}
+	}
+}
+
+// TestACancelledNotificationFailureIsLoggedAtDebug checks that each failure of
+// a notice under a cancelled delivery context is logged at Debug, while a
+// deadline, a failing dependency and a cancellation error under a live context
+// keep the failure's own level.
+func TestACancelledNotificationFailureIsLoggedAtDebug(t *testing.T) {
+	stages := map[string]struct {
+		fail  func(r *notifyRig, err error)
+		held  credential.Credential
+		level string
+		msg   string
+	}{
+		"entering the tenant": {
+			func(r *notifyRig, err error) { r.catalog.err = err }, notifyUserCredential(), "WARN", "tenant could not be entered",
+		},
+		"reading the credential": {
+			func(r *notifyRig, err error) { r.credentials.fail(err) }, notifyUserCredential(), "ERROR", "credential could not be read",
+		},
+		"reading the creator's membership": {
+			func(r *notifyRig, err error) { r.memberships.err = err }, notifyTenantCredential(), "ERROR", "membership could not be read",
+		},
+		"dispatching the notice": {
+			func(r *notifyRig, err error) { r.dispatcher.err = err }, notifyUserCredential(), "ERROR", "could not be dispatched",
+		},
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	runs := []struct {
+		name string
+		ctx  context.Context
+		fail error
+		cut  bool
+	}{
+		{"a cancelled context", cancelled, nil, true},
+		{"a passed deadline", expired, nil, false},
+		{"a failing dependency", t.Context(), errors.New("store down"), false},
+		{"a cancellation error under a live context", t.Context(), fmt.Errorf("a call: %w", context.Canceled), false},
+	}
+	for sname, s := range stages {
+		for _, run := range runs {
+			t.Run(sname+"/"+run.name, func(t *testing.T) {
+				r := newNotifyRig()
+				r.holds(s.held)
+				r.member(true, true)
+				s.fail(r, cmp.Or(run.fail, run.ctx.Err()))
+				if err := r.n.onInvalidated(run.ctx, notifyInvalidatedEvent(s.held.ID, "rejected")); err != nil {
+					t.Fatalf("the handler returned %v, want nil", err)
+				}
+				want := s.level
+				if run.cut {
+					want = "DEBUG"
+				}
+				var lines []string
+				for line := range strings.Lines(r.logs.String()) {
+					if strings.Contains(line, s.msg) {
+						lines = append(lines, line)
+					}
+				}
+				if len(lines) != 1 || !strings.Contains(lines[0], "level="+want) {
+					t.Errorf("the lines saying %q are %q, want one at %s", s.msg, lines, want)
 				}
 			})
 		}

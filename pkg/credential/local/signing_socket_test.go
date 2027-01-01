@@ -891,6 +891,55 @@ func TestSigningFailsWhileStopping(t *testing.T) {
 	})
 }
 
+// TestSigningTenantEntryAStopCancelsIsLoggedAtDebug checks that a tenant that
+// cannot be entered because Stop cancelled the answer context, after the
+// answer passed the stop check, is answered SSH_AGENT_FAILURE with a Debug
+// line, while a passed deadline, a failing roster and a cancellation error
+// under a live context are still logged as a Warn.
+func TestSigningTenantEntryAStopCancelsIsLoggedAtDebug(t *testing.T) {
+	check := func(name, level string, enter func(t *testing.T, c *carrier) func(ctx context.Context) error) {
+		t.Run(name, func(t *testing.T) {
+			var logged signingLog
+			roster := &enterCatalog{}
+			c := newCarrier(deps{
+				Catalog: roster,
+				Helpers: &fakeHelpers{},
+				Logger:  slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			})
+			roster.enter = enter(t, c)
+			s := &signingListener{owner: c, key: envKey{tenant: signingTenant, id: signingEnvID}, helperPath: signingHelperPath}
+			if reply := s.answer([]byte{1}, nil); !bytes.Equal(reply, helperwire.Failure()) {
+				t.Errorf("the reply is %v, want failure", reply)
+			}
+			lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+			if len(lines) != 1 || !strings.Contains(lines[0], "level="+level) ||
+				!strings.Contains(lines[0], "entering the tenant of a signing connection failed") {
+				t.Errorf("the log is %q, want one %s line saying the tenant was not entered", lines, level)
+			}
+		})
+	}
+	check("a stop that cancels the answer context", "DEBUG", func(t *testing.T, c *carrier) func(context.Context) error {
+		return func(ctx context.Context) error {
+			if err := c.shutdown.stop(context.Background()); err != nil {
+				t.Errorf("stop = %v", err)
+			}
+			return ctx.Err()
+		}
+	})
+	check("a passed deadline", "WARN", func(t *testing.T, c *carrier) func(context.Context) error {
+		expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+		t.Cleanup(stop)
+		c.shutdown.answerCtx = expired
+		return func(ctx context.Context) error { return ctx.Err() }
+	})
+	check("a failing roster", "WARN", func(*testing.T, *carrier) func(context.Context) error {
+		return func(context.Context) error { return errors.New("the roster is down") }
+	})
+	check("a cancellation error under a live context", "WARN", func(*testing.T, *carrier) func(context.Context) error {
+		return func(context.Context) error { return fmt.Errorf("a roster read: %w", context.Canceled) }
+	})
+}
+
 // TestRemoveSocketDeletesFinalName checks that RemoveSocket closes the
 // listener and its connections and deletes the file at the final name, which
 // closing the listener leaves behind, and that placing works again after it.

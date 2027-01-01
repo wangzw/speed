@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -241,7 +242,8 @@ func (s *helperSockServer) answer(req helperwire.Request) (helperwire.Reply, boo
 	}
 	ctx, err := s.c.catalog.EnterRegistered(s.ctx, tenant.ID(s.key.tenant))
 	if err != nil {
-		s.c.logger.Warn("helper socket cannot enter the tenant", "environment_id", s.key.id, "error", err)
+		s.c.logger.Log(s.ctx, stopLevel(s.ctx, slog.LevelWarn), "helper socket cannot enter the tenant",
+			"environment_id", s.key.id, "error", err)
 		return helperwire.Reply{}, false
 	}
 	got, err := s.c.helpers.Answer(ctx, delivery.Environment{Kind: Kind, ID: s.key.id}, delivery.HelperRequest{
@@ -254,7 +256,8 @@ func (s *helperSockServer) answer(req helperwire.Request) (helperwire.Reply, boo
 		if s.c.shutdown.stopping() {
 			return helperwire.Reply{Retry: true}, true
 		}
-		s.c.logger.Warn("helper socket answer failed", "environment_id", s.key.id, "error", err)
+		s.c.logger.Log(s.ctx, stopLevel(s.ctx, slog.LevelWarn), "helper socket answer failed",
+			"environment_id", s.key.id, "error", err)
 		return helperwire.Reply{}, false
 	}
 	return helperwire.Reply{Stdout: got.Stdout, ExitCode: got.ExitCode}, true

@@ -317,6 +317,16 @@ func (s *stopper) stopping() bool {
 // canceled when the stop gives up waiting and when the stop ends.
 func (s *stopper) answerContext() context.Context { return s.answerCtx }
 
+// stopLevel returns the level of a failure logged under ctx: slog.LevelDebug
+// once ctx is canceled, as the stop or a helper socket's removal cancels an
+// answer, and level otherwise. A passed deadline keeps level.
+func stopLevel(ctx context.Context, level slog.Level) slog.Level {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return slog.LevelDebug
+	}
+	return level
+}
+
 // addListener registers ln to be closed when the carrier stops, and file,
 // when not empty, to be removed after that. release drops the registration
 // without closing anything and may be called more than once. Once the stop

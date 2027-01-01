@@ -13,7 +13,24 @@ import (
 var (
 	_ delivery.Deliveries = (*fakeDeliveries)(nil)
 	_ delivery.Helpers    = (*fakeHelpers)(nil)
+	_ tenant.Catalog      = (*enterCatalog)(nil)
 )
+
+// enterCatalog is a tenant.Catalog whose EnterRegistered answers the error
+// enter returns for the context it is given, and that context when enter
+// returns nil. Only EnterRegistered is served.
+type enterCatalog struct {
+	tenant.Catalog
+
+	enter func(ctx context.Context) error
+}
+
+func (c *enterCatalog) EnterRegistered(ctx context.Context, _ tenant.ID) (context.Context, error) {
+	if err := c.enter(ctx); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
 
 // errFakeUnexpected answers a stand-in method no case of this package calls.
 var errFakeUnexpected = errors.New("fake: unexpected call")
