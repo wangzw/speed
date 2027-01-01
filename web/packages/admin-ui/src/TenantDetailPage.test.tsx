@@ -642,6 +642,20 @@ describe('TenantDetailPage', () => {
     expect(getTenant).toHaveBeenCalledTimes(2)
   })
 
+  for (const [placeholder, failure, title] of [
+    ['unavailable', { status: 404, code: 'client.http.404' }, zhCN.detail.notFound.title],
+    ['retryable error', { status: 500, code: 'client.http.500' }, zhCN.tenantDetail.error.title],
+  ] as const) {
+    it(`sets the ${placeholder} placeholder in a card`, async () => {
+      const operations = createAdminOperations(
+        makeAdminBackend({ getTenant: () => Promise.reject(failure) }),
+      )
+      renderWithProviders(<TenantDetailPage name="acme" />, { operations })
+      const heading = await screen.findByText(title)
+      expect(heading.closest('.MuiCard-root.MuiPaper-outlined')).not.toBeNull()
+    })
+  }
+
   it('replaces the detail with the unavailable placeholder when a refresh answers 404', async () => {
     const user = userEvent.setup()
     let calls = 0

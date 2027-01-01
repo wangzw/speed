@@ -320,6 +320,7 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
             refreshing={record.isFetching}
             empty={false}
             headingLevel="h2"
+            placeholderSurface="card"
             loading={
               <ListSkeleton
                 label={t('auditDetail.loading')}

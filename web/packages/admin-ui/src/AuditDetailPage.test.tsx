@@ -503,6 +503,24 @@ describe('AuditDetailPage summary without a record to show', () => {
     ).toHaveAttribute('href', '/admin/audit')
   })
 
+  it('sets the not-found and retryable error placeholders in a card', async () => {
+    for (const [failure, placeholder] of [
+      [{ status: 404, code: 'client.http.404' }, zhCN.detail.notFound.title],
+      [{ status: 500, code: 'client.http.500' }, zhCN.auditDetail.error.title],
+    ] as const) {
+      const operations = createAdminOperations(
+        makeAdminBackend({ getRecord: () => Promise.reject(failure) }),
+      )
+      const rendered = renderWithProviders(
+        <AuditDetailPage id="rec-93" parentHref="/admin/audit" />,
+        { operations },
+      )
+      const heading = await screen.findByText(placeholder)
+      expect(heading.closest('.MuiCard-root.MuiPaper-outlined')).not.toBeNull()
+      rendered.unmount()
+    }
+  })
+
   it('renders no side column when the read fails and no back link is given', async () => {
     const operations = createAdminOperations(
       makeAdminBackend({

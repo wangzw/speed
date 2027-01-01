@@ -67,10 +67,12 @@ function Probe({
   error,
   notFoundStatuses,
   mfaRelogin,
+  placeholderSurface,
 }: {
   readonly error: unknown
   readonly notFoundStatuses?: readonly number[]
   readonly mfaRelogin?: () => void
+  readonly placeholderSurface?: 'card'
 }) {
   return (
     <AdminAsyncSection
@@ -94,6 +96,7 @@ function Probe({
       }}
       notFoundStatuses={notFoundStatuses}
       mfaRelogin={mfaRelogin}
+      placeholderSurface={placeholderSurface}
     >
       {() => <p>content</p>}
     </AdminAsyncSection>
@@ -236,6 +239,52 @@ describe('AdminAsyncSection', () => {
       />,
     )
     expect(screen.getByText('error-title')).toBeInTheDocument()
+  })
+})
+
+const OUTLINED_CARD = '.MuiCard-root.MuiPaper-outlined'
+
+describe('AdminAsyncSection placeholder surface', () => {
+  for (const [placeholder, error, title] of [
+    ['not-found', { status: 404, code: 'client.http.404' }, 'not-found-title'],
+    ['retryable', { status: 500, code: 'client.http.500' }, 'error-title'],
+  ] as const) {
+    it(`sets the ${placeholder} placeholder and its retry in a card on the card surface`, () => {
+      renderWithProviders(<Probe error={error} placeholderSurface="card" />)
+      const card = screen.getByText(title).closest(OUTLINED_CARD)
+      expect(card).not.toBeNull()
+      expect(screen.getByRole('button', { name: RETRY }).closest(OUTLINED_CARD)).toBe(
+        card,
+      )
+    })
+
+    it(`leaves the ${placeholder} placeholder bare without a surface`, () => {
+      renderWithProviders(<Probe error={error} />)
+      expect(screen.getByText(title).closest(OUTLINED_CARD)).toBeNull()
+    })
+  }
+
+  it('leaves the settled content out of the card surface', () => {
+    renderWithProviders(
+      <AdminAsyncSection
+        pending={false}
+        payload={['alpha']}
+        error={null}
+        refreshing={false}
+        empty={false}
+        loading={<p>loading</p>}
+        errorState={{
+          title: 'error-title',
+          description: 'error-description',
+          retryLabel: RETRY,
+          onRetry: () => {},
+        }}
+        placeholderSurface="card"
+      >
+        {(items) => <p>content {items.join(',')}</p>}
+      </AdminAsyncSection>,
+    )
+    expect(screen.getByText('content alpha').closest(OUTLINED_CARD)).toBeNull()
   })
 })
 

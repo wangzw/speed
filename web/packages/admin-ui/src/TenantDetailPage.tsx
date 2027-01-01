@@ -497,6 +497,7 @@ export function TenantDetailPage({
             refreshing={tenant.isFetching}
             empty={false}
             headingLevel="h2"
+            placeholderSurface="card"
             loading={
               <ListSkeleton
                 label={t('tenantDetail.loading')}

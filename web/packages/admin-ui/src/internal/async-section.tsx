@@ -6,7 +6,7 @@
 import type { ReactNode } from 'react'
 import Button from '@mui/material/Button'
 import { stepUpReasonOf } from '@speed/auth-core'
-import { EmptyState, errorCodeOf, httpStatusOf } from '@speed/ui-kit'
+import { EmptyState, SectionCard, errorCodeOf, httpStatusOf } from '@speed/ui-kit'
 import {
   AsyncSection,
   type AsyncSectionEmptyState,
@@ -62,6 +62,8 @@ export interface AdminAsyncSectionProps<Payload> {
   readonly emptyState?: AsyncSectionEmptyState
   /** The heading element the placeholders' titles render as; defaults to 'h2'. */
   readonly headingLevel?: EmptyStateHeadingLevel
+  /** `'card'` sets the not-found and retryable placeholders in an untitled card; settled content is never wrapped. */
+  readonly placeholderSurface?: 'card'
   /**
    * Whether a read is in flight over content already on screen. Required: the
    * stale marker withdraws while the retry runs, so a caller must pass its
@@ -93,9 +95,12 @@ export function AdminAsyncSection<Payload>({
   refreshing,
   ssoRelogin,
   mfaRelogin,
+  placeholderSurface,
   ...rest
 }: AdminAsyncSectionProps<Payload>) {
   const { t } = useAdminUiTranslation()
+  const onSurface = (node: ReactNode) =>
+    placeholderSurface === 'card' ? <SectionCard>{node}</SectionCard> : node
   const resolve = useAdminUiErrorText()
   // No host path is held here, so the no-factor state is text-only when the
   // host supplies no account settings page.
@@ -173,7 +178,7 @@ export function AdminAsyncSection<Payload>({
     isNotFound(error) ||
     (notFoundStatuses ?? []).some((status) => carriesStatus(error, status))
   if (!rest.pending && notFoundState !== undefined && notFound) {
-    return (
+    return onSurface(
       <AsyncSection
         {...rest}
         payload={undefined}
@@ -196,7 +201,7 @@ export function AdminAsyncSection<Payload>({
           onRetry: errorState.onRetry,
         }
       : undefined
-  return (
+  const section = (
     <AsyncSection
       errorState={errorState}
       headingLevel={headingLevel}
@@ -204,4 +209,5 @@ export function AdminAsyncSection<Payload>({
       {...rest}
     />
   )
+  return !rest.pending && rest.payload === undefined ? onSurface(section) : section
 }
