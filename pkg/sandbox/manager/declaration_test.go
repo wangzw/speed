@@ -10,9 +10,9 @@ import (
 
 func declarationTestConfig(t *testing.T, allowRoot bool, images ...string) config {
 	t.Helper()
-	policy, err := parseImagePolicy(images)
+	policy, err := sandbox.ParseImagePolicy(images)
 	if err != nil {
-		t.Fatalf("parseImagePolicy(%q) failed: %v", images, err)
+		t.Fatalf("ParseImagePolicy(%q) failed: %v", images, err)
 	}
 	return config{Images: policy, AllowRoot: allowRoot}
 }

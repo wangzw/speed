@@ -20,10 +20,12 @@ const (
 	// ConfigNamespace is where the module's configuration items are mounted.
 	ConfigNamespace = ModuleName
 
+	imagesItem            = "images"
 	allowRootItem         = "allow-root"
 	reconcileIntervalItem = "reconcile-interval"
 	supervisorItem        = "supervisor"
 
+	imagesKey            = ConfigNamespace + "." + imagesItem
 	reconcileIntervalKey = ConfigNamespace + "." + reconcileIntervalItem
 	supervisorKey        = ConfigNamespace + "." + supervisorItem
 )
@@ -58,7 +60,7 @@ func schema() hostconfig.Schema {
 		Namespace: ConfigNamespace,
 		Mounts:    []hostconfig.Mount{{Value: &configDefaults}},
 		Items: map[string]hostconfig.Item{
-			imagesConfigKey: {
+			imagesItem: {
 				Origins: hostconfig.OriginPrimary,
 				Description: "the images a sandbox may declare: complete references, prefixes ending in " +
 					"\"*\" after \"/\" or \":\", or \"*\" alone. Required, and at least one entry",
@@ -89,9 +91,9 @@ func readConfig(reader hostconfig.Reader) (config, error) {
 	if err := reader.Decode(ConfigNamespace, &raw); err != nil {
 		return config{}, err
 	}
-	policy, err := parseImagePolicy(raw.Images)
+	policy, err := sandbox.ParseImagePolicy(raw.Images)
 	if err != nil {
-		return config{}, err
+		return config{}, fmt.Errorf("%s: %w", imagesKey, err)
 	}
 	if raw.ReconcileInterval > 0 && raw.ReconcileInterval < minReconcileInterval {
 		return config{}, fmt.Errorf("%w: %s is %s, which is below the minimum of %s; "+

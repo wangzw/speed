@@ -3,9 +3,10 @@
 The agent sandbox capability: a caller declares an isolated compute instance,
 runs commands in it, streams their input and output, moves files in and out, and
 suspends, resumes or destroys it. The root package is the interface package. It
-carries the contract types, the two interfaces, the sentinels, the in-instance
-path constants and the audit event type names. It registers no module of its
-own: it carries the factory a backend registers through.
+carries the contract types, the two interfaces, the image allow-list decision,
+the sentinels, the in-instance path constants and the audit event type names. It
+registers no module of its own: it carries the factory a backend registers
+through.
 
 ## What the root package holds
 
@@ -28,6 +29,13 @@ own: it carries the factory a backend registers through.
 - **The contract types** (`Declaration`, `Sandbox`, `Command`, `CommandSpec`,
   `Limits`, `Mount`, `Port`, `OutputReader` and the rest) and their value
   constants live in `sandbox.go`.
+- **The image allow-list decision** lives in `images.go`: `NormalizeImage`
+  completes a reference, `ParseImagePolicy` parses an allow-list into an
+  `ImagePolicy` and `ImagePolicy.Allows` decides a reference. They are the
+  rules `sandbox.manager` holds a declared image to, so a caller that decides
+  with the deployment's list before `Create` gets the same answer. A malformed
+  list names every malformed entry at once; the zero `ImagePolicy` allows
+  nothing.
 - **The sentinels** live in `errors.go`. Callers match them with `errors.Is`.
 - **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath`,
   `CallPath` and `ScratchDir` and the function `SupervisorPath` live in
@@ -69,9 +77,10 @@ its own. For the supervisor program, read `pkg/sandbox/supervisor/AGENTS.md`.
 - **A backend registers through `NewModule`**, not through a module of its own
   making, so every backend delivers `Runtime` the same way and two backends
   enabled at once fail the startup.
-- **The types, the two interfaces, the sentinels and the constants are the
-  contract with a caller and a backend.** Adding a method, changing a signature
-  or renaming a field is incompatible for every implementation and caller.
+- **The types, the two interfaces, the image allow-list decision, the sentinels
+  and the constants are the contract with a caller and a backend.** Adding a
+  method, changing a signature or renaming a field is incompatible for every
+  implementation and caller.
 
 ## Running it
 

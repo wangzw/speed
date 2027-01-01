@@ -371,6 +371,22 @@ type EnsureResult struct {
     Arch  string // 计算实例的处理器架构，GOARCH 的写法
 }
 
+// NormalizeImage 把镜像引用补全为完整形式，即带上仓库主机、命名空间与标签，
+// 有摘要的保留摘要。格式不合答包裹 ErrInvalidRequest 的错误。
+func NormalizeImage(ref string) (string, error)
+
+// ImagePolicy 是解析之后的镜像允许清单，sandbox.manager 按它判定声明的镜像。
+// 零值不放行任何镜像。
+type ImagePolicy struct{ /* 字段不导出 */ }
+
+// ParseImagePolicy 按“声明的校验”里的规则解析允许清单。清单为空或含不合格式的
+// 项时答包裹 ErrInvalidConfig 的错误，不合格式的项逐条按序号与取值点名。
+func ParseImagePolicy(entries []string) (ImagePolicy, error)
+
+// Allows 先按 NormalizeImage 补全 ref，再判定清单是否放行它；ref 格式不合答
+// false 与包裹 ErrInvalidRequest 的错误。
+func (p ImagePolicy) Allows(ref string) (bool, error)
+
 // 状态变化的事件类型名。载荷含 sandbox_id，挂起的另含 reason。
 const (
     EventStateSuspended = "sandbox.state.suspended"
@@ -434,7 +450,7 @@ var (
 
 | 包 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
-| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，后端工厂与哨兵 | — |
+| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，镜像允许清单的判定 `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`，后端工厂与哨兵 | — |
 | `pkg/sandbox/supervisor` | 不登记 | 监督程序的源码，一个 `main` 包 | — |
 | `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | 排他 |
 | `pkg/sandbox/docker` | `sandbox.docker` | `Runtime`（Docker 后端，REQ-sandbox-073） | 排他 |
@@ -447,7 +463,7 @@ Kubernetes 后端（REQ-sandbox-074）尚未设计，不在本设计范围内，
 
 ### 声明的校验
 
-- `Image` 非空，先按容器镜像引用的惯例补全为完整形式，即带上仓库主机、命名空间与标签，再与配置 `images` 里的各条匹配，都不匹配答 `ErrImageNotAllowed`。清单项按完整形式书写：不含 `*` 的按整串相等匹配；以 `*` 结尾的按前缀匹配，`*` 须紧跟在 `/` 或 `:` 之后，前缀因此止于仓库主机、命名空间或镜像名的边界；单独一个 `*` 匹配任何镜像。清单必填：为空或含不合这些形式的项时，启动以 `ErrInvalidConfig` 失败，放行任何镜像须显式写一条 `*`。
+- `Image` 非空，先按容器镜像引用的惯例补全为完整形式，即带上仓库主机、命名空间与标签，再与配置 `images` 里的各条匹配，都不匹配答 `ErrImageNotAllowed`。清单项按完整形式书写：不含 `*` 的按整串相等匹配；以 `*` 结尾的按前缀匹配，`*` 须紧跟在 `/` 或 `:` 之后，前缀因此止于仓库主机、命名空间或镜像名的边界；单独一个 `*` 匹配任何镜像。清单必填：为空或含不合这些形式的项时，启动以 `ErrInvalidConfig` 失败，错误逐条点名不合格式的项；放行任何镜像须显式写一条 `*`。补全与匹配的规则由根包的 `NormalizeImage`、`ParseImagePolicy` 与 `ImagePolicy.Allows` 给出，本模块按它们判定，业务模块可以在创建之前以同一份清单自己判定（REQ-sandbox-092）。
 - `User.UID` 或 `User.GID` 为 0 时，配置 `allow-root` 为假即答 `ErrInvalidRequest`（REQ-sandbox-010）。
 - 每条挂载的 `Target` 是绝对路径且互不相同，一个 `Target` 可以落在另一条挂载之内，不得是 `/`，也不得与 `RecordDir`、`SupervisorDir` 或 `ScratchDir` 相同、在它们之内或是它们的上级；`SubPath` 指向目录或单个文件都可以；它是绝对路径答 `ErrInvalidRequest`，规整后经 `..` 越出源的根答 `ErrMountNotAllowed`。源名是否已声明、要挂的路径是否存在由后端在 `Ensure` 时判定，不满足答 `ErrMountNotAllowed`；本模块不代为建立要挂的路径。
 - `Ports` 里的端口号不为 0，协议为空、`tcp` 或 `udp`，端口与协议的组合不重复。
@@ -527,7 +543,7 @@ const (
 
 ### 对外接口
 
-- `Sandboxes`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath` 与全部哨兵，是与调用方及后端实现之间的接口。
+- `Sandboxes`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`，镜像允许清单的补全与匹配规则（`NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`）与全部哨兵，是与调用方及后端实现之间的接口。
 - `CallPath` 的调用方式与退出码，状态变化事件的类型名与载荷的字段，同样是接口。
 - 记录目录之内的文件布局，以及`sandbox.manager`与监督程序之间的调用约定，是本能力的内部约定，后端与调用方都不得依赖；`idle` 子命令例外，它不带版本号、不读请求，供后端用作计算实例的主进程。
 - 本包处于早期阶段，接口不做稳定性承诺（[ADR-no-stability-promise](../../adr/adr-no-stability-promise.md)）。
@@ -1187,7 +1203,7 @@ Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`、`WriteOptions`、`EnsureResult`、`CallHandler`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`、`CallPath`、`ScratchDir`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`、`EventStateSuspended`、`EventStateResumed`、`EventStateDestroyed`、`StateChanged`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
+| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`、`WriteOptions`、`EnsureResult`、`CallHandler`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`、`CallPath`、`ScratchDir`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`、`EventStateSuspended`、`EventStateResumed`、`EventStateDestroyed`、`StateChanged`；`pkg/sandbox/images.go` `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
 | 生命周期与命令 `sandbox.manager` | 已实现 | `pkg/sandbox/manager/module.go` `Module`；`pkg/sandbox/manager/config.go` `ModuleName` |
 | Docker 后端 `sandbox.docker` | 已实现 | `pkg/sandbox/docker/module.go` `ModuleName` |
 | 监督程序 `pkg/sandbox/supervisor` | 已实现 | `pkg/sandbox/supervisor/main.go` `main` |
@@ -1196,3 +1212,4 @@ Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ
 | 状态变化的事件 | 已实现 | `pkg/sandbox/manager/events.go` `stageStateEvent`；`pkg/sandbox/manager/suspend.go` `suspendLockedRow`；`pkg/sandbox/manager/resume.go` `writeEnsured`；`pkg/sandbox/manager/destroy.go` `dbDestroyer`；`pkg/sandbox/manager/reconcile_lost.go` `suspendLostInstance`；`pkg/sandbox/manager/reconcile_running.go` `ensurePublished` |
 | 沙箱的处理器架构 | 已实现 | `pkg/sandbox/docker/ensure.go` `imageArchitecture`、`ensureResult`；`pkg/sandbox/docker/prestart.go` `placeSupervisorCopy`；`pkg/sandbox/manager/resume.go` `writeEnsured` |
 | 归运行身份的私有目录 `ScratchDir` | 已实现 | `pkg/sandbox/docker/prestart.go` `giveScratchDirToIdentity` |
+| 镜像允许清单的判定 | 已实现 | `pkg/sandbox/images.go` `NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`；`pkg/sandbox/manager/config.go` `readConfig`；`pkg/sandbox/manager/declaration.go` `completeDeclaration`、`revalidateStoredDeclaration` |

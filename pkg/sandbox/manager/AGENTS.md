@@ -46,7 +46,6 @@ file records what a contributor to the package needs and does not restate it.
 | `lease.go` | `newLeaser`, the `leaser` and `heldLease` implementation |
 | `slots.go` | `newSlotKeeper`, the `slotKeeper` implementation |
 | `destroy.go` | `newDestroyer`, the `destroyer` implementation, which stages the destroyed event where a row becomes a tombstone, and the `Destroy` method |
-| `images.go` | `normalizeImage`, `imagePolicy`, `parseImagePolicy` |
 | `declaration.go` | the validation and completion of a declaration (a mount target may not overlap the record, supervisor or scratch directory), the same-key comparison, which includes `Calls`, and the re-validation of a stored row before it resumes |
 | `query.go` | the `Get` and `List` methods, the read of one live sandbox and the grouped read of label rows |
 | `suspend.go` | the `Suspend` method, which stages the suspended event |
@@ -111,8 +110,11 @@ The internal interfaces, each declared in `seams.go`:
 
 `config` carries the decoded and validated configuration: the image policy,
 `AllowRoot`, `ReconcileInterval`, and the supervisor file contents and digests
-keyed by `GOARCH`. `imagePolicy` is built by `parseImagePolicy` and queried with
-`allows`.
+keyed by `GOARCH`. The image policy is the root package's `sandbox.ImagePolicy`:
+`readConfig` builds it with `sandbox.ParseImagePolicy` and names the `images`
+item in front of the parser's error, and the declaration checks complete an
+image with `sandbox.NormalizeImage` and query the policy with `Allows`. The
+package keeps no image rule of its own.
 
 ## Assembly
 

@@ -1,7 +1,8 @@
-package manager
+package sandbox_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -47,16 +48,16 @@ func testNormalizeImageCompletes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := normalizeImage(tc.ref)
+			got, err := sandbox.NormalizeImage(tc.ref)
 			if err != nil {
-				t.Fatalf("normalizeImage(%q) failed: %v", tc.ref, err)
+				t.Fatalf("NormalizeImage(%q) failed: %v", tc.ref, err)
 			}
 			if got != tc.want {
-				t.Fatalf("normalizeImage(%q) = %q, want %q", tc.ref, got, tc.want)
+				t.Fatalf("NormalizeImage(%q) = %q, want %q", tc.ref, got, tc.want)
 			}
-			again, err := normalizeImage(got)
+			again, err := sandbox.NormalizeImage(got)
 			if err != nil || again != got {
-				t.Fatalf("normalizeImage is not idempotent: %q gave %q, %v", got, again, err)
+				t.Fatalf("NormalizeImage is not idempotent: %q gave %q, %v", got, again, err)
 			}
 		})
 	}
@@ -86,9 +87,9 @@ func testNormalizeImageRejects(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := normalizeImage(tc.ref)
+			got, err := sandbox.NormalizeImage(tc.ref)
 			if !errors.Is(err, sandbox.ErrInvalidRequest) {
-				t.Fatalf("normalizeImage(%q) = %q, %v, want an error wrapping ErrInvalidRequest", tc.ref, got, err)
+				t.Fatalf("NormalizeImage(%q) = %q, %v, want an error wrapping ErrInvalidRequest", tc.ref, got, err)
 			}
 		})
 	}
@@ -161,29 +162,102 @@ func testImagePolicyRejects(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseImagePolicy(tc.patterns)
+			_, err := sandbox.ParseImagePolicy(tc.patterns)
 			if !errors.Is(err, sandbox.ErrInvalidConfig) {
-				t.Fatalf("parseImagePolicy(%q) = %v, want an error wrapping ErrInvalidConfig", tc.patterns, err)
-			}
-			if !strings.Contains(err.Error(), "images") {
-				t.Fatalf("the error %q does not name images", err)
+				t.Fatalf("ParseImagePolicy(%q) = %v, want an error wrapping ErrInvalidConfig", tc.patterns, err)
 			}
 		})
 	}
 }
 
-func mustParseImagePolicy(t *testing.T, patterns ...string) imagePolicy {
+// TestParseImagePolicyReportsEveryMalformedEntry checks that a list with
+// several malformed entries fails with one error naming each of them by index
+// and value, and none of the well-formed ones.
+func TestParseImagePolicyReportsEveryMalformedEntry(t *testing.T) {
+	entries := []string{"docker.io/library/alpine:latest", "", "alpine", "ghcr.io/acme/*", "docker.io/*/x"}
+	_, err := sandbox.ParseImagePolicy(entries)
+	if !errors.Is(err, sandbox.ErrInvalidConfig) {
+		t.Fatalf("ParseImagePolicy(%q) = %v, want an error wrapping ErrInvalidConfig", entries, err)
+	}
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("the error %q does not carry one error per malformed entry", err)
+	}
+	if got := len(joined.Unwrap()); got != 3 {
+		t.Errorf("the error carries %d errors, want one per malformed entry, 3: %q", got, err)
+	}
+	for _, each := range joined.Unwrap() {
+		if !errors.Is(each, sandbox.ErrInvalidConfig) {
+			t.Errorf("the entry error %q does not wrap ErrInvalidConfig", each)
+		}
+	}
+	for i, entry := range entries {
+		named := strings.Contains(err.Error(), fmt.Sprintf("entry %d %q", i, entry))
+		malformed := i == 1 || i == 2 || i == 4
+		if named != malformed {
+			t.Errorf("entry %d %q named = %v, want %v, in %q", i, entry, named, malformed, err)
+		}
+	}
+}
+
+// TestImagePolicyAllowsCompletesTheReference checks that Allows completes a
+// short reference before matching it, and that a malformed reference is an
+// invalid request that not even the lone star allows.
+func TestImagePolicyAllowsCompletesTheReference(t *testing.T) {
+	p := mustParseImagePolicy(t, "docker.io/library/alpine:3.20", "ghcr.io/acme/*")
+	for _, tc := range []struct {
+		ref  string
+		want bool
+	}{
+		{"alpine:3.20", true},
+		{"library/alpine:3.20", true},
+		{"ghcr.io/acme/tool", true},
+		{"alpine", false},
+		{"busybox:3.20", false},
+	} {
+		got, err := p.Allows(tc.ref)
+		if err != nil || got != tc.want {
+			t.Errorf("Allows(%q) = %v, %v, want %v, nil", tc.ref, got, err, tc.want)
+		}
+	}
+
+	anyImage := mustParseImagePolicy(t, "*")
+	for _, ref := range []string{"", "Alpine", "alpine:"} {
+		got, err := anyImage.Allows(ref)
+		if got || !errors.Is(err, sandbox.ErrInvalidRequest) {
+			t.Errorf("Allows(%q) under \"*\" = %v, %v, want false and an error wrapping ErrInvalidRequest", ref, got, err)
+		}
+	}
+}
+
+// TestZeroImagePolicyAllowsNothing checks that the zero ImagePolicy allows no
+// image, short or complete.
+func TestZeroImagePolicyAllowsNothing(t *testing.T) {
+	var p sandbox.ImagePolicy
+	for _, ref := range []string{"alpine", "docker.io/library/alpine:latest", "ghcr.io/acme/tool:v1"} {
+		got, err := p.Allows(ref)
+		if got || err != nil {
+			t.Errorf("the zero policy Allows(%q) = %v, %v, want false, nil", ref, got, err)
+		}
+	}
+}
+
+func mustParseImagePolicy(t *testing.T, patterns ...string) sandbox.ImagePolicy {
 	t.Helper()
-	p, err := parseImagePolicy(patterns)
+	p, err := sandbox.ParseImagePolicy(patterns)
 	if err != nil {
-		t.Fatalf("parseImagePolicy(%q) failed: %v", patterns, err)
+		t.Fatalf("ParseImagePolicy(%q) failed: %v", patterns, err)
 	}
 	return p
 }
 
-func assertAllows(t *testing.T, p imagePolicy, full string, want bool) {
+func assertAllows(t *testing.T, p sandbox.ImagePolicy, ref string, want bool) {
 	t.Helper()
-	if got := p.allows(full); got != want {
-		t.Fatalf("allows(%q) = %v, want %v", full, got, want)
+	got, err := p.Allows(ref)
+	if err != nil {
+		t.Fatalf("Allows(%q) failed: %v", ref, err)
+	}
+	if got != want {
+		t.Fatalf("Allows(%q) = %v, want %v", ref, got, want)
 	}
 }

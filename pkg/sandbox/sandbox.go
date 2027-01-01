@@ -1,7 +1,8 @@
 // Package sandbox is the agent sandbox capability's interface package. It
 // carries the contract types, the Sandboxes interface a caller takes up, the
-// Runtime interface a backend implements, the sentinels, the in-instance path
-// constants and the audit event type names. It registers no module.
+// Runtime interface a backend implements, the image allow-list decision, the
+// sentinels, the in-instance path constants and the audit event type names. It
+// registers no module.
 package sandbox
 
 import (

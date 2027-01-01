@@ -51,7 +51,7 @@ type callsServer interface {
 
 // config is the decoded and validated configuration.
 type config struct {
-	Images    imagePolicy
+	Images    sandbox.ImagePolicy
 	AllowRoot bool
 	// ReconcileInterval at or below zero turns reconciliation off.
 	ReconcileInterval time.Duration

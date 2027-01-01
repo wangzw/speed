@@ -105,8 +105,8 @@ func TestConfigDefaults(t *testing.T) {
 	if got.ReconcileInterval != time.Minute {
 		t.Errorf("ReconcileInterval = %s, want 1m", got.ReconcileInterval)
 	}
-	if !got.Images.allows("docker.io/library/anything:latest") {
-		t.Error("images \"*\" does not allow an image")
+	if allowed, err := got.Images.Allows("docker.io/library/anything:latest"); err != nil || !allowed {
+		t.Errorf("images \"*\" does not allow an image: %v, %v", allowed, err)
 	}
 }
 
@@ -122,8 +122,8 @@ func TestConfigRejectsInvalid(t *testing.T) {
 		mutate func(s map[string]any)
 		key    string
 	}{
-		{"images absent", func(s map[string]any) { delete(s, "images") }, "images"},
-		{"images empty", func(s map[string]any) { s["images"] = []string{} }, "images"},
+		{"images absent", func(s map[string]any) { delete(s, "images") }, "sandbox.manager.images"},
+		{"images empty", func(s map[string]any) { s["images"] = []string{} }, "sandbox.manager.images"},
 		{"supervisor absent", func(s map[string]any) { delete(s, "supervisor") }, "sandbox.manager.supervisor"},
 		{"supervisor empty", func(s map[string]any) { s["supervisor"] = map[string]any{} }, "sandbox.manager.supervisor"},
 		{"unknown architecture", func(s map[string]any) {
@@ -201,19 +201,21 @@ func TestConfigReadsSupervisorFiles(t *testing.T) {
 	}
 }
 
-// TestConfigImagesDelegatesToPolicy checks that a malformed image pattern
-// fails the configuration with the same error as the image policy parser.
+// TestConfigImagesDelegatesToPolicy checks that malformed image patterns fail
+// the configuration with the image policy parser's error, every malformed
+// entry included, under the name of the images item.
 func TestConfigImagesDelegatesToPolicy(t *testing.T) {
 	t.Parallel()
+	entries := []string{"alpine:*foo", "*", "alpine"}
 	section := validSection(t)
-	section["images"] = []string{"alpine:*foo"}
+	section["images"] = entries
 	_, got := readConfig(configReader(t, section))
-	_, want := parseImagePolicy([]string{"alpine:*foo"})
+	_, want := sandbox.ParseImagePolicy(entries)
 	if want == nil {
-		t.Fatal("parseImagePolicy accepted the malformed entry")
+		t.Fatal("ParseImagePolicy accepted the malformed entries")
 	}
-	assertInvalidConfig(t, got, "images")
-	if got.Error() != want.Error() {
-		t.Errorf("error = %q, want parseImagePolicy's %q", got, want)
+	assertInvalidConfig(t, got, "sandbox.manager.images")
+	if wantText := "sandbox.manager.images: " + want.Error(); got.Error() != wantText {
+		t.Errorf("error = %q, want %q", got, wantText)
 	}
 }

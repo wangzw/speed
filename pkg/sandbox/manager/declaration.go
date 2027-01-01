@@ -12,18 +12,23 @@ import (
 
 // completeDeclaration validates d against the configuration and the backend's
 // capabilities and returns it in the form that is stored and compared: the
-// image completed by normalizeImage and an empty port protocol written as tcp.
+// image completed by sandbox.NormalizeImage and an empty port protocol written
+// as tcp.
 // Mounts, Target and SubPath included, are kept as declared. Mounts and a
 // non-empty Ports are copies; an empty Ports is returned as given. The error
 // wraps sandbox.ErrInvalidRequest, sandbox.ErrImageNotAllowed or
 // sandbox.ErrMountNotAllowed and never carries an environment value. Whether a
 // mount source is declared, or a path exists, is for the backend to decide.
 func completeDeclaration(d sandbox.Declaration, cfg config, caps sandbox.Capabilities) (sandbox.Declaration, error) {
-	image, err := normalizeImage(d.Image)
+	image, err := sandbox.NormalizeImage(d.Image)
 	if err != nil {
 		return sandbox.Declaration{}, err
 	}
-	if !cfg.Images.allows(image) {
+	allowed, err := cfg.Images.Allows(image)
+	if err != nil {
+		return sandbox.Declaration{}, err
+	}
+	if !allowed {
 		return sandbox.Declaration{}, fmt.Errorf("%w: image %q", sandbox.ErrImageNotAllowed, image)
 	}
 	d.Image = image
@@ -197,7 +202,11 @@ func portProtocol(p sandbox.Port) sandbox.Protocol {
 // needs a backend that still provides isolation. The error wraps the sentinel
 // Create answers for the same fault.
 func revalidateStoredDeclaration(row sandboxRow, cfg config, caps sandbox.Capabilities) error {
-	if !cfg.Images.allows(row.Image) {
+	allowed, err := cfg.Images.Allows(row.Image)
+	if err != nil {
+		return err
+	}
+	if !allowed {
 		return fmt.Errorf("%w: image %q", sandbox.ErrImageNotAllowed, row.Image)
 	}
 	if !cfg.AllowRoot && (row.UID == 0 || row.GID == 0) {
