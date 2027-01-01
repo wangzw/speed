@@ -12,6 +12,7 @@ import { TenantProfilePage } from './TenantProfilePage.js'
 import { OrganizationAdminOperationsProvider } from './organization-operations.js'
 import type { AdminTenantTransfer } from './organization-operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
+import { expectSubmitAtContentEdge } from '../test-utils/form-actions.js'
 import {
   createAdminOperations,
   makeAdminBackend,
@@ -176,6 +177,21 @@ describe('TenantProfilePage card spacing in Chromium', () => {
           cards[i]!.getBoundingClientRect().bottom
         expect(Math.abs(gap - step)).toBeLessThanOrEqual(0.5)
       }
+    })
+  }
+})
+
+describe('TenantProfilePage save placement in Chromium', () => {
+  for (const width of [390, 1512]) {
+    it(`ends the save control on the form's right edge at ${width}px`, async () => {
+      await page.viewport(width, VIEWPORT_HEIGHT)
+      renderPage()
+      const section = await ready()
+      const form = within(section)
+        .getByRole('button', { name: enUS.tenantProfile.form.save })
+        .closest('form')
+      expect(form).not.toBeNull()
+      expectSubmitAtContentEdge(form!)
     })
   }
 })

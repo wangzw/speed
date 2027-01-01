@@ -8,7 +8,7 @@ import { useState } from 'react'
 import type { FormEvent, ReactElement } from 'react'
 import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
-import { ActionButton, FORM_MAX_WIDTH, useActivationGuard } from '@speed/ui-kit'
+import { ActionButton, ActionRow, FORM_MAX_WIDTH, useActivationGuard } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   hasTenantProfileFieldErrors,
@@ -148,11 +148,11 @@ export function TenantProfileForm({
         error={errors.website !== undefined}
         helperText={helperOf('website')}
       />
-      <Box sx={{ display: 'flex', justifyContent: 'flex-start' }}>
+      <ActionRow sx={{ alignSelf: 'stretch' }}>
         <ActionButton type="submit" emphasis="primary" busy={saving}>
           {t('tenantProfile.form.save')}
         </ActionButton>
-      </Box>
+      </ActionRow>
     </Box>
   )
 }

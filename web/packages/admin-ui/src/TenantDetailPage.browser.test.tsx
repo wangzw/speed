@@ -12,6 +12,7 @@ import { AdminRouteTableProvider } from './internal/route-table.js'
 import type { AdminTenant } from './operations.js'
 import type { AdminRoute } from './route.js'
 import { renderWithProviders } from '../test-utils/render.js'
+import { expectSubmitAtContentEdge } from '../test-utils/form-actions.js'
 import {
   createAdminOperations,
   makeAdminBackend,
@@ -286,6 +287,25 @@ describe('TenantDetailPage card spacing in Chromium', () => {
       ).toBeLessThanOrEqual(0.5)
     }
   })
+})
+
+describe('TenantDetailPage profile save placement in Chromium', () => {
+  for (const viewport of [
+    { width: 1512, height: 982 },
+    { width: 390, height: 844 },
+  ] as const) {
+    it(`ends the profile save control on the form's right edge at ${viewport.width}x${viewport.height}`, async () => {
+      await page.viewport(viewport.width, viewport.height)
+      await renderOperatorDetail()
+      const form = within(
+        screen.getByRole('region', { name: zhCN.tenantProfile.form.title }),
+      )
+        .getByRole('button', { name: zhCN.tenantProfile.form.save })
+        .closest('form')
+      expect(form).not.toBeNull()
+      expectSubmitAtContentEdge(form!)
+    })
+  }
 })
 
 describe('TenantDetailPage lifecycle focus in Chromium', () => {
