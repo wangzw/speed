@@ -561,9 +561,47 @@ func TestMalformedDefaultsDocumentStopsTheStartup(t *testing.T) {
 	if !strings.Contains(err.Error(), defaultsDocument) {
 		t.Fatalf("the rejection reads %q, which does not name the defaults document", err)
 	}
-	var ke *KeyError
-	if errors.As(err, &ke) {
+	if ke, ok := errors.AsType[*KeyError](err); ok {
 		t.Fatalf("an unparsable defaults document carried %+v, want no *KeyError", ke)
+	}
+}
+
+// TestDefaultsDocumentReportsEveryKeyProblem checks that a defaults document
+// mixing an unknown key, a key the primary source may not give and a path
+// written twice is refused once, with every problem on the default layer.
+func TestDefaultsDocumentReportsEveryKeyProblem(t *testing.T) {
+	_, err := loadDefaults(t, yamlParser(map[string]any{
+		"cache": map[string]any{
+			"aaa-unknown": "x",
+			"addr":        "nested:1",
+			"ttl":         "1m",
+		},
+		"cache.addr": "flat:1",
+	}), map[string]Item{"ttl": flagOnlyItem("cache-ttl")}, withDefaults("yaml", "ignored"))
+	problems := keyProblems(t, err)
+	want := []string{"cache.aaa-unknown", "cache.ttl", "cache.addr"}
+	if got := keyProblemPaths(problems); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reported paths are %v, want %v", got, want)
+	}
+	for _, ke := range problems {
+		if ke.Layer != LayerDefault {
+			t.Errorf("KeyError %q carries layer %v, want LayerDefault", ke.Path, ke.Layer)
+		}
+	}
+	if !errors.Is(err, ErrUnknownKey) || !errors.Is(err, ErrMalformedConfig) {
+		t.Errorf("the failure %v must match both ErrUnknownKey and ErrMalformedConfig", err)
+	}
+}
+
+// TestDefaultsDocumentSingleKeyProblemStaysBareKeyError checks that one key
+// problem in a defaults document is the *KeyError itself, not a join.
+func TestDefaultsDocumentSingleKeyProblemStaysBareKeyError(t *testing.T) {
+	_, err := loadDefaults(t, yamlParser(map[string]any{
+		"cache": map[string]any{"unknown-setting": "x"},
+	}), nil, withDefaults("yaml", "ignored"))
+	ke := bareKeyProblem(t, err)
+	if ke.Path != "cache.unknown-setting" || ke.Layer != LayerDefault {
+		t.Errorf("got path %q layer %v, want cache.unknown-setting on LayerDefault", ke.Path, ke.Layer)
 	}
 }
 

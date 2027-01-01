@@ -23,7 +23,9 @@ var (
 	ErrSourceUnavailable = errors.New("config: primary source could not be read")
 	// ErrMalformedConfig reports data the selected format could not parse, and
 	// data that parses but gives one path twice. The path given twice is
-	// returned inside a *KeyError; a parse failure is not.
+	// returned inside a *KeyError; a parse failure is not. The primary source
+	// and the host defaults document report every path given twice in one go,
+	// together with their other key problems, each in a *KeyError of its own.
 	ErrMalformedConfig = errors.New("config: primary source could not be parsed")
 	// ErrConfigConflict reports a conflict between two declarations, found while
 	// the manifest was collected.
@@ -46,7 +48,8 @@ var (
 	ErrUnknownCommand = errors.New("config: unknown command")
 	// ErrUnknownKey reports a key the primary source or the command line is not
 	// allowed to give. The environment layer does not raise it. This package
-	// returns it inside a *KeyError.
+	// returns it inside a *KeyError. The primary source and the host defaults
+	// document report every such key in one go, each in a *KeyError of its own.
 	ErrUnknownKey = errors.New("config: source gave a key it does not accept")
 	// ErrTypeMismatch reports a value that cannot be converted to the type of the
 	// target field. This package returns it inside a *KeyError.
@@ -65,7 +68,10 @@ var (
 // none. Err is the whole error the failure site returns without it, so the
 // error text and the errors.Is results are Err's. Decode returns an errors.Join
 // of one *KeyError per failing leaf in field order; errors.As finds the first
-// one, and a caller that wants every failure walks Unwrap() []error.
+// one, and a caller that wants every failure walks Unwrap() []error. Validating
+// the primary source or the host defaults document reports every key-level
+// problem of the document the same way, except that a single problem is
+// returned as its *KeyError without a join.
 type KeyError struct {
 	// Path is the path of the key: the full path a reader's Decode uses, or
 	// for a client command the leaf path relative to the carrier struct, on

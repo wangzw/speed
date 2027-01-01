@@ -247,6 +247,31 @@ func TestPrimaryValueTypeMismatch(t *testing.T) {
 	}
 }
 
+// TestDecodeKeepsTheLeavesThatDecoded checks that a carrier with one illegal
+// leaf still receives the values of the leaves that decoded, and that the
+// failing leaf alone is reported.
+func TestDecodeKeepsTheLeavesThatDecoded(t *testing.T) {
+	l := cacheLoader(t, nil)
+	if err := givePrimary(t, l, map[string]any{"cache": map[string]any{"addr": "redis:1", "ttl": "abc"}}); err != nil {
+		t.Fatalf("applying the primary source failed: %v", err)
+	}
+	opts := cacheOptions{Addr: "untouched", TTL: time.Hour}
+	err := l.Reader().Decode("cache", &opts)
+	problems := keyProblems(t, err)
+	if got, want := keyProblemPaths(problems), []string{"cache.ttl"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reported paths are %v, want %v", got, want)
+	}
+	if !errors.Is(err, ErrTypeMismatch) {
+		t.Errorf("the failure %v does not match ErrTypeMismatch", err)
+	}
+	if opts.Addr != "redis:1" {
+		t.Errorf("the legal leaf addr decoded to %q, want the primary value %q", opts.Addr, "redis:1")
+	}
+	if opts.Labels["tier"] != "hot" {
+		t.Errorf("the legal leaf labels decoded to %v, want the default tier hot", opts.Labels)
+	}
+}
+
 // TestProvenanceRecordsLayer checks that provenance records layer.
 func TestProvenanceRecordsLayer(t *testing.T) {
 	l := cacheLoader(t, nil)
@@ -410,6 +435,191 @@ func TestPrimaryDocumentKeyFailuresCarryKeyError(t *testing.T) {
 	}
 }
 
+// keyProblems returns the members of a joined document validation failure,
+// each as the *KeyError its chain carries. It fails the test when the error is
+// not a join or a member carries no *KeyError.
+func keyProblems(t *testing.T, err error) []*KeyError {
+	t.Helper()
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("the failure %v (%T) is not a joined error", err, err)
+	}
+	var out []*KeyError
+	for _, member := range joined.Unwrap() {
+		var ke *KeyError
+		if !errors.As(member, &ke) {
+			t.Fatalf("the member %v (%T) carries no *KeyError", member, member)
+		}
+		out = append(out, ke)
+	}
+	return out
+}
+
+// bareKeyProblem returns the *KeyError of a failure that must be one key
+// problem returned as it is, not wrapped in a join.
+func bareKeyProblem(t *testing.T, err error) *KeyError {
+	t.Helper()
+	if _, joined := err.(interface{ Unwrap() []error }); joined {
+		t.Fatalf("one key problem returned the join %v, want the *KeyError itself", err)
+	}
+	var ke *KeyError
+	if !errors.As(err, &ke) {
+		t.Fatalf("the failure %v (%T) carries no *KeyError", err, err)
+	}
+	if err.Error() != ke.Error() {
+		t.Fatalf("the failure reads %q, which is not the *KeyError's own %q", err, ke)
+	}
+	return ke
+}
+
+func keyProblemPaths(problems []*KeyError) []string {
+	paths := make([]string, len(problems))
+	for i, ke := range problems {
+		paths[i] = ke.Path
+	}
+	return paths
+}
+
+func flagOnlyItem(flag string) Item {
+	return Item{Origins: OriginFlag, FlagName: flag}
+}
+
+// TestPrimaryReportsEveryUnknownKey checks that a primary document with
+// several keys no module declares is refused once, naming each of them.
+func TestPrimaryReportsEveryUnknownKey(t *testing.T) {
+	err := givePrimary(t, cacheLoader(t, nil), map[string]any{
+		"cache":   map[string]any{"unknown-setting": "x"},
+		"another": "y",
+	})
+	problems := keyProblems(t, err)
+	if got, want := keyProblemPaths(problems), []string{"another", "cache.unknown-setting"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reported paths are %v, want %v", got, want)
+	}
+	for _, ke := range problems {
+		if ke.Layer != LayerPrimary {
+			t.Errorf("KeyError %q carries layer %v, want LayerPrimary", ke.Path, ke.Layer)
+		}
+	}
+	if !errors.Is(err, ErrUnknownKey) {
+		t.Errorf("the failure %v does not match ErrUnknownKey", err)
+	}
+}
+
+// TestPrimaryReportsEveryKeyNotAcceptedFromPrimary checks that every item the
+// primary source may not give is reported, not only the first.
+func TestPrimaryReportsEveryKeyNotAcceptedFromPrimary(t *testing.T) {
+	l := cacheLoader(t, map[string]Item{
+		"addr": flagOnlyItem("cache-addr"),
+		"ttl":  flagOnlyItem("cache-ttl"),
+	})
+	err := givePrimary(t, l, map[string]any{"cache": map[string]any{"addr": "redis:6379", "ttl": "1m"}})
+	problems := keyProblems(t, err)
+	if got, want := keyProblemPaths(problems), []string{"cache.addr", "cache.ttl"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reported paths are %v, want %v", got, want)
+	}
+	if !errors.Is(err, ErrUnknownKey) {
+		t.Errorf("the failure %v does not match ErrUnknownKey", err)
+	}
+	for _, ke := range problems {
+		if !strings.Contains(ke.Error(), "does not accept from the primary source") {
+			t.Errorf("the member %q reads %q, which does not say the primary source may not give it", ke.Path, ke)
+		}
+	}
+}
+
+// TestPrimaryReportsEveryPathGivenTwice checks that every path written in two
+// spellings is reported with both spellings.
+func TestPrimaryReportsEveryPathGivenTwice(t *testing.T) {
+	err := givePrimary(t, cacheLoader(t, nil), map[string]any{
+		"cache":      map[string]any{"addr": "nested:1", "ttl": "1m"},
+		"cache.ttl":  "2m",
+		"cache.addr": "flat:1",
+	})
+	problems := keyProblems(t, err)
+	if got, want := keyProblemPaths(problems), []string{"cache.addr", "cache.ttl"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reported paths are %v, want %v", got, want)
+	}
+	for _, ke := range problems {
+		leaf := strings.TrimPrefix(ke.Path, "cache.")
+		want := [][]string{{"cache", leaf}, {ke.Path}}
+		if !reflect.DeepEqual(ke.Spelled, want) {
+			t.Errorf("KeyError %q carries spellings %v, want %v", ke.Path, ke.Spelled, want)
+		}
+	}
+	if !errors.Is(err, ErrMalformedConfig) {
+		t.Errorf("the failure %v does not match ErrMalformedConfig", err)
+	}
+}
+
+// TestPrimaryReportsMixedKeyProblemsInOrder checks that the three kinds of key
+// problem are reported together, in the order the document is walked.
+func TestPrimaryReportsMixedKeyProblemsInOrder(t *testing.T) {
+	l := cacheLoader(t, map[string]Item{"ttl": flagOnlyItem("cache-ttl")})
+	err := givePrimary(t, l, map[string]any{
+		"cache": map[string]any{
+			"aaa-unknown": "x",
+			"addr":        "nested:1",
+			"ttl":         "1m",
+		},
+		"cache.addr": "flat:1",
+		"zzz":        "y",
+	})
+	problems := keyProblems(t, err)
+	want := []string{"cache.aaa-unknown", "cache.ttl", "cache.addr", "zzz"}
+	if got := keyProblemPaths(problems); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reported paths are %v, want %v", got, want)
+	}
+	if !errors.Is(err, ErrUnknownKey) || !errors.Is(err, ErrMalformedConfig) {
+		t.Errorf("the failure %v must match both ErrUnknownKey and ErrMalformedConfig", err)
+	}
+	var first *KeyError
+	if !errors.As(err, &first) || first.Path != want[0] {
+		t.Errorf("errors.As found %+v, want the first problem %q", first, want[0])
+	}
+	if len(problems[2].Spelled) != 2 {
+		t.Errorf("the duplicate member carries spellings %v, want two", problems[2].Spelled)
+	}
+}
+
+// TestPrimarySingleKeyProblemStaysBareKeyError checks that one key problem is
+// returned as the *KeyError itself, not wrapped in a join.
+func TestPrimarySingleKeyProblemStaysBareKeyError(t *testing.T) {
+	err := givePrimary(t, cacheLoader(t, nil), map[string]any{
+		"cache": map[string]any{"unknown-setting": "x"},
+	})
+	ke := bareKeyProblem(t, err)
+	if ke.Path != "cache.unknown-setting" {
+		t.Errorf("KeyError.Path = %q, want cache.unknown-setting", ke.Path)
+	}
+}
+
+// TestPrimaryKeyProblemsKeepSensitiveValuesOut checks that each member of a
+// joined failure is redacted on its own and none of them prints a value.
+func TestPrimaryKeyProblemsKeepSensitiveValuesOut(t *testing.T) {
+	l := cacheLoader(t, map[string]Item{
+		"addr": {Origins: OriginFlag, FlagName: "cache-addr", Sensitive: true, Description: "the cache address"},
+		"ttl":  {Sensitive: true, Description: "the cache ttl"},
+	})
+	err := givePrimary(t, l, map[string]any{
+		"cache":     map[string]any{"addr": "s3cret-one:1", "ttl": "s3cret-two"},
+		"cache.ttl": "s3cret-three",
+	})
+	problems := keyProblems(t, err)
+	if len(problems) != 2 {
+		t.Fatalf("got %d members (%v), want 2", len(problems), err)
+	}
+	for _, ke := range problems {
+		if !ke.Redacted {
+			t.Errorf("KeyError %q is not redacted", ke.Path)
+		}
+	}
+	for _, leak := range []string{"s3cret-one", "s3cret-two", "s3cret-three"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("the failure text %q leaks %q", err, leak)
+		}
+	}
+}
+
 // TestUnparsablePrimarySourceCarriesNoKeyError checks that a primary document
 // the parser refuses is ErrMalformedConfig and not a *KeyError.
 func TestUnparsablePrimarySourceCarriesNoKeyError(t *testing.T) {
@@ -430,8 +640,7 @@ func TestUnparsablePrimarySourceCarriesNoKeyError(t *testing.T) {
 	if !errors.Is(err, ErrMalformedConfig) {
 		t.Fatalf("an unparsable primary source returned %v, want ErrMalformedConfig", err)
 	}
-	var ke *KeyError
-	if errors.As(err, &ke) {
+	if ke, ok := errors.AsType[*KeyError](err); ok {
 		t.Fatalf("an unparsable primary source carried %+v, want no *KeyError", ke)
 	}
 }
