@@ -160,6 +160,13 @@ func TestSettingsDeclareFiveItems(t *testing.T) {
 	if len(schema.Items) != len(want) {
 		t.Errorf("the schema declares %d items, want %d", len(schema.Items), len(want))
 	}
+	bounds := map[string][2]time.Duration{
+		"converge-interval": {minConvergeInterval, maxConvergeInterval},
+		"lease-duration":    {minLeaseDuration, maxLeaseDuration},
+		"helper-retry":      {0, maxHelperRetry},
+		"liveness-interval": {minLivenessInterval, maxLivenessInterval},
+		"write-timeout":     {minWriteTimeout, maxWriteTimeout},
+	}
 	for _, name := range want {
 		item, ok := schema.Items[name]
 		if !ok {
@@ -168,6 +175,11 @@ func TestSettingsDeclareFiveItems(t *testing.T) {
 		}
 		if item.Description == "" || item.Domain.Rule() == "" {
 			t.Errorf("%s declares no description or no domain rule", name)
+		}
+		lo, hi := item.Domain.Bounds()
+		if item.Domain.Kind() != settings.RuleDurationsBetween || lo != bounds[name][0] || hi != bounds[name][1] {
+			t.Errorf("%s is a %q rule with bounds %v and %v, want durations-between %v and %v",
+				name, item.Domain.Kind(), lo, hi, bounds[name][0], bounds[name][1])
 		}
 		if item.TenantAccess != settings.TenantNone {
 			t.Errorf("%s declares a tenant surface, want none", name)

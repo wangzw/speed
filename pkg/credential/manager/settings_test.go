@@ -149,6 +149,24 @@ func TestSettingsDeclareThirteenItems(t *testing.T) {
 	if len(schema.Items) != len(want) {
 		t.Errorf("the schema declares %d items, want %d", len(schema.Items), len(want))
 	}
+	const ruleKey = "credential.manager.renew-before.rule"
+	structured := map[string]struct {
+		kind   settings.RuleKind
+		lo, hi any
+	}{
+		"renew-interval":         {settings.RuleDurationsBetween, 10 * time.Second, time.Hour},
+		"renew-timeout":          {settings.RuleDurationsBetween, time.Second, 10 * time.Minute},
+		"refresh-timeout":        {settings.RuleDurationsBetween, 10 * time.Second, 30 * time.Minute},
+		"lease-duration":         {settings.RuleDurationsBetween, 10 * time.Second, time.Hour},
+		"scan-interval":          {settings.RuleDurationsBetween, 10 * time.Second, time.Hour},
+		"auth-session-ttl":       {settings.RuleDurationsBetween, time.Minute, time.Hour},
+		"use-idle-after":         {settings.RuleDurationsAtLeast, time.Duration(0), nil},
+		"expiry-notice":          {settings.RuleDurationsAtLeast, time.Duration(0), nil},
+		"revoke-attempts":        {settings.RuleIntegersAtLeast, int64(1), nil},
+		"tenant-max-credentials": {settings.RuleIntegersAtLeast, int64(0), nil},
+		"user-max-credentials":   {settings.RuleIntegersAtLeast, int64(0), nil},
+		"snapshot-limit":         {settings.RuleBytesAtLeast, int64(1), nil},
+	}
 	for _, name := range want {
 		item, ok := schema.Items[name]
 		if !ok {
@@ -160,6 +178,19 @@ func TestSettingsDeclareThirteenItems(t *testing.T) {
 		}
 		if item.TenantAccess != settings.TenantNone {
 			t.Errorf("%s declares a tenant surface, want none", name)
+		}
+		if name == "renew-before" {
+			if item.Domain.Kind() != settings.RuleText || item.RuleKey != ruleKey {
+				t.Errorf("renew-before is a %q rule with the key %q, want a text rule with %q",
+					item.Domain.Kind(), item.RuleKey, ruleKey)
+			}
+			continue
+		}
+		wantRule := structured[name]
+		lo, hi := item.Domain.Bounds()
+		if item.Domain.Kind() != wantRule.kind || lo != wantRule.lo || hi != wantRule.hi || item.RuleKey != "" {
+			t.Errorf("%s is a %q rule with bounds %v and %v and the key %q, want %q with %v and %v and no key",
+				name, item.Domain.Kind(), lo, hi, item.RuleKey, wantRule.kind, wantRule.lo, wantRule.hi)
 		}
 	}
 	if schema.Namespace != "credential.manager" || len(schema.Mounts) != 1 || schema.Mounts[0].Path != "" {

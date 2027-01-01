@@ -82,21 +82,21 @@ func settingsSchema() settings.Schema {
 			"converge-interval": settingItem(convergeIntervalPath,
 				"how often the convergence loop runs; read again after each interval, so a change "+
 					"takes effect from the next round",
-				settings.DomainOf("the durations from ten seconds to one hour", convergeIntervalInDomain)),
+				settings.DurationsBetween(minConvergeInterval, maxConvergeInterval, convergeIntervalInDomain)),
 			"lease-duration": settingItem(leaseDurationPath,
 				"the period of one lease on an environment; read at every acquisition",
-				settings.DomainOf("the durations from ten seconds to one hour", leaseDurationInDomain)),
+				settings.DurationsBetween(minLeaseDuration, maxLeaseDuration, leaseDurationInDomain)),
 			"helper-retry": settingItem(helperRetryPath,
 				"how long a helper program that cannot reach the platform retries, written into its "+
 					"configuration file, where zero means no retry; read when the file is next written",
-				settings.DomainOf("zero or a duration up to thirty minutes", helperRetryInDomain)),
+				settings.DurationsBetween(0, maxHelperRetry, helperRetryInDomain)),
 			"liveness-interval": settingItem(livenessIntervalPath,
 				"how often the liveness check runs; read again after each interval, so a change "+
 					"takes effect from the next check",
-				settings.DomainOf("the durations from one minute to twenty-four hours", livenessIntervalInDomain)),
+				settings.DurationsBetween(minLivenessInterval, maxLivenessInterval, livenessIntervalInDomain)),
 			"write-timeout": settingItem(writeTimeoutPath,
 				"the time limit of one call to a carrier; read at every call",
-				settings.DomainOf("the durations from one second to ten minutes", writeTimeoutInDomain)),
+				settings.DurationsBetween(minWriteTimeout, maxWriteTimeout, writeTimeoutInDomain)),
 		},
 	}
 }

@@ -52,7 +52,11 @@ func TestSettingsDeclareTheirTexts(t *testing.T) {
 		if item.DescriptionKey != key+".description" {
 			t.Errorf("%s has description key %q, want %q", key, item.DescriptionKey, key+".description")
 		}
-		for _, text := range []string{item.TitleKey, item.DescriptionKey} {
+		texts := []string{item.TitleKey, item.DescriptionKey}
+		if item.RuleKey != "" {
+			texts = append(texts, item.RuleKey)
+		}
+		for _, text := range texts {
 			if en[text] == "" {
 				t.Errorf("the English catalog carries no non-empty entry for %q", text)
 			}
@@ -68,10 +72,13 @@ func TestSettingsDeclareTheirTexts(t *testing.T) {
 // without an owner.
 func TestLocaleKeysAreAllDeclared(t *testing.T) {
 	declared := map[string]bool{}
-	for name := range settingsSchema().Items {
+	for name, item := range settingsSchema().Items {
 		key := settingsNamespace + "." + name
 		declared[key+".title"] = true
 		declared[key+".description"] = true
+		if item.RuleKey != "" {
+			declared[item.RuleKey] = true
+		}
 	}
 	for _, term := range vocabulary().Actions {
 		declared[term.TitleKey] = true
