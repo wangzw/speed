@@ -56,7 +56,7 @@ async function fill(
   }
   for (const [field, value] of Object.entries(values)) {
     const label = orgZh.fields[field as keyof typeof orgZh.fields]
-    const input = screen.getByLabelText(label)
+    const input = screen.getByRole('textbox', { name: label })
     await user.clear(input)
     if (value !== '') {
       await user.type(input, value)
@@ -79,7 +79,7 @@ describe('TenantCreatePage', () => {
 
     expect(createTenant).not.toHaveBeenCalled()
     expect(
-      screen.getByLabelText(orgZh.fields.displayName),
+      screen.getByRole('textbox', { name: orgZh.fields.displayName }),
     ).toHaveAccessibleDescription(orgZh.validation.required)
   })
 
@@ -90,10 +90,10 @@ describe('TenantCreatePage', () => {
       operations,
     })
 
-    await user.type(screen.getByLabelText(orgZh.fields.name), 'admin')
+    await user.type(screen.getByRole('textbox', { name: orgZh.fields.name }), 'admin')
 
     expect(
-      screen.getByLabelText(orgZh.fields.name),
+      screen.getByRole('textbox', { name: orgZh.fields.name }),
     ).toHaveAccessibleDescription(orgZh.validation.nameReserved)
   })
 
@@ -174,8 +174,8 @@ describe('TenantCreatePage', () => {
     expect(
       await screen.findByText(zhCN.errors.org.organization_limit),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText(orgZh.fields.name)).toHaveValue('acme')
-    expect(screen.getByLabelText(orgZh.fields.displayName)).toHaveValue(
+    expect(screen.getByRole('textbox', { name: orgZh.fields.name })).toHaveValue('acme')
+    expect(screen.getByRole('textbox', { name: orgZh.fields.displayName })).toHaveValue(
       'Acme Ltd',
     )
   })
@@ -206,7 +206,7 @@ describe('TenantCreatePage', () => {
     await fill(user, { name: 'g4demo', displayName: '演示组织' })
     await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
 
-    const name = screen.getByLabelText(orgZh.fields.name)
+    const name = screen.getByRole('textbox', { name: orgZh.fields.name })
     await waitFor(() => {
       expect(name).toHaveAttribute('aria-invalid', 'true')
     })
@@ -232,7 +232,7 @@ describe('TenantCreatePage', () => {
     await fill(user)
     await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
 
-    const name = screen.getByLabelText(orgZh.fields.name)
+    const name = screen.getByRole('textbox', { name: orgZh.fields.name })
     await waitFor(() => {
       expect(name).toHaveAttribute('aria-invalid', 'true')
     })
@@ -258,7 +258,7 @@ describe('TenantCreatePage', () => {
     await fill(user)
     await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
 
-    const name = screen.getByLabelText(orgZh.fields.name)
+    const name = screen.getByRole('textbox', { name: orgZh.fields.name })
     await waitFor(() => {
       expect(name).toHaveAttribute('aria-invalid', 'true')
     })
@@ -279,7 +279,7 @@ describe('TenantCreatePage', () => {
 
     await fill(user)
     await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
-    const name = screen.getByLabelText(orgZh.fields.name)
+    const name = screen.getByRole('textbox', { name: orgZh.fields.name })
     await waitFor(() => {
       expect(name).toHaveAttribute('aria-invalid', 'true')
     })
@@ -378,7 +378,7 @@ describe('TenantCreatePage', () => {
       })
 
       await fill(user)
-      const name = screen.getByLabelText(orgZh.fields.name)
+      const name = screen.getByRole('textbox', { name: orgZh.fields.name })
       const submit = screen.getByRole('button', {
         name: zhCN.tenants.create.submit,
       })
