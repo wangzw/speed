@@ -328,6 +328,7 @@ export function TenantOwnership({
       >
         <ActionButton
           type="button"
+          emphasis="moderate"
           busy={request.isPending}
           unavailable={
             pending !== null || (feedback.pending && !request.isPending)

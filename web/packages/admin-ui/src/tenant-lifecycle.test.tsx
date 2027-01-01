@@ -189,6 +189,27 @@ describe('TenantLifecycleActions', () => {
     await waitFor(() => expect(pendingReads).toHaveBeenCalledTimes(1))
   })
 
+  it('outlines the transfer entry in the primary role', async () => {
+    const pendingReads = vi.fn(() => Promise.resolve(null))
+    const operations = createAdminOperations(
+      makeAdminBackend({ getPendingTenantOwner: pendingReads }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(
+      <TenantLifecycleActions tenant={acme} onSuccess={vi.fn()} onFailure={vi.fn()} />,
+      { operations },
+    )
+    const transfer = screen.getByRole('button', {
+      name: fill(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
+    })
+    expect(transfer).toHaveClass(
+      buttonClasses.outlined,
+      buttonClasses.colorPrimary,
+    )
+    expect(transfer).not.toHaveClass(buttonClasses.text)
+    await waitFor(() => expect(pendingReads).toHaveBeenCalledTimes(1))
+  })
+
   it('marks the page behind the transfer dialog inert', async () => {
     const user = userEvent.setup()
     const operations = createAdminOperations(makeAdminBackend())

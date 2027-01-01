@@ -717,6 +717,21 @@ describe('TenantProfilePage ownership', () => {
     expect(transfer).toHaveFocus()
   })
 
+  it('outlines the transfer control in the primary role', async () => {
+    attachAccount(OWNER)
+    renderPage({ profile: ownerProfile() })
+    await ready()
+
+    const transfer = await screen.findByRole('button', {
+      name: zhCN.tenantProfile.ownership.transfer.button,
+    })
+    expect(transfer).toHaveClass(
+      buttonClasses.outlined,
+      buttonClasses.colorPrimary,
+    )
+    expect(transfer).not.toHaveClass(buttonClasses.text)
+  })
+
   it('keeps focus on the delete control while the delete is in flight', async () => {
     const user = userEvent.setup()
     attachAccount(OWNER)

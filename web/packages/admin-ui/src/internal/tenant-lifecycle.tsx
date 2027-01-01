@@ -297,6 +297,7 @@ export function TenantLifecycleActions({
       >
         <ActionButton
           type="button"
+          emphasis="moderate"
           size="small"
           aria-label={t('tenantLifecycle.transferAria', { name: tenant.name })}
           unavailable={remove.isPending || cancel.isPending || pending !== null}
