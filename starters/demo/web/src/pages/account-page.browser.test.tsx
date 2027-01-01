@@ -119,6 +119,86 @@ describe('account page block rail in Chromium', () => {
   }
 })
 
+function contentLeft(section: HTMLElement): number {
+  const style = getComputedStyle(section)
+  return (
+    section.getBoundingClientRect().left +
+    parseFloat(style.borderLeftWidth) +
+    parseFloat(style.paddingLeft)
+  )
+}
+
+function expectAtContentEdge(label: string, element: Element, edge: number): void {
+  const left = element.getBoundingClientRect().left
+  expect(
+    Math.abs(left - edge),
+    `${label} at ${left}px, card content edge at ${edge}px`,
+  ).toBeLessThanOrEqual(0.5)
+}
+
+describe('account page blocks below sm in Chromium', () => {
+  it('starts each profile block description and first item at the card content edge at 390x844', async () => {
+    await page.viewport(390, 844)
+    bindRequestFn(createBackend('data'))
+    window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.profile)
+    renderDemoApp({
+      session: createTestSession(
+        authenticatedSnapshot({ features: readyFeatures() }),
+      ),
+    })
+    await waitForSettledPane('profile')
+
+    const blocks = [
+      {
+        title: demoEnUS.account.blocks.identity,
+        description: demoEnUS.account.blockDescriptions.identity,
+      },
+      {
+        title: demoEnUS.account.rows.label.email,
+        description: demoEnUS.account.blockDescriptions.email,
+      },
+    ]
+    for (const { title, description } of blocks) {
+      const section = screen.getByRole('region', { name: title })
+      const edge = contentLeft(section)
+      const header = section.firstElementChild as HTMLElement
+      expectAtContentEdge(
+        `${title} description`,
+        within(header).getByText(description),
+        edge,
+      )
+      const content = section.lastElementChild as HTMLElement
+      expectAtContentEdge(
+        `${title} first item`,
+        content.firstElementChild as HTMLElement,
+        edge,
+      )
+    }
+  })
+
+  it('puts the password row action under its description at 390x844', async () => {
+    await page.viewport(390, 844)
+    bindRequestFn(createBackend('data'))
+    window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.security)
+    renderDemoApp({
+      session: createTestSession(
+        authenticatedSnapshot({ features: readyFeatures() }),
+      ),
+    })
+
+    const row = await screen.findByRole('region', { name: PASSWORD_TITLE })
+    const description = within(row).getByText(demoEnUS.account.security.password)
+    const action = within(row).getByTestId('security-row-password')
+    const descriptionBottom = description.getBoundingClientRect().bottom
+    const actionTop = action.getBoundingClientRect().top
+    expect(
+      actionTop,
+      `action top at ${actionTop}px, description bottom at ${descriptionBottom}px`,
+    ).toBeGreaterThanOrEqual(descriptionBottom - 0.5)
+    expectAtContentEdge('password description', description, contentLeft(row))
+  })
+})
+
 interface FrameCase {
   readonly width: number
   readonly height: number

@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Theme } from '@mui/material/styles'
+import type { SxProps, Theme } from '@mui/material/styles'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
@@ -96,6 +96,58 @@ function titleRailInset(theme: Theme): string {
   return `calc(2rem + ${theme.spacing(2)})`
 }
 
+interface BlockHeadingParts {
+  readonly icon: boolean
+  readonly description: boolean
+  readonly action: boolean
+}
+
+function blockHeadingAreas(parts: BlockHeadingParts, wide: boolean): string {
+  const stacked = [
+    ...(parts.description ? ['description'] : []),
+    ...(parts.action ? ['action'] : []),
+  ]
+  const rows = wide
+    ? ['title', ...(parts.description ? ['description'] : [])].map((area) =>
+        [...(parts.icon ? ['icon'] : []), area, ...(parts.action ? ['action'] : [])].join(' '),
+      )
+    : [
+        parts.icon ? 'icon title' : 'title',
+        ...stacked.map((area) => (parts.icon ? `${area} ${area}` : area)),
+      ]
+  return rows.map((row) => `"${row}"`).join(' ')
+}
+
+function blockHeadingSx(parts: BlockHeadingParts): SxProps<Theme> {
+  const rail = parts.icon ? '2rem ' : ''
+  return {
+    display: 'grid',
+    gridTemplateColumns: {
+      xs: `${rail}minmax(0, 1fr)`,
+      sm: `${rail}minmax(0, 1fr)${parts.action ? ' auto' : ''}`,
+    },
+    gridTemplateAreas: {
+      xs: blockHeadingAreas(parts, false),
+      sm: blockHeadingAreas(parts, true),
+    },
+    columnGap: 2,
+    alignItems: 'center',
+  }
+}
+
+const BLOCK_ACTION_SX: SxProps<Theme> = {
+  gridArea: 'action',
+  justifySelf: { xs: 'end', sm: 'auto' },
+  mt: { xs: 2, sm: 0 },
+}
+
+function blockBodySx(onRail: boolean): SxProps<Theme> {
+  return (theme) => ({
+    mt: 2,
+    pl: onRail ? { xs: 0, sm: titleRailInset(theme) } : 0,
+  })
+}
+
 const CARD_PADDING = 3
 
 interface SecurityRowProps {
@@ -140,34 +192,37 @@ function SecurityRow({
       sx={{ p: CARD_PADDING }}
     >
       <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: '2rem minmax(0, 1fr) auto',
-          columnGap: 2,
-          alignItems: 'center',
-          px: 0,
-          py: 0,
-        }}
+        sx={blockHeadingSx({
+          icon: true,
+          description: true,
+          action: actionHref !== undefined || expandable,
+        })}
       >
-        <Box sx={{ display: 'flex', color: 'text.secondary' }}>{icon}</Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Typography id={titleId} variant="h5" component="h2">
-              {title}
-            </Typography>
-            {badge}
-          </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            {description}
-          </Typography>
+        <Box sx={{ gridArea: 'icon', display: 'flex', color: 'text.secondary' }}>
+          {icon}
         </Box>
+        <Box
+          sx={{
+            gridArea: 'title',
+            minWidth: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            flexWrap: 'wrap',
+          }}
+        >
+          <Typography id={titleId} variant="h5" component="h2">
+            {title}
+          </Typography>
+          {badge}
+        </Box>
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ gridArea: 'description', minWidth: 0, mt: 0.5 }}
+        >
+          {description}
+        </Typography>
         {actionHref !== undefined ? (
           <Button
             component="a"
@@ -176,6 +231,7 @@ function SecurityRow({
             size="small"
             variant="outlined"
             data-testid={testId}
+            sx={BLOCK_ACTION_SX}
           >
             {actionLabel}
           </Button>
@@ -188,6 +244,7 @@ function SecurityRow({
             aria-controls={bodyId}
             data-testid={testId}
             onClick={onToggle}
+            sx={BLOCK_ACTION_SX}
           >
             {open ? t('account.rows.action.collapse') : actionLabel}
           </Button>
@@ -199,7 +256,7 @@ function SecurityRow({
           role="group"
           aria-label={title}
           data-testid={`${testId}-body`}
-          sx={{ mt: 2, pl: alignBody === 'icon' ? 0 : titleRailInset }}
+          sx={blockBodySx(alignBody === 'title')}
         >
           {children}
         </Box>
@@ -326,17 +383,16 @@ function AccountSection({
       sx={{ p: CARD_PADDING }}
     >
       <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns:
-            action === undefined ? '2rem minmax(0, 1fr)' : '2rem minmax(0, 1fr) auto',
-          columnGap: 2,
-          alignItems: 'center',
-        }}
+        sx={blockHeadingSx({
+          icon: icon !== undefined,
+          description: description !== undefined,
+          action: action !== undefined,
+        })}
       >
         {icon === undefined ? null : (
           <Box
             sx={{
+              gridArea: 'icon',
               display: 'flex',
               color: 'text.secondary',
               flexShrink: 0,
@@ -345,25 +401,37 @@ function AccountSection({
             {icon}
           </Box>
         )}
-        <Box sx={{ minWidth: 0 }}>
-          <Typography id={titleId} variant="h5" component="h2">
-            {title}
+        <Typography
+          id={titleId}
+          variant="h5"
+          component="h2"
+          sx={{ gridArea: 'title', minWidth: 0 }}
+        >
+          {title}
+        </Typography>
+        {description === undefined ? null : (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ gridArea: 'description', minWidth: 0, mt: 0.5 }}
+          >
+            {description}
           </Typography>
-          {description === undefined ? null : (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ mt: 0.5 }}
-            >
-              {description}
-            </Typography>
-          )}
-        </Box>
-        {action === undefined ? null : <Box>{action}</Box>}
+        )}
+        {action === undefined ? null : (
+          <Box
+            sx={{
+              gridArea: 'action',
+              justifySelf: { xs: 'end', sm: 'auto' },
+              // A portal target the host has not filled yet takes no row gap.
+              '&:has(> :not(:empty))': { mt: { xs: 2, sm: 0 } },
+            }}
+          >
+            {action}
+          </Box>
+        )}
       </Box>
-      <Box sx={{ mt: 2, pl: icon === undefined ? 0 : titleRailInset }}>
-        {children}
-      </Box>
+      <Box sx={blockBodySx(icon !== undefined)}>{children}</Box>
     </Card>
   )
 }
