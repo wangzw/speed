@@ -480,7 +480,10 @@ export function ServiceAccountSecretsSection({
           value={label}
           onChange={(event) => setLabel(event.target.value)}
           label={t('serviceAccounts.secrets.labelLabel')}
-          slotProps={{ input: { readOnly: feedback.pending } }}
+          slotProps={{
+            input: { readOnly: feedback.pending },
+            inputLabel: { shrink: true },
+          }}
         />
         <TextField
           id={expiryFieldId}

@@ -417,7 +417,10 @@ function ServiceAccountDetailWrites({
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
             label={t('serviceAccounts.name.label')}
-            slotProps={{ input: { readOnly: feedback.name.pending } }}
+            slotProps={{
+              input: { readOnly: feedback.name.pending },
+              inputLabel: { shrink: true },
+            }}
           />
         </FilterRow>
         <WriteFeedbackRegion outcome={feedback.name.outcome} />

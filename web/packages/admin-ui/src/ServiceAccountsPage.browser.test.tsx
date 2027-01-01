@@ -23,6 +23,7 @@ import { expectPagerInside } from '../test-utils/browser-overflow.js'
 import {
   expectActionAtRowEnd,
   expectActionCenteredOnInputs,
+  expectLabelsOnOutline,
   expectStackedFilterRow,
 } from '../test-utils/filter-row.js'
 import {
@@ -885,6 +886,20 @@ describe('ServiceAccountsPage layout in Chromium', () => {
       name: zhCN.serviceAccounts.name.submit,
     })
     expectActionCenteredOnInputs([zhCN.serviceAccounts.name.label], save, panel)
+  })
+
+  it('keeps the display-name and secret-label labels on the outline of their empty boxes', async () => {
+    await page.viewport(1512, 982)
+    await openPage()
+    const panel = await openDetail()
+    const name = within(panel).getByLabelText(zhCN.serviceAccounts.name.label)
+    await userEvent.clear(name)
+    name.blur()
+    await nextFrame()
+    expectLabelsOnOutline(
+      [zhCN.serviceAccounts.name.label, zhCN.serviceAccounts.secrets.labelLabel],
+      panel,
+    )
   })
 
   it('gives the display-name field a full line and puts its save below it at the right at 390 x 844', async () => {
