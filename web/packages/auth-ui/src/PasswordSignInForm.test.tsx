@@ -217,7 +217,7 @@ describe('PasswordSignInForm', () => {
     )
   })
 
-  it('attach a login-failed refusal to the password field and focus it', async () => {
+  it('render a login-failed refusal as the form banner, leave the password field unmarked and focus it', async () => {
     const harness = makeHarness({
       [LOGIN_START]: () => {
         throw apiError(401, 'authn.login_failed')
@@ -229,14 +229,17 @@ describe('PasswordSignInForm', () => {
     const message = zhCN.passwordSignIn.loginFailed
     expect(message).not.toContain(zhCN.smsSignIn.codeLabel)
     const password = screen.getByLabelText(zhCN.passwordSignIn.passwordLabel)
-    await waitFor(() => expect(password).toHaveAttribute('aria-invalid', 'true'))
-    const description = screen.getByText(message)
-    expect(description.id).not.toBe('')
-    expect(password.getAttribute('aria-describedby')).toContain(description.id)
-    expect(password).toHaveFocus()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await waitFor(() => expect(password).toHaveFocus())
+    expect(password).not.toHaveAttribute('aria-invalid', 'true')
+    expect(password).not.toHaveAccessibleDescription(message)
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
     expect(harness.store.get()).toBeNull()
     expect(harness.calls).toHaveLength(1)
+
+    await userEvent.setup().type(password, 'x')
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    )
   })
 
   it('clear a whole-attempt banner when the viewer begins a new attempt', async () => {

@@ -83,8 +83,8 @@ export function PasswordSignInForm({
     defaultUsername ?? '',
   )
   const feedback = useChannelFeedback()
-  // False once a parked step replaces these fields: its refusals have no
-  // password field to attach to and render through the banner instead.
+  // False once a parked step replaces these fields: a refusal then belongs to
+  // that step and keeps its code for the step's field mapping.
   const credentialsMounted = useRef(true)
   const passwordInput = useRef<HTMLInputElement>(null)
 
@@ -92,12 +92,8 @@ export function PasswordSignInForm({
     beforeStart,
     onFailure: (code, error) => {
       if (code === LOGIN_FAILED && credentialsMounted.current) {
-        form.setError('password', {
-          type: 'server',
-          message: t('passwordSignIn.loginFailed'),
-        })
+        feedback.failLocal('passwordSignIn.loginFailed')
         passwordInput.current?.focus()
-        feedback.reset()
         return
       }
       feedback.fail(code, retryWaitMs(error))

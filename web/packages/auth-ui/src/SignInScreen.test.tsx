@@ -256,6 +256,40 @@ describe('SignInScreen', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(zhCN.errors.unknown)
   })
 
+  it('render a refused password in the banner a landing refusal uses, leaving the password field unmarked', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () => {
+        throw apiError(401, 'authn.login_failed')
+      },
+    })
+    renderWithProviders(
+      <SignInScreen
+        session={harness.session}
+        discovery={methodList([{ name: 'password', kind: 'form' }])}
+        initialError="authn.method_disabled"
+      />,
+    )
+    const alertFace = (element: HTMLElement): string[] =>
+      [...element.classList].filter((name) => name.startsWith('MuiAlert-')).sort()
+    const landingFace = alertFace(screen.getByRole('alert'))
+    const user = userEvent.setup()
+    await user.type(
+      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
+      MAIL,
+    )
+    const password = screen.getByLabelText(zhCN.passwordSignIn.passwordLabel)
+    await user.type(password, PASS)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.passwordSignIn.submit }),
+    )
+
+    await waitFor(() => expect(password).toHaveFocus())
+    expect(password).not.toHaveAttribute('aria-invalid', 'true')
+    const banner = screen.getByRole('alert')
+    expect(banner).toHaveTextContent(zhCN.passwordSignIn.loginFailed)
+    expect(alertFace(banner)).toEqual(landingFace)
+  })
+
   it('drop the host landing refusal when another channel is chosen', async () => {
     const harness = makeHarness({})
     renderWithProviders(
