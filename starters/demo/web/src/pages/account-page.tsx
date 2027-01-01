@@ -731,7 +731,7 @@ export function AccountSettingsPage({
     >
       <CallbackLandingNotice namespace={ACCOUNT_UI_NAMESPACE} />
       <SectionSurfaceProvider value="plain">
-        <Stack spacing={3} sx={{ '& .MuiOutlinedInput-root': { borderRadius: (theme) => theme.spacing(1) } }}>
+        <Stack spacing={3}>
             {impersonating && section === 'profile' ? (
               <Alert severity="info" role="note" sx={{ width: '100%' }}>
                 {t('account.impersonation.profileNotice')}

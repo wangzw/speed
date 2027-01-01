@@ -100,7 +100,6 @@ export function TenantProfileForm({
         alignItems: 'flex-start',
         gap: 2,
         maxWidth: FORM_MAX_WIDTH,
-        '& .MuiOutlinedInput-root': { borderRadius: 1 },
       }}
     >
       <TextField

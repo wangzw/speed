@@ -860,6 +860,19 @@ describe('AccountSettingsPage profile pane', () => {
     expect(screen.queryByTestId('account-identity-summary')).toBeNull()
   })
 
+  it('rounds the display name field at the glass control radius', async () => {
+    renderAccount('', {
+      theme: { presets: themePresets, defaultPreset: 'glass' },
+    })
+
+    const field = await screen.findByRole('textbox', {
+      name: accountEnUS.profile.displayName.label,
+    })
+    const root = field.closest('.MuiOutlinedInput-root')
+    expect(root).not.toBeNull()
+    expect(getComputedStyle(root as Element).borderRadius).toBe('12px')
+  })
+
   async function findUsernameTerm(identity: HTMLElement): Promise<HTMLElement> {
     return waitFor(() => {
       const term = within(identity)

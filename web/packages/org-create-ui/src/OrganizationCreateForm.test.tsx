@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ThemeProvider } from '@mui/material/styles'
+import { createAppTheme } from '@speed/ui-kit'
 import { OrganizationCreateForm } from './OrganizationCreateForm.js'
 import {
   EMPTY_ORGANIZATION_CREATE_VALUES,
@@ -143,6 +145,24 @@ describe('OrganizationCreateForm', () => {
       expect(labelElement).not.toBeNull()
       expect(labelElement?.textContent).toContain('*')
       expect(labelElement?.textContent).not.toBe(label)
+    }
+  })
+
+  it('rounds the name and the multiline description at the theme control radius', () => {
+    const { theme } = createAppTheme({
+      shape: { borderRadius: 24, controlRadius: 12 },
+    })
+    renderWithProviders(
+      <ThemeProvider theme={theme}>
+        <ControlledForm mode="self-service" />
+      </ThemeProvider>,
+    )
+    for (const label of [zhCN.fields.name, zhCN.fields.description]) {
+      const root = screen
+        .getByRole('textbox', { name: label })
+        .closest('.MuiOutlinedInput-root')
+      expect(root, label).not.toBeNull()
+      expect(getComputedStyle(root as Element).borderRadius, label).toBe('12px')
     }
   })
 
