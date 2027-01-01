@@ -56,6 +56,7 @@ import {
   type PendingConfirmState,
 } from './internal/confirm.js'
 import { useAdminHasFeature } from './internal/features.js'
+import { FilterRow } from './internal/filter-row.js'
 import {
   identifierPrefix,
   MIN_IDENTIFIER_PREFIX_CHARS,
@@ -1162,14 +1163,24 @@ export function AccountsPage({
       />
 
       <SectionCard sx={{ mb: 3 }}>
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-          }}
+        <FilterRow
+          actions={
+            <>
+              <ActionButton
+                type="button"
+                emphasis="primary"
+                unavailable={listWrite.pending || detailBusy}
+                onClick={applyFilters}
+              >
+                {t('accounts.search')}
+              </ActionButton>
+              {retainedOnlyEmpty && (
+                <ActionButton type="button" onClick={clearFilters}>
+                  {t('accounts.clearFilters')}
+                </ActionButton>
+              )}
+            </>
+          }
         >
           <TextField
             select
@@ -1201,16 +1212,21 @@ export function AccountsPage({
                 ? t('accounts.identifierTooShort')
                 : t('accounts.identifierHelper')
             }
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
             value={displayNameDraft}
             onChange={(event) => setDisplayNameDraft(event.target.value)}
             label={t('accounts.displayNamePrefixLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             select
-            slotProps={{ select: statusFilterMenu }}
+            slotProps={{
+              select: { ...statusFilterMenu, displayEmpty: true },
+              inputLabel: { shrink: true },
+            }}
             size="small"
             value={statusDraft}
             onChange={(event) => setStatusDraft(event.target.value)}
@@ -1226,7 +1242,10 @@ export function AccountsPage({
           </TextField>
           <TextField
             select
-            slotProps={{ select: accountKindFilterMenu }}
+            slotProps={{
+              select: { ...accountKindFilterMenu, displayEmpty: true },
+              inputLabel: { shrink: true },
+            }}
             size="small"
             value={accountKindDraft}
             onChange={(event) => setAccountKindDraft(event.target.value)}
@@ -1240,20 +1259,7 @@ export function AccountsPage({
               </MenuItem>
             ))}
           </TextField>
-          <ActionButton
-            type="button"
-            emphasis="primary"
-            unavailable={listWrite.pending || detailBusy}
-            onClick={applyFilters}
-          >
-            {t('accounts.search')}
-          </ActionButton>
-          {retainedOnlyEmpty && (
-            <ActionButton type="button" onClick={clearFilters}>
-              {t('accounts.clearFilters')}
-            </ActionButton>
-          )}
-        </Box>
+        </FilterRow>
       </SectionCard>
 
       <SectionCard flushContent>

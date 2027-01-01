@@ -25,6 +25,11 @@ import {
 } from '../test-utils/browser-overflow.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import {
+  expectInputsOnOneLine,
+  expectLabelsOnOutline,
+  expectStackedFilterRow,
+} from '../test-utils/filter-row.js'
+import {
   ACKNOWLEDGE_LABEL,
   DELETE_CONFIRM_LABEL,
   NEXT_PAGE_LABEL,
@@ -324,6 +329,43 @@ describe('AccountsPage list columns in Chromium', () => {
     await document.fonts.ready
     expect(Math.abs(statusLeft() - before)).toBeLessThanOrEqual(
       PIN_TOLERANCE,
+    )
+  })
+})
+
+const FILTER_LABELS = [
+  enUS.accounts.identifierKindLabel,
+  enUS.accounts.identifierLabel,
+  enUS.accounts.displayNamePrefixLabel,
+  enUS.accounts.filter.status,
+  enUS.accounts.filter.kind,
+] as const
+
+async function renderAccountsAt(width: number, height: number) {
+  await page.viewport(width, height)
+  const operations = createAdminOperations(
+    makeAdminBackend({
+      listAccounts: () =>
+        Promise.resolve({ accounts: ACCOUNTS, next_cursor: '' }),
+    }),
+  )
+  renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+  await screen.findByText('Ada Lovelace')
+  await document.fonts.ready
+}
+
+describe('AccountsPage filter bar layout in Chromium', () => {
+  it('lines the five filter inputs up with their labels on the outline at 1512×982', async () => {
+    await renderAccountsAt(1512, 982)
+    expectInputsOnOneLine(FILTER_LABELS)
+    expectLabelsOnOutline(FILTER_LABELS)
+  })
+
+  it('gives each filter a full line and puts Search below them at 390×844', async () => {
+    await renderAccountsAt(390, 844)
+    expectStackedFilterRow(
+      FILTER_LABELS,
+      screen.getByRole('button', { name: enUS.accounts.search }),
     )
   })
 })
