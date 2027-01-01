@@ -659,6 +659,7 @@ export function ImpersonationsPage({
                     rows={settled}
                     columns={columns}
                     rowKey={(record) => record.id}
+                    pinLastColumn
                   />
                 )}
               </AdminAsyncSection>

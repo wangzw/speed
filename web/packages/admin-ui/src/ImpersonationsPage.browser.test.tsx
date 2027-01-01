@@ -6,6 +6,7 @@ import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { ImpersonationsPage } from './ImpersonationsPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
+  accountFixture,
   createAdminOperations,
   makeAdminBackend,
   tenantFixture,
@@ -523,5 +524,51 @@ describe('ImpersonationsPage focus in Chromium', () => {
       elsewhere,
       `focus after the impersonation ended; document.activeElement is ${describeActiveElement()}`,
     ).toHaveFocus()
+  })
+})
+
+describe('ImpersonationsPage row actions at the phone content width in Chromium', () => {
+  // The shell's content column at a 390px viewport, inside 24px page margins.
+  const PHONE_CONTENT_WIDTH = 342
+
+  it('pins the actions column to the right edge while the record table scrolls', async () => {
+    await page.viewport(390, 844)
+    seedTenant('acme')
+    bindRequestFn(idleCallerSession)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listImpersonations: () => Promise.resolve([IN_FORCE_RECORD]),
+        getAccount: () =>
+          Promise.resolve(
+            accountFixture({ display_name: 'Alexandria Montgomery-Worthington' }),
+          ),
+      }),
+    )
+    renderWithProviders(
+      <div style={{ width: PHONE_CONTENT_WIDTH }}>
+        <ImpersonationsPage />
+      </div>,
+      { operations, language: 'zh-CN' },
+    )
+    await screen.findByRole('button', { name: zhCN.impersonations.terminate })
+    await document.fonts.ready
+
+    // Queried on every attempt: the table may re-render between attempts.
+    await waitFor(() => {
+      const terminate = screen.getByRole('button', {
+        name: zhCN.impersonations.terminate,
+      })
+      const cell = terminate.closest('td')!
+      const container = terminate.closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the record table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+      expect(
+        cell.getBoundingClientRect().right,
+        'the actions cell right edge',
+      ).toBeLessThanOrEqual(container.getBoundingClientRect().right + 1)
+    })
   })
 })

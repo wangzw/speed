@@ -490,6 +490,51 @@ describe('OrganizationRolesPage role name cell in Chromium', () => {
   })
 })
 
+describe('OrganizationRolesPage grant table actions in Chromium', () => {
+  // Narrow enough that the grant table scrolls: at the phone content width
+  // the wrapping permission column yields and the table fits.
+  const NARROW_CONTAINER_WIDTH = 160
+
+  it('pins the actions column to the right edge while the grant table scrolls', async () => {
+    await page.viewport(390, 844)
+    renderWithProviders(
+      <div style={{ width: NARROW_CONTAINER_WIDTH }}>
+        <OrganizationAdminProvider
+          tenant={TENANT}
+          operations={createAdminOperations(backend())}
+          hasFeature={() => true}
+        >
+          <OrganizationPermissionsPage />
+        </OrganizationAdminProvider>
+      </div>,
+      { language: 'en-US' },
+    )
+    await screen.findByText(ROLE_AUDITOR.role)
+    await selectRole(ROLE_AUDITOR.role)
+    const revokeName = enUS.permissions.grants.revokeAria.replace(
+      '{{permission}}',
+      GRANT_READ.permission,
+    )
+    await screen.findByRole('button', { name: revokeName })
+    await document.fonts.ready
+
+    // Queried on every attempt: the table may re-render between attempts.
+    await waitFor(() => {
+      const revoke = screen.getByRole('button', { name: revokeName })
+      const cell = revoke.closest('td')!
+      const container = revoke.closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the grant table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+      expect(
+        cell.getBoundingClientRect().right,
+        'the actions cell right edge',
+      ).toBeLessThanOrEqual(container.getBoundingClientRect().right + 1)
+    })
+  })
+})
+
 describe('OrganizationRolesPage usage table in Chromium', () => {
   // The console's content column at a 1512x982 viewport, beside the sidebar.
   const DESKTOP_CONTENT_WIDTH = 1150

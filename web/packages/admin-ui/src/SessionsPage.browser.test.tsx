@@ -368,6 +368,48 @@ describe('SessionsPage account selector width in Chromium', () => {
   })
 })
 
+describe('SessionsPage pinned actions column in Chromium', () => {
+  // Narrow enough that the session table scrolls: at the phone content width
+  // the device column truncates and the table fits.
+  const NARROW_CONTAINER_WIDTH = 240
+
+  it('pins the actions column to the right edge while the session table scrolls', async () => {
+    await page.viewport(390, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: [ACCOUNT], next_cursor: '' }),
+        listAccountSessions: () => Promise.resolve([sessionRow('sess-pin')]),
+      }),
+    )
+    renderWithProviders(
+      <div style={{ width: NARROW_CONTAINER_WIDTH }}>
+        <SessionsPage />
+      </div>,
+      { operations, language: 'en-US' },
+    )
+    const user = userEvent.setup()
+    await chooseAccount(user, enUS.sessions.accountLabel, 'Ada', 'Ada')
+    await screen.findByRole('button', { name: revokeName('sess-pin') })
+    await document.fonts.ready
+
+    // Queried on every attempt: the table may re-render between attempts.
+    await waitFor(() => {
+      const revoke = screen.getByRole('button', { name: revokeName('sess-pin') })
+      const cell = revoke.closest('td')!
+      const container = revoke.closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the session table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+      expect(
+        cell.getBoundingClientRect().right,
+        'the actions cell right edge',
+      ).toBeLessThanOrEqual(container.getBoundingClientRect().right + 1)
+    })
+  })
+})
+
 describe('SessionsPage current-session chip at phone width in Chromium', () => {
   it('keeps the current-session chip inside the device cell and truncates the device name', async () => {
     await page.viewport(390, 844)

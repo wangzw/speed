@@ -454,6 +454,7 @@ export function SessionsPage() {
                   rows={settled}
                   columns={columns}
                   rowKey={(session) => session.id}
+                  pinLastColumn
                 />
               )}
             </AdminAsyncSection>

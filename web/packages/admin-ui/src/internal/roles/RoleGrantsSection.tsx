@@ -321,6 +321,7 @@ export function RoleGrantsSection({
             rows={settled}
             columns={columns}
             rowKey={(grant) => `${grant.resource}:${grant.action}`}
+            pinLastColumn
           />
         )}
       </AdminAsyncSection>

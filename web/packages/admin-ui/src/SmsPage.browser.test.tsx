@@ -82,6 +82,45 @@ describe('SmsPage horizontal overflow in Chromium', () => {
   }
 })
 
+describe('SmsPage row actions at the phone content width in Chromium', () => {
+  // The shell's content column at a 390px viewport, inside 24px page margins.
+  const PHONE_CONTENT_WIDTH = 342
+  const LONG_NAME = 'notification-delivery-reminder-template'
+
+  it('pins the actions column to the right edge while the template table scrolls', async () => {
+    await page.viewport(390, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSmsTemplates: () =>
+          Promise.resolve({ templates: [smsTemplate(LONG_NAME)], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(
+      <div style={{ width: PHONE_CONTENT_WIDTH }}>
+        <SmsPage />
+      </div>,
+      { operations, language: 'en-US' },
+    )
+    await screen.findByRole('button', { name: removeName(LONG_NAME) })
+    await document.fonts.ready
+
+    // Queried on every attempt: the table may re-render between attempts.
+    await waitFor(() => {
+      const remove = screen.getByRole('button', { name: removeName(LONG_NAME) })
+      const cell = remove.closest('td')!
+      const container = remove.closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the template table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+      expect(
+        cell.getBoundingClientRect().right,
+        'the actions cell right edge',
+      ).toBeLessThanOrEqual(container.getBoundingClientRect().right + 1)
+    })
+  })
+})
+
 describe('SmsPage removal focus in Chromium', () => {
   it('moves focus to the next row after a middle row is removed', async () => {
     await page.viewport(1200, 900)

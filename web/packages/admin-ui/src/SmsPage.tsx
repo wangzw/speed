@@ -606,6 +606,7 @@ export function SmsPage() {
                 rows={settled}
                 columns={columns}
                 rowKey={(template) => template.name}
+                pinLastColumn
               />
             )}
           </AdminAsyncSection>

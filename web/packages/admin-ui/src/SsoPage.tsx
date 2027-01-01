@@ -462,6 +462,7 @@ export function SsoPage({
                   rows={settled}
                   columns={columns}
                   rowKey={(provider) => provider.id}
+                  pinLastColumn
                 />
               )}
             </AdminAsyncSection>

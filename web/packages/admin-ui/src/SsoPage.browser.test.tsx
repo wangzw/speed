@@ -13,6 +13,7 @@ import {
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 
@@ -100,6 +101,47 @@ describe('SsoPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+})
+
+describe('SsoPage pinned actions column in Chromium', () => {
+  // Narrow enough that the provider table scrolls: at the phone content width
+  // the capped name and the row menu fit.
+  const NARROW_CONTAINER_WIDTH = 240
+
+  it('pins the actions column to the right edge while the provider table scrolls', async () => {
+    await page.viewport(390, 844)
+    seedTenant('acme')
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listSsoProviders: () => Promise.resolve(PROVIDERS),
+      }),
+    )
+    renderWithProviders(
+      <div style={{ width: NARROW_CONTAINER_WIDTH }}>
+        <SsoPage />
+      </div>,
+      { operations, language: 'zh-CN' },
+    )
+    const menuName = zhCN.sso.actionsAria.replace('{{name}}', PROVIDERS[0]!.name)
+    await screen.findByRole('button', { name: menuName })
+    await document.fonts.ready
+
+    // Queried on every attempt: the table may re-render between attempts.
+    await waitFor(() => {
+      const menu = screen.getByRole('button', { name: menuName })
+      const cell = menu.closest('td')!
+      const container = menu.closest('.MuiTableContainer-root')!
+      expect(
+        container.scrollWidth,
+        'the provider table scrolls at this width',
+      ).toBeGreaterThan(container.clientWidth + 1)
+      expect(
+        cell.getBoundingClientRect().right,
+        'the actions cell right edge',
+      ).toBeLessThanOrEqual(container.getBoundingClientRect().right + 1)
+    })
+  })
 })
 
 // The domain list and DNS panel carry the page's widest strings.
