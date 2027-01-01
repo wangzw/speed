@@ -307,6 +307,7 @@
     "retry": "重试",
     "redirecting": "已提交你的决定，正在前往程序…",
     "decided": "决定已提交。",
+    "home": "回到首页",
     "error": {
       "title": "授权请求读取失败",
       "description": "请回到程序重新发起。"

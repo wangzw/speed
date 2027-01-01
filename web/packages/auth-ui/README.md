@@ -883,8 +883,11 @@ focusable and report busy while the decision is in flight; when it lands
 the server's URL goes to `onRedirect`, and a throwing callback is
 contained because the decision already happened. A terminal refusal -- an
 unknown client, a redirect mismatch, an invalid or handled request, or a
-sign-in state that cannot approve -- renders its explanation with no
-actions and moves focus to its title. A failure that leaves the request
+sign-in state that cannot approve -- renders its explanation without the
+decision and moves focus to its title. When the host supplies `onHome`, the
+explanation is followed by a single full-width "go to the home page" button;
+a throwing callback is contained and the terminal stays on screen. Without
+`onHome` the terminal has no action. A failure that leaves the request
 readable renders the code's banner, and a failed read adds a retry that
 reads again. The retry stays in the document and reports busy while it
 reads; on success, when it held focus as it left the document, focus moves
@@ -897,6 +900,7 @@ while the decision is in flight, and stay unavailable once it lands.
 | `operations` | `AuthorizeOperations` (required) | the host-bound `readRequest` and `decide`; a refusal's `status` and `code` are read off the error the host's API client throws |
 | `initialError` | `string` | a landing error normalized to an `authn.<code>` key such as `authn.client_unknown` or `authn.redirect_uri_mismatch`; the screen reads no request and offers no decision |
 | `onRedirect` | `(url: string) => void` (required) | receives the server's redirect URL once the decision lands; the host navigates |
+| `onHome` | `() => void` | every terminal state's one way on; the host navigates to its home page |
 | `headingLevel` | `'h1'…'h6'` | the title's heading element; defaults to `'h1'` |
 
 ## Impersonation notice

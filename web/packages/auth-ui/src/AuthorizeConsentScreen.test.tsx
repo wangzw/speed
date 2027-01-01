@@ -2,6 +2,8 @@ import { useLayoutEffect } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, configure, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
+import { ownDeclarationsOf } from '@speed/test-utils/emitted-css'
 import { AuthorizeConsentScreen } from './AuthorizeConsentScreen.js'
 import type {
   AuthorizeConsentScreenProps,
@@ -839,6 +841,54 @@ describe('AuthorizeConsentScreen', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
     await expectNoAxeViolations()
+  })
+
+  it('offers the host home page as the terminal way on when the host gives one', async () => {
+    const onHome = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AuthorizeConsentScreen
+        request="req-1"
+        operations={operations({
+          readRequest: () =>
+            Promise.reject({
+              status: 404,
+              code: 'authn.authorize_request_invalid',
+            }),
+        })}
+        onRedirect={() => undefined}
+        onHome={onHome}
+      />,
+    )
+    await screen.findByRole('heading', {
+      name: zhCN.authorize.requestInvalid.title,
+    })
+    const home = screen.getByRole('button', { name: zhCN.authorize.home })
+    expect(home).toHaveClass(buttonClasses.contained)
+    expect(ownDeclarationsOf(home)).toContain('width:100%')
+
+    await user.click(home)
+    expect(onHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the terminal on screen when the host home callback throws', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AuthorizeConsentScreen
+        initialError="authn.client_unknown"
+        operations={operations()}
+        onRedirect={() => undefined}
+        onHome={() => {
+          throw new Error('host navigation failed')
+        }}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.authorize.home }),
+    )
+    expect(
+      screen.getByRole('heading', { name: zhCN.authorize.clientUnknown.title }),
+    ).toBeInTheDocument()
   })
 
   it('treats an impersonated read answered 401 as the cannot-approve terminal', async () => {

@@ -39,6 +39,7 @@ const authorizeEn = authUiResources['en-US'] as unknown as {
     readonly redirectHost: string
     readonly registered: string
     readonly approve: string
+    readonly home: string
     readonly clientUnknown: { readonly title: string }
     readonly redirectMismatch: { readonly title: string }
     readonly requestInvalid: { readonly title: string }
@@ -163,6 +164,27 @@ describe('the consent page', () => {
         name: authorizeEn.authorize.requestInvalid.title,
       }),
     ).toBeInTheDocument()
+  })
+
+  it('takes the viewer home from a request that is no longer valid', async () => {
+    window.history.replaceState({}, '', consentUrl())
+    bindRequestFn(
+      answerWith([], () =>
+        Promise.reject(
+          Object.assign(new Error('refused'), {
+            status: 404,
+            code: 'authn.authorize_request_invalid',
+          }),
+        ),
+      ),
+    )
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: authorizeEn.authorize.home }),
+    )
+    await waitFor(() => expect(window.location.pathname).toBe('/'))
   })
 
   it('heads the card with the application name above the screen title', async () => {

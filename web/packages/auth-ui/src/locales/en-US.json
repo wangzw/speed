@@ -307,6 +307,7 @@
     "retry": "Retry",
     "redirecting": "Your decision was submitted. Redirecting to the application…",
     "decided": "The decision was submitted.",
+    "home": "Go to the home page",
     "error": {
       "title": "The authorization request could not be loaded",
       "description": "Go back to the application and start again."

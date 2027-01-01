@@ -8,7 +8,7 @@ import {
   type AuthorizeOperations,
   type AuthorizeRequestSummary,
 } from '@speed/auth-ui'
-import { useLocationPath } from '@speed/route-kit'
+import { useLocationPath, useNavigate } from '@speed/route-kit'
 import { focusPageLanding } from '@speed/ui-kit'
 import {
   authnAuthorizeDecide,
@@ -22,6 +22,7 @@ import {
 import { clearCallbackFragment, readCallbackError } from '../sign-in-landing.js'
 import { navigateToAuthorizationUrl } from '../sign-in-navigation.js'
 import { AuthCard } from './auth-card.js'
+import { TENANT_HOME_PATH } from './not-found-page.js'
 import { SignInView } from './sign-in-view.js'
 import { StandaloneFrame } from './standalone-frame.js'
 
@@ -63,6 +64,10 @@ export function OAuthConsentPage(): ReactElement {
   const onRedirect = useCallback((url: string): void => {
     navigateToAuthorizationUrl(url)
   }, [])
+  const navigate = useNavigate()
+  const onHome = useCallback((): void => {
+    navigate(TENANT_HOME_PATH)
+  }, [navigate])
 
   const landing = useRef<HTMLDivElement | null>(null)
   const previousAuthenticated = useRef(authenticated)
@@ -137,6 +142,7 @@ export function OAuthConsentPage(): ReactElement {
             operations={operations}
             initialError={initialError}
             onRedirect={onRedirect}
+            onHome={onHome}
           />
         </CenteredConsent>
       ) : authenticated ? (
@@ -145,6 +151,7 @@ export function OAuthConsentPage(): ReactElement {
             request={request}
             operations={operations}
             onRedirect={onRedirect}
+            onHome={onHome}
           />
         </CenteredConsent>
       ) : fragmentCleared ? (

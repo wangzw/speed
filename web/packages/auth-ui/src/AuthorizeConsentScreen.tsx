@@ -5,6 +5,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import Radio from '@mui/material/Radio'
@@ -81,6 +82,12 @@ export interface AuthorizeConsentScreenProps {
   readonly initialError?: string
   /** Hands the server's redirect URL to the host, which navigates. */
   readonly onRedirect: (url: string) => void
+  /**
+   * Navigates to the host's home page. When given, every terminal state
+   * offers it as its one action; a callback that throws leaves the screen as
+   * it is.
+   */
+  readonly onHome?: () => void
   /**
    * The heading element the screen's title renders as; `'h1'` by default (the
    * screen is normally the page).
@@ -168,6 +175,7 @@ export function AuthorizeConsentScreen({
   operations,
   initialError,
   onRedirect,
+  onHome,
   headingLevel = 'h1',
 }: AuthorizeConsentScreenProps) {
   const { t } = useAuthUiTranslation()
@@ -349,6 +357,23 @@ export function AuthorizeConsentScreen({
   }
 
   if (phase.kind === 'terminal') {
+    const homeAction =
+      onHome === undefined ? null : (
+        <Button
+          type="button"
+          variant="contained"
+          fullWidth
+          onClick={() => {
+            try {
+              onHome()
+            } catch {
+              // A throwing host callback is not a failure of this screen.
+            }
+          }}
+        >
+          {t('authorize.home')}
+        </Button>
+      )
     if (phase.reason === 'generic') {
       return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -364,6 +389,7 @@ export function AuthorizeConsentScreen({
             {t('authorize.error.description')}
           </Typography>
           <InlineError code={phase.code} />
+          {homeAction}
         </Box>
       )
     }
@@ -396,6 +422,7 @@ export function AuthorizeConsentScreen({
           {copy.title}
         </Typography>
         <Typography color="text.secondary">{copy.description}</Typography>
+        {homeAction}
       </Box>
     )
   }
