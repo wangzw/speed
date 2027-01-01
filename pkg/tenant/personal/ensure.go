@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 
@@ -25,7 +26,11 @@ type personalResult struct {
 
 func (p *product) auditRequired(ctx context.Context, e audit.Entry) error {
 	if err := p.audit.Record(ctx, e); err != nil {
-		p.logger.Error(ModuleName+": the mandatory audit row could not be written, so the action was not carried out",
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			level = slog.LevelDebug
+		}
+		p.logger.Log(context.Background(), level, ModuleName+": the mandatory audit row could not be written, so the action was not carried out",
 			"action", e.Action, "tenant", e.Object, "cause", err.Error())
 		return fmt.Errorf("writing the %s audit row: %w", e.Action, err)
 	}

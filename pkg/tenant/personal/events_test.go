@@ -1,9 +1,15 @@
 package personal
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/event"
@@ -32,13 +38,18 @@ func (b *recordingBus) Subscribe(eventType string, name string, h event.Handler)
 
 func (b *recordingBus) deliver(t *testing.T, evt event.Event) error {
 	t.Helper()
+	return b.deliverWithin(context.Background(), t, evt)
+}
+
+func (b *recordingBus) deliverWithin(ctx context.Context, t *testing.T, evt event.Event) error {
+	t.Helper()
 	b.mu.Lock()
 	h, ok := b.handlers[evt.Type]
 	b.mu.Unlock()
 	if !ok {
 		t.Fatalf("nothing is subscribed to %s", evt.Type)
 	}
-	return h(context.Background(), evt)
+	return h(ctx, evt)
 }
 
 func (b *recordingBus) subscribed(eventType string) bool {
@@ -87,6 +98,43 @@ func TestADeletedEventFinishesTheCleanup(t *testing.T) {
 	if rows := entriesOfAction(auditor.rows(), personalDeleteAction); len(rows) != 1 {
 		t.Errorf("the event wrote %d deletion audit row(s), want one", len(rows))
 	}
+}
+
+// A deletion event whose context a stop cancelled logs the failed audit row at
+// Debug and still returns the error, while a deadline, a failing audit and a
+// cancellation error under a live context are still logged at Error.
+func TestACancelledDeletedEventLogsItsAuditFailureAtDebug(t *testing.T) {
+	check := func(ctx context.Context, fail error, level string) {
+		t.Helper()
+		p, roster, _, _, auditor := seededPersonal(t)
+		auditor.err = fail
+		var logs strings.Builder
+		p.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		p.bus = newRecordingBus()
+		p.subscribe()
+		err := p.bus.(*recordingBus).deliverWithin(ctx, t, event.Event{
+			ID:      "evt-deleted",
+			Type:    authn.EventAccountDeleted,
+			Payload: authn.AccountDeleted{AccountID: unitAccount.String()},
+		})
+		if !errors.Is(err, cmp.Or(fail, ctx.Err())) {
+			t.Errorf("the event returned %v, want the audit's error", err)
+		}
+		if got := roster.rows[TenantID(unitAccount)].Status; got == tenant.StatusDeleted {
+			t.Errorf("the tenant was tombstoned although its audit row was not written")
+		}
+		if out := logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level="+level) {
+			t.Errorf("with %v and %v the log is not one %s record:\n%s", ctx.Err(), fail, level, out)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, nil, "DEBUG")
+	check(expired, nil, "ERROR")
+	check(context.Background(), errors.New("the audit is down"), "ERROR")
+	check(context.Background(), fmt.Errorf("an audit call: %w", context.Canceled), "ERROR")
 }
 
 // A status event acts on the account's current state, not the payload's target.

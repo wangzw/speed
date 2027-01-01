@@ -207,7 +207,11 @@ descriptor, and `decide`'s before changing the judgement order.
   best-effort `authn.settings.relaxed` audit row naming the key and the
   direction and no value; the settings it watches are `require-mfa` and
   `require-sso` in the `to-false` direction and `check-ttl` in `increase`
-  (`relax.go`, `TestARelaxingChangeWritesAWarnAndAnAuditRow`).
+  (`relax.go`, `TestARelaxingChangeWritesAWarnAndAnAuditRow`). An audit write
+  that fails is logged at Error, and at Debug when the handler's own context
+  has ended with `context.Canceled`; a deadline, or a cancellation error under
+  a live context, is still an Error (`TestAnAuditWriteFailureIsNotFatal`,
+  `TestACancelledRelaxationAuditWriteIsLoggedAtDebug`).
 
 ## Running it
 

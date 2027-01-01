@@ -56,7 +56,7 @@
 
 | 登记单元 | 模块名 | 交付 | 排他 | `Requires` | 在 `Init` 里取用（缺席合法者标○） |
 |---|---|---|---|---|---|
-| `pkg/tenant/admission` | `tenant.admission` | `(*tenant.Admission)(nil)`、`(*authn.ScopeGuard)(nil)`、`(*authn.TenantMFARequirement)(nil)` | 三者均是 | `authn.Memberships`、`(*tenant.Resolution)(nil)` | `http.Router`、`authn.SSOProviders`○、`authn.Decider`○、`settings.Store`○、`event.Bus`○、`log.Logger`○、`observability.MeterProvider`○ |
+| `pkg/tenant/admission` | `tenant.admission` | `(*tenant.Admission)(nil)`、`(*authn.ScopeGuard)(nil)`、`(*authn.TenantMFARequirement)(nil)` | 三者均是 | `authn.Memberships`、`(*tenant.Resolution)(nil)` | `http.Router`、`authn.SSOProviders`○、`authn.Decider`○、`settings.Store`○、`event.Bus`○、`audit.Audit`○、`log.Logger`○、`observability.MeterProvider`○ |
 
 包导出自己的 `ModuleName` 常量，配置命名空间与设置键前缀取同一个取值。`Prepare` 只表态 `StateEnabled`，永不 `StateAuto`：排他加 `StateAuto` 正是消解要禁用的那一格，是否运行是命令树上的决定（[ADR-authn-packaging](../../../adr/adr-authn-packaging.md)）。
 
@@ -151,7 +151,8 @@ type MFARequiringTenants struct {
 | `authn.SSOProviders` | `pkg/authn` 根包，`authn.sso` 交付 | 提供方所属租户 | 可选，见核心算法与流程 |
 | `authn.Decider` | `pkg/authn` 根包，宿主或 `authz.guard` 交付 | `authn.tenant.access` | 可选，非成员一律 404 |
 | `settings.Store` | `pkg/settings` | 租户设置与缓存时长 | 可选，取默认值 |
-| `event.Bus` | `pkg/event` | 订阅 `authn.membership.changed` | 可选，缓存只靠 `check-ttl` 过期 |
+| `event.Bus` | `pkg/event` | 订阅 `authn.membership.changed`；`settings.Store` 在场时另订阅 `settings.changed` | 可选，缓存只靠 `check-ttl` 过期，设置的放宽不报告 |
+| `audit.Audit` | `pkg/audit` | 设置朝放宽方向变动时的审计记录 | 可选，放宽只记 Warn |
 | `log.Logger` | `pkg/log` | 启动诊断 | 可选，不写启动诊断 |
 | `clock.Clock` | `pkg/clock` | 缓存时长的计时 | 可选，取实时时钟 |
 | `observability.MeterProvider` | `pkg/observability` | 指标 | 可选，不报指标 |
@@ -349,7 +350,7 @@ flowchart TD
 - 租户设置刚开启 `require-mfa` 或 `require-sso` 之后，设置的刷新周期内个别副本仍按旧值判定。两项要求下，这段窗口里建立的会话都可能被尚未刷新到新值（连同起算时刻）的副本放行；按起算时刻豁免的既有会话不属于这个窗口，那是要求的定义。准入判定读设置读的是内存快照，不做 IO，变更经 `settings.changed` 事件与周期刷新传播（[design-settings](../settings/design-settings.md)）。
 - 准入层对 `Decider` 答复的 TTL 缓存是撤销生效延迟的上界之一：放行结果在缓存里保留至 `check-ttl` 过期，一个主体的平台级角色被撤销之后，其他副本最多在这个窗口内仍放行。见 [design-authz](../design-authz.md) 的非保证。
 
-订阅在 `Init` 里登记，类型静态，处理函数幂等，只做“丢本地缓存”。
+成员事件的订阅在 `Init` 里登记，类型静态，处理函数幂等，只做“丢本地缓存”。
 
 ### 设置读取的方向
 
@@ -362,6 +363,8 @@ flowchart TD
 ### 日志与诊断
 
 每次拒绝一行 Info 日志，字段是账户、租户与成因类，经请求上下文里的 logger 写出，使它带着网关已绑定的关联字段（追踪标识、账户、代为操作时的 `actor`）。无身份的 401 与出错的 503 记 Error。启动成功路径写出所守的端清单，诊断每行以 `tenant: ` 起头。`SSOProviders` 缺席而设置有可能开启 `require-sso` 时，启动写一行 Warn：租户一旦要求 SSO，该租户的全部请求被拒。
+
+受监视的设置朝放宽方向变动时，`settings.changed` 订阅写一行 Warn 与一条尽力写的 `authn.settings.relaxed` 审计记录；审计记录写不成时记一行 Error，处理所用的上下文因取消而结束时（事件总线 `Stop` 的宽限期耗尽时即是）这一行只记调试日志。判据与分发层处理订阅者错误的相同，只看这个上下文（见 [design-event](../event/design-event.md#投递承诺的下界)）：期限已过，或上下文仍有效而错误里包着取消，照常记 Error。
 
 ## 错误与失败语义
 
@@ -429,9 +432,9 @@ flowchart TD
 
 - **准入层不持有请求之间的可变状态，缓存除外。** 缓存被所有请求协程并发读写，并发安全；读 `Memberships` 与询问 `Decider` 时不持锁，两者可能较慢，持锁等于让全部请求排队。
 - **`Decider` 的实现必须可被并发调用。** 准入层对同一个键的并发未命中不合并，各自读取，结果相同。
-- **事件处理函数在事件总线的协程里运行，只丢缓存项，幂等。**
+- **事件处理函数在事件总线的协程里运行。** 成员事件的处理只丢缓存项，幂等；设置变更事件的处理只写一行 Warn 与一条尽力写的审计记录，不改准入层的状态，同一个事件再投一次就再写一次。
 - **设置读取接口是内存快照，读取无 IO、不收上下文。**
-- **没有事务。** 准入层只读：成员核对是 `Memberships` 的读，不写任何表，不发事件，不记审计。
+- **没有事务。** 请求的判定只读：成员核对是 `Memberships` 的读，不写任何表，不发事件，不记审计。本模块唯一的写是设置变更事件的处理经 `audit.Audit` 尽力写的审计记录，不在事务里，写不成只记日志（见日志与诊断）。
 
 ## 扩展点
 
@@ -456,6 +459,7 @@ flowchart TD
 | 租户设置 `require-mfa`、`require-sso` 与 `check-ttl` 的声明与读取 | 已实现 | `pkg/tenant/admission/config.go`；`pkg/tenant/admission/admission.go` |
 | `authn.TenantMFARequirement` 的交付与登录时判定，连同要求多因素的租户名单及其是否来自平台层 | 已实现 | `pkg/authn/tenant_mfa.go` `TenantMFARequirement`、`MFARequiringTenants`；`pkg/tenant/admission/mfa_requirement.go` `(*layer).RequiresMFA`、`(*layer).TenantsRequiringMFA`；`pkg/tenant/admission/admission.go` `Module` 的 `Provides` |
 | 指标 `tenant.admission.decisions`、拒绝日志与启动诊断 | 已实现 | `pkg/tenant/admission/admission.go`、`pkg/tenant/admission/decide.go` |
+| `settings.changed` 订阅：设置朝放宽方向变动时的 Warn 与尽力写的 `authn.settings.relaxed` 审计记录，停机取消时审计失败只记调试日志 | 已实现 | `pkg/tenant/admission/relax.go` `(*layer).onSettingsChanged`；`pkg/tenant/admission/admission.go` 的订阅 |
 
 依赖的接口在代码里的现状：
 

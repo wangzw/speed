@@ -1,9 +1,13 @@
 package admission
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
@@ -17,9 +21,9 @@ type recordingAudit struct {
 	err  error
 }
 
-func (a *recordingAudit) Record(_ context.Context, e audit.Entry) error {
+func (a *recordingAudit) Record(ctx context.Context, e audit.Entry) error {
 	a.rows = append(a.rows, e)
-	return a.err
+	return cmp.Or(a.err, ctx.Err())
 }
 
 func relaxRig(t *testing.T) (*rig, *recordingAudit) {
@@ -170,6 +174,37 @@ func TestAnAuditWriteFailureIsNotFatal(t *testing.T) {
 	if got := len(r.logs.atLevel(levelError)); got != 1 {
 		t.Errorf("a failed audit write wrote %d Error lines, want 1; the log was:\n%v", got, r.logs.atLevel(levelError))
 	}
+}
+
+// TestACancelledRelaxationAuditWriteIsLoggedAtDebug checks that an audit write
+// failed by a cancelled handler context is logged at Debug, while a deadline, a
+// failing audit and a cancellation error under a live context are still logged
+// at Error.
+func TestACancelledRelaxationAuditWriteIsLoggedAtDebug(t *testing.T) {
+	check := func(ctx context.Context, fail error, level slog.Level) {
+		t.Helper()
+		r, audit := relaxRig(t)
+		audit.err = fail
+		if err := r.l.onSettingsChanged(ctx, event.Event{
+			Type:    settings.ChangedEventType,
+			Payload: settings.Change{Key: checkTTLKey, Old: "5s", New: "30s"},
+		}); err != nil {
+			t.Fatalf("the handler returned %v, want nil", err)
+		}
+		errorLines, debugLines := len(r.logs.atLevel(levelError)), len(r.logs.atLevel(slog.LevelDebug))
+		if errorLines+debugLines != 1 || len(r.logs.atLevel(level)) != 1 {
+			t.Errorf("with %v and %v the failed audit write wrote %d Error and %d Debug lines, want one %s line",
+				ctx.Err(), fail, errorLines, debugLines, level)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	check(cancelled, nil, slog.LevelDebug)
+	check(expired, nil, levelError)
+	check(context.Background(), errors.New("the audit is down"), levelError)
+	check(context.Background(), fmt.Errorf("an audit call: %w", context.Canceled), levelError)
 }
 
 // TestTheChangeSubscriptionNeedsBothTheBusAndTheStore holds that the change subscription

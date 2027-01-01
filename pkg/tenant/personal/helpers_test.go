@@ -1,6 +1,7 @@
 package personal
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -735,8 +736,8 @@ type fakeAudit struct {
 func (a *fakeAudit) Record(ctx context.Context, e audit.Entry) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.err != nil {
-		return a.err
+	if err := cmp.Or(a.err, ctx.Err()); err != nil {
+		return err
 	}
 	_, identified := authn.FromContext(ctx)
 	a.entries = append(a.entries, e)
