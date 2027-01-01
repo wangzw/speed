@@ -193,7 +193,10 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   transaction begun through GORM directly (`Transaction`, `Begin`) registration
   answers `ErrNoAfterCommit` instead of being dropped, and `ErrNoAfterCommit` is
   a run-time class beside `ErrBusy`, not a sixth sentinel. A savepoint opened
-  through GORM directly inside `Transact` is not seen, and a handle with
+  through GORM directly inside `Transact` is not seen, a transaction on a
+  `PrepareStmt` session, derived from `Transact`'s `tx` or begun through GORM
+  directly, is foreign to after-commit work and registration there answers
+  `ErrNoAfterCommit`, and a handle with
   `DisableNestedTransaction` is not supported. The functions return nothing: a
   registrant handles its own failure, and this package logs only a panic, at
   Error, with no error text of its own.
