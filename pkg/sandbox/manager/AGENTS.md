@@ -58,7 +58,7 @@ file records what a contributor to the package needs and does not restate it.
 | `calls_task.go` | `newCallsServer` and the `serve-calls` task: `callsTasks`, `callsConn`, `maxInFlightCalls` |
 | `refresh.go` | `newCommandRefresher` |
 | `run.go` | the `Run` method |
-| `command_query.go` | the `Command` and `Commands` methods |
+| `command_query.go` | the `Command` and `Commands` methods; `Commands` with an idempotency key reads and refreshes only the key's holder |
 | `control.go` | the `Cancel`, `Resize` and `DiscardOutput` methods |
 | `io_target.go` | the lookup of a command or sandbox row for the I/O methods |
 | `io_stream.go` | the pull-model frame stream and the response-code mapping |

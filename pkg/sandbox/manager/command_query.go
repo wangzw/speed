@@ -40,18 +40,20 @@ func (m *manager) command(ctx context.Context, commandID string) (sandbox.Comman
 }
 
 // Commands implements sandbox.Sandboxes. It returns the stored rows of a
-// sandbox's commands by ascending ID; while the sandbox runs, its running
-// commands are first refreshed once, and a refresh that fails still returns
-// the stored rows. A sandbox the tenant cannot see answers ErrSandboxNotFound.
+// sandbox's commands by ascending ID, only the key's holder when
+// q.IdempotencyKey is set; while the sandbox runs, its running commands among
+// those are first refreshed once, and a refresh that fails still returns the
+// stored rows. A sandbox the tenant cannot see answers ErrSandboxNotFound.
 func (m *manager) Commands(ctx context.Context, id string, q sandbox.CommandQuery) ([]sandbox.Command, error) {
 	out, err := m.commands(ctx, id, q)
 	m.recordOperation(ctx, "Commands", err)
 	return out, err
 }
 
-// commands lists the sandbox's commands by ascending ID. While the sandbox
-// runs, all its running commands are refreshed before the page is read, so the
-// state filter applies to the refreshed state.
+// commands lists the sandbox's commands by ascending ID, narrowed to the
+// key's holder when q.IdempotencyKey is set. While the sandbox runs, the
+// running commands the query selects are refreshed before the page is read,
+// so the state filter applies to the refreshed state.
 func (m *manager) commands(ctx context.Context, id string, q sandbox.CommandQuery) ([]sandbox.Command, error) {
 	limit, err := pageOf(q.Limit, q.After)
 	if err != nil {
@@ -76,11 +78,13 @@ func (m *manager) commands(ctx context.Context, id string, q sandbox.CommandQuer
 		return nil, fmt.Errorf("sandbox.manager: reading sandbox %s: %w", id, err)
 	}
 	if sb.State == rowStateRunning {
+		find := session.Omit("argv", "dir").
+			Where("tenant_id = ? AND sandbox_id = ? AND state = ?", tenantID, id, rowCommandRunning)
+		if q.IdempotencyKey != "" {
+			find = find.Where("idempotency_key = ?", q.IdempotencyKey)
+		}
 		var running []commandRow
-		err = session.Omit("argv", "dir").
-			Where("tenant_id = ? AND sandbox_id = ? AND state = ?", tenantID, id, rowCommandRunning).
-			Order("id").Find(&running).Error
-		if err != nil {
+		if err = find.Order("id").Find(&running).Error; err != nil {
 			return nil, fmt.Errorf("sandbox.manager: reading the running commands of sandbox %s: %w", id, err)
 		}
 		if len(running) > 0 {
@@ -91,6 +95,9 @@ func (m *manager) commands(ctx context.Context, id string, q sandbox.CommandQuer
 	page := session.Where("tenant_id = ? AND sandbox_id = ?", tenantID, id)
 	if q.State != "" {
 		page = page.Where("state = ?", string(q.State))
+	}
+	if q.IdempotencyKey != "" {
+		page = page.Where("idempotency_key = ?", q.IdempotencyKey)
 	}
 	if q.After != "" {
 		page = page.Where("id > ?", q.After)

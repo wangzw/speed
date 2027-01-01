@@ -301,6 +301,10 @@ type CommandQuery struct {
 	// After is the ID of the last command of the previous page; empty starts
 	// from the beginning.
 	After string
+	// IdempotencyKey non-empty selects only the command of the sandbox that
+	// holds this key, so at most one command is returned, and none when no
+	// command holds it. The query never starts a command.
+	IdempotencyKey string
 }
 
 // Stream names one output stream of a command.

@@ -61,7 +61,15 @@ func (q commandQueryTestManager) seedSandbox(t *testing.T, tenantID, sandboxID, 
 // seedCommand inserts a command of the sandbox in the state.
 func (q commandQueryTestManager) seedCommand(t *testing.T, sb sandboxRow, commandID, state string) commandRow {
 	t.Helper()
-	cmd := tablesCommandRow(t, commandID, sb.ID, sandbox.CommandSpec{Argv: []string{"echo", commandID}, Dir: "/work"})
+	return q.seedKeyedCommand(t, sb, commandID, state, "")
+}
+
+// seedKeyedCommand inserts a command of the sandbox in the state, holding the
+// idempotency key when it is not empty.
+func (q commandQueryTestManager) seedKeyedCommand(t *testing.T, sb sandboxRow, commandID, state, key string) commandRow {
+	t.Helper()
+	cmd := tablesCommandRow(t, commandID, sb.ID,
+		sandbox.CommandSpec{IdempotencyKey: key, Argv: []string{"echo", commandID}, Dir: "/work"})
 	cmd.TenantID = sb.TenantID
 	cmd.State = state
 	if state == rowCommandFinished {
@@ -421,6 +429,142 @@ func TestCommandsHidesInvisibleSandbox(t *testing.T) {
 		}
 		if n := q.operations(t, "Commands", "ErrSandboxNotFound"); n != 3 {
 			t.Errorf("Commands ErrSandboxNotFound operations = %d, want 3", n)
+		}
+	})
+}
+
+// TestCommandsByKeyReturnsTheHolder checks that Commands with an idempotency
+// key returns only the command of the sandbox that holds it, with Limit and
+// After still applied.
+func TestCommandsByKeyReturnsTheHolder(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		q := newCommandQueryTestManager(t, e)
+		sb := q.seedSandbox(t, "acme", "sbx-susp", rowStateSuspended)
+		q.seedKeyedCommand(t, sb, commandQueryCmdA, rowCommandFinished, "key-a")
+		q.seedKeyedCommand(t, sb, commandQueryCmdB, rowCommandRunning, "key-b")
+		q.seedCommand(t, sb, commandQueryCmdC, rowCommandRunning)
+		ctx := q.database.enter(t, "acme")
+
+		got, err := q.m.Commands(ctx, "sbx-susp", sandbox.CommandQuery{IdempotencyKey: "key-b"})
+		if err != nil || !slices.Equal(commandIDs(got), []string{commandQueryCmdB}) {
+			t.Fatalf("by key-b = %v, %v; want only B", commandIDs(got), err)
+		}
+		if got[0].IdempotencyKey != "key-b" || len(got[0].Argv) != 2 {
+			t.Errorf("by key-b = %+v, want B's key and decrypted argv", got[0])
+		}
+		if got, err = q.m.Commands(ctx, "sbx-susp", sandbox.CommandQuery{IdempotencyKey: "key-b", After: commandQueryCmdB}); err != nil || len(got) != 0 {
+			t.Errorf("by key-b after B = %v, %v; want none", commandIDs(got), err)
+		}
+		if got, err = q.m.Commands(ctx, "sbx-susp", sandbox.CommandQuery{IdempotencyKey: "key-a", Limit: 1}); err != nil ||
+			!slices.Equal(commandIDs(got), []string{commandQueryCmdA}) {
+			t.Errorf("by key-a = %v, %v; want only A", commandIDs(got), err)
+		}
+	})
+}
+
+// TestCommandsByKeyAnswersEmptyWhenNoneHoldsIt checks that Commands with a key
+// no command of the sandbox holds returns an empty list and no error, even
+// when a command of another sandbox holds that key.
+func TestCommandsByKeyAnswersEmptyWhenNoneHoldsIt(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		q := newCommandQueryTestManager(t, e)
+		sb := q.seedSandbox(t, "acme", "sbx-susp", rowStateSuspended)
+		other := q.seedSandbox(t, "acme", "sbx-else", rowStateSuspended)
+		q.seedKeyedCommand(t, sb, commandQueryCmdA, rowCommandFinished, "key-a")
+		q.seedKeyedCommand(t, other, commandQueryCmdB, rowCommandFinished, "key-elsewhere")
+		ctx := q.database.enter(t, "acme")
+
+		for _, key := range []string{"key-unheld", "key-elsewhere"} {
+			got, err := q.m.Commands(ctx, "sbx-susp", sandbox.CommandQuery{IdempotencyKey: key})
+			if err != nil || len(got) != 0 {
+				t.Errorf("by %s = %v, %v; want an empty list and no error", key, commandIDs(got), err)
+			}
+		}
+	})
+}
+
+// TestCommandsByKeyCombinesWithState checks that a key and a state filter
+// both apply: the holder is returned only when it is in the state asked for.
+func TestCommandsByKeyCombinesWithState(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		q := newCommandQueryTestManager(t, e)
+		sb := q.seedSandbox(t, "acme", "sbx-susp", rowStateSuspended)
+		q.seedKeyedCommand(t, sb, commandQueryCmdA, rowCommandFinished, "key-a")
+		q.seedCommand(t, sb, commandQueryCmdB, rowCommandRunning)
+		q.seedCommand(t, sb, commandQueryCmdC, rowCommandFinished)
+		ctx := q.database.enter(t, "acme")
+
+		got, err := q.m.Commands(ctx, "sbx-susp", sandbox.CommandQuery{IdempotencyKey: "key-a", State: sandbox.CommandRunning})
+		if err != nil || len(got) != 0 {
+			t.Errorf("by key-a, running = %v, %v; want none", commandIDs(got), err)
+		}
+		got, err = q.m.Commands(ctx, "sbx-susp", sandbox.CommandQuery{IdempotencyKey: "key-a", State: sandbox.CommandFinished})
+		if err != nil || !slices.Equal(commandIDs(got), []string{commandQueryCmdA}) {
+			t.Errorf("by key-a, finished = %v, %v; want only A", commandIDs(got), err)
+		}
+	})
+}
+
+// TestCommandsByKeyRefreshesOnlyTheMatch checks that Commands with a key on a
+// running sandbox asks the supervisor only about the running command that
+// holds the key, and asks nothing when no running command holds it.
+func TestCommandsByKeyRefreshesOnlyTheMatch(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		q := newCommandQueryTestManager(t, e)
+		sb := q.seedSandbox(t, "acme", "sbx-live", rowStateRunning)
+		q.seedKeyedCommand(t, sb, commandQueryCmdA, rowCommandRunning, "key-a")
+		q.seedKeyedCommand(t, sb, commandQueryCmdB, rowCommandRunning, "key-b")
+		q.seedKeyedCommand(t, sb, commandQueryCmdC, rowCommandFinished, "key-c")
+		ctx := q.database.enter(t, "acme")
+
+		got, err := q.m.Commands(ctx, "sbx-live", sandbox.CommandQuery{IdempotencyKey: "key-b"})
+		if err != nil || !slices.Equal(commandIDs(got), []string{commandQueryCmdB}) {
+			t.Fatalf("by key-b = %v, %v; want only B", commandIDs(got), err)
+		}
+		calls := q.refresher.refreshCalls.all()
+		if len(calls) != 1 || len(calls[0].Running) != 1 || calls[0].Running[0].ID != commandQueryCmdB {
+			t.Fatalf("refresh calls = %+v, want one call with only B", calls)
+		}
+
+		for _, key := range []string{"key-c", "key-unheld"} {
+			if _, err = q.m.Commands(ctx, "sbx-live", sandbox.CommandQuery{IdempotencyKey: key}); err != nil {
+				t.Fatalf("by %s: %v", key, err)
+			}
+		}
+		if n := len(q.refresher.refreshCalls.all()); n != 1 {
+			t.Errorf("refresh calls = %d after keys no running command holds, want still 1", n)
+		}
+	})
+}
+
+// TestCommandsByKeyStartsNothing checks that a query by a key, held or not,
+// on a running sandbox calls no backend Exec and adds no command row.
+func TestCommandsByKeyStartsNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		q := newCommandQueryTestManager(t, e)
+		sb := q.seedSandbox(t, "acme", "sbx-live", rowStateRunning)
+		q.seedKeyedCommand(t, sb, commandQueryCmdA, rowCommandRunning, "key-a")
+		ctx := q.database.enter(t, "acme")
+		count := func() int64 {
+			t.Helper()
+			var n int64
+			if err := q.database.session(t).Model(&commandRow{}).Count(&n).Error; err != nil {
+				t.Fatalf("counting command rows: %v", err)
+			}
+			return n
+		}
+		before := count()
+
+		for _, key := range []string{"key-a", "key-unheld"} {
+			if _, err := q.m.Commands(ctx, "sbx-live", sandbox.CommandQuery{IdempotencyKey: key}); err != nil {
+				t.Fatalf("by %s: %v", key, err)
+			}
+		}
+		if calls := q.m.runtime.(*fakeRuntime).execCalls.all(); len(calls) != 0 {
+			t.Errorf("the queries made %d Exec calls, want none", len(calls))
+		}
+		if after := count(); after != before {
+			t.Errorf("command rows = %d after the queries, want %d", after, before)
 		}
 	})
 }

@@ -253,6 +253,9 @@ type CommandQuery struct {
     State  CommandState // 空即不按状态过滤
     Limit  int
     After  string // 上一页最后一条命令的 ID，空即从头
+    // IdempotencyKey 非空时只含这个沙箱里持有该键的那一条命令，至多一条；
+    // 查询从不启动命令。
+    IdempotencyKey string
 }
 
 type Stream string
@@ -431,7 +434,7 @@ var (
 - `Suspend`、`Resume` 与对已有沙箱执行恢复的 `Create` 在另一次操作正占有这个沙箱时答 `ErrSandboxBusy`（见“占有”）；`Destroy` 不等，直接接管。计算实例里还没有本进程带的那一份监督程序时，要调用监督程序的方法先取得占有把它放进去，此时也可能答 `ErrSandboxBusy`；`Command` 与 `Commands` 例外，取不到占有即按问不通处理，交回存下的行。
 - `Run` 要求沙箱为 `running`，否则答 `ErrStateConflict`；落一行 `running` 的命令记录，经 `Runtime.Exec` 让监督程序启动命令，随即返回，不等命令结束（REQ-sandbox-030、REQ-sandbox-031）。`Argv` 为空，`TTY` 的行数或列数为零，`Timeout` 为负，`Dir` 非空而不是绝对路径，或 `Env` 的键为空或含 `=`，答 `ErrInvalidRequest`。命令的环境由镜像的环境、`Declaration.Env`、`CommandSpec.Env` 依次覆盖而成；`Argv` 的首项不含斜杠时按这份环境里的 `PATH` 查找。`Stdin` 与 `TTY` 都不声明时，命令的标准输入接空设备，不分配终端。带幂等键而该键已被这个沙箱的一条命令占用时，命令相同即交回那条命令，命令在这个键之下至多启动一次（见“启动的幂等”）（REQ-sandbox-032），命令不同答 `ErrIdempotencyConflict`；是否相同按 `Argv`、`Dir`、`Timeout`、`Stdin`、`TTY` 与 `NoOutput` 逐项与存下的内容比较，`Timeout` 取声明的原值，`Env` 不参与。命令行已落库而此后的步骤失败时，带着标识的 `Command` 与错误一并返回，调用方凭标识查询或取消它（REQ-sandbox-033）。
 - `Command` 返回命令的记录；行仍是 `running` 而所属沙箱也是 `running` 时，先向监督程序问一次状态，命令已结束即更新行再返回。问不通时照样交回存下的行，不因此失败。
-- `Commands` 返回该沙箱的命令（REQ-sandbox-042），按标识升序，即落行的次序，`State` 非空时只含该状态的，`Limit` 与 `After` 的规则同 `List`。沙箱为 `running` 时先向监督程序问一次其中 `running` 的命令的状态，已结束的先落库，再按 `State` 取页交回；问不通时照样交回存下的行。
+- `Commands` 返回该沙箱的命令（REQ-sandbox-042），按标识升序，即落行的次序，`State` 非空时只含该状态的，`Limit` 与 `After` 的规则同 `List`。沙箱为 `running` 时先向监督程序问一次其中 `running` 的命令的状态，已结束的先落库，再按 `State` 取页交回；问不通时照样交回存下的行。`IdempotencyKey` 非空时只含这个沙箱里持有该键的那一条命令（REQ-sandbox-093）：没有命令持有它时交回空列表，不答 `ErrCommandNotFound`；它与 `State`、`Limit`、`After` 同时生效；沙箱为 `running` 时只问持有该键的那一条，它不在运行即不问监督程序。这个查询从不启动命令，也不落行。
 - `WriteInput` 把字节写进一条运行中的命令的标准输入，写完才返回；命令不读取时它阻塞到 `ctx` 结束。`r` 为 nil 而 `closeAfter` 为假时不做任何事。`r` 中途出错或 `ctx` 结束时标准输入不关闭，命令不会把半份输入当作完整的。命令既没有声明 `Stdin` 也没有声明 `TTY`、标准输入已关闭或命令已结束时答 `ErrStateConflict`。声明了 `TTY` 的命令上 `closeAfter` 为真答 `ErrInvalidRequest`：终端上的输入由调用方写入终端的文件结束字符来结束。
 - `Resize` 调整一条运行中的命令的伪终端尺寸；命令没有声明 `TTY` 或已结束时答 `ErrStateConflict`。
 - `Output` 交回一条流的字节，从 `Offset` 起。**输出只交付一次**（[ADR-sandbox-output-delivery](../../adr/adr-sandbox-output-delivery.md)，REQ-sandbox-045）：已经交给读取方的输出与 `Offset` 之前的输出以段为单位从沙箱里删除，此后不保证能再读。`Offset` 早于现存最早的字节时从现存最早的字节交起，读取途中前方的输出已被删除时接着交其后的，两种情形都由 `OutputReader.Offset` 的跳变表明（REQ-sandbox-048）。`Follow` 为假时读到当前末尾即结束；为真时读到命令结束且输出读完，或 `ctx` 结束；命令行已是 `finished` 时 `Follow` 按假处理。正常读完时 `Read` 交回 `io.EOF`；中途断开时交回包裹 `ErrRuntimeUnavailable` 的错误，调用方从 `OutputReader.Offset` 重新读起。同一条流同时只由一个读取方读。`Stream` 不是 `stdout` 或 `stderr`、`Offset` 为负答 `ErrInvalidRequest`；声明了 `TTY` 的命令的 `stderr` 是空流。所属沙箱须为 `running`，否则答 `ErrStateConflict`：挂起的沙箱里没有读走的输出仍然保留，但要到恢复之后才读得到。
@@ -731,7 +734,7 @@ sequenceDiagram
 | `started_at`、`finished_at` | 落行的时刻与结束的时刻 |
 | `attempted_at` | 最近一次调 `run` 的时刻，判定命令没有启动的宽限从它算起；每一次调 `run` 之前都刷新，补放监督程序之后的重试也在内 |
 
-`(tenant_id, sandbox_id, idempotency_key)` 上有一条只覆盖带键行的唯一索引；`(tenant_id, sandbox_id, id)` 上的索引服务 `Commands`。命令行与工作目录落库的是密文，随命令的记录交回调用方；同键的命令是否相同由解密之后逐项比较得出；环境变量与写进标准输入的字节都不落库。
+`(tenant_id, sandbox_id, idempotency_key)` 上有一条只覆盖带键行的唯一索引，`Commands` 按键的查询也走它；`(tenant_id, sandbox_id, id)` 上的索引服务 `Commands` 的列举与翻页。命令行与工作目录落库的是密文，随命令的记录交回调用方；同键的命令是否相同由解密之后逐项比较得出；环境变量与写进标准输入的字节都不落库。
 
 **`sandbox_slots` 表**，一行一个计数：`scope` 是租户标识或代表整个部署的固定值，该固定值取在租户标识的取值域之外，`running` 是该范围内运行中的沙箱数。它不是租户作用域的表，只由名额的占用与归还读写（见“名额”）。
 

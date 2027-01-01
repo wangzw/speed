@@ -28,7 +28,10 @@ through.
   the architecture.
 - **The contract types** (`Declaration`, `Sandbox`, `Command`, `CommandSpec`,
   `Limits`, `Mount`, `Port`, `OutputReader` and the rest) and their value
-  constants live in `sandbox.go`.
+  constants live in `sandbox.go`. `CommandQuery.IdempotencyKey` narrows
+  `Commands` to the one command of the sandbox that holds the key: an empty
+  list when none does, never `ErrCommandNotFound`, and the query starts no
+  command.
 - **The image allow-list decision** lives in `images.go`: `NormalizeImage`
   completes a reference, `ParseImagePolicy` parses an allow-list into an
   `ImagePolicy` and `ImagePolicy.Allows` decides a reference. They are the
