@@ -1,8 +1,8 @@
 # db
 
-`pkg/db` 位于 `core`、`config` 与 `log` 之上、全部访问数据库的[模块](../../glossary.md)之下：它按配置建立连接，交付一个装好各模块声明的 GORM（[REF-gorm](../../references.md)）插件的句柄，并在 `Migrate` 阶段统一施加各模块声明的迁移。租户过滤、审计、事务传播、迁移的编写与反向迁移都不归它：租户过滤与审计经插件扩展点接入，事务由调用方用 GORM 的 API 开启，迁移的编写与反向迁移属于声明迁移的模块。读职责清单前可以持有的心智模型是：本模块交出的是一个已装配、已迁移的数据库句柄，所有访问库的模块在它之后构造并共用它；额外的库由调用方自己 `Open`。
+`pkg/db` 位于 `core`、`config` 与 `log` 之上、全部访问数据库的[模块](../../glossary.md)之下：它按配置建立连接，交付一个装好各模块声明的 GORM（[REF-gorm](../../references.md)）插件的句柄，并在 `Migrate` 阶段统一施加各模块声明的迁移。租户过滤、审计、迁移的编写与反向迁移都不归它：租户过滤与审计经插件扩展点接入，迁移的编写与反向迁移属于声明迁移的模块；事务由调用方用 GORM 的 API 或本模块的 `Transact` 开启。读职责清单前可以持有的心智模型是：本模块交出的是一个已装配、已迁移的数据库句柄，所有访问库的模块在它之后构造并共用它；额外的库由调用方自己 `Open`。
 
-按正文次序，第一遍覆盖职责与非职责，划定插件能力的边界；外部接口契约给出 `Database`、`Connection`、`Migrations` 与 `Plugin` 的接口与字段；依赖与 UML 图是查阅用的；核心数据结构给出迁移记录表与方言，核心算法与流程开头的走查跟一次首次启动从建表到逐条施加迁移；错误与失败语义、并发与事务边界留作最后自检，覆盖启动期失败与事务、等锁的边界；扩展点说明新增方言与插件要满足什么，实现状态只回答某项能力落在代码的哪里。
+按正文次序，第一遍覆盖职责与非职责，划定插件能力的边界；外部接口契约给出 `Database`、`Connection`、`Transact`、`Migrations` 与 `Plugin` 的接口与字段；依赖与 UML 图是查阅用的；核心数据结构给出迁移记录表与方言，核心算法与流程开头的走查跟一次首次启动从建表到逐条施加迁移；错误与失败语义、并发与事务边界留作最后自检，覆盖启动期失败与事务、等锁的边界；扩展点说明新增方言与插件要满足什么，实现状态只回答某项能力落在代码的哪里。
 
 ## 职责
 
@@ -14,12 +14,13 @@
 - 提供自建额外连接的途径，供访问交付的那个库之外的库。
 - 提供在有界等待内取一条连接的途径，供模块在交给它的句柄上发出自己的语句（[ADR-db-waits](../../adr/adr-db-waits.md)）。
 - 在连接池之外为调用方开一条监听连接，接收 PostgreSQL 在事务提交时送出的通知（[ADR-db-listen](../../adr/adr-db-listen.md)）。
+- 收集写在事务里的模块留给提交之后的工作：最外层事务经 `Transact` 提交之后按登记次序执行，回滚时丢弃；开事务之后要自己安排次序的一方经 `WithAfterCommit` 收集，自己执行或丢弃（[ADR-db-after-commit](../../adr/adr-db-after-commit.md)）。
 - 关闭连接，释放连接池中的全部连接，并在界内等在用的连接归还。
 - SQLite 实现另提供两项不经装配的文件运维：离线的完整性检查与一致快照。
 
 本功能目录由接口包与实现子包组成：`pkg/db` 根包提供功能接口、资源类型与各子包共用的逻辑，自身不注册模块；`pkg/db/postgres` 与 `pkg/db/sqlite` 各注册一个模块，模块名为 `db.postgres` 与 `db.sqlite`，交付同一个功能并各自声明排他。模块名是它在诊断输出与启用结果查询中的身份，与它的配置命名空间同名。下文的“本模块”指其中被启用的那一个。
 
-本功能目录是 GORM 的封装，接口直接用 `*gorm.DB` 表达（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。查询构造、模型映射、关联加载与事务 API 都由 GORM 提供，本模块不在其上另加一层。
+本功能目录是 GORM 的封装，接口直接用 `*gorm.DB` 表达（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。查询构造、模型映射、关联加载与事务 API 都由 GORM 提供，本模块在其上只加提交之后的工作这一层。
 
 ### 非职责
 
@@ -28,7 +29,7 @@
 - **不认识租户，不按租户过滤。** 按租户过滤要知道当前是哪个租户，而租户标识产生于本模块之上。租户隔离由[租户模块](tenant/design-tenant.md)实现，它定义自己的模型约定并声明相应的插件，经本模块的插件扩展点接入。
 - **不提供审计。** 它要知道执行变更的一方是谁、记录写到哪里去，它们都产生于本模块之上，同样经插件扩展点接入。本模块不读取认证身份：本文称“执行变更的一方”，泛指发出这条语句的调用方，与[认证](authn/design-authn.md)身份上的实际操作者不是同一个词义（该文术语表有界定）。
 - **软删除不记录删除者。** 删除时间本模块自己就能给出，删除者是执行变更的一方的身份，落在判据的另一边；需要它的宿主在自己的插件里补。
-- **不定义事务传播机制。** 事务由调用方用 GORM 自己的 API 开启，本模块不提供跨模块传递事务句柄的通道。
+- **不传递事务句柄，不识别别处开启的事务。** 事务句柄由调用方自己传给它调用的模块，本模块不提供传递它的通道。经 GORM 直接开启的事务里登记提交之后的工作被拒绝，`Transact` 里经 GORM 直接开的保存点不约束其中的登记，本模块也不在驱动层观察提交（[ADR-db-after-commit](../../adr/adr-db-after-commit.md)）。
 - **不承载运行期可变的参数。** 判据见 [ADR-config-scope](../../adr/adr-config-scope.md)：数据库可用之前被需要，或塑造启动结构、改变要重启；连接信息在其列，随后可调的参数不在。
 - **额外的连接不进装配。** 经 `Open` 建立的连接不由本模块持有、不施加迁移、不参与依赖定序，也无法被别的模块按功能取用；它是调用方自己的东西（[ADR-db-multiplicity](../../adr/adr-db-multiplicity.md)）。`Listen` 开的监听连接同样不由本模块持有，由调用方关闭（[ADR-db-listen](../../adr/adr-db-listen.md)）。
 - **不编写任何迁移。** 表属于声明它们的模块，本模块只应用。
@@ -110,6 +111,50 @@ func Listen(ctx context.Context, database Database, channel string) (Notificatio
 **界是失败而不是答案**（[ADR-db-waits](../../adr/adr-db-waits.md)）。只开一条连接的库上、调用方的事务里，经 `Connection` 的调用等满 `wait` 才失败，这段时间里调用方的事务与那条连接都被占着；一次本可以据表作答的调用，这时得到的是一个既不是答案、也不是拒绝的失败。要它作答，调用方先放开占着的连接：提交事务、关掉结果集。调用方的事务占着的是锁而不是连接时（SQLite 文件库上，不以 `DEFERRED` 开启的事务从开启起就占着写锁，读没读过、写没写过都一样，其余情形见并发与事务边界）经 `Connection` 的语句等的同样是调用方，只是这一段不在界内：SQLite 文件库上，带着会结束上下文的语句等到忙等时限或上下文结束才失败，替调用方写的事务在开启时等这把写锁，等满忙等时限，或在调用方的上下文结束时以它的错误失败（定位符让事务以 `DEFERRED` 开启时，先读后写的那一种当即失败，见并发与事务边界），PostgreSQL 上写调用方写过的那一行，`ctx` 没有期限、会话又没有 `lock_timeout` 与 `statement_timeout` 时永远等下去。
 
 `fn` 返回或 panic 之后，它在这条连接上开着的事务都在这条连接上回滚，没关的结果集都关掉，连接再回到池里；panic 照旧传给调用方。`fn` 要提交的事务得在返回之前提交。`fn` 的会话钉在一个包装了那条连接的连接池上，它的 `Statement.ConnPool` 不是 `*sql.Conn`，事务开启后语句都在那个 `*sql.Tx` 上，保存点与回滚到保存点照 GORM 的写法。`fn` 自己的错误原样返回。`wait` 不为正时拒绝，句柄为 nil 时同样拒绝，`fn` 都不运行。
+
+**提交之后的工作**。写在调用方事务里的模块，有的工作要等这个事务提交之后才做，回滚时不做，例如提交之后才递增进程内的变化序号，等待方醒来才读得到这次变化。本模块用挂在 `context` 上的承接方收集这些工作（[ADR-db-after-commit](../../adr/adr-db-after-commit.md)）：
+
+```go
+var ErrNoAfterCommit = errors.New("db: no one will run this function after a commit")
+
+func AfterCommit(ctx context.Context, fn func(context.Context)) error
+
+func Transact(ctx context.Context, handle *gorm.DB,
+    fn func(ctx context.Context, tx *gorm.DB) error, opts ...*sql.TxOptions) error
+
+type Pending struct{ /* 未导出字段 */ }
+
+func WithAfterCommit(ctx context.Context) (context.Context, *Pending)
+func (p *Pending) Run(ctx context.Context)
+func (p *Pending) Discard()
+```
+
+承接方有两种：`Transact` 开的事务，以及 `WithAfterCommit` 建的 `Pending`，后者由持有它的一方在提交之后 `Run`、回滚时 `Discard`。开事务的一方经其中之一开启，写在事务里的模块只调 `AfterCommit`。
+
+`AfterCommit` 把 `fn` 交给 `ctx` 上最近的承接方。`ctx` 上没有承接方、承接方已经结束（提交、回滚、`Run` 或 `Discard` 之后），或者 `Transact` 判定外层事务不归它时，返回包着 `ErrNoAfterCommit` 的错误，不登记；调用方照例把这个错误从事务函数返回，写入随之回滚。`fn` 为 nil 是没有工作，返回 nil。承接方加锁，`fn` 里起的协程也可以登记：同一协程里的登记次序就是执行次序，不同协程之间不保证。
+
+`Transact` 在不处于事务中的句柄上开事务，判据与 GORM 自己的相同：`Statement.ConnPool` 是非 nil 的 `gorm.TxCommitter` 即在事务中。它新建一个承接方，挂进交给 `fn` 的 `ctx`；这个 `ctx` 由 `ctx` 参数派生，经 `WithContext` 成为 `tx` 的语句上下文，替换句柄原来的语句上下文。`fn` 返回 nil 且提交成功后，它在自己的协程里、返回之前按登记次序把函数各执行一次；`fn` 出错、panic（回滚之后照旧向上 panic）或提交失败时全部丢弃，返回那个错误。提交之后连接已回到池里，函数在同一句柄上读得到刚提交的行，只开一条连接的库与经 `Connection` 钉住的会话都一样。
+
+`Transact` 在已处于事务中的句柄上开 GORM 的保存点。`ctx` 或句柄的语句上下文里有属于这个事务的承接方时，内层另建一个子承接方：保存点成功后把它的函数按登记先后并入外层，保存点回滚时丢弃，函数因而只在最外层提交之后执行。`Transact` 建的承接方按 `ConnPool` 是否同一个值判定是否属于这个事务，动态值不可比较时当作不属于；`Pending` 不绑事务，由持有方担保，经 GORM 直接开的事务里嵌套的 `Transact` 因此并入 `ctx` 上的 `Pending`。没有这样的承接方时（外层是 GORM 直接开的事务，或 `ctx` 带的是另一个事务的承接方），`fn` 拿到标为无人承接的 `ctx`，其中的登记报 `ErrNoAfterCommit`，不会挂到别的事务上。`Transact` 的 `tx` 经 `tx.Session(&gorm.Session{PrepareStmt: true})` 派生的句柄，`ConnPool` 是 GORM 另包的一层，与 `tx` 的不是同一个值，在它上面嵌套的 `Transact` 因此被当作外来事务，其中的登记报 `ErrNoAfterCommit`，不静默丢弃。保存点成功而外层承接方已经结束时，`Transact` 返回包着 `ErrNoAfterCommit` 的错误。在另一个不处于事务中的句柄上，`Transact` 开的是独立事务，它的函数在它自己提交之后执行。
+
+`Pending` 用在两种场合：一是写在调用方交来的事务里、按 `...Tx` 约定把后续工作作为交回的 `after` 闭包交给调用方的方法；二是开事务之后还要按自己的次序做别的事的一方，例如[账户模块](authn/design-authn-account.md)提交之后先发事件、再执行这些工作、再调钩子。`Run` 用持有方给的 `ctx`；`Run` 与 `Discard` 都结束承接方，之后的登记报 `ErrNoAfterCommit`，重复调用不再执行任何函数。
+
+函数拿到的 `ctx` 是最外层 `Transact` 交给 `fn` 的那个：带着调用方 `ctx` 的值，承接方已经结束，在其中再登记报 `ErrNoAfterCommit`。这个 `ctx` 可能已经取消或过期，要做完的函数自己 `context.WithoutCancel` 并自设上限。函数不交回错误，失败由登记它的一方处理，本模块不写错误文字。一个函数 panic 时，本模块经 `log.FromContext(ctx)` 写一条 Error 记录，消息是 `db: a function registered to run after a commit panicked; the functions after it still run`，属性 `panic` 是 panic 的值、`stack` 是恢复处的调用栈；其余函数照常执行，`Transact` 仍返回 nil：提交已经生效，无从回滚。这条记录经 `ctx` 的 logger 写出，不经本模块持有的 logger，不带 `module` 属性，也不是日志一节的语句记录。不承诺的部分见并发与事务边界。
+
+下例中开事务的一方经 `Transact` 开启，写在它事务里的模块写完之后登记递增 [loop](design-loop.md) 的变化序号 `loop.Sequence`：
+
+```go
+err := db.Transact(ctx, database.DB(), func(ctx context.Context, tx *gorm.DB) error {
+    return agents.Record(ctx, tx, change)
+})
+
+func (m *Agents) Record(ctx context.Context, tx *gorm.DB, c Change) error {
+    if err := tx.Create(&c).Error; err != nil {
+        return err
+    }
+    return db.AfterCommit(ctx, func(context.Context) { m.changes.Bump() })
+}
+```
 
 **监听连接**。PostgreSQL 的通知只送到执行过 `LISTEN` 的会话，接收它要一条长期占着的连接。`Listen` 用交付实例的定位符在连接池之外开这样一条连接，对 `channel` 发出 `LISTEN`，交回 `Notifications`（[ADR-db-listen](../../adr/adr-db-listen.md)）：
 
@@ -279,7 +324,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 
 **驱动名不导出。** 要一条不经装配、不装插件的 SQLite 连接，写 `gorm.Open(sqlite.Dialector(dsn), …)` 之后取 `DB()`：它与交付的连接走同一个驱动、补同样的缺省设置。驱动注册用的名字是内部细节，不是接口的一部分。
 
-**对外接口**。`Database`、`Migrations`、`Plugin`、`Connection`、`PoolOf` 与 `Listen` 是本模块与其他模块之间的接口，约束拒绝落在 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上、等锁放弃落在 `ErrBusy` 上，这两条同属接口；`BeforeMigrate`、`AppliedMigrations` 与 `DeclaredMigrations` 是本模块与宿主之间的接口。`*gorm.DB` 出现在接口上，GORM 的不兼容升级因此直达依赖方，这是封装型模块接受的代价（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。
+**对外接口**。`Database`、`Migrations`、`Plugin`、`Connection`、`PoolOf`、`Listen`、`AfterCommit`、`Transact`、`WithAfterCommit` 与 `Pending` 是本模块与其他模块之间的接口，约束拒绝落在 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上、等锁放弃落在 `ErrBusy` 上、无人执行的登记落在 `ErrNoAfterCommit` 上，这些错误类别同属接口；`BeforeMigrate`、`AppliedMigrations` 与 `DeclaredMigrations` 是本模块与宿主之间的接口。`*gorm.DB` 出现在接口上，GORM 的不兼容升级因此直达依赖方，这是封装型模块接受的代价（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。
 
 **配置**。输入项由各实现子包模块声明，**各自挂在自己的命名空间下**：`db.postgres` 与 `db.sqlite`。互斥的实现必须划分各自的输入项路径：清单收集自全部已注册模块，包含本次不会启用的那些，同一路径上的两份声明只要都被 import 就是冲突，且这个冲突在收集阶段检出，早于排他消解（见 [config](design-config.md)）。分开之后，同时 import 多个实现是常态：各个实现各自声明排他，依赖闭包因而不替宿主挑，只取命令树上已经写下的那些。宿主在运行级纳入里点名 `db.postgres` 或 `db.sqlite`，用哪个方言就是哪一个；未点名的实现不进参与集，宿主为它预置了实例的除外（见 [core](design-core.md)）。点名的那个必须配好它的连接信息才能启动，同时点名 `db.postgres` 与 `db.sqlite` 即排他冲突、启动失败；一个都没点名、也没有预置实例，而又有模块依赖数据库功能时，缺提供者、启动失败。
 
@@ -379,7 +424,7 @@ SQLite 实现子包绑定纯 Go 的驱动 `modernc.org/sqlite`（[REF-modernc-sq
 
 ## UML 图
 
-下图给出交付的接口与资源类型的关系。`Database` 是唯一被取用的功能，`database` 是根包里满足它的类型，各实现子包的产物都是它的指针；`Migrations` 与 `Plugin` 由别的模块声明、由本模块消费，箭头方向因而与取用相反。图中画不出的约束是时机：插件在 `New` 内安装完毕，早于任何依赖方的构造；迁移在 `Migrate` 中应用，早于任何依赖方自己的 `Migrate` 及其后各阶段，依赖方的 `New` 则在它之前。
+下图给出交付的接口与资源类型的关系。`Database` 是唯一被取用的功能，`database` 是根包里满足它的类型，各实现子包的产物都是它的指针；`Migrations` 与 `Plugin` 由别的模块声明、由本模块消费，箭头方向因而与取用相反。图中画不出的约束是时机：插件在 `New` 内安装完毕，早于任何依赖方的构造；迁移在 `Migrate` 中应用，早于任何依赖方自己的 `Migrate` 及其后各阶段，依赖方的 `New` 则在它之前。`Pending` 挂在 `context` 上，与句柄没有结构上的关系。
 
 ```mermaid
 classDiagram
@@ -400,6 +445,10 @@ classDiagram
     }
     class Plugin {
         +Plugin gorm.Plugin
+    }
+    class Pending {
+        +Run(ctx)
+        +Discard()
     }
     class database {
         -handle *gorm.DB
@@ -572,7 +621,7 @@ sequenceDiagram
 
 以上都是启动期的失败。加解密在运行期发生：密钥缺失、密文损坏、密钥与密文不匹配，以及字段级加密一节拒绝的那些读写，都在那时暴露，由 GORM 把错误带回调用点；被拒绝的 `Row` 经它交回的那一行报出（见字段级加密一节）。本模块不为它们另立哨兵：启动期的哨兵表供宿主在启动失败时分类，而运行期的错误落在具体那一次查询上，由发出它的代码处理。约束拒绝也是运行期的错误，同样不进这张表：它落在 GORM 已有的 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上（见外部接口契约的约束拒绝）。SQLite 文件的完整性检查与快照不经装配，它们的失败也不进这张表，落在 SQLite 实现子包自己的四个哨兵上（见外部接口契约的 SQLite 文件的运维）。
 
-等锁放弃同样是运行期的错误，不进这张表。GORM 没有这一类的哨兵，本模块为它立一个运行期的类别 `ErrBusy`，与启动期的哨兵分开，附加在驱动错误旁边（见外部接口契约的等锁放弃）。
+等锁放弃同样是运行期的错误，不进这张表。GORM 没有这一类的哨兵，本模块为它立一个运行期的类别 `ErrBusy`，与启动期的哨兵分开，附加在驱动错误旁边（见外部接口契约的等锁放弃）。无人执行的登记也是运行期的错误：`AfterCommit` 交回包着运行期类别 `ErrNoAfterCommit` 的错误，同样不进这张表（见外部接口契约的提交之后的工作）。
 
 `Migrate` 中途失败会留下已施加的部分。该部分不在回滚范围内，也无法回滚：注册表的回滚只驱动 `Stop` 与 `Close`，而数据变更不因此撤销。这是迁移这件事本身的性质。
 
@@ -584,7 +633,7 @@ sequenceDiagram
 
 装配期的建立连接、安装插件与应用迁移都发生在生命周期驱动的单协程中，此后句柄只读。
 
-本模块不定义事务传播机制。事务由调用方用 GORM 自己的 API 开启，事务句柄在调用方内部传递；跨模块传递一个进行中的事务不在本模块的契约内。声明了插件的模块要自己保证其回调在事务内外行为一致：本模块不区分句柄当前是否处在事务中。
+事务句柄由调用方自己传递，本模块不提供跨模块传递事务的通道。提交之后的工作以开事务的一方经 `Transact` 或 `WithAfterCommit` 开启为前提（见外部接口契约的提交之后的工作），以下都不承诺：经 GORM 直接开启（`Transaction`、`Begin`）的事务不识别，其中的登记报错；在 `Transact` 的 `fn` 里经 GORM 直接开的保存点（`tx.Transaction`）不识别，其中的登记挂在外层，保存点回滚后照样执行，要保存点的语义必须经 `Transact` 开；句柄设了 `DisableNestedTransaction` 时内层不开保存点，内层失败而外层照常提交，内层的函数已丢弃、写入却留下，这种句柄不支持；函数不持久、不跨进程，提交之后、执行之前进程退出，函数就不再执行，要至少执行一次的工作用事务发件箱或在事务内入队。声明了插件的模块要自己保证其回调在事务内外行为一致：插件的安装不区分句柄当前是否处在事务中。
 
 一次提交被拒绝，这个事务就没有生效，它占用的连接回到池里时不在任何事务之中，不论被拒绝的原因是什么。SQLite 在拒绝 `COMMIT` 时让事务继续开着，以便应用修好再提交或稍后重试：延迟检查的外键在提交时发现违反是一种，提交在忙等时限内等不到写锁（回滚日志模式下另一个读者的事务占着共享锁）而以 `SQLITE_BUSY` 结束是另一种。database/sql 却在提交返回之后就把连接还回池里。本模块的 SQLite 实现因此在提交被拒绝时一律在同一条连接上回滚这个事务，再把连接交还；调用方收到的仍是提交的拒绝。不回滚的话，此后落到这条连接上的语句都报告成功却从不提交：别的连接看不见它们，连接关闭时一并丢失，在它上面开下一个事务则直接失败。PostgreSQL 在拒绝提交时自己结束事务，不需要这一步；它的驱动也不把停在事务里的连接交出去：提交出错而会话不在空闲状态时关闭这条连接，从池里取出的连接仍在事务里时丢弃它。
 
@@ -619,6 +668,7 @@ sequenceDiagram
 | 额外连接的自建 | 已实现 | `pkg/db/handle.go` `(*database).Open` |
 | 额外连接的来历 | 已实现 | `pkg/db/plugins.go` `OpenedFrom`、`markOpened` |
 | 有界的连接 | 已实现 | `pkg/db/connection.go` `Connection`、`pooledOn`、`pinnedConn`、`PoolOf` |
+| 提交之后的工作 | 已实现 | `pkg/db/aftercommit.go` `AfterCommit`、`Transact`、`WithAfterCommit`、`Pending`、`ErrNoAfterCommit` |
 | 连接池之外的监听连接 | 已实现 | `pkg/db/listen.go` `Listen`、`pkg/db/postgres/listen.go` `listen` |
 | 软删除 | 已实现 | 由 GORM 提供，随 `pkg/db/handle.go` `(*database).DB` 交付 |
 | 字段级加密与盲索引 | 已实现 | `pkg/db/serializer.go` `installEncryption`、`pkg/db/crypto.go` `deriveSubkey`、`pkg/db/handle.go` `(*database).BlindIndex` |
