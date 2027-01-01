@@ -4,11 +4,13 @@ The shared primitive for per-replica background work: a loop a module holds,
 starts in its own `Start` and stops in its own `Stop`. It calls the module's
 run function at start, on an interval, on a coalesced wake and after a
 backoff, one run at a time; recovers a panicking run; stops within the
-caller's bound; and reports whether it is quiescent. It registers no module
-and delivers no capability.
+caller's bound; and reports whether it is quiescent. Beside it, a `Bump` of
+the change sequence wakes every goroutine waiting for a value above the one
+it last saw. It registers no module and delivers no capability.
 
 - `pkg/loop` — `Options`, `New`, and `Loop` with `Start`, `Wake`, `Stop` and
-  `Quiescent`; `*Loop` implements `quiesce.Quiescer`.
+  `Quiescent`; `*Loop` implements `quiesce.Quiescer`. `Sequence` with
+  `Bump`, `Current` and `Wait`.
 
 The API is the package's godoc; the design is
 `docs/design/modules/design-loop.md`, and the decision is
@@ -31,6 +33,8 @@ The API is the package's godoc; the design is
   so that a supplied manual clock drives the loop.
 - **The lock is never held across `run` or a log write.** `Wake` and
   `Quiescent` never wait for a run.
+- **A `Sequence` lives in one process's memory.** It is not persisted; a
+  change other replicas must see goes through the event bus or change log.
 - **Imports.** Non-test code imports the standard library, `pkg/clock`,
   `pkg/log` and `pkg/quiesce` only; `deps_test.go` holds that.
 

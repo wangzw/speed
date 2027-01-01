@@ -1,5 +1,6 @@
-// Package loop provides a shared primitive for per-replica background loops:
-// a loop a module holds, starts in its own Start and stops in its own Stop.
+// Package loop provides shared primitives for per-replica background work: a
+// Loop a module holds, starts in its own Start and stops in its own Stop, and a
+// Sequence goroutines wait on to learn that something changed in the process.
 // The design is in docs/design/modules/design-loop.md.
 package loop
 
