@@ -1061,4 +1061,27 @@ describe('AccountsPage pager containment in Chromium', () => {
       ])
     })
   }
+
+  it('keeps both pager directions inside the table card at 1512×982', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: ACCOUNTS, next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations, language: 'zh-CN' })
+
+    await screen.findByText('Ada Lovelace')
+    const card = screen.getByRole('table').closest('.MuiCard-root')
+    expect(card).not.toBeNull()
+    const cardBox = (card as HTMLElement).getBoundingClientRect()
+    for (const name of [PREVIOUS_PAGE_LABEL, NEXT_PAGE_LABEL]) {
+      const direction = screen.getByRole('button', { name })
+      expect(direction.closest('.MuiCard-root'), name).toBe(card)
+      expect(direction.getBoundingClientRect().bottom, name).toBeLessThanOrEqual(
+        cardBox.bottom,
+      )
+    }
+  })
 })

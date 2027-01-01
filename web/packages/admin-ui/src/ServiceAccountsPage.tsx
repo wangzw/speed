@@ -1041,9 +1041,6 @@ function ServiceAccountsPageContent({
             )}
           </AdminAsyncSection>
         </Box>
-      </SectionCard>
-
-      <Box sx={{ mt: 2 }}>
         <TablePager
           count={-1}
           page={page}
@@ -1056,7 +1053,7 @@ function ServiceAccountsPageContent({
           unavailable={listWrite.pending}
           reading={accounts.isFetching}
         />
-      </Box>
+      </SectionCard>
 
       <SidePanel
         open={detailOpen}

@@ -1325,11 +1325,8 @@ export function AccountsPage({
             )}
           </AdminAsyncSection>
         </Box>
-      </SectionCard>
-
-      {/* The footer sits outside the async branches so the control that
-          started the page read survives a pending, failed or empty page. */}
-      <Box sx={{ mt: 2 }}>
+        {/* The footer sits outside the async branches so the control that
+            started the page read survives a pending, failed or empty page. */}
         <TablePager
           key={pagerScope}
           count={-1}
@@ -1343,7 +1340,7 @@ export function AccountsPage({
           unavailable={listWrite.pending || detailBusy}
           reading={accounts.isFetching}
         />
-      </Box>
+      </SectionCard>
 
       <WriteFeedbackRegion outcome={listWrite.outcome} sx={{ mb: 2 }} />
 

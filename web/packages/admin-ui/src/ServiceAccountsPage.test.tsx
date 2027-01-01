@@ -32,6 +32,7 @@ import {
   COPY_VALUE_TEMPLATE,
   NEXT_PAGE_LABEL,
   PANEL_CLOSE_LABEL,
+  PREVIOUS_PAGE_LABEL,
   UNKNOWN_TOTAL_LABEL,
   fill,
   stepUpRefusal,
@@ -408,6 +409,20 @@ describe('ServiceAccountsPage', () => {
     expect(headerCreateButton()).toHaveClass(buttonClasses.contained)
     expect(emptyCreateButton()).toHaveClass(buttonClasses.text)
     expect(emptyCreateButton()).not.toHaveClass(buttonClasses.contained)
+  })
+
+  it('keeps both pager directions inside the table card', async () => {
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const card = listRegion().closest('.MuiCard-root')
+    expect(card).not.toBeNull()
+    for (const name of [PREVIOUS_PAGE_LABEL, NEXT_PAGE_LABEL]) {
+      expect(
+        screen.getByRole('button', { name }).closest('.MuiCard-root'),
+        name,
+      ).toBe(card)
+    }
   })
 
   it('shows an identifier column whose copy control carries the full identifier', async () => {

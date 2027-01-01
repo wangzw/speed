@@ -922,6 +922,24 @@ describe('AuditPage', () => {
     ).not.toHaveAttribute('aria-disabled', 'true')
   })
 
+  it('keeps both pager directions inside the records table card', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([record], 'c1')),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    const card = screen.getByRole('table').closest('.MuiCard-root')
+    expect(card).not.toBeNull()
+    for (const name of [PREVIOUS_PAGE_LABEL, NEXT_PAGE_LABEL]) {
+      expect(
+        screen.getByRole('button', { name }).closest('.MuiCard-root'),
+        name,
+      ).toBe(card)
+    }
+  })
+
   it('keeps the pager focusable, refusing the first page’s previous control without a reason', async () => {
     const user = userEvent.setup()
     const requests: Array<{ cursor?: string }> = []

@@ -979,10 +979,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
             />
           )}
         </AdminAsyncSection>
-      </SectionCard>
-
-      {settledEmpty ? null : (
-        <Box sx={{ mt: 2 }}>
+        {settledEmpty ? null : (
           <TablePager
             key={JSON.stringify(appliedFilters)}
             count={-1}
@@ -995,8 +992,8 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
             rowsOnPage={rows?.length}
             reading={records.isFetching}
           />
-        </Box>
-      )}
+        )}
+      </SectionCard>
     </Box>
   )
 }
