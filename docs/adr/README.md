@@ -372,6 +372,7 @@
 | [键表经 Store.Declared 只读列出，敏感项不带默认值](adr-settings-key-listing.md) |
 | [设置项的取值域由声明方给出，写入时判定](adr-settings-domain.md) |
 | [设置项的下拉选项是呈现元数据，写入仍由取值域判定](adr-settings-options.md) |
+| [设置项取值域的规则以种类加参数描述，管理面按请求语言渲染，判定仍归谓词](adr-settings-domain-description.md) |
 | [设置的写入、删除与列举各经数据库模块的 Connection 取一条自己的连接，取连接的等待有界](adr-settings-connection.md) |
 | [运行期设置的管理面由框架提供一个按层判定的模块](adr-admin-settings.md) |
 

@@ -69,6 +69,14 @@
 - **状态**：已实现
 - **端到端测试**：未实现（全装配的覆盖由 `starters/demo/server/settings_text_test.go` `TestEveryDeclaredSettingTextHasBothLocales` 核对，按请求语言渲染由 `pkg/settings/admin/views_test.go` `TestViewOfRendersTheTextsInTheRequestsLanguage` 覆盖）
 
+### REQ-platform-config-054
+
+系统必须让平台设置页上每一项设置的取值范围随界面语言（zh-CN、en-US）呈现。
+
+- **验收**：在 demo 的全装配上，平台设置页上取值受限的每一项都给出取值范围，且取值范围在 zh-CN 与 en-US 中都有文案；以 zh-CN 请求平台设置视图时取值范围为中文，以 en-US 请求时为英文。任一取值受限的项缺任一种语言的取值范围，或以一种语言请求却得到另一种语言的取值范围，即不通过。
+- **状态**：未实现
+- **端到端测试**：未实现
+
 ### REQ-platform-config-002
 
 系统必须按层解析一项设置的有效值：读取点名租户时，平台层与租户层各自按“显式行优先、否则声明默认值”求出；对声明为租户级的开关项，有效值是两层的逻辑或，平台层为真构成下限；对其余项，有效值按“该租户的行 > 全局行 > 声明默认值”回退。

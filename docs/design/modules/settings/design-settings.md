@@ -26,7 +26,7 @@
 
 ## 术语表
 
-以下术语的含义限于本模块，以及设置主题的决策记录。
+以下术语的含义限于各行写明的适用范围。
 
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
@@ -39,6 +39,9 @@
 | 键表 | key table | 本模块与设置主题的决策记录 | 装配期由全部声明聚合出的映射：键到声明类型、默认值与元信息。 |
 | 快照 | snapshot | 本模块与设置主题的决策记录 | 全部已写入行在内存里的拷贝，装载时按声明预解码。 |
 | 版本 | version | 本模块与设置主题的决策记录 | 一行的写入序号，每次写入递增，随变更事件发布。 |
+| 结构化规则 | structured rule | 本模块、settings.admin 与设置主题的决策记录 | 以种类加参数描述取值域的规则，由结构化构造函数给出；判定仍是声明方的谓词。 |
+| 文本规则 | text rule | 本模块、settings.admin 与设置主题的决策记录 | 以声明方的英文短语描述取值域的规则，由 `DomainOf` 给出。 |
+| 边界探测 | boundary probe | 本模块、settings.admin 与设置主题的决策记录 | 建键表时拿结构化规则的界与界外一步去问谓词，核对两者一致。 |
 
 ## 外部接口契约
 
@@ -176,6 +179,7 @@ type Item struct {
     TenantAccess   TenantAccess // 租户面呈现到什么程度；零值只留在平台面
     Sensitive      bool         // 变更事件不携带该键的值
     Domain         Domain       // 写入可以存下的值；零值接受声明类型的每一个值
+    RuleKey        string       // 文本规则的词条键，在声明模块的目录里，写作 <完整键>.rule；只与 DomainOf 同时出现
 }
 
 // Control 是管理面为一项渲染的控件。
@@ -193,16 +197,42 @@ type Option struct {
     LabelKey string // 选项标签的词条键；空时管理面显示取值本身
 }
 
-// Domain 是声明方给一个设置项的取值域：声明类型上的一个谓词，连同说出这个集合的规则文本。
-// 可比较；零值接受声明类型的每一个值。
+// Domain 是声明方给一个设置项的取值域：声明类型上的一个谓词，连同描述这个集合的规则；
+// 规则是结构化的或文本的。可比较；零值接受声明类型的每一个值。
 type Domain struct{ /* 未导出 */ }
 
 // DomainOf 构造声明类型为 T 的设置项的取值域：admits 判一个值在不在域内，
 // rule 以一个名词短语说出这个集合，拒绝与列表都报出它。
 func DomainOf[T any](rule string, admits func(value T) bool) Domain
 
-// Rule 是构造时给出的规则文本；零值为空。
-func (d Domain) Rule() string
+type Integer interface {
+    ~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64
+}
+
+type RuleKind string
+
+const (
+    RuleNone             RuleKind = ""
+    RuleText             RuleKind = "text"
+    RuleIntegersBetween  RuleKind = "integers-between"
+    RuleIntegersAtLeast  RuleKind = "integers-at-least"
+    RuleDurationsBetween RuleKind = "durations-between"
+    RuleDurationsAtLeast RuleKind = "durations-at-least"
+    RuleBytesAtLeast     RuleKind = "bytes-at-least"
+    RuleOneOf            RuleKind = "one-of"
+)
+
+func IntegersBetween[T Integer](lo, hi T, admits func(value T) bool) Domain
+func IntegersAtLeast[T Integer](lo T, admits func(value T) bool) Domain
+func DurationsBetween(lo, hi time.Duration, admits func(value time.Duration) bool) Domain
+func DurationsAtLeast(lo time.Duration, admits func(value time.Duration) bool) Domain
+func BytesAtLeast[T Integer](lo T, admits func(value T) bool) Domain
+func OneOf[T ~string](values []T, admits func(value T) bool) Domain
+
+func (d Domain) Kind() RuleKind       // 零值为 RuleNone，DomainOf 为 RuleText
+func (d Domain) Bounds() (lo, hi any) // 声明类型的值：区间给两端，下界给 lo 与 nil，其余种类都为 nil
+func (d Domain) Values() []string     // 闭集的取值，按给出的次序，返回拷贝
+func (d Domain) Rule() string         // 文本规则原样返回，结构化规则返回本模块生成的英文；零值为空
 ```
 
 一个模块的声明：
@@ -230,9 +260,22 @@ err := store.Get(settings.ForTenant(tenantID), "ratelimit.window", &opts.Window)
 
 **类型集合是封闭的**：字符串、布尔、整数、浮点、时长，以及自带文本形式的类型，它以 `UnmarshalText` 从文本解码，也以 `MarshalText` 编码回文本，两个方法声明在值上还是指针上都可以（`math/big.Int` 声明在指针上）。只能解码、不能编码回文本的类型不在集合里：写入存下的是声明类型自己写出的文本，这样一个键没有一次写入能存得下，收集期即判声明缺陷。容器不在其中（见非职责）。取值纪律与配置相同（[config](../design-config.md) 的取值与校验一节），本模块不另立规则：实现 `TextUnmarshaler` 的类型按它自己的约定往返。
 
-**取值域由声明方随设置项给出**（[ADR-settings-domain](../../../adr/adr-settings-domain.md)）：`Item.Domain` 由 `DomainOf[T]` 构造，`T` 恰为这一项的声明类型，谓词收到的就是这个类型的值；规则文本是拒绝与列表报出的那一句。取值域在收集期先判一次：类型与声明类型不同、规则为空、谓词为空、声明的默认值不在域内，都是声明自身的缺陷：默认值是 `Set` 要收得回去的值（见列出设置项）。不给取值域的设置项接受声明类型的每一个值。写入时怎样判见写入接口。
+**取值域由声明方随设置项给出**（[ADR-settings-domain](../../../adr/adr-settings-domain.md)）：`Item.Domain` 是声明类型上的一个谓词，连同描述这个集合的规则，判定只看谓词。规则有两种（[ADR-settings-domain-description](../../../adr/adr-settings-domain-description.md)）：文本规则由 `DomainOf[T]` 给出，是声明方的英文短语；结构化规则由 `IntegersBetween` 一组构造函数给出，种类由构造函数定下，参数是它收到的界或取值，英文由本模块生成。两种规则下取值域的类型都恰为这一项的声明类型，谓词收到的就是这个类型的值；规则是拒绝与列表报出的那一句。整数与字节数种类配整数类型，两者用同一个 `Integer` 约束，靠种类区分；`time.Duration` 按底层类型也满足 `Integer`，整数或字节数种类配上它判声明缺陷，时长用时长种类。不给取值域的设置项接受声明类型的每一个值。写入时怎样判见写入接口。结构化规则生成的英文不带冠词，写法如下表：
 
-**呈现元数据由声明方给出，管理面照着呈现。** `TitleKey`、`DescriptionKey` 与选项的 `LabelKey` 是声明模块自己目录里的词条键，约定写成 `<完整键>.title`、`<完整键>.description` 与 `<完整键>.option.<取值>`，文案放在声明模块以 `i18n.Catalog` 声明的目录里；管理面按请求语言渲染，没有本地化器或词条缺失时说明回退到英文 `Description`。`Control` 是封闭集：`ControlSwitch` 要求声明类型是布尔，`ControlSelect` 要求声明类型是字符串并带 `Options`，带 `Options` 的项必须声明 `ControlSelect`；取值不在封闭集里或违反其中一条，都是收集期的声明缺陷。**选项不构造取值域。** 收集期把每个选项的取值交给取值域判一次，有一个不在域内、选项为空串或重复、声明的默认值不在选项里，都判声明缺陷；写入照旧只按取值域判定，下拉只是把域内有限个取值列给运营者（[ADR-settings-options](../../../adr/adr-settings-options.md)）。租户可见项另有要求，见 [settings.tenantadmin](design-settings-tenantadmin.md)。
+| 构造 | 英文规则 | 例 |
+|---|---|---|
+| `IntegersBetween(lo, hi)` | `integers from <lo> to <hi>` | `integers from 1 to 10` |
+| `IntegersAtLeast(lo)` | `integers of at least <lo>` | `integers of at least 1` |
+| `DurationsBetween(lo, hi)` | `durations from <lo> to <hi>` | `durations from 1m to 24h` |
+| `DurationsAtLeast(lo)` | `durations of at least <lo>` | `durations of at least 1ms` |
+| `BytesAtLeast(lo)` | `sizes of at least <lo>` | `sizes of at least 16 MiB (16777216 bytes)` |
+| `OneOf(values)` | 各值加引号，最后两个以 ` or ` 相连，其余以 `, ` 相连 | `"closed" or "open"`、`"a", "b" or "c"`、`"a"` |
+
+整数写十进制，不分组，负数带 `-`；时长写成 `time.ParseDuration` 收得下的紧凑写法，最大单位到小时，依次取 h、m、s、ms、µs、ns 的非零段，零写 `0s`，负值前加 `-`；字节数能被 1024 的某个幂整除且不小于 1024 时写能整除的最大二进制单位（KiB 至 EiB），括号里写精确字节数，否则只写字节数（`1 byte`、`1536 bytes`）；闭集的值以 `strconv.Quote` 加引号。其他模块的测试与管理面的回退文本都对照这套写法。
+
+取值域在收集期先判一次，判据是下列各条，违反任一条都是声明自身的缺陷：取值域的类型与声明类型不同；规则为空、谓词为空；声明的默认值不在域内，默认值是 `Set` 要收得回去的值（见列出设置项）；`RuleKey` 配在零值或结构化规则上，它只配文本规则；结构化规则的种类配不上声明类型，整数与字节数种类要整数类型（不含 `time.Duration` 与自带文本形式的类型），闭集要字符串类型；区间的上下界颠倒、闭集为空或同一个值出现两次；边界探测不过，区间要求谓词接受两端、拒绝两端外一步，下界要求谓词接受下界与声明类型的最大值、拒绝下界减一步，到了声明类型的界就不再往外探，时长的一步是 1 纳秒，闭集要求谓词接受每一个值；默认值不在结构化规则描述的集合里，敏感项的这条报错不带默认值。
+
+**呈现元数据由声明方给出，管理面照着呈现。** `TitleKey`、`DescriptionKey`、选项的 `LabelKey` 与文本规则的 `RuleKey` 是声明模块自己目录里的词条键，约定写成 `<完整键>.title`、`<完整键>.description`、`<完整键>.option.<取值>` 与 `<完整键>.rule`，文案放在声明模块以 `i18n.Catalog` 声明的目录里；管理面按请求语言渲染，没有本地化器或词条缺失时说明回退到英文 `Description`，取值域回退到英文 `Rule()`。`RuleKey` 只配文本规则，结构化规则由管理面按种类与参数渲染（见 [settings.admin](design-settings-admin.md)）。`Control` 是封闭集：`ControlSwitch` 要求声明类型是布尔，`ControlSelect` 要求声明类型是字符串并带 `Options`，带 `Options` 的项必须声明 `ControlSelect`；取值不在封闭集里或违反其中一条，都是收集期的声明缺陷。**选项不构造取值域。** 收集期把每个选项的取值交给取值域判一次，有一个不在域内、选项为空串或重复、声明的默认值不在选项里，都判声明缺陷；写入照旧只按取值域判定，下拉只是把域内有限个取值列给运营者（[ADR-settings-options](../../../adr/adr-settings-options.md)）。租户可见项另有要求，见 [settings.tenantadmin](design-settings-tenantadmin.md)。
 
 **声明的收集取自可用集**：来源是 `core.Resources[settings.Schema](reg)` 的全体；判据是键的有效性跟着二进制走，比任何一次命令长寿，因而未运行、消解落选与只被静态级纳入的模块，其声明一律在键表里。**取可用集的消费点不做减法**（每处按类型收集资源的消费点自行裁定取材域，见 [architecture](../../architecture.md) 的架构不变量一节）：一份参数声明不是由哪一次运行产生的，减法会让同一个键在一条命令下合法、在另一条下非法，而声明本身没变。两个模块声明同一个键是收集期的冲突，终止启动并点名冲突双方；单个模块的声明自身的缺陷（判据：不涉及第二方，仅凭这个模块声明的内容即可判定不可用）同样是启动失败，判据与示例归 `ErrInvalidDeclaration`。
 
@@ -284,7 +327,7 @@ err := store.Get(settings.ForTenant(tenantID), "ratelimit.window", &opts.Window)
 
 ### 列出设置项
 
-`Declared` 按键的字节序列出键表中的全部设置项，与 `List` 同一种次序（[ADR-settings-key-listing](../../../adr/adr-settings-key-listing.md)）。每一项带着键、声明方模块、声明类型、默认值与声明给出的元信息，取值域的规则也在其中，经 `Item.Domain.Rule()` 读出，没有取值域的项为空；它为管理面这类宿主代码而设，那里要列出别的模块声明的每一项，又不该复述它们的声明。
+`Declared` 按键的字节序列出键表中的全部设置项，与 `List` 同一种次序（[ADR-settings-key-listing](../../../adr/adr-settings-key-listing.md)）。每一项带着键、声明方模块、声明类型、默认值与声明给出的元信息，取值域的规则也在其中，经 `Item.Domain.Rule()` 读出，没有取值域的项为空；种类与参数经 `Kind`、`Bounds`、`Values` 读出，管理面据此按请求语言渲染（见 [settings.admin](design-settings-admin.md)）。它为管理面这类宿主代码而设，那里要列出别的模块声明的每一项，又不该复述它们的声明。
 
 **它只读键表**：键表在 `New` 建立、此后不变，`Declared` 因而不收上下文、不发起 IO，快照装载之前即可用；这一点与读取不同，读取在装载之前报 `ErrNotLoaded`。返回值是调用方自己的一份，改动它够不着键表，也够不着下一个调用方。
 
@@ -383,7 +426,7 @@ type Change struct {
 
 ## UML 图
 
-下图给出契约上的类型与模块内部的结构。图中画不出的约束：键表在装配期建立后只读，`Declared` 交出的是它那份列表的拷贝；`Domain` 只由 `DomainOf` 构造，它的谓词只在写入与建表时被调用；快照在 `Init` 与 `Start` 各装载一次，此后由写入重载、事件重载与周期刷新替换，替换是对整份的原子指针交换；层选由 `Global` 与 `ForTenant` 两个构造器产生，零值不是一个层。
+下图给出契约上的类型与模块内部的结构。图中画不出的约束：键表在装配期建立后只读，`Declared` 交出的是它那份列表的拷贝；`Domain` 由 `DomainOf` 与结构化构造函数构造，它的谓词只在写入与建表时被调用；快照在 `Init` 与 `Start` 各装载一次，此后由写入重载、事件重载与周期刷新替换，替换是对整份的原子指针交换；层选由 `Global` 与 `ForTenant` 两个构造器产生，零值不是一个层。
 
 ```mermaid
 classDiagram
@@ -420,8 +463,12 @@ classDiagram
         +[]Option Options
         +bool Sensitive
         +Domain Domain
+        +string RuleKey
     }
     class Domain {
+        +Kind() RuleKind
+        +Bounds() any, any
+        +Values() []string
         +Rule() string
     }
     class Write {
@@ -569,7 +616,7 @@ flowchart TD
 
 收集在 `New` 内完成，来源是 `core.Resources[settings.Schema](reg)` 的全体；键的有效性跟着二进制走，比任何一次命令长寿，未运行与只被静态级纳入的模块，其声明因而一律在键表里。**取可用集的消费点不做减法**（每处按类型收集资源的消费点自行裁定取材域，见 [architecture](../../architecture.md) 的架构不变量一节）。
 
-每个声明贡献一组键：命名空间与挂载路径与字段路径逐段拼接，展开规则与配置的名字派生一致。聚合时逐键检查唯一性，两个模块的声明落在同一个键上即 `ErrDeclarationConflict`，终止启动并点名两个声明方；单个模块自身的缺陷即 `ErrInvalidDeclaration`，判据是不涉及第二方，下列是示例而非全集：键名违反字符集、挂载值不是结构体指针、展开出现类型环、`Items` 的键不对应任何叶子、声明的类型不在集合内（包括只能从文本解码、不能编码回文本的类型）、默认值编码不成文本或编出的文本读不回来、取值域建在别的类型上或缺规则、缺谓词、默认值落在自己的取值域之外、同一个模块的两处挂载落在同一个键上（无论两处挂载在一份声明里还是分属它的两份声明）。默认值编码不成文本、编出的文本读不回来、落在自己的取值域之外，这几条的依据相同，都是写回：默认值写不成文本，或不在自己的取值域内，一旦有行覆盖了它，就没有一次写入能把它写回去；敏感项的这一类报错不带默认值的文本，也不带类型自己给出的原因。这些判据与配置的输入项清单一节所列的判据同源（[config](../design-config.md)）。
+每个声明贡献一组键：命名空间与挂载路径与字段路径逐段拼接，展开规则与配置的名字派生一致。聚合时逐键检查唯一性，两个模块的声明落在同一个键上即 `ErrDeclarationConflict`，终止启动并点名两个声明方；单个模块自身的缺陷即 `ErrInvalidDeclaration`，判据是不涉及第二方，下列是示例而非全集：键名违反字符集、挂载值不是结构体指针、展开出现类型环、`Items` 的键不对应任何叶子、声明的类型不在集合内（包括只能从文本解码、不能编码回文本的类型）、默认值编码不成文本或编出的文本读不回来、取值域建在别的类型上或缺规则、缺谓词、默认值落在自己的取值域之外、`RuleKey` 配在文本规则之外、结构化规则的种类配不上声明类型、区间的上下界颠倒、闭集为空或有重复的值、边界探测不过、默认值落在结构化规则描述的集合之外、同一个模块的两处挂载落在同一个键上（无论两处挂载在一份声明里还是分属它的两份声明）。默认值编码不成文本、编出的文本读不回来、落在自己的取值域之外，这几条的依据相同，都是写回：默认值写不成文本，或不在自己的取值域内，一旦有行覆盖了它，就没有一次写入能把它写回去；敏感项的这一类报错不带默认值的文本，也不带类型自己给出的原因。这些判据与配置的输入项清单一节所列的判据同源（[config](../design-config.md)）。
 
 **同一功能的互斥实现各自划分键的命名空间**，与配置对互斥实现的同一条要求：清单收集自全部已注册模块，两个实现即便不同时运行，声明仍然同时在册，同键即冲突、进程起不来。
 
@@ -615,7 +662,7 @@ flowchart TD
 |---|---|---|
 | `ErrUnknownKey` | 读取或写入一个没有任何声明覆盖的键 | 点名该键；补一份声明，或改掉调用点的键 |
 | `ErrTypeMismatch` | 值无法按声明类型往返：写入值编码失败，或该键的已写入值解码失败 | 点名键与声明类型；写入一个合法的值，或修正声明与旧值的错配 |
-| `ErrInvalidValue` | 值不合格：写入的值落在声明给出的取值域之外、写入的文本超过上限，或配置的刷新间隔为负 | 点名该键与不合格的原因，越域时是声明给出的规则；写入一个规则接受的值，这一次什么都没有写 |
+| `ErrInvalidValue` | 值不合格：写入的值落在声明给出的取值域之外、写入的文本超过上限，或配置的刷新间隔为负 | 点名该键与不合格的原因，越域时是取值域的英文规则（`Rule()`）；写入一个规则接受的值，这一次什么都没有写 |
 | `ErrDeclarationConflict` | 两个模块声明了同一个键 | 点名该键与两个声明方；其中一方改键或改命名空间 |
 | `ErrInvalidDeclaration` | 单个模块的声明自身的缺陷：不涉及第二方，仅凭这个模块声明的内容即可判定不可用 | 点名声明方与缺陷；判据与示例见声明的收集与键表的建立 |
 | `ErrTableMissing` | `Init` 装载时数据库报告设置表不存在 | 点名那张表与施加迁移的命令；把本模块写进那条命令的声明集 |
@@ -641,6 +688,7 @@ flowchart TD
 - **不保证 `Set` 事件里的 `Old` 是库中的上一个值。** 它取自发起写入的副本的快照，可能落后于库：另一个副本刚写过而本副本尚未刷新。删除事件的 `Old` 由删除语句取回，不在此列。
 - **不保证两层之间的一致性快照。** 读取按层取值，两次读取之间任何一层都可能改变；把多个键拼成一个自洽的观察不是本模块的承诺。
 - **不保证库里的行落在取值域内。** 取值域只在写入时判：它声明之前写下的行、绕过本模块写进表的行照原样读出，判不判它们由使用方决定（[ADR-settings-domain](../../../adr/adr-settings-domain.md)）。滚动发布期间新旧两版的副本各按自己的声明判，同一个值可能在一个副本上被拒、在另一个副本上写进去。
+- **不保证结构化规则与谓词处处一致。** 边界探测只核对界上与界外一步，谓词在区间中间拒绝的值，规则照样描述为在内（[ADR-settings-domain-description](../../../adr/adr-settings-domain-description.md)）。
 - **不保证租户标识在册。** 写入一个不在名册上的标识不会被拒绝，它留下的行没有租户读它；本模块不认识名册。
 - **不保证写入接口被鉴权。** 访问控制由宿主负责（[ADR-settings-scope](../../../adr/adr-settings-scope.md)）。
 - **不保证写入与调用方的事务同进退。** 写入另取一条连接提交，调用方的事务回滚不撤销它（[ADR-settings-connection](../../../adr/adr-settings-connection.md)）。
@@ -649,7 +697,7 @@ flowchart TD
 
 ### 接受的代价
 
-**各条裁定本身带来的代价记在各自的记录里**：值模型的边界见 [ADR-settings-declaration](../../../adr/adr-settings-declaration.md)；取值域只在写入时判、谓词不能序列化见 [ADR-settings-domain](../../../adr/adr-settings-domain.md)；对事件总线的构造期依赖见 [ADR-settings-propagation](../../../adr/adr-settings-propagation.md)；变更历史的存否与敏感项的记录见 [ADR-settings-audit](../../../adr/adr-settings-audit.md)；全局行的共享性、读取的额外一级、接口收层选与零值不可用见 [ADR-settings-layer](../../../adr/adr-settings-layer.md)；使用方对“没有租户”一档的处理与裸字符串标识见 [ADR-settings-scope](../../../adr/adr-settings-scope.md)。
+**各条裁定本身带来的代价记在各自的记录里**：值模型的边界见 [ADR-settings-declaration](../../../adr/adr-settings-declaration.md)；取值域只在写入时判、谓词不能序列化见 [ADR-settings-domain](../../../adr/adr-settings-domain.md)；界在谓词与结构化规则里各有一份、种类集合封闭见 [ADR-settings-domain-description](../../../adr/adr-settings-domain-description.md)；对事件总线的构造期依赖见 [ADR-settings-propagation](../../../adr/adr-settings-propagation.md)；变更历史的存否与敏感项的记录见 [ADR-settings-audit](../../../adr/adr-settings-audit.md)；全局行的共享性、读取的额外一级、接口收层选与零值不可用见 [ADR-settings-layer](../../../adr/adr-settings-layer.md)；使用方对“没有租户”一档的处理与裸字符串标识见 [ADR-settings-scope](../../../adr/adr-settings-scope.md)。
 
 设计本身带来的代价如下：**每一条读取多一次映射查找**（租户行未命中时的全局行查找），装载时的一次预解码换来标量种类读取路径上的零转换；**自带文本形式的项每次读取多一次解码**，换来读取方拿到的值与模块存储互不牵连，读取频繁的参数宜声明为标量；**快照常驻内存**，规模是全部已写入行：稀疏使用下可控，把设置当高频数据写会把这份内存放大。
 
@@ -673,6 +721,7 @@ flowchart TD
 |---|---|---|
 | 接口与数据类型 | 已实现 | `pkg/settings/settings.go` `Layer`、`Global`、`ForTenant`、`Store`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt` |
 | 取值域的收集期判定与写入判定 | 已实现 | `pkg/settings/keys.go` `domainDefect`；`pkg/settings/codec.go` `encodeValue`、`admit` |
+| 结构化规则（构造函数、种类与参数的读取、英文规则的生成）与边界探测 | 未实现 | — |
 | 呈现元数据的收集期判定（控件封闭集、选项与取值域的对照） | 已实现 | `pkg/settings/keys.go` `controlDefect`；`pkg/settings/settings.go` `Option`、`ControlSelect` |
 | 声明接口与键表 | 已实现 | `pkg/settings/keys.go` `buildKeyTable`、`expandSchema`、`classifyLeaf`、`encodesToText`、`defaultText`、`fieldName`、`camelToKebab` |
 | 读取的三级回退与泛型封装 | 已实现 | `pkg/settings/store.go` `Get`；`pkg/settings/snapshot.go` `value`、`layer`；`pkg/settings/codec.go` `decodeValue`、`assignTarget` |
