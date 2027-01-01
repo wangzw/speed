@@ -747,13 +747,18 @@ export function SignInScreen({
         {inFlowSurface ? null : activeMode === 'register' ? (
           <>
             <Typography
-              variant="h5"
+              variant="subtitle1"
               component={headingLevel}
               tabIndex={-1}
+              sx={{ textAlign: 'center' }}
             >
               {t('mode.registerTitle')}
             </Typography>
-            <Typography variant="body2" color="text.secondary">
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ textAlign: 'center' }}
+            >
               {t('mode.registerHint')}
             </Typography>
             <Button variant="text" onClick={() => requestMode('sign-in')}>

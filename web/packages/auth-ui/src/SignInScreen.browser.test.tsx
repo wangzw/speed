@@ -38,6 +38,45 @@ describe('SignInScreen register heading in Chromium', () => {
       screen.getAllByRole('heading', { name: HOST_PAGE_TITLE }),
     ).toHaveLength(1)
   })
+
+  it('set the register title a step below the page title and centre it with its hint over a left-aligned body', async () => {
+    await page.viewport(1512, 982)
+    const harness = makeHarness({})
+    renderWithProviders(
+      <>
+        <Typography variant="h5" data-testid="h5-reference">
+          {HOST_PAGE_TITLE}
+        </Typography>
+        <Typography variant="subtitle1" data-testid="subtitle1-reference">
+          {HOST_PAGE_TITLE}
+        </Typography>
+        <SignInScreen
+          session={harness.session}
+          discovery={methodList([{ name: 'password', kind: 'form' }], {
+            signup: true,
+            signupPassword: true,
+          })}
+          mode="register"
+        />
+      </>,
+      { language: 'en-US' },
+    )
+
+    const title = screen.getByRole('heading', { name: enUS.mode.registerTitle })
+    const hint = screen.getByText(enUS.mode.registerHint)
+    const body = screen.getByText(enUS.register.description)
+    const fontSize = (element: Element): number =>
+      Number.parseFloat(getComputedStyle(element).fontSize)
+    expect(fontSize(title)).toBe(
+      fontSize(screen.getByTestId('subtitle1-reference')),
+    )
+    expect(fontSize(title)).toBeLessThan(
+      fontSize(screen.getByTestId('h5-reference')),
+    )
+    expect(getComputedStyle(title).textAlign).toBe('center')
+    expect(getComputedStyle(hint).textAlign).toBe('center')
+    expect(['left', 'start']).toContain(getComputedStyle(body).textAlign)
+  })
 })
 
 describe('SignInScreen password channel layout in Chromium', () => {
