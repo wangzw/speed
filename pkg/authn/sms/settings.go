@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -213,8 +214,14 @@ func ceilingHourlyInDomain(n int) bool {
 }
 
 func allowedPrefixesTextInDomain(text string) bool {
-	_, err := parsePrefixes(text)
-	return err == nil
+	list, err := parsePrefixes(text)
+	return err == nil && !slices.ContainsFunc(list, func(p string) bool { return !prefixWellFormed(p) })
+}
+
+// prefixWellFormed reports whether p is "+" and one to fifteen ASCII digits.
+func prefixWellFormed(p string) bool {
+	digits, ok := strings.CutPrefix(p, "+")
+	return ok && len(digits) >= 1 && len(digits) <= 15 && strings.Trim(digits, "0123456789") == ""
 }
 
 func parsePrefixes(text string) ([]string, error) {

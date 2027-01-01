@@ -1,7 +1,7 @@
 {
   "authn.sms.allowed-prefixes.title": "Allowed number prefixes",
   "authn.sms.allowed-prefixes.description": "The E.164 prefixes an SMS verification code may be sent to, as a JSON array of strings. A number is sent to only when it starts with one of them; an empty array admits no number.",
-  "authn.sms.allowed-prefixes.rule": "a JSON array of E.164 prefixes",
+  "authn.sms.allowed-prefixes.rule": "a JSON array of E.164 prefixes, each a + followed by 1 to 15 digits",
   "authn.sms.code-length.title": "SMS code length",
   "authn.sms.code-length.description": "How many decimal digits an SMS verification code has. It applies to codes sent afterwards.",
   "authn.sms.code-ttl.title": "SMS code lifetime",

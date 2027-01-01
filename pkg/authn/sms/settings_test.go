@@ -71,6 +71,48 @@ func TestTheAllowedTableParsesAndRefusesMalformedText(t *testing.T) {
 	}
 }
 
+// TestTheAllowedTableRefusesPrefixesThatCanNeverMatch checks that the allowed table refuses prefixes that can never match a normalised number.
+func TestTheAllowedTableRefusesPrefixesThatCanNeverMatch(t *testing.T) {
+	for _, text := range []string{
+		`["86"]`,
+		`["+86 "]`,
+		`["abc"]`,
+		`["+"]`,
+		`["+1234567890123456"]`,
+		`["+86","86"]`,
+	} {
+		if allowedPrefixesTextInDomain(text) {
+			t.Errorf("allowedPrefixesTextInDomain(%s) = true, want false", text)
+		}
+	}
+}
+
+// TestTheAllowedTableAdmitsWellFormedPrefixes checks that the allowed table admits empty tables and plus-digit prefixes of up to fifteen digits.
+func TestTheAllowedTableAdmitsWellFormedPrefixes(t *testing.T) {
+	for _, text := range []string{
+		`[]`,
+		``,
+		`["+86"]`,
+		`["+1","+44","+861"]`,
+		`["+123456789012345"]`,
+	} {
+		if !allowedPrefixesTextInDomain(text) {
+			t.Errorf("allowedPrefixesTextInDomain(%q) = false, want true", text)
+		}
+	}
+}
+
+// TestAStoredPrefixOfTheWrongFormIsStillRead checks that a stored prefix of the wrong form is still read, because reads do not judge it.
+func TestAStoredPrefixOfTheWrongFormIsStillRead(t *testing.T) {
+	store := newStore()
+	r := newReader(store, (&logBuffer{}).logger())
+
+	store.set(allowedPrefixesPath, `["86"]`)
+	if got := r.allowedPrefixes(); len(got) != 1 || got[0] != "86" {
+		t.Errorf("allowed-prefixes = %v, want [86]", got)
+	}
+}
+
 // TestTheGlobalBudgetIsChosenByPurpose checks that the global budget is chosen by purpose.
 func TestTheGlobalBudgetIsChosenByPurpose(t *testing.T) {
 	store := newStore()

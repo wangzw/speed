@@ -1,7 +1,7 @@
 {
   "authn.sms.allowed-prefixes.title": "允许发送的号码前缀",
   "authn.sms.allowed-prefixes.description": "短信验证码可以发往的 E.164 号码前缀，写成字符串的 JSON 数组。号码以其中某个前缀开头才会发送；数组为空时不向任何号码发送。",
-  "authn.sms.allowed-prefixes.rule": "E.164 号码前缀的 JSON 数组",
+  "authn.sms.allowed-prefixes.rule": "E.164 号码前缀的 JSON 数组，每项是 + 后跟 1 至 15 位数字",
   "authn.sms.code-length.title": "短信验证码位数",
   "authn.sms.code-length.description": "短信验证码的十进制位数。只影响之后发出的验证码。",
   "authn.sms.code-ttl.title": "短信验证码有效期",
