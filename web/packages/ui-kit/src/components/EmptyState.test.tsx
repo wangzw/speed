@@ -2,6 +2,7 @@
 import { act } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useTranslation, switchLanguage } from '@speed/i18n'
+import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import enUS from '../locales/en-US.json' with { type: 'json' }
 import { renderWithProviders } from '../../test-utils/render.js'
@@ -9,7 +10,10 @@ import {
   expectNoAxeViolations,
   runHeadingOrderCheck,
 } from '../../test-utils/axe.js'
+import { createAppTheme } from '../theme/createAppTheme.js'
 import { EmptyState } from './EmptyState.js'
+
+const { breakpoints, spacing } = createAppTheme().theme
 
 describe('EmptyState', () => {
   it('renders the empty variant with its built-in zh-CN texts by default', () => {
@@ -52,6 +56,31 @@ describe('EmptyState', () => {
       <EmptyState action={<button type="button">Create first scan</button>} />,
     )
     expect(getByRole('button', { name: 'Create first scan' })).toBeInTheDocument()
+  })
+
+  it('halves its block padding below sm and keeps the full padding from sm', () => {
+    const { getByText } = renderWithProviders(<EmptyState />)
+    const box = getByText(zhCN.emptyState.empty.title).parentElement as HTMLElement
+    const css = emittedStyleText()
+    const classes = Array.from(box.classList).filter((name) => name.startsWith('css-'))
+    const declarationsUnder = (media: string): string =>
+      classes
+        .map(
+          (name) =>
+            new RegExp(`${media.replace(/[()]/g, '\\$&')}\\{\\.${name}\\{([^}]*)\\}`).exec(
+              css,
+            )?.[1] ?? '',
+        )
+        .join(';')
+
+    for (const [media, steps] of [
+      [breakpoints.up('xs'), 3],
+      [breakpoints.up('sm'), 6],
+    ] as const) {
+      const declarations = declarationsUnder(media)
+      expect(declarations, media).toContain(`padding-top:${spacing(steps)}`)
+      expect(declarations, media).toContain(`padding-bottom:${spacing(steps)}`)
+    }
   })
 
   it('renders the custom icon in place of the variant stock icon', () => {

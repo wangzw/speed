@@ -69,7 +69,7 @@ export function EmptyState({
         alignItems: 'center',
         textAlign: 'center',
         gap: 1.5,
-        paddingY: 6,
+        paddingY: { xs: 3, sm: 6 },
         paddingX: 3,
         ...sx,
       }}
