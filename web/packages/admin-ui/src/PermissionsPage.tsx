@@ -887,7 +887,11 @@ function PermissionsPageBody({
                 >
                   {t('permissions.roles.viewGrants')}
                 </ActionButton>
-                <Typography variant="body2" color="text.secondary">
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{ whiteSpace: 'normal', maxWidth: '12em' }}
+                >
                   {t('permissions.roles.builtinLocked')}
                 </Typography>
               </Box>
@@ -1260,6 +1264,7 @@ function PermissionsPageBody({
                   rows={settled}
                   columns={roleColumns}
                   rowKey={(role) => role.role}
+                  pinLastColumn
                 />
               )}
             </AdminAsyncSection>
@@ -1371,6 +1376,7 @@ function PermissionsPageBody({
                       rows={settled}
                       columns={grantColumns}
                       rowKey={(grant) => `${grant.resource}:${grant.action}`}
+                      pinLastColumn
                     />
                   )}
                 </AdminAsyncSection>
@@ -1460,6 +1466,7 @@ function PermissionsPageBody({
                   rows={settled}
                   columns={bindingColumns(false)}
                   rowKey={(binding) => `${binding.account}:${binding.role}`}
+                  pinLastColumn
                 />
               )}
             </AdminAsyncSection>
@@ -1539,6 +1546,7 @@ function PermissionsPageBody({
                     rows={settled}
                     columns={bindingColumns(true)}
                     rowKey={(binding) => `${binding.account}:${binding.role}`}
+                    pinLastColumn
                   />
                 )}
               </AdminAsyncSection>

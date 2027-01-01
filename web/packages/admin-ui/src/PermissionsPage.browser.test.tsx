@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { PermissionsPage } from './PermissionsPage.js'
@@ -18,6 +18,7 @@ import type {
   AdminRole,
 } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 
@@ -249,6 +250,83 @@ describe('PermissionsPage catalog placement in Chromium', () => {
       const groupLeft = group.getBoundingClientRect().left
       const searchLeft = search.getBoundingClientRect().left
       expect(Math.abs(groupLeft - searchLeft)).toBeLessThanOrEqual(0.5)
+    })
+  }
+})
+
+describe('PermissionsPage row actions at the phone content width in Chromium', () => {
+  // The shell's content column at a 390px viewport, inside 24px page margins.
+  const PHONE_CONTENT_WIDTH = 342
+
+  const BUILTIN_ROLE: AdminRole = {
+    tenant: 'acme',
+    role: 'tenant-admin',
+    builtin: true,
+    can_manage: true,
+    description: 'Tenant administrator',
+    permission_count: 10,
+    member_count: 1,
+    created_at: '2026-10-15T12:00:00Z',
+  }
+
+  function expectInsideTable(element: Element, what: string): void {
+    const container = element.closest('.MuiTableContainer-root')
+    if (container === null) {
+      throw new Error(`${what} sits in no table container`)
+    }
+    const box = container.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    expect(rect.left, `${what} left edge`).toBeGreaterThanOrEqual(box.left - 1)
+    expect(rect.right, `${what} right edge`).toBeLessThanOrEqual(box.right + 1)
+  }
+
+  for (const [language, copy] of [
+    ['zh-CN', zhCN],
+    ['en-US', enUS],
+  ] as const) {
+    it(`keeps the builtin note and the row actions inside their tables (${language})`, async () => {
+      await page.viewport(390, 844)
+      seedTenant('acme')
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listTenants: () => Promise.resolve(TENANTS),
+          listPermissions: () => Promise.resolve(PERMISSIONS),
+          listRoles: () => Promise.resolve([BUILTIN_ROLE]),
+          listGrants: () => Promise.resolve([]),
+          listBindings: () =>
+            Promise.resolve([{ ...BINDINGS[0]!, role: BUILTIN_ROLE.role }]),
+        }),
+      )
+      renderWithProviders(
+        <div style={{ width: PHONE_CONTENT_WIDTH }}>
+          <PermissionsPage />
+        </div>,
+        { operations, language },
+      )
+
+      const view = await screen.findByRole('button', {
+        name: copy.permissions.roles.viewGrantsAria.replace(
+          '{{role}}',
+          BUILTIN_ROLE.role,
+        ),
+      })
+      const note = screen.getByText(copy.permissions.roles.builtinLocked)
+      await waitFor(() =>
+        expect(document.querySelector('[data-binding-unbind]')).not.toBeNull(),
+      )
+      await document.fonts.ready
+      await waitFor(() => {
+        expect(
+          note.scrollWidth,
+          'the builtin note overflows its own box',
+        ).toBeLessThanOrEqual(note.clientWidth + 1)
+        expectInsideTable(note, 'the builtin note')
+        expectInsideTable(view, 'the view grants button')
+        expectInsideTable(
+          document.querySelector('[data-binding-unbind]')!,
+          'the unbind button',
+        )
+      })
     })
   }
 })
