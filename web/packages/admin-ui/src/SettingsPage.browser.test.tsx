@@ -1047,6 +1047,73 @@ describe('SettingsPage save bar result in Chromium', () => {
   }
 })
 
+function BarGapProbe() {
+  const theme = useTheme()
+  return (
+    <div
+      data-testid="bar-gap-probe"
+      style={{ height: theme.spacing(2), position: 'absolute', visibility: 'hidden' }}
+    />
+  )
+}
+
+function stickyAncestor(element: Element): HTMLElement {
+  let node: Element | null = element
+  while (node !== null && getComputedStyle(node).position !== 'sticky') {
+    node = node.parentElement
+  }
+  expect(node, 'the save action sits in no sticky bar').not.toBeNull()
+  return node as HTMLElement
+}
+
+describe('SettingsPage save bar surface in Chromium', () => {
+  it('rounds the save bar, keeps it apart from the register and keeps it stuck to the viewport bottom at 390x844', async () => {
+    await page.viewport(PHONE_WIDTH, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSettings: () =>
+          Promise.resolve(
+            Array.from({ length: 10 }, (_, i) => overridden(`mail.retry-${i}`)),
+          ),
+      }),
+    )
+    renderWithProviders(
+      <>
+        <BarGapProbe />
+        <SettingsPage />
+      </>,
+      { operations, language: 'en-US' },
+    )
+    const key = await screen.findByText(settingKeyText('mail.retry-9'))
+    const register = key.closest('table')!.closest('section')!
+    const bar = stickyAncestor(
+      screen.getByRole('button', { name: enUS.settings.saveBar.save }),
+    )
+    expect(
+      document.documentElement.scrollHeight,
+      'the page must scroll for the bar to stick',
+    ).toBeGreaterThan(window.innerHeight)
+
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    await nextFrame()
+    expect(
+      Math.abs(bar.getBoundingClientRect().bottom - window.innerHeight),
+    ).toBeLessThanOrEqual(1)
+
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+    await nextFrame()
+    const step = parseFloat(
+      getComputedStyle(screen.getByTestId('bar-gap-probe')).height,
+    )
+    expect(step).toBeGreaterThan(0)
+    expect(
+      bar.getBoundingClientRect().top - register.getBoundingClientRect().bottom,
+      'the save bar touches the register above it',
+    ).toBeGreaterThanOrEqual(step - 0.5)
+    expect(getComputedStyle(bar).borderTopLeftRadius).not.toBe('0px')
+  })
+})
+
 const TITLED_SETTINGS: readonly AdminSetting[] = [
   {
     ...LONG_DESCRIPTION_ITEM,

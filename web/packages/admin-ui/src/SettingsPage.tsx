@@ -1249,66 +1249,58 @@ function SettingsPageBody({
           </SectionCard>
 
           {registerItems !== undefined && (
-            <Box
-              component="div"
-              sx={{
-                position: 'sticky',
-                bottom: 0,
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                gap: 2,
-                paddingY: 2,
-                paddingX: 3,
-                borderTop: 1,
-                borderColor: 'divider',
-                backgroundColor: (theme) => theme.surface.container.fill,
-                backdropFilter: (theme) =>
-                  theme.surface.container.backdropFilter ?? 'none',
-                WebkitBackdropFilter: (theme) =>
-                  theme.surface.container.backdropFilter ?? 'none',
-              }}
-            >
-              <Box id={FEEDBACK_ID} sx={{ flex: '1 1 20rem', minWidth: 0 }}>
-                <WriteFeedbackRegion
-                  outcome={feedback.outcome}
-                  sx={{ marginTop: 0 }}
-                  codeTexts={
-                    failedKey === null
-                      ? undefined
-                      : {
-                          [INVALID_VALUE_CODE]: t('settings.saveBar.invalidValue', {
-                            key: failedKey,
-                          }),
-                        }
+            <SectionCard flushContent sx={{ position: 'sticky', bottom: 0, mt: 3 }}>
+              <Box
+                sx={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  gap: 2,
+                  paddingY: 2,
+                  paddingX: 3,
+                }}
+              >
+                <Box id={FEEDBACK_ID} sx={{ flex: '1 1 20rem', minWidth: 0 }}>
+                  <WriteFeedbackRegion
+                    outcome={feedback.outcome}
+                    sx={{ marginTop: 0 }}
+                    codeTexts={
+                      failedKey === null
+                        ? undefined
+                        : {
+                            [INVALID_VALUE_CODE]: t('settings.saveBar.invalidValue', {
+                              key: failedKey,
+                            }),
+                          }
+                    }
+                  />
+                </Box>
+                <Typography
+                  id={SAVE_STATUS_ID}
+                  variant="body2"
+                  color="text.secondary"
+                >
+                  {changedRows.length > 0
+                    ? t('settings.saveBar.pending', { count: changedRows.length })
+                    : t('settings.saveBar.unchanged')}
+                </Typography>
+                <ActionButton
+                  type="button"
+                  emphasis="primary"
+                  // A row removal shares this scope but must not borrow the save
+                  // action's progress.
+                  busy={feedback.pending && removingKey === null}
+                  unavailable={feedback.pending || changedRows.length === 0}
+                  unavailableDescribedBy={
+                    feedback.pending ? undefined : SAVE_STATUS_ID
                   }
-                />
+                  onClick={() => save(registerItems)}
+                >
+                  {t('settings.saveBar.save')}
+                </ActionButton>
               </Box>
-              <Typography
-                id={SAVE_STATUS_ID}
-                variant="body2"
-                color="text.secondary"
-              >
-                {changedRows.length > 0
-                  ? t('settings.saveBar.pending', { count: changedRows.length })
-                  : t('settings.saveBar.unchanged')}
-              </Typography>
-              <ActionButton
-                type="button"
-                emphasis="primary"
-                // A row removal shares this scope but must not borrow the save
-                // action's progress.
-                busy={feedback.pending && removingKey === null}
-                unavailable={feedback.pending || changedRows.length === 0}
-                unavailableDescribedBy={
-                  feedback.pending ? undefined : SAVE_STATUS_ID
-                }
-                onClick={() => save(registerItems)}
-              >
-                {t('settings.saveBar.save')}
-              </ActionButton>
-            </Box>
+            </SectionCard>
           )}
         </Box>
       </Box>
