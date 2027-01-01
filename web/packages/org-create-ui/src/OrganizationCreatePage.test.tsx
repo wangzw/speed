@@ -29,8 +29,8 @@ async function fillForm(
   displayName: string = 'Acme Ltd',
   description: string = 'A team',
 ) {
-  await user.type(screen.getByLabelText(enUS.fields.name), 'acme')
-  await user.type(screen.getByLabelText(enUS.fields.displayName), displayName)
+  await user.type(screen.getByRole('textbox', { name: enUS.fields.name }), 'acme')
+  await user.type(screen.getByRole('textbox', { name: enUS.fields.displayName }), displayName)
   if (description !== '') {
     await user.type(screen.getByLabelText(enUS.fields.description), description)
   }
@@ -69,11 +69,11 @@ describe('OrganizationCreatePage', () => {
     await submit(user)
 
     expect(createOrganization).not.toHaveBeenCalled()
-    expect(screen.getByLabelText(enUS.fields.name)).toHaveAccessibleDescription(
+    expect(screen.getByRole('textbox', { name: enUS.fields.name })).toHaveAccessibleDescription(
       enUS.validation.required,
     )
     expect(
-      screen.getByLabelText(enUS.fields.displayName),
+      screen.getByRole('textbox', { name: enUS.fields.displayName }),
     ).toHaveAccessibleDescription(enUS.validation.required)
   })
 
@@ -83,10 +83,10 @@ describe('OrganizationCreatePage', () => {
     const onCreated = vi.fn()
     page(createOrganization, onCreated)
 
-    await user.type(screen.getByLabelText(enUS.fields.name), 'admin')
+    await user.type(screen.getByRole('textbox', { name: enUS.fields.name }), 'admin')
 
     expect(
-      screen.getByLabelText(enUS.fields.name),
+      screen.getByRole('textbox', { name: enUS.fields.name }),
     ).toHaveAccessibleDescription(enUS.validation.nameReserved)
     await submit(user)
     expect(createOrganization).not.toHaveBeenCalled()
@@ -129,7 +129,7 @@ describe('OrganizationCreatePage', () => {
     expect(submitControl).toHaveAttribute('aria-disabled', 'true')
     expect(submitControl).not.toHaveAttribute('aria-busy')
     expect(submitControl).toHaveAccessibleDescription('')
-    expect(screen.getByLabelText(enUS.fields.name)).toHaveAttribute('readonly')
+    expect(screen.getByRole('textbox', { name: enUS.fields.name })).toHaveAttribute('readonly')
     expect(onNavigate).not.toHaveBeenCalled()
 
     enter.resolve()
@@ -153,8 +153,8 @@ describe('OrganizationCreatePage', () => {
       await screen.findByText(/Verify your email address/),
     ).toBeInTheDocument()
     expect(onCreated).not.toHaveBeenCalled()
-    expect(screen.getByLabelText(enUS.fields.name)).toHaveValue('acme')
-    expect(screen.getByLabelText(enUS.fields.displayName)).toHaveValue(
+    expect(screen.getByRole('textbox', { name: enUS.fields.name })).toHaveValue('acme')
+    expect(screen.getByRole('textbox', { name: enUS.fields.displayName })).toHaveValue(
       'Acme Ltd',
     )
   })
@@ -234,7 +234,7 @@ describe('OrganizationCreatePage', () => {
     await fillForm(user)
     await submit(user)
 
-    const name = screen.getByLabelText(enUS.fields.name)
+    const name = screen.getByRole('textbox', { name: enUS.fields.name })
     await waitFor(() => {
       expect(name).toHaveAttribute('aria-invalid', 'true')
     })
@@ -254,7 +254,7 @@ describe('OrganizationCreatePage', () => {
     await submit(user)
     await screen.findByText(enUS.validation.nameTaken)
 
-    await user.type(screen.getByLabelText(enUS.fields.name), '2')
+    await user.type(screen.getByRole('textbox', { name: enUS.fields.name }), '2')
 
     expect(screen.queryByText(enUS.validation.nameTaken)).not.toBeInTheDocument()
   })
@@ -270,7 +270,7 @@ describe('OrganizationCreatePage', () => {
     await submit(user)
     await screen.findByText(enUS.validation.nameTaken)
 
-    const name = screen.getByLabelText(enUS.fields.name)
+    const name = screen.getByRole('textbox', { name: enUS.fields.name })
     await user.clear(name)
     await user.type(name, 'G2')
     await submit(user)
@@ -290,7 +290,7 @@ describe('OrganizationCreatePage', () => {
     await submit(user)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
 
-    const name = screen.getByLabelText(enUS.fields.name)
+    const name = screen.getByRole('textbox', { name: enUS.fields.name })
     await user.clear(name)
     await user.type(name, 'G2')
     await submit(user)
@@ -305,7 +305,7 @@ describe('OrganizationCreatePage', () => {
     await submit(user)
 
     await waitFor(() => {
-      expect(screen.getByLabelText(enUS.fields.name)).toHaveFocus()
+      expect(screen.getByRole('textbox', { name: enUS.fields.name })).toHaveFocus()
     })
   })
 
@@ -313,11 +313,11 @@ describe('OrganizationCreatePage', () => {
     const user = userEvent.setup()
     page(vi.fn(), vi.fn())
 
-    await user.type(screen.getByLabelText(enUS.fields.name), 'acme')
+    await user.type(screen.getByRole('textbox', { name: enUS.fields.name }), 'acme')
     await submit(user)
 
     await waitFor(() => {
-      expect(screen.getByLabelText(enUS.fields.displayName)).toHaveFocus()
+      expect(screen.getByRole('textbox', { name: enUS.fields.displayName })).toHaveFocus()
     })
   })
 

@@ -131,7 +131,7 @@ describe('OrganizationCreateForm submit row alignment', () => {
         { language: 'en-US' },
       )
 
-      const name = await screen.findByLabelText(enUS.fields.name)
+      const name = await screen.findByRole('textbox', { name: enUS.fields.name })
       const submit = screen.getByRole('button', { name: enUS.submit })
       const field = name
         .closest('.MuiOutlinedInput-root')
@@ -152,7 +152,7 @@ describe('OrganizationCreateForm focus in Chromium', () => {
       language: 'en-US',
     })
 
-    const name = await screen.findByLabelText(enUS.fields.name)
+    const name = await screen.findByRole('textbox', { name: enUS.fields.name })
     await userEvent.click(name)
     await userEvent.type(name, 'acme')
     expect(name).toHaveFocus()
@@ -195,7 +195,7 @@ describe('OrganizationCreateForm focus in Chromium', () => {
       language: 'en-US',
     })
 
-    const name = await screen.findByLabelText(enUS.fields.name)
+    const name = await screen.findByRole('textbox', { name: enUS.fields.name })
     expect(name).toBeEnabled()
     expect(name).toHaveAttribute('readonly')
 

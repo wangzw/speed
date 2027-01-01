@@ -4,6 +4,8 @@ The shared organization-creation surface: one controlled form (name,
 display name, description, plus the platform-only identifier, contact
 address and website), the client-side validation for those fields, the
 self-service creation page, and the bilingual `org-create-ui` namespace.
+The name and the display name are the required fields and carry the
+required marker; the other fields are optional.
 
 The platform console renders `OrganizationCreateForm` in `platform` mode
 inside its own registration page; the demo host renders

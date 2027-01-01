@@ -81,6 +81,7 @@ export function OrganizationCreateForm({
     options: {
       readonly hintKey?: string
       readonly multiline?: boolean
+      readonly required?: boolean
     } = {},
   ) => {
     const violation = violations[name]
@@ -89,6 +90,7 @@ export function OrganizationCreateForm({
         key={name}
         size="small"
         fullWidth
+        required={options.required}
         multiline={options.multiline}
         minRows={options.multiline === true ? 3 : undefined}
         value={values[name]}
@@ -125,8 +127,11 @@ export function OrganizationCreateForm({
           '& .MuiOutlinedInput-root': { borderRadius: 1 },
         }}
       >
-        {field('name', 'fields.name', { hintKey: 'helpers.name' })}
-        {field('displayName', 'fields.displayName')}
+        {field('name', 'fields.name', {
+          hintKey: 'helpers.name',
+          required: true,
+        })}
+        {field('displayName', 'fields.displayName', { required: true })}
         {field('description', 'fields.description', {
           hintKey: 'helpers.description',
           multiline: true,

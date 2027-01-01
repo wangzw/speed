@@ -96,13 +96,54 @@ describe('OrganizationCreateForm', () => {
     renderWithProviders(<ControlledForm mode="self-service" />, {
       language: 'en-US',
     })
-    expect(screen.getByLabelText(enUS.fields.name)).toBeInTheDocument()
-    expect(screen.getByLabelText(enUS.fields.displayName)).toBeInTheDocument()
+    expect(
+      screen.getByRole('textbox', { name: enUS.fields.name }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('textbox', { name: enUS.fields.displayName }),
+    ).toBeInTheDocument()
     expect(screen.getByLabelText(enUS.fields.description)).toBeInTheDocument()
     expect(
       screen.queryByLabelText(enUS.fields.contactEmail),
     ).not.toBeInTheDocument()
     expect(screen.queryByLabelText(enUS.fields.website)).not.toBeInTheDocument()
+  })
+
+  it.each(['self-service', 'platform'] as const)(
+    'marks only the name and the display name as required in %s mode',
+    (mode) => {
+      renderWithProviders(<ControlledForm mode={mode} />, {
+        language: 'en-US',
+      })
+      const name = screen.getByRole('textbox', { name: enUS.fields.name })
+      const displayName = screen.getByRole('textbox', {
+        name: enUS.fields.displayName,
+      })
+      expect(name).toBeRequired()
+      expect(displayName).toBeRequired()
+      expect(screen.getByLabelText(enUS.fields.description)).not.toBeRequired()
+      if (mode === 'platform') {
+        expect(
+          screen.getByLabelText(enUS.fields.contactEmail),
+        ).not.toBeRequired()
+        expect(screen.getByLabelText(enUS.fields.website)).not.toBeRequired()
+      }
+    },
+  )
+
+  it('keeps the asterisk out of the accessible name of a required field', () => {
+    renderWithProviders(<ControlledForm mode="self-service" />, {
+      language: 'en-US',
+    })
+    for (const label of [enUS.fields.name, enUS.fields.displayName]) {
+      const input = screen.getByRole('textbox', { name: label })
+      expect(input).toHaveAccessibleName(label)
+      expect(input).toBeRequired()
+      const labelElement = document.querySelector(`label[for="${input.id}"]`)
+      expect(labelElement).not.toBeNull()
+      expect(labelElement?.textContent).toContain('*')
+      expect(labelElement?.textContent).not.toBe(label)
+    }
   })
 
   it('renders the profile fields in platform mode, with no identifier', () => {
@@ -116,7 +157,10 @@ describe('OrganizationCreateForm', () => {
       enUS.fields.contactEmail,
       enUS.fields.website,
     ]) {
-      expect(screen.getByLabelText(label), label).toBeInTheDocument()
+      expect(
+        screen.getByRole('textbox', { name: label }),
+        label,
+      ).toBeInTheDocument()
     }
     expect(screen.queryByLabelText('Identifier')).not.toBeInTheDocument()
   })
@@ -128,9 +172,15 @@ describe('OrganizationCreateForm', () => {
       <ControlledForm mode="self-service" onChange={onChange} />,
       { language: 'en-US' },
     )
-    await user.type(screen.getByLabelText(enUS.fields.name), 'acme')
+    await user.type(
+      screen.getByRole('textbox', { name: enUS.fields.name }),
+      'acme',
+    )
     expect(onChange).toHaveBeenLastCalledWith('name', 'acme')
-    await user.type(screen.getByLabelText(enUS.fields.displayName), 'Acme')
+    await user.type(
+      screen.getByRole('textbox', { name: enUS.fields.displayName }),
+      'Acme',
+    )
     expect(onChange).toHaveBeenLastCalledWith('displayName', 'Acme')
   })
 
@@ -146,7 +196,7 @@ describe('OrganizationCreateForm', () => {
       />,
       { language: 'en-US' },
     )
-    const name = screen.getByLabelText(enUS.fields.name)
+    const name = screen.getByRole('textbox', { name: enUS.fields.name })
     expect(name).toHaveAttribute('aria-invalid', 'true')
     expect(name).toHaveAccessibleDescription(enUS.validation.nameShape)
     expect(
@@ -167,14 +217,14 @@ describe('OrganizationCreateForm', () => {
       language: 'zh-CN',
     })
     expect(
-      screen.getByLabelText(zhCN.fields.name),
+      screen.getByRole('textbox', { name: zhCN.fields.name }),
     ).toHaveAccessibleDescription(zhCN.validation.nameRetired)
     first.unmount()
     renderWithProviders(<OrganizationCreateForm {...props} />, {
       language: 'en-US',
     })
     expect(
-      screen.getByLabelText(enUS.fields.name),
+      screen.getByRole('textbox', { name: enUS.fields.name }),
     ).toHaveAccessibleDescription(enUS.validation.nameRetired)
   })
 
@@ -183,7 +233,7 @@ describe('OrganizationCreateForm', () => {
       language: 'zh-CN',
     })
     expect(
-      screen.getByLabelText(zhCN.fields.name),
+      screen.getByRole('textbox', { name: zhCN.fields.name }),
     ).toHaveAccessibleDescription(zhCN.helpers.name)
   })
 
@@ -194,7 +244,7 @@ describe('OrganizationCreateForm', () => {
       { language: 'zh-CN' },
     )
     expect(
-      screen.getByLabelText(zhCN.fields.name),
+      screen.getByRole('textbox', { name: zhCN.fields.name }),
     ).toHaveAccessibleDescription(expect.stringContaining(joinedRange))
     unmount()
     renderWithProviders(
@@ -209,7 +259,7 @@ describe('OrganizationCreateForm', () => {
       { language: 'zh-CN' },
     )
     expect(
-      screen.getByLabelText(zhCN.fields.name),
+      screen.getByRole('textbox', { name: zhCN.fields.name }),
     ).toHaveAccessibleDescription(expect.stringContaining(joinedRange))
   })
 
@@ -279,7 +329,7 @@ describe('OrganizationCreateForm', () => {
       language: 'en-US',
     })
 
-    const name = screen.getByLabelText(enUS.fields.name)
+    const name = screen.getByRole('textbox', { name: enUS.fields.name })
     await user.click(name)
     await user.keyboard('acme')
     expect(name).toHaveFocus()
@@ -325,7 +375,7 @@ describe('OrganizationCreateForm', () => {
       language: 'en-US',
     })
 
-    const name = screen.getByLabelText(enUS.fields.name)
+    const name = screen.getByRole('textbox', { name: enUS.fields.name })
     expect(name).toBeEnabled()
     expect(name).toHaveAttribute('readonly')
 
