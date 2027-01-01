@@ -373,9 +373,13 @@ type Item struct {
 	// and the listing carries no default for it.
 	Sensitive bool
 	// Domain is the set of values of the declared type a write may store.
-	// The zero Domain admits every value of the type; DomainOf builds one
-	// that admits fewer.
+	// The zero Domain admits every value of the type; DomainOf and the
+	// structured constructors build one that admits fewer.
 	Domain Domain
+	// RuleKey is the i18n key of the domain's text rule in the declaring
+	// module's catalog, written <full key>.rule. Only a domain built with
+	// DomainOf takes one.
+	RuleKey string
 }
 
 // Domain is the value domain a declaring module gives one of its items: a predicate
@@ -389,13 +393,23 @@ type domainJudge struct {
 	typ    reflect.Type
 	admits func(value any) bool
 	rule   string
+	kind   RuleKind
+	// lo and hi are values of typ.
+	lo, hi any
+	values []string
+	// shape is the defect a structured rule's own parameters carry.
+	shape string
+	// probe holds a structured rule's bounds to admits, and describes reports
+	// whether a value of typ is in the set the rule describes.
+	probe     func() string
+	describes func(value any) bool
 }
 
 // DomainOf builds the domain of an item declared as T. admits receives a value of
 // exactly T on the writer goroutine, possibly concurrently, so it must be a
 // function of its argument alone.
 func DomainOf[T any](rule string, admits func(value T) bool) Domain {
-	judge := &domainJudge{typ: reflect.TypeFor[T](), rule: rule}
+	judge := &domainJudge{typ: reflect.TypeFor[T](), rule: rule, kind: RuleText}
 	if admits != nil {
 		judge.admits = func(value any) bool {
 			typed, ok := value.(T)
@@ -405,7 +419,8 @@ func DomainOf[T any](rule string, admits func(value T) bool) Domain {
 	return Domain{judge: judge}
 }
 
-// Rule is the domain's rule, empty for the zero Domain.
+// Rule is the domain's rule: a text rule as given, a structured rule's English as
+// this package generates it, empty for the zero Domain.
 func (d Domain) Rule() string {
 	if d.judge == nil {
 		return ""

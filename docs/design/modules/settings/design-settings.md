@@ -400,7 +400,7 @@ type Change struct {
 
 ### 对外接口
 
-`Layer`、`Global`、`ForTenant`、`Store`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Control`、`Option`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`ModuleName` 与哨兵错误是本模块与其他模块之间的接口。**设置读写用的权限码分两套**：全局层用 `settings.read`／`settings.write`；租户层（平台侧的 `layer=tenant` 与租户可达前缀下的租户侧）用 `settings.tenant.read`／`settings.tenant.write`。平台员工要在某个租户读写租户层，须在该租户持有对应的租户码，通常经该租户的 `tenant-admin`（治理集）。两套码由授权能力承载，本模块不声明也不判定它们。一个设置项的取值域是声明方的接口：给它声明或收窄取值域，以前写得进去的值随之被拒绝。键的路径派生规则与配置共用一条，改它同时改变两个模块的键名。变更事件的类型名与载荷字段名是发布方与订阅方之间的约定，改一个字段名会静默断开订阅方的读取（[event](../event/design-event.md) 记有同一条）。
+`Layer`、`Global`、`ForTenant`、`Store`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Control`、`Option`、`Domain`、`DomainOf`、`Integer`、`RuleKind` 及其常量、`IntegersBetween`、`IntegersAtLeast`、`DurationsBetween`、`DurationsAtLeast`、`BytesAtLeast`、`OneOf`、`Change`、`ChangedEventType`、`ModuleName` 与哨兵错误是本模块与其他模块之间的接口。**设置读写用的权限码分两套**：全局层用 `settings.read`／`settings.write`；租户层（平台侧的 `layer=tenant` 与租户可达前缀下的租户侧）用 `settings.tenant.read`／`settings.tenant.write`。平台员工要在某个租户读写租户层，须在该租户持有对应的租户码，通常经该租户的 `tenant-admin`（治理集）。两套码由授权能力承载，本模块不声明也不判定它们。一个设置项的取值域是声明方的接口：给它声明或收窄取值域，以前写得进去的值随之被拒绝。结构化规则的种类与界是声明方与管理面之间的接口，管理面按它显示取值范围；改谓词用的界要同时改结构化规则的界，边界探测在启动时核对两者。键的路径派生规则与配置共用一条，改它同时改变两个模块的键名。变更事件的类型名与载荷字段名是发布方与订阅方之间的约定，改一个字段名会静默断开订阅方的读取（[event](../event/design-event.md) 记有同一条）。
 
 表名、列名与迁移文件的组织是内部实现，不在对外接口内。
 
@@ -719,9 +719,9 @@ flowchart TD
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与数据类型 | 已实现 | `pkg/settings/settings.go` `Layer`、`Global`、`ForTenant`、`Store`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt` |
+| 接口与数据类型 | 已实现 | `pkg/settings/settings.go` `Layer`、`Global`、`ForTenant`、`Store`、`Write`、`Entry`、`DeclaredItem`、`Schema`、`Mount`、`Item`、`Domain`、`DomainOf`、`Change`、`ChangedEventType`、`Get`、`Read`、`LayerRead`、`LayerReadResult`、`LayerValue`、`ReadLayers`、`WrittenAt`；`pkg/settings/rule.go` `Integer`、`RuleKind` |
 | 取值域的收集期判定与写入判定 | 已实现 | `pkg/settings/keys.go` `domainDefect`；`pkg/settings/codec.go` `encodeValue`、`admit` |
-| 结构化规则（构造函数、种类与参数的读取、英文规则的生成）与边界探测 | 未实现 | — |
+| 结构化规则（构造函数、种类与参数的读取、英文规则的生成）与边界探测 | 已实现 | `pkg/settings/rule.go` `IntegersBetween`、`IntegersAtLeast`、`DurationsBetween`、`DurationsAtLeast`、`BytesAtLeast`、`OneOf`、`Domain.Kind`、`Domain.Bounds`、`Domain.Values`；`pkg/settings/keys.go` `domainDefect` |
 | 呈现元数据的收集期判定（控件封闭集、选项与取值域的对照） | 已实现 | `pkg/settings/keys.go` `controlDefect`；`pkg/settings/settings.go` `Option`、`ControlSelect` |
 | 声明接口与键表 | 已实现 | `pkg/settings/keys.go` `buildKeyTable`、`expandSchema`、`classifyLeaf`、`encodesToText`、`defaultText`、`fieldName`、`camelToKebab` |
 | 读取的三级回退与泛型封装 | 已实现 | `pkg/settings/store.go` `Get`；`pkg/settings/snapshot.go` `value`、`layer`；`pkg/settings/codec.go` `decodeValue`、`assignTarget` |

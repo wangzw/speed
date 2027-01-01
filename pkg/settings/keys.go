@@ -367,13 +367,29 @@ func tenantDefect(entry keyEntry, tenantFacing bool) string {
 
 func domainDefect(entry keyEntry) string {
 	judge := entry.item.Domain.judge
+	if entry.item.RuleKey != "" && (judge == nil || judge.kind != RuleText) {
+		return fmt.Sprintf("it declares RuleKey %q, and its domain has no text rule. RuleKey is the "+
+			"i18n key of the text rule DomainOf states, so no surface reads it for any other domain",
+			entry.item.RuleKey)
+	}
 	switch {
 	case judge == nil:
 		return ""
+	case judge.typ != entry.typ && judge.kind != RuleText:
+		return fmt.Sprintf("its domain is built over %s, and the item is declared as %s. A write "+
+			"hands the domain a value of the declared type, so the domain is built over %s",
+			typeName(judge.typ), typeName(entry.typ), typeName(entry.typ))
 	case judge.typ != entry.typ:
 		return fmt.Sprintf("its domain is built over %s, and the item is declared as %s. A write "+
 			"hands the domain a value of the declared type, so it is built with DomainOf[%s]",
 			typeName(judge.typ), typeName(entry.typ), typeName(entry.typ))
+	}
+	if defect := kindDefect(judge, entry); defect != "" {
+		return defect
+	}
+	switch {
+	case judge.shape != "":
+		return judge.shape
 	case judge.rule == "":
 		return "its domain states no rule. A write outside the domain is refused naming the rule, " +
 			"so DomainOf is given the set it admits in words"
@@ -385,7 +401,7 @@ func domainDefect(entry keyEntry) string {
 		return "its default does not read back as its declared type"
 	}
 	if judge.admits(value) {
-		return ""
+		return describedDefect(judge, entry, value)
 	}
 	if entry.item.Sensitive {
 		return fmt.Sprintf("its default is outside its own domain, %s, so no write could store it "+

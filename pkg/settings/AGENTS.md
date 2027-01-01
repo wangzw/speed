@@ -79,7 +79,13 @@ The API is the package's godoc.
   judged by the domain alone, so a value the domain admits is stored whether
   or not an option lists it (`docs/adr/adr-settings-options.md`). A refusal
   names the rule the declaration states and never quotes a sensitive item's
-  value.
+  value. A structured rule (`IntegersBetween` and its siblings in `rule.go`)
+  only describes the domain: the predicate alone judges, and `admit` never
+  reads the rule's kind or bounds. `domainDefect` holds the description to the
+  predicate with the boundary probe — each bound and the step past it go to
+  the predicate, and the default has to lie in the set the rule describes —
+  and lets `RuleKey` go with a text rule alone, since no surface reads it for
+  any other.
 - **A pointer leaf is refused, and that is deliberate.** Settings answer "was
   this ever written" through the layers, so the third state a pointer would
   express — set to nothing — has no reader. `classifyLeaf` refusing it is what
