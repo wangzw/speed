@@ -115,6 +115,12 @@ The API is the package's godoc.
   bus interface offers no way to unsubscribe. The handler therefore does one
   thing — replace the snapshot — and is safe to run at any time, including on
   the publisher's own goroutine and including for this replica's own events.
+- **A write made before the event bus has started is stored but not announced.**
+  The row lands and this replica's snapshot reloads, but `Publish` answers
+  `event.ErrNotStarted`, which `publish` logs at error level like any other
+  publish failure, so no audit record exists and other replicas wait for the
+  periodic refresh. A write that subscribers or other replicas must see belongs
+  in `Start` or later, not in another module's `Init`.
 - **`ErrTableMissing` is judged from the driver's text.** The database module
   states there is no fifth sentinel, so there is no typed error for an absent
   table to catch. Only that one failure is classified here; a connection
