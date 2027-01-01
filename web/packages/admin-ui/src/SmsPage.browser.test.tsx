@@ -10,6 +10,7 @@ import {
   expectActionAtRowEnd,
   expectActionCenteredOnInputs,
   expectInputsTopAlignedPerLine,
+  expectLabelsOnOutline,
   expectStackedFilterRow,
 } from '../test-utils/filter-row.js'
 import type { AdminSmsTemplate } from './operations.js'
@@ -133,6 +134,14 @@ describe('SmsPage inline forms in Chromium', () => {
       const action = within(scope).getByRole('button', { name: form.action })
       expectInputsTopAlignedPerLine(form.labels, scope)
       expectActionCenteredOnInputs(form.labels, action, scope)
+    }
+  })
+
+  it('keeps every field label on the outline of its empty box at 1512×982', async () => {
+    await renderFormsAt(1512, 982)
+    for (const form of FORMS) {
+      const scope = screen.getByRole('region', { name: form.title })
+      expectLabelsOnOutline(form.labels, scope)
     }
   })
 

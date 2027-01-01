@@ -480,12 +480,14 @@ export function SmsPage() {
             value={name}
             onChange={(event) => setName(event.target.value)}
             label={t('sms.register.nameLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
             value={params}
             onChange={(event) => setParams(event.target.value)}
             label={t('sms.register.paramsLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
@@ -493,6 +495,7 @@ export function SmsPage() {
             onChange={(event) => setCodes(event.target.value)}
             label={t('sms.register.codesLabel')}
             placeholder={t('sms.register.codesPlaceholder')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
         </FilterRow>
         <Box ref={registerRegionRef}>
@@ -520,30 +523,35 @@ export function SmsPage() {
             value={offerName}
             onChange={(event) => setOfferName(event.target.value)}
             label={t('sms.offer.nameLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
             value={offerKind}
             onChange={(event) => setOfferKind(event.target.value)}
             label={t('sms.offer.kindLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
             value={offerLocale}
             onChange={(event) => setOfferLocale(event.target.value)}
             label={t('sms.offer.localeLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
             value={offerParams}
             onChange={(event) => setOfferParams(event.target.value)}
             label={t('sms.offer.paramsLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
             value={offerRemark}
             onChange={(event) => setOfferRemark(event.target.value)}
             label={t('sms.offer.remarkLabel')}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
@@ -551,6 +559,7 @@ export function SmsPage() {
             onChange={(event) => setOfferContent(event.target.value)}
             label={t('sms.offer.contentLabel')}
             sx={{ minWidth: 220 }}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
         </FilterRow>
         <Box ref={offerRegionRef}>
