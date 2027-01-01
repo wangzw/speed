@@ -1082,4 +1082,38 @@ describe('contrast', () => {
       }
     })
   })
+
+  describe('default in dark mode', () => {
+    const tokens = deepMerge(defaultTokens, defaultThemePreset.tokens)
+
+    /**
+     * The alpha at which `ink` laid over `body` reproduces `color`, averaged
+     * over the channels: how much of the ink an opaque color carries there.
+     */
+    function effectiveAlpha(color: Rgb, ink: Rgb, body: Rgb): number {
+      const channels = ['r', 'g', 'b'] as const
+      const sum = channels.reduce(
+        (total, channel) =>
+          total + (color[channel] - body[channel]) / (ink[channel] - body[channel]),
+        0,
+      )
+      return sum / channels.length
+    }
+
+    it('keeps the disabled ink thinner than secondary text on every surface', () => {
+      const action = tokens.color.action?.dark
+      expect(action, 'default: dark mode disabled colors').toBeDefined()
+      const disabled = parseColor(action?.disabled ?? '')
+      const ink: Rgb = { r: disabled.r, g: disabled.g, b: disabled.b }
+      const secondary = parseHex(secondaryText(tokens, 'dark'))
+      for (const surface of paintedSurfaces(tokens, 'dark')) {
+        for (const body of surface.bodies) {
+          expect(
+            disabled.a,
+            `default: dark mode, ${surface.label} at ${JSON.stringify(body)}`,
+          ).toBeLessThan(effectiveAlpha(secondary, ink, body))
+        }
+      }
+    })
+  })
 })
