@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -65,8 +66,8 @@ func TestTheStopStageLeavesTheJournalAccepting(t *testing.T) {
 	})
 }
 
-// The journal's Close ends acceptance: the seam refuses with ErrNotAccepting and
-// an event leaves no row.
+// The journal's Close ends acceptance: the seam and an event are both refused
+// with ErrNotAccepting and leave no row.
 func TestCloseEndsTheJournalsAcceptance(t *testing.T) {
 	ctx := context.Background()
 	j, handle, module, reg := started(t)
@@ -76,7 +77,48 @@ func TestCloseEndsTheJournalsAcceptance(t *testing.T) {
 	if err := j.Record(ctx, audit.Entry{Action: "seam.after-close"}); !errors.Is(err, audit.ErrNotAccepting) {
 		t.Errorf("Record after Close gave %v, want ErrNotAccepting", err)
 	}
-	_ = j.handlerFor("settings.changed")(ctx, event.Event{Type: "settings.changed", Payload: change{Key: "k"}})
+	err := j.handlerFor("settings.changed")(ctx, event.Event{Type: "settings.changed", Payload: change{Key: "k"}})
+	if !errors.Is(err, audit.ErrNotAccepting) {
+		t.Errorf("an event after Close gave %v, want ErrNotAccepting", err)
+	}
+	if rows := auditRows(t, handle); len(rows) != 0 {
+		t.Errorf("a closed journal wrote %+v", rows)
+	}
+}
+
+// An event delivered after Close on a live context fails with ErrNotAccepting,
+// naming its type, instead of being dropped without a word.
+func TestAnEventDeliveredAfterCloseUnderALiveContextFails(t *testing.T) {
+	ctx := context.Background()
+	j, handle, module, reg := started(t)
+	if err := module.Close(ctx, reg, j); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	err := j.handlerFor("settings.changed")(ctx, event.Event{Type: "settings.changed", Payload: change{Key: "k"}})
+	if !errors.Is(err, audit.ErrNotAccepting) {
+		t.Fatalf("an event delivered after Close on a live context gave %v, want ErrNotAccepting", err)
+	}
+	if !strings.Contains(err.Error(), `"settings.changed"`) {
+		t.Errorf("the refusal %q does not name the event type", err)
+	}
+	if rows := auditRows(t, handle); len(rows) != 0 {
+		t.Errorf("a closed journal wrote %+v", rows)
+	}
+}
+
+// An event delivered after Close on a cancelled context is refused all the
+// same: whether a refusal counts as a failure is the bus's to judge.
+func TestAnEventDeliveredAfterCloseUnderACancelledContextStillRefuses(t *testing.T) {
+	j, handle, module, reg := started(t)
+	if err := module.Close(context.Background(), reg, j); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := j.handlerFor("settings.changed")(ctx, event.Event{Type: "settings.changed", Payload: change{Key: "k"}})
+	if !errors.Is(err, audit.ErrNotAccepting) {
+		t.Errorf("an event delivered after Close on a cancelled context gave %v, want ErrNotAccepting", err)
+	}
 	if rows := auditRows(t, handle); len(rows) != 0 {
 		t.Errorf("a closed journal wrote %+v", rows)
 	}

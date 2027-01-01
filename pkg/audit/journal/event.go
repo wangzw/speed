@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/event"
@@ -18,7 +19,8 @@ func (j *journal) subscribe(bus event.Bus) {
 func (j *journal) handlerFor(typeName string) event.Handler {
 	return func(ctx context.Context, evt event.Event) error {
 		if !j.accepting.Load() {
-			return nil
+			return fmt.Errorf("%w: the event %q reached the audit journal outside its accepting period",
+				audit.ErrNotAccepting, typeName)
 		}
 		fields, readable := readFields(evt.Payload)
 		if !readable {

@@ -75,9 +75,12 @@ The API is the package's godoc, the root package's and `journal`'s.
   statement's transaction — that is what keeps the row and the write it
   describes one thing, and what leaves a single-writer engine nothing to contend
   over. The request layer and the subscription report through the failure signal
-  and carry on. `Record` returns an error, because its caller asked for the
-  record and can decide what a failure means. Changing one path to match another
-  undoes the reason that path has its rule.
+  and carry on. A delivery the subscription refuses because the journal is
+  outside its accepting period is not a failing write: its handler returns
+  `ErrNotAccepting` to the bus instead of reporting through the failure signal.
+  `Record` returns an error, because its caller asked for the record and can
+  decide what a failure means. Changing one path to match another undoes the
+  reason that path has its rule.
 - **The plugin holds no handle.** GORM hands each callback the session the
   statement ran on; nothing has to be remembered between `Initialize` calls,
   and no per-handle state can leak between registries.
