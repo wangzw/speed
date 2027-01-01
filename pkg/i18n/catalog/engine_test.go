@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -345,6 +346,46 @@ func TestPluralNegativeCountSelectsByMagnitudeAndPrintsTheSign(t *testing.T) {
 	}
 	if got := e.Localize(ctx, "app.value", i18n.Args{"value": i18n.Int(-1234567)}); got != "-1,234,567" {
 		t.Errorf("Localize(a negative integer) = %q, want %q", got, "-1,234,567")
+	}
+}
+
+// TestPluralMinInt64SelectsOtherAndPrintsTheSign checks that the most negative
+// count, whose negation overflows, selects by its magnitude and prints its sign.
+func TestPluralMinInt64SelectsOtherAndPrintsTheSign(t *testing.T) {
+	catalogs := []core.Resource[i18n.Catalog]{catalogOf("app", map[string]string{
+		"locales/en-US.json": `{"app.items":"{{count, plural, one=# item, other=# items}}"}`,
+	})}
+	e := mustEngine(t, catalogs, nil)
+	got := e.Localize(context.Background(), "app.items", i18n.Args{"count": i18n.Int(math.MinInt64)})
+	if want := "-9,223,372,036,854,775,808 items"; got != want {
+		t.Errorf("Localize(count=MinInt64) = %q, want %q", got, want)
+	}
+}
+
+// TestPluralMinInt64SelectsTheCategoryOfItsMagnitude checks that the most negative
+// count selects the category its absolute value 9223372036854775808 has.
+func TestPluralMinInt64SelectsTheCategoryOfItsMagnitude(t *testing.T) {
+	catalogs := []core.Resource[i18n.Catalog]{catalogOf("app", map[string]string{
+		"locales/ru-RU.json": `{"app.items":"{{count, plural, one=# товар, few=# товара, many=# товаров, other=# товара}}"}`,
+	})}
+	e := mustEngineWithDefault(t, catalogs, nil, localeRU)
+	got := e.Localize(context.Background(), "app.items", i18n.Args{"count": i18n.Int(math.MinInt64)})
+	// Russian: many when i % 10 is 0 or 5..9; the magnitude ends in 8.
+	if !strings.HasSuffix(got, " товаров") {
+		t.Errorf("Localize(count=MinInt64) = %q, want the many branch", got)
+	}
+}
+
+// TestPluralLargeCountKeepsItsCategory checks that a count of 10^18 + 1, whose
+// last digit is 1 but which is not the integer 1, still selects other.
+func TestPluralLargeCountKeepsItsCategory(t *testing.T) {
+	catalogs := []core.Resource[i18n.Catalog]{catalogOf("app", map[string]string{
+		"locales/en-US.json": `{"app.items":"{{count, plural, one=# item, other=# items}}"}`,
+	})}
+	e := mustEngine(t, catalogs, nil)
+	got := e.Localize(context.Background(), "app.items", i18n.Args{"count": i18n.Int(1e18 + 1)})
+	if want := "1,000,000,000,000,000,001 items"; got != want {
+		t.Errorf("Localize(count=1e18+1) = %q, want %q", got, want)
 	}
 }
 

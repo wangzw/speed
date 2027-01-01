@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"sort"
@@ -567,6 +568,12 @@ func (e *engine) location(name string) *time.Location {
 	return loc
 }
 
+// minInt64PluralOperand stands for the magnitude of math.MinInt64, the only
+// one that does not fit an int. It is reduced modulo 1e18, which every modulus
+// a rule reads divides, and raised by 1e18 to stay at 100 or above, where the
+// equality rules skip.
+const minInt64PluralOperand = 1<<63%1_000_000_000_000_000_000 + 1_000_000_000_000_000_000
+
 // pluralForm selects the CLDR category on the count's magnitude: the library
 // indexes an inclusion mask by the operand's remainder, which is negative for a
 // negative operand in Go and would index out of range.
@@ -575,7 +582,10 @@ func (e *engine) pluralForm(locale i18n.Locale, count int64) plural.Form {
 	if !ok {
 		tag = language.Make(string(locale))
 	}
-	if count < 0 {
+	switch {
+	case count == math.MinInt64:
+		count = minInt64PluralOperand
+	case count < 0:
 		count = -count
 	}
 	return plural.Cardinal.MatchPlural(tag, int(count), 0, 0, 0, 0)
