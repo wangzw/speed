@@ -33,12 +33,20 @@ func TestCreateDeclarationRules(t *testing.T) {
 
 func testCreateDeclarationAccepts(t *testing.T) {
 	cfg := declarationTestConfig(t, false, "*")
-	caps := sandbox.Capabilities{Isolation: true}
+	caps := sandbox.Capabilities{Isolation: true, Preparation: true}
 	cases := []struct {
 		name   string
 		mutate func(d *sandbox.Declaration)
 	}{
 		{"minimal", func(*sandbox.Declaration) {}},
+		{"preparation with a read-only mount inside a read-write one", withPreparation(sandbox.Preparation{
+			Passwd: &sandbox.PasswdEntry{Name: "_agent-1", Home: "/", Shell: "/bin/sh"},
+			Links:  []sandbox.Link{{Name: "git", Target: "/opt/tools/bin/git"}, {Name: "tools", Target: "/opt/tools"}},
+		}, sandbox.Mount{Source: "b", Target: "/opt"})},
+		{"mounts beside the paths the preparation writes", withPreparation(sandbox.Preparation{
+			Passwd: &sandbox.PasswdEntry{Name: "agent", Home: sandbox.ScratchDir, Shell: "/bin/sh"},
+			Links:  []sandbox.Link{{Name: "lib", Target: "/usr/local/lib/x"}},
+		}, sandbox.Mount{Source: "b", Target: "/etc/ssl"}, sandbox.Mount{Source: "c", Target: "/usr/local/lib", ReadOnly: true})},
 		{"nested mount targets", func(d *sandbox.Declaration) {
 			d.Mounts = []sandbox.Mount{{Source: "a", Target: "/srv"}, {Source: "b", Target: "/srv/data"}}
 		}},
@@ -116,6 +124,16 @@ func testCreateDeclarationKeepsCallerSlices(t *testing.T) {
 
 func testCreateDeclarationRejects(t *testing.T) {
 	invalid, notAllowed, mountNotAllowed := sandbox.ErrInvalidRequest, sandbox.ErrImageNotAllowed, sandbox.ErrMountNotAllowed
+	allow, prep := declarationTestConfig(t, false, "*"), sandbox.Capabilities{Preparation: true}
+	entry := sandbox.PasswdEntry{Name: "agent", Home: "/", Shell: "/bin/sh"}
+	passwd := func(edit func(e *sandbox.PasswdEntry)) func(d *sandbox.Declaration) {
+		e := entry
+		edit(&e)
+		return withPreparation(sandbox.Preparation{Passwd: &e})
+	}
+	links := func(mounts []sandbox.Mount, l ...sandbox.Link) func(d *sandbox.Declaration) {
+		return withPreparation(sandbox.Preparation{Links: l}, mounts...)
+	}
 	cases := []struct {
 		name   string
 		cfg    config
@@ -163,6 +181,28 @@ func testCreateDeclarationRejects(t *testing.T) {
 		{"isolated without isolation", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, func(d *sandbox.Declaration) { d.Isolated = true }, invalid},
 		{"empty label key", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, func(d *sandbox.Declaration) { d.Labels = map[string]string{"": "v"} }, invalid},
 		{"empty env key", declarationTestConfig(t, false, "*"), sandbox.Capabilities{}, func(d *sandbox.Declaration) { d.Env = map[string]string{"": "v"} }, invalid},
+		{"preparation not honoured", allow, sandbox.Capabilities{}, withPreparation(sandbox.Preparation{Passwd: &entry}), invalid},
+		{"passwd name with upper case", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Name = "Agent" }), invalid},
+		{"passwd name of 33 bytes", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Name = strings.Repeat("a", 33) }), invalid},
+		{"passwd name with a colon", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Name = "a:b" }), invalid},
+		{"passwd home relative", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Home = "home" }), invalid},
+		{"passwd home not clean", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Home = "/home//a" }), invalid},
+		{"passwd shell with a colon", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Shell = "/bin/sh:x" }), invalid},
+		{"passwd shell with a newline", allow, prep, passwd(func(e *sandbox.PasswdEntry) { e.Shell = "/bin/sh\nroot" }), invalid},
+		{"link name empty", allow, prep, links(nil, sandbox.Link{Target: "/opt/tools/x"}), invalid},
+		{"link name dot dot", allow, prep, links(nil, sandbox.Link{Name: "..", Target: "/opt/tools/x"}), invalid},
+		{"link name with a slash", allow, prep, links(nil, sandbox.Link{Name: "a/b", Target: "/opt/tools/x"}), invalid},
+		{"link name of 256 bytes", allow, prep, links(nil, sandbox.Link{Name: strings.Repeat("a", 256), Target: "/opt/tools/x"}), invalid},
+		{"link name twice", allow, prep, links(nil, sandbox.Link{Name: "a", Target: "/opt/tools/x"}, sandbox.Link{Name: "a", Target: "/opt/tools/y"}), invalid},
+		{"link target relative", allow, prep, links(nil, sandbox.Link{Name: "a", Target: "opt/tools/x"}), invalid},
+		{"link target not clean", allow, prep, links(nil, sandbox.Link{Name: "a", Target: "/opt/tools//x"}), invalid},
+		{"link target outside every mount", allow, prep, links(nil, sandbox.Link{Name: "a", Target: "/srv/x"}), invalid},
+		{"link target in a read-write mount", allow, prep, links([]sandbox.Mount{{Source: "b", Target: "/srv"}}, sandbox.Link{Name: "a", Target: "/srv/x"}), invalid},
+		{"link target in a read-write mount inside a read-only one", allow, prep, links([]sandbox.Mount{{Source: "b", Target: "/opt/tools/cache"}}, sandbox.Link{Name: "a", Target: "/opt/tools/cache/x"}), invalid},
+		{"mount at /etc with passwd", allow, prep, withPreparation(sandbox.Preparation{Passwd: &entry}, sandbox.Mount{Source: "b", Target: "/etc"}), invalid},
+		{"mount at /etc/passwd with passwd", allow, prep, withPreparation(sandbox.Preparation{Passwd: &entry}, sandbox.Mount{Source: "b", Target: "/etc/passwd"}), invalid},
+		{"mount at /usr/local with links", allow, prep, links([]sandbox.Mount{{Source: "b", Target: "/usr/local"}}, sandbox.Link{Name: "a", Target: "/opt/tools/x"}), invalid},
+		{"mount inside the link directory", allow, prep, links([]sandbox.Mount{{Source: "b", Target: "/usr/local/bin/tool"}}, sandbox.Link{Name: "a", Target: "/opt/tools/x"}), invalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,6 +237,15 @@ func portsWith(ports ...sandbox.Port) func(d *sandbox.Declaration) {
 	return func(d *sandbox.Declaration) { d.Ports = ports }
 }
 
+// withPreparation sets the preparation items and the mounts, led by a
+// read-only mount at /opt/tools for link targets to point into.
+func withPreparation(p sandbox.Preparation, mounts ...sandbox.Mount) func(d *sandbox.Declaration) {
+	return func(d *sandbox.Declaration) {
+		d.Mounts = append([]sandbox.Mount{{Source: "tools", Target: "/opt/tools", ReadOnly: true}}, mounts...)
+		d.Preparation = p
+	}
+}
+
 // TestCreateSameKeyComparison checks that a repeated Create declaration
 // differs from the stored one in everything except the environment and the
 // idempotency key, and that equivalent spellings compare equal.
@@ -214,7 +263,7 @@ func TestCreateSameKeyComparison(t *testing.T) {
 	}
 	complete := func(t *testing.T, d sandbox.Declaration) sandbox.Declaration {
 		t.Helper()
-		out, err := completeDeclaration(d, cfg, sandbox.Capabilities{Isolation: true})
+		out, err := completeDeclaration(d, cfg, sandbox.Capabilities{Isolation: true, Preparation: true})
 		if err != nil {
 			t.Fatalf("completeDeclaration failed: %v", err)
 		}
@@ -255,6 +304,17 @@ func TestCreateSameKeyComparison(t *testing.T) {
 		d.Env = nil
 		if !same(t, d) {
 			t.Fatal("no Env made the declarations differ")
+		}
+	})
+	t.Run("preparation takes part", func(t *testing.T) {
+		d := base()
+		d.Preparation.Links = []sandbox.Link{}
+		if !same(t, d) {
+			t.Fatal("an empty list of links differs from none")
+		}
+		d.Preparation.Passwd = &sandbox.PasswdEntry{Name: "agent", Home: "/", Shell: "/bin/sh"}
+		if same(t, d) {
+			t.Fatal("a passwd entry the stored declaration lacks compared equal")
 		}
 	})
 	t.Run("idempotency key does not take part", func(t *testing.T) {
@@ -366,7 +426,7 @@ func TestCreateSameKeyComparison(t *testing.T) {
 
 // TestResumeRevalidationRules checks that resuming revalidates the stored
 // declaration against the image allow list, the root-user setting and the
-// backend's isolation support, failing with the matching error.
+// backend's isolation and preparation support, failing with the matching error.
 func TestResumeRevalidationRules(t *testing.T) {
 	row := func(t *testing.T, image string, user sandbox.User, isolated bool) sandboxRow {
 		t.Helper()
@@ -419,6 +479,22 @@ func TestResumeRevalidationRules(t *testing.T) {
 		cfg := declarationTestConfig(t, false, stored)
 		err := revalidateStoredDeclaration(row(t, stored, nonRoot, true), cfg, sandbox.Capabilities{})
 		if !errors.Is(err, sandbox.ErrInvalidRequest) {
+			t.Fatalf("error = %v, want it to wrap ErrInvalidRequest", err)
+		}
+	})
+	t.Run("preparation no longer honoured", func(t *testing.T) {
+		d := sandbox.Declaration{Image: stored, User: nonRoot, Preparation: sandbox.Preparation{
+			Passwd: &sandbox.PasswdEntry{Name: "agent", Home: "/", Shell: "/bin/sh"},
+		}}
+		r, err := newSandboxRow("t1", "s1", d, sandbox.Limits{}, 1)
+		if err != nil {
+			t.Fatalf("newSandboxRow failed: %v", err)
+		}
+		cfg := declarationTestConfig(t, false, stored)
+		if err = revalidateStoredDeclaration(r, cfg, sandbox.Capabilities{Preparation: true}); err != nil {
+			t.Fatalf("revalidateStoredDeclaration failed while preparation is honoured: %v", err)
+		}
+		if err = revalidateStoredDeclaration(r, cfg, sandbox.Capabilities{}); !errors.Is(err, sandbox.ErrInvalidRequest) {
 			t.Fatalf("error = %v, want it to wrap ErrInvalidRequest", err)
 		}
 	})

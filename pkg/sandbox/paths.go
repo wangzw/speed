@@ -35,3 +35,7 @@ const CallPath = SupervisorDir + "/call"
 // It lies in the instance's writable layer and is empty after the instance is
 // recreated.
 const ScratchDir = "/.speed-scratch"
+
+// LinkDir is the directory inside a compute instance in which the symbolic
+// links of Preparation.Links are made.
+const LinkDir = "/usr/local/bin"

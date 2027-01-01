@@ -148,6 +148,52 @@ func (f *createFixture) suspendRow(t *testing.T, id string) {
 	}
 }
 
+// TestPreparationReachesEnsureWhileHonoured checks that the preparation items
+// are stored, read back, handed to Ensure on create and on resume, and that a
+// resume after the backend stopped honouring them is refused with the row left
+// suspended.
+func TestPreparationReachesEnsureWhileHonoured(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newCreateFixture(t, e)
+		f.runtime.setCapabilities(sandbox.Capabilities{Preparation: true})
+		d := createDeclaration()
+		d.Mounts = append(d.Mounts, sandbox.Mount{Source: "tools", Target: "/opt/tools", ReadOnly: true})
+		d.Preparation = sandbox.Preparation{
+			Passwd: &sandbox.PasswdEntry{Name: "agent", Home: sandbox.ScratchDir, Shell: "/bin/sh"},
+			Links:  []sandbox.Link{{Name: "git", Target: "/opt/tools/bin/git"}},
+		}
+		created, err := f.m.Create(f.ctx, d)
+		if err != nil {
+			t.Fatalf("Create failed: %v", err)
+		}
+		got, err := f.m.Get(f.ctx, created.ID)
+		if err != nil || !reflect.DeepEqual(got.Preparation, d.Preparation) {
+			t.Errorf("Get = %+v, %v, want the declared preparation %+v", got.Preparation, err, d.Preparation)
+		}
+
+		f.suspendRow(t, created.ID)
+		f.runtime.setCapabilities(sandbox.Capabilities{})
+		if err = f.m.Resume(f.ctx, created.ID); !errors.Is(err, sandbox.ErrInvalidRequest) {
+			t.Fatalf("Resume error = %v, want it to wrap ErrInvalidRequest", err)
+		}
+		if state := f.stored(t, created.ID).State; state != rowStateSuspended {
+			t.Errorf("state = %q after the refused resume, want suspended", state)
+		}
+		f.wantEnsureCalls(t, 1)
+
+		f.runtime.setCapabilities(sandbox.Capabilities{Preparation: true})
+		if err = f.m.Resume(f.ctx, created.ID); err != nil {
+			t.Fatalf("Resume failed while preparation is honoured: %v", err)
+		}
+		for i, inst := range f.runtime.ensureCalls.all() {
+			if !reflect.DeepEqual(inst.Preparation, d.Preparation) {
+				t.Errorf("Ensure call %d got preparation %+v, want %+v", i, inst.Preparation, d.Preparation)
+			}
+		}
+		f.wantEnsureCalls(t, 2)
+	})
+}
+
 // TestCreateReturnsRunningSandbox checks that Create stores the sandbox and
 // its labels, takes a slot, starts the instance with the lease's generation
 // and environment, and returns it running with its addresses.
@@ -230,7 +276,8 @@ func TestCreateReturnsRunningSandbox(t *testing.T) {
 
 // TestCreateRejectsWithoutRow checks that Create refuses an invalid
 // declaration, unusable mount or port, root user, unsupported isolation or
-// disallowed image before it writes a row or starts an instance.
+// preparation, or disallowed image before it writes a row or starts an
+// instance.
 func TestCreateRejectsWithoutRow(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -247,6 +294,9 @@ func TestCreateRejectsWithoutRow(t *testing.T) {
 		{"port zero", func(d *sandbox.Declaration) { d.Ports = []sandbox.Port{{Port: 0}} }, sandbox.ErrInvalidRequest},
 		{"negative limit", func(d *sandbox.Declaration) { d.Limits.PIDs = -1 }, sandbox.ErrInvalidRequest},
 		{"isolation not honoured", func(d *sandbox.Declaration) { d.Isolated = true }, sandbox.ErrInvalidRequest},
+		{"preparation not honoured", func(d *sandbox.Declaration) {
+			d.Preparation.Passwd = &sandbox.PasswdEntry{Name: "agent", Home: "/", Shell: "/bin/sh"}
+		}, sandbox.ErrInvalidRequest},
 	}
 	forEachEngine(t, func(t *testing.T, e engine) {
 		for _, tc := range cases {

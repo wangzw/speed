@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -81,7 +82,7 @@ func TestMigrationsApply(t *testing.T) {
 			"tenant_id", "id", "state", "idempotency_key", "image", "uid", "gid", "mounts", "env", "ports",
 			"limits", "isolated", "declared_limits", "suspend_reason", "suspended_at", "published",
 			"generation", "lease_holder", "lease_until", "created_at", "updated_at",
-			"calls", "calls_holder", "calls_lease_until", "resume_pending", "arch",
+			"calls", "calls_holder", "calls_lease_until", "resume_pending", "arch", "preparation",
 		},
 		labelsTable: {"tenant_id", "sandbox_id", "key", "value"},
 		commandsTable: {
@@ -182,6 +183,31 @@ func TestCallsColumnsDefaults(t *testing.T) {
 	})
 }
 
+// TestPreparationColumnDefault checks that a sandbox row written without the
+// preparation column stores the default, the text of no preparation items.
+func TestPreparationColumnDefault(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		database := openSandboxDatabase(t, e)
+		err := database.session(t).Exec(
+			"INSERT INTO sandboxes (id, tenant_id, state, image, uid, gid, mounts, env, ports, limits, "+
+				"isolated, declared_limits, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"sbx-old", string(tablesTestTenant), rowStateRunning, "alpine:3.20", 1000, 1000, "[]", "{}", "[]", "{}",
+			false, "{}", 1_700_000_000_000, 1_700_000_000_000,
+		).Error
+		if err != nil {
+			t.Fatalf("inserting a row without the preparation column: %v", err)
+		}
+		columns := map[string]any{}
+		if err = database.session(t).Raw("SELECT * FROM "+sandboxesTable+" WHERE id = ?", "sbx-old").
+			Scan(&columns).Error; err != nil {
+			t.Fatalf("reading the row's columns: %v", err)
+		}
+		if got := fmt.Sprintf("%s", columns["preparation"]); got != "{}" {
+			t.Errorf("preparation = %s, want the default {}", got)
+		}
+	})
+}
+
 // TestRowCodecs checks that sandbox and command rows round-trip into their
 // caller-facing views, that unwritten and empty published lists stay distinct,
 // and that undecodable columns are internal errors.
@@ -190,6 +216,10 @@ func TestRowCodecs(t *testing.T) {
 		forEachEngine(t, func(t *testing.T, e engine) {
 			database := openSandboxDatabase(t, e)
 			d := tablesDeclaration()
+			d.Preparation = sandbox.Preparation{
+				Passwd: &sandbox.PasswdEntry{Name: "agent", Home: "/", Shell: "/bin/sh"},
+				Links:  []sandbox.Link{{Name: "git", Target: "/work/bin/git"}},
+			}
 			row := tablesSandboxRow(t, "sbx-1", d)
 			labels := newLabelRows(tablesTestTenant, "sbx-1", d.Labels)
 			if err := tablesCreate(t, database, &row); err != nil {
@@ -217,7 +247,7 @@ func TestRowCodecs(t *testing.T) {
 			want := sandbox.Sandbox{
 				ID: "sbx-1", State: sandbox.StateRunning, IdempotencyKey: "key-1", Image: d.Image, User: d.User,
 				Mounts: d.Mounts, Ports: d.Ports, Limits: tablesEffectiveLimits(), Isolated: true,
-				Labels: d.Labels, CreatedAt: created, UpdatedAt: created,
+				Preparation: d.Preparation, Labels: d.Labels, CreatedAt: created, UpdatedAt: created,
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("view = %+v\nwant %+v", got, want)
@@ -240,7 +270,8 @@ func TestRowCodecs(t *testing.T) {
 			}
 			wantInst := sandbox.Instance{
 				SandboxID: "sbx-1", Image: d.Image, User: d.User, Mounts: d.Mounts, Env: d.Env, Ports: d.Ports,
-				Limits: tablesEffectiveLimits(), Isolated: true, Generation: 7, Supervisor: supervisors,
+				Limits: tablesEffectiveLimits(), Isolated: true, Preparation: d.Preparation, Generation: 7,
+				Supervisor: supervisors,
 			}
 			if !reflect.DeepEqual(inst, wantInst) {
 				t.Errorf("instance = %+v\nwant %+v", inst, wantInst)

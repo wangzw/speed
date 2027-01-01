@@ -1268,7 +1268,7 @@ RowsAffected == 0 → 该范围到上限
 - `Ensure` 幂等，并在计算实例里提供 `RecordDir`：沙箱的运行身份可写，内容在 `Release` 与 `Ensure` 之间保留，包括计算实例被重建的情形，`Remove` 时删除。
 - `Ensure` 按挂载源的名字解析挂载；未声明的源答 `ErrMountNotAllowed`。源名在各后端里指向什么由后端自己的配置决定。后端在每一次使计算实例运行时都保证挂进去的位置没有经符号链接越出挂载源，只在建立计算实例时保证一次不够。
 - `Ensure` 每一次返回时，`SupervisorPath` 给出的路径上都是 `Instance.Supervisor` 里与计算实例架构相符的一份，对运行中的计算实例也是如此，已有的各份不动；沙箱的运行身份可以执行它们而不能改写它们。怎样把它放进计算实例由后端决定。没有相符的一份答 `ErrSupervisorUnavailable`。
-- 计算实例每一次启动之前，`Instance.Generation` 写进 `GenerationPath`，各挂载落在建立计算实例时按镜像解析出的位置上，后端尽力查出这个位置此后被换成符号链接的情形；落在另一条挂载之内的 `Target` 只保证到查看的那一刻。建立计算实例时目标路径上不存在的各级目录归沙箱的运行身份，落在另一条挂载之内的各级与准备项要写的路径的各级上级除外；它们此后被改名或删掉、由守护进程在下一次启动时重新建出的，归 root。解析出的路径同样不得是 `/`，不得与 `RecordDir`、`SupervisorDir` 或 `ScratchDir` 相同、在它们之内或是它们的上级，各条挂载解析出的路径互不相同。
+- 计算实例每一次启动之前，`Instance.Generation` 写进 `GenerationPath`，各挂载落在建立计算实例时按镜像解析出的位置上，后端尽力查出这个位置此后被换成符号链接的情形；落在另一条挂载之内的 `Target` 只保证到查看的那一刻。建立计算实例时目标路径上不存在的各级目录归沙箱的运行身份，落在另一条挂载之内的各级与准备项要写的路径的各级上级除外；它们此后被改名或删掉、由守护进程在下一次启动时重新建出的，归 root。解析出的路径同样不得是 `/`，不得与 `RecordDir`、`SupervisorDir`、`ScratchDir` 或准备项要写的路径相同、在它们之内或是它们的上级，各条挂载解析出的路径互不相同。
 - `Exec` 以沙箱的运行身份执行，命令留下的后台进程在 `Exec` 返回之后继续运行，直到计算实例被释放或删除。`ctx` 结束或调用方进程退出时那个进程的标准输入被关闭。进程没有启动起来时交回错误，与进程自己的非零退出码可区分；要执行的文件不存在时错误包裹 `ErrSupervisorUnavailable`，别的成因不用它。`ExecRequest.Stdin` 没有读到末尾而进程已退出时 `Exec` 照常返回。
 - 同一个计算实例里各次 `Exec` 的进程彼此可见，读得到同一份 `/proc` 与 cgroup 的 `memory.events`；计算实例的主进程回收孤儿进程。
 - `RecordDir` 所在的文件系统支持 unix 套接字、排他创建与原子改名。
@@ -1309,4 +1309,4 @@ Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ
 | 沙箱的处理器架构 | 已实现 | `pkg/sandbox/docker/ensure.go` `imageArchitecture`、`ensureResult`；`pkg/sandbox/docker/prestart.go` `placeSupervisorCopy`；`pkg/sandbox/manager/resume.go` `writeEnsured` |
 | 归运行身份的私有目录 `ScratchDir` | 已实现 | `pkg/sandbox/docker/prestart.go` `giveScratchDirToIdentity` |
 | 镜像允许清单的判定 | 已实现 | `pkg/sandbox/images.go` `NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`；`pkg/sandbox/manager/config.go` `readConfig`；`pkg/sandbox/manager/declaration.go` `completeDeclaration`、`revalidateStoredDeclaration` |
-| 启动之前的准备项 | 未实现 | — |
+| 启动之前的准备项 | 部分实现 | `pkg/sandbox/sandbox.go` `Preparation`、`PasswdEntry`、`Link`、`Capabilities`；`pkg/sandbox/paths.go` `LinkDir`；`pkg/sandbox/manager/declaration.go` `checkDeclaredPreparation`、`revalidateStoredDeclaration`；`pkg/sandbox/manager/models.go` `encodePreparation`、`decodePreparation` |

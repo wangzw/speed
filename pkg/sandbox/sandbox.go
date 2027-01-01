@@ -109,6 +109,11 @@ type Declaration struct {
 	// Calls true lets processes in the sandbox send requests to business
 	// modules through CallPath.
 	Calls bool
+	// Preparation is what the backend writes as root before every start of
+	// the compute instance; the zero value writes nothing. A declaration that
+	// carries any item is refused with ErrInvalidRequest when the backend's
+	// Capabilities do not report Preparation.
+	Preparation Preparation
 	// Labels are opaque to this capability.
 	Labels map[string]string
 }
@@ -157,6 +162,41 @@ type Mount struct {
 	ReadOnly bool
 }
 
+// Preparation lists the root-owned entries a backend writes into a compute
+// instance before every start of it, so that programs mounted read-only run as
+// if installed. It is fixed at Create.
+type Preparation struct {
+	// Passwd, when set, adds an /etc/passwd entry for the run identity; an
+	// existing entry for its uid is left alone.
+	Passwd *PasswdEntry
+	// Links are symbolic links under LinkDir.
+	Links []Link
+}
+
+// PasswdEntry holds the fields of an /etc/passwd entry the caller chooses. The
+// uid and gid are Declaration.User's, the password field is "x" and the comment
+// field is empty.
+type PasswdEntry struct {
+	// Name starts with a lower-case letter or an underscore, continues with
+	// lower-case letters, digits, underscores or hyphens, and has at most 32
+	// bytes.
+	Name string
+	// Home and Shell are clean absolute paths with no colon and no control
+	// character. The backend does not create Home.
+	Home  string
+	Shell string
+}
+
+// Link is one symbolic link under LinkDir.
+type Link struct {
+	// Name is one path segment: not empty, not "." or "..", with no slash and
+	// no control character, and at most 255 bytes.
+	Name string
+	// Target is the link's content: a clean absolute path whose innermost
+	// enclosing mount is read-only.
+	Target string
+}
+
 // Limits are the resource limits of a sandbox. A zero CPUMillis, MemoryBytes
 // or PIDs takes the default from the settings, and a zero default means no
 // limit; DiskBytes has no default. Defaults are fixed at creation, and
@@ -186,10 +226,11 @@ type Sandbox struct {
 	// Ports are the ports declared for publishing.
 	Ports []Port
 	// Published holds the current address of each port, only while running.
-	Published []PublishedPort
-	Limits    Limits
-	Isolated  bool
-	Calls     bool
+	Published   []PublishedPort
+	Limits      Limits
+	Isolated    bool
+	Calls       bool
+	Preparation Preparation
 	// Arch is the processor architecture of the compute instance, spelled as
 	// GOARCH; it is empty until a compute instance has been created.
 	Arch      string
@@ -340,16 +381,17 @@ type OutputQuery struct {
 // compute instances and the execution of commands pass through it.
 type Runtime interface {
 	Name() string
-	// Capabilities says which optional Limits the backend honours under its
+	// Capabilities says which optional features the backend honours under its
 	// current configuration.
 	Capabilities() Capabilities
 	// Ensure makes the sandbox's compute instance exist and run, with the
 	// image, identity, mounts, environment, ports and limits of inst, and
 	// returns the current address of each published port and the instance's
 	// architecture. Before every start of the instance, Instance.Generation is
-	// written to GenerationPath; on return the matching entry of
-	// Instance.Supervisor is at the path SupervisorPath gives, and the entries
-	// already there are left alone.
+	// written to GenerationPath and, by a backend whose Capabilities report
+	// Preparation, Instance.Preparation is written; on return the matching
+	// entry of Instance.Supervisor is at the path SupervisorPath gives, and the
+	// entries already there are left alone.
 	Ensure(ctx context.Context, inst Instance) (EnsureResult, error)
 	// Release stops the compute instance from using CPU and memory. The record
 	// directory and mount contents are unaffected. It succeeds when the
@@ -392,12 +434,15 @@ type CallHandler interface {
 	HandleCall(ctx context.Context, sandboxID string, request []byte) ([]byte, error)
 }
 
-// Capabilities says which optional limits a backend honours.
+// Capabilities says which optional features a backend honours.
 type Capabilities struct {
 	// DiskLimit means Limits.DiskBytes is honoured.
 	DiskLimit bool
 	// Isolation means Isolated is honoured.
 	Isolation bool
+	// Preparation means Declaration.Preparation is honoured: Ensure writes
+	// Instance.Preparation before every start of the instance.
+	Preparation bool
 }
 
 // Instance is what a backend needs to make a compute instance run.
@@ -410,6 +455,9 @@ type Instance struct {
 	Ports     []Port
 	Limits    Limits
 	Isolated  bool
+	// Preparation is the declaration's; a backend sees items only when its
+	// Capabilities report Preparation.
+	Preparation Preparation
 	// Generation is the sequence number of the sandbox row's current
 	// acquisition.
 	Generation int64

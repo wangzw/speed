@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/vislake/speed/pkg/sandbox"
 )
@@ -48,6 +50,9 @@ func completeDeclaration(d sandbox.Declaration, cfg config, caps sandbox.Capabil
 	}
 	if d.Isolated && !caps.Isolation {
 		return sandbox.Declaration{}, fmt.Errorf("%w: the backend does not provide isolation", sandbox.ErrInvalidRequest)
+	}
+	if err = checkDeclaredPreparation(d, caps); err != nil {
+		return sandbox.Declaration{}, err
 	}
 	for key := range d.Labels {
 		if key == "" {
@@ -119,6 +124,94 @@ func checkDeclaredSubPath(index int, sub string) error {
 	return nil
 }
 
+// passwdPath is the file a Passwd preparation item writes.
+const passwdPath = "/etc/passwd"
+
+var passwdName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+func declaresPreparation(p sandbox.Preparation) bool {
+	return p.Passwd != nil || len(p.Links) > 0
+}
+
+// checkDeclaredPreparation judges the preparation items by their form alone,
+// against mounts that checkDeclaredMounts has already accepted.
+func checkDeclaredPreparation(d sandbox.Declaration, caps sandbox.Capabilities) error {
+	p := d.Preparation
+	if !declaresPreparation(p) {
+		return nil
+	}
+	if !caps.Preparation {
+		return fmt.Errorf("%w: the backend does not write preparation items", sandbox.ErrInvalidRequest)
+	}
+	var written []string
+	if e := p.Passwd; e != nil {
+		if !passwdName.MatchString(e.Name) {
+			return fmt.Errorf("%w: preparation passwd name %q is not a portable user name", sandbox.ErrInvalidRequest, e.Name)
+		}
+		for _, f := range [...]struct{ name, value string }{{"home", e.Home}, {"shell", e.Shell}} {
+			if !cleanAbsolute(f.value) || strings.ContainsFunc(f.value, func(r rune) bool { return r == ':' || unicode.IsControl(r) }) {
+				return fmt.Errorf("%w: preparation passwd %s %q is not a clean absolute path free of colons and control characters",
+					sandbox.ErrInvalidRequest, f.name, f.value)
+			}
+		}
+		written = append(written, passwdPath)
+	}
+	names := make(map[string]struct{}, len(p.Links))
+	for i, l := range p.Links {
+		if l.Name == "" || l.Name == "." || l.Name == ".." || len(l.Name) > 255 ||
+			strings.ContainsFunc(l.Name, func(r rune) bool { return r == '/' || unicode.IsControl(r) }) {
+			return fmt.Errorf("%w: preparation links[%d] name %q is not one path segment", sandbox.ErrInvalidRequest, i, l.Name)
+		}
+		if _, dup := names[l.Name]; dup {
+			return fmt.Errorf("%w: preparation links[%d] name %q is declared twice", sandbox.ErrInvalidRequest, i, l.Name)
+		}
+		names[l.Name] = struct{}{}
+		if !cleanAbsolute(l.Target) {
+			return fmt.Errorf("%w: preparation links[%d] target %q is not a clean absolute path", sandbox.ErrInvalidRequest, i, l.Target)
+		}
+		if m, ok := innermostMount(d.Mounts, l.Target); !ok || !m.ReadOnly {
+			return fmt.Errorf("%w: preparation links[%d] target %q is not in a read-only mount", sandbox.ErrInvalidRequest, i, l.Target)
+		}
+	}
+	if len(p.Links) > 0 {
+		written = append(written, sandbox.LinkDir)
+	}
+	for i, m := range d.Mounts {
+		target := path.Clean(m.Target)
+		for _, w := range written {
+			if pathWithin(target, w) || pathWithin(w, target) {
+				return fmt.Errorf("%w: mounts[%d] target %q overlaps %s, which the preparation writes",
+					sandbox.ErrInvalidRequest, i, m.Target, w)
+			}
+		}
+	}
+	return nil
+}
+
+func cleanAbsolute(p string) bool {
+	return path.IsAbs(p) && path.Clean(p) == p
+}
+
+// innermostMount returns the mount with the longest target that the clean
+// absolute path p lies in.
+func innermostMount(mounts []sandbox.Mount, p string) (sandbox.Mount, bool) {
+	var best sandbox.Mount
+	bestLen := -1
+	for _, m := range mounts {
+		if target := path.Clean(m.Target); pathWithin(p, target) && len(target) > bestLen {
+			best, bestLen = m, len(target)
+		}
+	}
+	return best, bestLen >= 0
+}
+
+func samePreparation(a, b sandbox.Preparation) bool {
+	if (a.Passwd == nil) != (b.Passwd == nil) || (a.Passwd != nil && *a.Passwd != *b.Passwd) {
+		return false
+	}
+	return slices.Equal(a.Links, b.Links)
+}
+
 // completeDeclaredPorts checks the ports and returns a copy whose empty
 // protocols are tcp.
 func completeDeclaredPorts(ports []sandbox.Port) ([]sandbox.Port, error) {
@@ -182,6 +275,7 @@ func sameStoredDeclaration(row sandboxRow, labels []labelRow, d sandbox.Declarat
 		declaredLimits == d.Limits &&
 		row.Isolated == d.Isolated &&
 		row.Calls == d.Calls &&
+		samePreparation(stored.preparation, d.Preparation) &&
 		maps.Equal(storedLabels, d.Labels), nil
 }
 
@@ -198,9 +292,10 @@ func portProtocol(p sandbox.Port) sandbox.Protocol {
 
 // revalidateStoredDeclaration checks a suspended row against the current
 // configuration and capabilities before it runs again: the image must still
-// be allowed, allow-root must still admit its user, and an isolated sandbox
-// needs a backend that still provides isolation. The error wraps the sentinel
-// Create answers for the same fault.
+// be allowed, allow-root must still admit its user, and an isolated sandbox or
+// one with preparation items needs a backend that still provides them. The
+// error wraps the sentinel Create answers for the same fault; a preparation
+// column that does not decode is an internal error.
 func revalidateStoredDeclaration(row sandboxRow, cfg config, caps sandbox.Capabilities) error {
 	allowed, err := cfg.Images.Allows(row.Image)
 	if err != nil {
@@ -215,6 +310,13 @@ func revalidateStoredDeclaration(row sandboxRow, cfg config, caps sandbox.Capabi
 	}
 	if row.Isolated && !caps.Isolation {
 		return fmt.Errorf("%w: the backend does not provide isolation", sandbox.ErrInvalidRequest)
+	}
+	preparation, err := decodePreparation(row.ID, row.Preparation)
+	if err != nil {
+		return err
+	}
+	if declaresPreparation(preparation) && !caps.Preparation {
+		return fmt.Errorf("%w: the backend does not write preparation items", sandbox.ErrInvalidRequest)
 	}
 	return nil
 }

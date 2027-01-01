@@ -44,11 +44,12 @@ through.
   nothing.
 - **The sentinels** live in `errors.go`. Callers match them with `errors.Is`.
 - **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath`,
-  `CallPath` and `ScratchDir` and the function `SupervisorPath` live in
-  `paths.go`. `SupervisorPath` only concatenates the digest of one supervisor
+  `CallPath`, `ScratchDir` and `LinkDir` and the function `SupervisorPath` live
+  in `paths.go`. `SupervisorPath` only concatenates the digest of one supervisor
   program into its path. `CallPath` is the program a process in the sandbox runs
-  to send a request out, and `ScratchDir` is the directory the sandbox's run
-  identity owns for its own executable files.
+  to send a request out, `ScratchDir` is the directory the sandbox's run
+  identity owns for its own executable files, and `LinkDir` is where the links
+  of `Declaration.Preparation` are made.
 - **`Spec` and `NewModule`** in `module.go` are the factory a backend module is
   built with. A backend subpackage fills a `Spec` (module name, configuration
   namespace and prototype, items, stance, secrets, `Open`) and registers what

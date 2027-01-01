@@ -26,7 +26,9 @@ file records what a contributor to the package needs and does not restate it.
   Migration `0002_calls_events_arch.sql` adds five `NOT NULL` columns with
   defaults to `sandboxes`: `calls` (false), `calls_holder` (empty),
   `calls_lease_until` (0, epoch milliseconds on the database clock like
-  `lease_until`), `resume_pending` (false) and `arch` (empty).
+  `lease_until`), `resume_pending` (false) and `arch` (empty). Migration
+  `0003_preparation.sql` adds `preparation` (`'{}'`), the JSON text of
+  `Declaration.Preparation`.
 - **Sensitive columns are encrypted.** `sandboxes.env`,
   `sandbox_commands.argv` and `sandbox_commands.dir` use
   `gorm:"serializer:encrypted"`. A column that fails to decode is an internal
@@ -46,7 +48,7 @@ file records what a contributor to the package needs and does not restate it.
 | `lease.go` | `newLeaser`, the `leaser` and `heldLease` implementation |
 | `slots.go` | `newSlotKeeper`, the `slotKeeper` implementation |
 | `destroy.go` | `newDestroyer`, the `destroyer` implementation, which stages the destroyed event where a row becomes a tombstone, and the `Destroy` method |
-| `declaration.go` | the validation and completion of a declaration (a mount target may not overlap the record, supervisor or scratch directory), the same-key comparison, which includes `Calls`, and the re-validation of a stored row before it resumes |
+| `declaration.go` | the validation and completion of a declaration (a mount target may not overlap the record, supervisor or scratch directory, nor a path the preparation items write), the same-key comparison, which includes `Calls` and `Preparation`, and the re-validation of a stored row before it resumes, which refuses preparation items the backend no longer honours |
 | `query.go` | the `Get` and `List` methods, the read of one live sandbox and the grouped read of label rows |
 | `suspend.go` | the `Suspend` method, which stages the suspended event |
 | `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, the pending mark of a resume, and the steps `Create` shares under a held lease: the `Ensure` call, `writeEnsured` (the published addresses, the architecture and the resumed event) and the row update |

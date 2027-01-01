@@ -89,6 +89,7 @@ type sandboxRow struct {
 	CallsLeaseUntil int64  `gorm:"column:calls_lease_until;not null"`
 	ResumePending   bool   `gorm:"column:resume_pending;not null"`
 	Arch            string `gorm:"column:arch;not null"`
+	Preparation     string `gorm:"column:preparation;not null"`
 	CreatedAt       int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
 	UpdatedAt       int64  `gorm:"column:updated_at;not null;autoUpdateTime:false"`
 }
@@ -169,6 +170,10 @@ func newSandboxRow(tenantID tenant.ID, id string, d sandbox.Declaration, limits 
 	if err != nil {
 		return sandboxRow{}, err
 	}
+	preparation, err := encodePreparation(d.Preparation)
+	if err != nil {
+		return sandboxRow{}, err
+	}
 	return sandboxRow{
 		TenantID:       tenantID,
 		ID:             id,
@@ -184,6 +189,7 @@ func newSandboxRow(tenantID tenant.ID, id string, d sandbox.Declaration, limits 
 		Isolated:       d.Isolated,
 		DeclaredLimits: declared,
 		Calls:          d.Calls,
+		Preparation:    preparation,
 		CreatedAt:      at,
 		UpdatedAt:      at,
 	}, nil
@@ -267,18 +273,19 @@ func (r sandboxRow) view(labels []labelRow) (sandbox.Sandbox, error) {
 		return sandbox.Sandbox{}, err
 	}
 	out := sandbox.Sandbox{
-		ID:        r.ID,
-		State:     sandbox.State(r.State),
-		Image:     r.Image,
-		User:      declared.user,
-		Mounts:    declared.mounts,
-		Ports:     declared.ports,
-		Limits:    declared.limits,
-		Isolated:  r.Isolated,
-		Calls:     r.Calls,
-		Arch:      r.Arch,
-		CreatedAt: time.UnixMilli(r.CreatedAt).UTC(),
-		UpdatedAt: time.UnixMilli(r.UpdatedAt).UTC(),
+		ID:          r.ID,
+		State:       sandbox.State(r.State),
+		Image:       r.Image,
+		User:        declared.user,
+		Mounts:      declared.mounts,
+		Ports:       declared.ports,
+		Limits:      declared.limits,
+		Isolated:    r.Isolated,
+		Calls:       r.Calls,
+		Preparation: declared.preparation,
+		Arch:        r.Arch,
+		CreatedAt:   time.UnixMilli(r.CreatedAt).UTC(),
+		UpdatedAt:   time.UnixMilli(r.UpdatedAt).UTC(),
 	}
 	if r.IdempotencyKey != nil {
 		out.IdempotencyKey = *r.IdempotencyKey
@@ -318,25 +325,27 @@ func (r sandboxRow) instance(generation int64, supervisors map[string][]byte) (s
 		return sandbox.Instance{}, err
 	}
 	return sandbox.Instance{
-		SandboxID:  r.ID,
-		Image:      r.Image,
-		User:       declared.user,
-		Mounts:     declared.mounts,
-		Env:        declared.env,
-		Ports:      declared.ports,
-		Limits:     declared.limits,
-		Isolated:   r.Isolated,
-		Generation: generation,
-		Supervisor: supervisors,
+		SandboxID:   r.ID,
+		Image:       r.Image,
+		User:        declared.user,
+		Mounts:      declared.mounts,
+		Env:         declared.env,
+		Ports:       declared.ports,
+		Limits:      declared.limits,
+		Isolated:    r.Isolated,
+		Preparation: declared.preparation,
+		Generation:  generation,
+		Supervisor:  supervisors,
 	}, nil
 }
 
 type decodedDeclaration struct {
-	user   sandbox.User
-	mounts []sandbox.Mount
-	env    map[string]string
-	ports  []sandbox.Port
-	limits sandbox.Limits
+	user        sandbox.User
+	mounts      []sandbox.Mount
+	env         map[string]string
+	ports       []sandbox.Port
+	limits      sandbox.Limits
+	preparation sandbox.Preparation
 }
 
 func (r sandboxRow) decodeDeclaration() (decodedDeclaration, error) {
@@ -358,7 +367,28 @@ func (r sandboxRow) decodeDeclaration() (decodedDeclaration, error) {
 	if out.limits, err = decodeColumnValue[sandbox.Limits](r.ID, "limits", r.Limits); err != nil {
 		return out, err
 	}
+	if out.preparation, err = decodePreparation(r.ID, r.Preparation); err != nil {
+		return out, err
+	}
 	return out, nil
+}
+
+// encodePreparation stores a declaration without items as "{}", the column's
+// default.
+func encodePreparation(p sandbox.Preparation) (string, error) {
+	if !declaresPreparation(p) {
+		return "{}", nil
+	}
+	return encodeColumnValue("preparation", p)
+}
+
+// decodePreparation is the inverse of encodePreparation; no links decode to nil.
+func decodePreparation(owner, text string) (sandbox.Preparation, error) {
+	p, err := decodeColumnValue[sandbox.Preparation](owner, "preparation", text)
+	if len(p.Links) == 0 {
+		p.Links = nil
+	}
+	return p, err
 }
 
 // view is the caller-facing form of a command row. Reason is set only once the
