@@ -33,7 +33,9 @@ type Uses interface {
 	// Sequences pages through the holders of one kind with their change
 	// sequences, ordered by tenant then ID. Under tenant.CrossTenant it spans
 	// all tenants, otherwise only the tenant of ctx. after is the Cursor of the
-	// previous page.
+	// previous page. A page with holders answers the Cursor of its last holder,
+	// the last page included; the page past the last holder is empty and
+	// answers after, so paging ends at the first empty page.
 	Sequences(ctx context.Context, kind string, after Cursor, limit int) ([]HolderSequence, Cursor, error)
 	// Keys returns the public keys a signing alias can sign with now. It
 	// answers ErrInvalidUse for a value or directory alias and ErrUnavailable

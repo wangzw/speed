@@ -150,7 +150,7 @@ func (r *convergeRun) scan(ctx context.Context) error {
 					return err
 				}
 			}
-			if next == "" {
+			if len(page) == 0 || next == "" {
 				break
 			}
 			cursor = next

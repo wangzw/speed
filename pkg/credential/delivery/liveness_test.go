@@ -158,6 +158,31 @@ func TestLivenessReleasesUsersWithoutPlan(t *testing.T) {
 	})
 }
 
+// TestLivenessPagesHoldersToTheEmptyPage checks that the liveness round
+// follows the cursor of the holders' sequences from page to page and stops at
+// the empty page past the last holder.
+func TestLivenessPagesHoldersToTheEmptyPage(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newLivenessFixture(t, e)
+		f.register(t, tablesTestTenant)
+		for _, id := range []string{"u-1", "u-2", "u-3"} {
+			f.serve(holder(tablesTestTenant, fakeCarrierKind, id, 1))
+		}
+		goneBy(f, func(string) bool { return false })
+
+		if err := f.td.d.livenessRound(t.Context()); err != nil {
+			t.Fatalf("livenessRound = %v, want nil", err)
+		}
+		var got []string
+		for _, c := range f.td.uses.sequencesCalls.all() {
+			got = append(got, string(c.After))
+		}
+		if want := []string{"", "2", "3"}; !slices.Equal(got, want) {
+			t.Errorf("pages read after %q, want %q", got, want)
+		}
+	})
+}
+
 // TestLivenessSkipsDeletedTenants checks that neither a deleted tenant's plan
 // rows nor its holders are asked about or cleaned up.
 func TestLivenessSkipsDeletedTenants(t *testing.T) {

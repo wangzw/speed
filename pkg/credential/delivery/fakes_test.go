@@ -234,9 +234,10 @@ type fakeSequencesCall struct {
 //   - Sequences pages through the holders of the kind ordered by tenant then
 //     ID, each with its own tenant and the sequence: those of the tenant of
 //     ctx, or of every tenant under tenant.CrossTenant, which Scope tells
-//     apart from a context without a tenant. A page that leaves holders out
-//     carries a cursor naming its last holder; the last page carries an empty
-//     one.
+//     apart from a context without a tenant. As the real one does, a page with
+//     holders carries a cursor naming its last holder, the last page included,
+//     and the page past the last holder is empty and carries the cursor it was
+//     given.
 //   - Preview answers no directories and nil, as the real one does for uses
 //     that name no directory credential; a test whose uses name one scripts
 //     previewFn.
@@ -485,12 +486,14 @@ func (u *fakeUses) Sequences(ctx context.Context, kind string, after credential.
 	})
 	if limit > 0 && len(page) > limit {
 		page = page[:limit]
-		last := page[limit-1]
-		// A tenant identifier holds no blank, so the cursor splits back at the
-		// first one.
-		return page, credential.Cursor(last.Tenant + " " + last.Holder.ID), nil
 	}
-	return page, "", nil
+	if len(page) == 0 {
+		return page, after, nil
+	}
+	last := page[len(page)-1]
+	// A tenant identifier holds no blank, so the cursor splits back at the
+	// first one.
+	return page, credential.Cursor(last.Tenant + " " + last.Holder.ID), nil
 }
 
 func (u *fakeUses) Keys(ctx context.Context, h credential.Holder, alias string) ([]credential.PublicKey, error) {

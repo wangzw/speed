@@ -50,9 +50,9 @@ type (
 // alias it does not hold in the tenant of ctx, registers a holder on Hold and
 // withdraws it on Release, answers the holder table and the sequence, refuses
 // to sign for an entry that scripts no signature, pages through the holders of
-// one tenant or, under tenant.CrossTenant, of all tenants, lets a function
-// field answer instead, copies what it records and may be called
-// concurrently.
+// one tenant or, under tenant.CrossTenant, of all tenants up to an empty page
+// that answers the cursor it was given, lets a function field answer instead,
+// copies what it records and may be called concurrently.
 func TestFakeUsesRecordsAndScripts(t *testing.T) {
 	bare := t.Context()
 	database := openDeliveryDatabase(t, engines[0])
@@ -156,8 +156,8 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 			t.Errorf("Release = %v, want nil", err)
 		}
 		seqs, cursor, err := u.Sequences(ctx, "sandbox", "c0", 10)
-		if seqs != nil || cursor != "" || err != nil {
-			t.Errorf("Sequences = %v, %q, %v, want nil, \"\", nil", seqs, cursor, err)
+		if seqs != nil || cursor != "c0" || err != nil {
+			t.Errorf("Sequences = %v, %q, %v, want nil, the cursor it was given and nil", seqs, cursor, err)
 		}
 		if keys, kErr := u.Keys(ctx, h, "a"); keys != nil || !errors.Is(kErr, credential.ErrNotFound) {
 			t.Errorf("Keys = %v, %v, want nil and ErrNotFound", keys, kErr)
@@ -314,11 +314,15 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 			t.Errorf("the first page = %+v, %q, %v, want tenant-one's e1 and e2 with a cursor", page, cursor, err)
 		}
 		page, cursor, err = u.Sequences(ctx, "sandbox", cursor, 2)
-		if err != nil || cursor != "" || !slices.Equal(page, []credential.HolderSequence{at("tenant-one", "e3")}) {
-			t.Errorf("the last page = %+v, %q, %v, want tenant-one's e3 with an empty cursor", page, cursor, err)
+		if err != nil || cursor == "" || !slices.Equal(page, []credential.HolderSequence{at("tenant-one", "e3")}) {
+			t.Errorf("the last page = %+v, %q, %v, want tenant-one's e3 with a cursor", page, cursor, err)
 		}
-		if page, cursor, err = u.Sequences(ctx, "sandbox", "", 0); err != nil || cursor != "" || len(page) != 3 {
-			t.Errorf("an unlimited page = %+v, %q, %v, want tenant-one's three holders", page, cursor, err)
+		last := cursor
+		if page, cursor, err = u.Sequences(ctx, "sandbox", last, 2); page != nil || cursor != last || err != nil {
+			t.Errorf("the page past the last = %+v, %q, %v, want nil and the cursor it was given, %q", page, cursor, err, last)
+		}
+		if page, cursor, err = u.Sequences(ctx, "sandbox", "", 0); err != nil || cursor != last || len(page) != 3 {
+			t.Errorf("an unlimited page = %+v, %q, %v, want tenant-one's three holders with the cursor %q", page, cursor, err, last)
 		}
 		if page, cursor, err = u.Sequences(ctx, "remote", "", 2); page != nil || cursor != "" || err != nil {
 			t.Errorf("a kind without holders = %+v, %q, %v, want nil, \"\", nil", page, cursor, err)
@@ -336,7 +340,7 @@ func TestFakeUsesRecordsAndScripts(t *testing.T) {
 				t.Fatalf("Sequences across tenants: %v", err)
 			}
 			walked = append(walked, page...)
-			if cursor == "" {
+			if len(page) == 0 {
 				break
 			}
 		}

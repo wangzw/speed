@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vislake/speed/pkg/credential"
@@ -29,7 +30,14 @@ type roundFixture struct {
 	// pageSize is how many holders serve returns per Sequences page.
 	pageSize int
 	entries  []credential.HolderSequence
+	// pages counts the pages asked for.
+	pages atomic.Int64
 }
+
+// roundFixturePageBound is how many pages a fixture serves before it answers
+// an error instead, far more than any case reads, so that a round that never
+// stops paging fails rather than hangs.
+const roundFixturePageBound = 1000
 
 func newRoundFixture(t *testing.T, e engine, opts ...testOption) *roundFixture {
 	t.Helper()
@@ -67,8 +75,15 @@ func buildRoundFixture(t *testing.T, e engine, realEngine bool, opts []testOptio
 }
 
 // page answers Sequences from the entries served, f.pageSize of them at a
-// time whatever limit asks for. The cursor is the index of the next entry.
+// time whatever limit asks for. As credential.manager does, a page with
+// entries hands back a cursor past its last entry, the index of the next one,
+// and the empty page past the last entry hands back the cursor it was given.
+// Past roundFixturePageBound pages it answers an error.
 func (f *roundFixture) page(_ context.Context, kind string, after credential.Cursor, _ int) ([]credential.HolderSequence, credential.Cursor, error) {
+	if n := f.pages.Add(1); n > roundFixturePageBound {
+		return nil, "", fmt.Errorf("page %d of %s asked for after %q, past the %d the double serves",
+			n, kind, after, roundFixturePageBound)
+	}
 	var all []credential.HolderSequence
 	for _, h := range f.entries {
 		if h.Holder.Kind == kind {
@@ -84,11 +99,10 @@ func (f *roundFixture) page(_ context.Context, kind string, after credential.Cur
 		start = n
 	}
 	end := min(start+f.pageSize, len(all))
-	var next credential.Cursor
-	if end < len(all) {
-		next = credential.Cursor(strconv.Itoa(end))
+	if start == end {
+		return []credential.HolderSequence{}, after, nil
 	}
-	return all[start:end], next, nil
+	return all[start:end], credential.Cursor(strconv.Itoa(end)), nil
 }
 
 // serve makes Sequences list entries.

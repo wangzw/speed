@@ -105,7 +105,7 @@ func (r *livenessRun) scanHolders(ctx context.Context, c Carrier) error {
 				r.start(ctx, c, h.Tenant, h.Holder, true)
 			}
 		}
-		if next == "" {
+		if len(page) == 0 || next == "" {
 			return nil
 		}
 		cursor = next

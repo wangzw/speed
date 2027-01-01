@@ -17,8 +17,9 @@ import (
 
 // TestConvergeRoundPagesSequencesPerCarrier checks that the round reads the
 // sequences of each carrier's own kind, in the order of the kinds, follows the
-// cursor from page to page without repeating or skipping a holder, and asks
-// for pages of the declared size.
+// cursor from page to page without repeating or skipping a holder, stops at
+// the empty page past the last holder, and asks for pages of the declared
+// size.
 func TestConvergeRoundPagesSequencesPerCarrier(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		f := newRoundFixture(t, e, withCarriers(newFakeCarrier("beta"), newFakeCarrier("alpha")))
@@ -48,7 +49,7 @@ func TestConvergeRoundPagesSequencesPerCarrier(t *testing.T) {
 				t.Errorf("a page of %s was asked for with limit %d, want %d", c.Kind, c.Limit, roundPageSize)
 			}
 		}
-		wantPages := []page{{"alpha", ""}, {"alpha", "2"}, {"alpha", "4"}, {"beta", ""}, {"beta", "2"}}
+		wantPages := []page{{"alpha", ""}, {"alpha", "2"}, {"alpha", "4"}, {"alpha", "5"}, {"beta", ""}, {"beta", "2"}, {"beta", "3"}}
 		if !slices.Equal(got, wantPages) {
 			t.Errorf("pages read %v, want %v", got, wantPages)
 		}
