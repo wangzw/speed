@@ -618,14 +618,14 @@ export function SsoPage({
                         >
                           {declared.domain}
                         </Typography>
-                        <Typography
-                          variant="body2"
-                          color={declared.verified ? 'success.main' : 'text.secondary'}
-                        >
-                          {declared.verified
-                            ? t('sso.domains.state.verified')
-                            : t('sso.domains.state.unverified')}
-                        </Typography>
+                        {declared.verified ? (
+                          <StatusTag
+                            label={t('sso.domains.state.verified')}
+                            tone="success"
+                          />
+                        ) : (
+                          <StatusTag label={t('sso.domains.state.unverified')} />
+                        )}
                       </Box>
                       <Box sx={{ display: 'flex', columnGap: 1, flexShrink: 0 }}>
                         <RowActionMenu

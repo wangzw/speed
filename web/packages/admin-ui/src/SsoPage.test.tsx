@@ -582,6 +582,16 @@ describe('SsoPage', () => {
     expect(
       within(list).getByText(zhCN.sso.domains.state.unverified),
     ).toBeInTheDocument()
+    const verifiedTag = within(list)
+      .getByText(zhCN.sso.domains.state.verified)
+      .closest('.MuiChip-root')
+    expect(verifiedTag).not.toBeNull()
+    expect(verifiedTag!.className).toContain('MuiChip-colorSuccess')
+    const unverifiedTag = within(list)
+      .getByText(zhCN.sso.domains.state.unverified)
+      .closest('.MuiChip-root')
+    expect(unverifiedTag).not.toBeNull()
+    expect(unverifiedTag!.className).toContain('MuiChip-colorDefault')
 
     await user.click(
       within(list).getByRole('button', {
