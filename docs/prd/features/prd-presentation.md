@@ -116,7 +116,7 @@
 
 账户设置的外观节必须提供随包的主题预设清单，每项以当前界面语言显示名称。
 
-- **验收**：外观节列出预设，随包固定为默认、传统、时尚、紧凑、液态玻璃与 ASCII 终端，该清单是随包闭集，部署只选择默认项、不改变清单；每项显示名称随界面语言切换；预设清单为空或只有一项时该节仍渲染标题与控件，不塌陷。
+- **验收**：外观节列出预设，随包固定为默认、液态玻璃与 ASCII 终端，该清单是随包闭集，部署只选择默认项、不改变清单；每项显示名称随界面语言切换；预设清单为空或只有一项时该节仍渲染标题与控件，不塌陷。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the chosen language and time zone take effect and survive a reload`
 

@@ -217,7 +217,7 @@ copies it into the served output.
 |---|---|---|
 | `apiOrigin` | the API origin, e.g. `https://api.example.com` | the page's own origin (the same-origin deployment shape) |
 | `shellLayout` | `topbar` or `sidebar` | `topbar` |
-| `themePreset` | one of the shipped preset ids: `default`, `classic`, `modern`, `compact`, `glass`, `ascii` | `default` |
+| `themePreset` | one of the shipped preset ids: `default`, `glass`, `ascii` | `default` |
 
 ```json
 {

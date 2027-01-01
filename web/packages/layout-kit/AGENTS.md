@@ -137,8 +137,8 @@ rule. The public surface is `src/index.ts`; everything under
   always-open permanent drawer. Collapsing narrows that drawer to the
   icon-only rail of `max(theme.spacing(7), 44)` px: the spacing base
   derives the width, and the 44px floor keeps the rail at the touch-target
-  minimum under a theme preset that shrinks that base (the shipped
-  `compact` preset does). The drawer stays mounted, each entry keeps its
+  minimum under a theme preset that shrinks that base (no shipped
+  preset changes the spacing base; a custom preset still can). The drawer stays mounted, each entry keeps its
   icon with the label shown as a tooltip, and an icon-less entry keeps
   its label rather than going blank.
 - **This package makes zero HTTP calls.** There is no scope in which

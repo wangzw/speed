@@ -46,7 +46,7 @@
 - 侧栏宽 280 像素，底部行是横向可换行的 flex 容器。宿主的宽控件（例如租户切换器）在槽内自行排成纵向堆叠，`AppShell` 不改列宽。
 - 底部贴底依赖上述 flex 约束；这些约束不出现在 `topbar` 形态。
 - 每种内置形态都进入模板的测试范围：jsdom 覆盖地标与占位，真实 Chromium 覆盖内容顶边、贴底与窄栏的几何。
-- 主题间距基数改变时窄栏不小于 44 像素由取 `max` 保证，触摸目标下限不由主题重新裁定（与 [ADR-web-theme-presets](adr-web-theme-presets.md) 的 `compact` 预设相交）。
+- 主题间距基数改变时窄栏不小于 44 像素由取 `max` 保证，触摸目标下限不由主题重新裁定（与 [ADR-web-theme-presets](adr-web-theme-presets.md) 所说改变间距基数的预设相交）。
 
 ## 失效条件
 

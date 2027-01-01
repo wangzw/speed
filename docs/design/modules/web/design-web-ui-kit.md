@@ -82,7 +82,7 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 
 **页面基线绘制 `page` 表面、文字辉光、画布、滚动条与选中色，并定下换行方式。** `MuiCssBaseline` 的 body 取 `theme.surface.page.fill` 为背景色；`typography.textGlow` 给出时取同一 body 的 `textShadow`；`color.background.canvas` 给出时按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `background-attachment: fixed`；该模式带 `spots` 时，每个光斑渲染为一层 `radial-gradient(circle <radius>vmax at <x>% <y>%, <color>, transparent)`，按列表次序叠在线性渐变之上，光斑缺席或为空时 `background-image` 仍只有那一层线性渐变。缺省的页填充等于 `palette.background.default`，另两项缺席时不发声明，故未设置它们的宿主逐字节不变。**绘制次序：背景图在背景色之上**，不透明的画布会盖住页填充；需要页填充参与合成时画布止色自带透明度，以画布作为页面底色的预设不设 `surface.page` 填充。滚动条与选中色读 palette，每种主题都发声明：每个元素的 `scrollbar-width` 取 `thin`，文档根的 `scrollbar-color` 以 alpha 0.4 的 `palette.text.primary` 作滑块、透明作轨道，圆角或半透明纸面里的滚动列表因此透出纸面，不被浏览器缺省的方角轨道切掉圆角；`::selection` 的底色取 `palette.primary.main`，浅色 alpha 0.24、深色 0.36，文字保留自身颜色。文档根取 `text-wrap: pretty`，`h1` 到 `h6` 取 `text-wrap: balance`：窄屏下段落的末行不再只剩一个字或一个词，标题的各行长度相近；自带 `white-space: nowrap` 的元素仍不换行。这些声明与触摸目标、焦点环、表面覆写、分隔线一起经 `mergeThemeComponents` 按槽深合并。
 
-**原生控件随颜色模式取深浅。** `AppThemeProvider` 渲染的 `CssBaseline` 打开 `enableColorScheme`，文档根的 `color-scheme` 随已解析的模式取 `light` 或 `dark`，偏好为 `'system'` 时随系统偏好切换。日期时间框的日历图标这类由浏览器绘制、主题不另上色的部分因此与页面同一深浅，深色模式下不再保留浅色的原生外观；滚动条的颜色由页面基线给出。这条声明与主题预设正交，六个预设的深色由同一条声明覆盖。
+**原生控件随颜色模式取深浅。** `AppThemeProvider` 渲染的 `CssBaseline` 打开 `enableColorScheme`，文档根的 `color-scheme` 随已解析的模式取 `light` 或 `dark`，偏好为 `'system'` 时随系统偏好切换。日期时间框的日历图标这类由浏览器绘制、主题不另上色的部分因此与页面同一深浅，深色模式下不再保留浅色的原生外观；滚动条的颜色由页面基线给出。这条声明与主题预设正交，三个预设的深色由同一条声明覆盖。
 
 ### 受控组件
 

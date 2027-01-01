@@ -196,7 +196,8 @@ a height measured for one arrangement never survives into another.
 The collapsed rail's width is `max(theme.spacing(7), 44)`: at the
 default spacing base the result is unchanged, and the 44px floor keeps
 the rail at the touch-target minimum when a theme preset shrinks the
-spacing base (the `compact` preset is the shipped case). The collapse
+spacing base (no shipped preset changes the spacing base; a custom
+preset still can). The collapse
 toggle sits in the AppBar in the `topbar` layout and at the end of the
 drawer paper's top row in the `sidebar` layout. The mobile drawer
 trigger sits in the AppBar (`topbar`) or the minimal top bar
