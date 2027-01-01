@@ -6,6 +6,7 @@ import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
+import { useTheme } from '@mui/material/styles'
 import type { SxProps, Theme } from '@mui/material/styles'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
@@ -949,6 +950,8 @@ export function AccountEntry({
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
   const menuOpen = anchorEl !== null
   const menuRef = useRef<HTMLDivElement>(null)
+  const entryRef = useRef<HTMLDivElement>(null)
+  const menuGap = Number.parseFloat(useTheme().spacing(1))
   useInertBackground(menuOpen, menuRef)
   const [switchedTenant, setSwitchedTenant] = useState<string | null>(null)
   const personalOrganization = usePersonalOrganization()
@@ -1005,7 +1008,7 @@ export function AccountEntry({
   }
 
   return (
-    <Box data-testid="account-entry" sx={{ width: '100%' }}>
+    <Box ref={entryRef} data-testid="account-entry" sx={{ width: '100%' }}>
       <Divider />
       <TenantSwitchAnnouncement tenantName={switchedTenant} />
       <Box sx={{ pt: '12px', pb: '12px', position: 'relative' }}>
@@ -1017,7 +1020,7 @@ export function AccountEntry({
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? menuId : undefined}
           data-testid="account-entry-trigger"
-          onClick={(event) => setAnchorEl(event.currentTarget)}
+          onClick={() => setAnchorEl(entryRef.current)}
           sx={{
             justifyContent: narrow ? 'center' : 'flex-start',
             px: narrow ? 0 : '16px',
@@ -1082,7 +1085,7 @@ export function AccountEntry({
         anchorEl={anchorEl}
         open={menuOpen}
         onClose={closeMenu}
-        anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+        anchorOrigin={{ vertical: -menuGap, horizontal: 'left' }}
         transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
         marginThreshold={0}
         slotProps={{

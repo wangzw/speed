@@ -1051,3 +1051,56 @@ describe('the organization submenu in the narrow-viewport drawer', () => {
     expect(document.activeElement).toBeVisible()
   })
 })
+
+describe('the account menu against the sidebar divider', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    setCurrentTenant('acme')
+    bindRequestFn(<T,>(path: string): Promise<T> =>
+      Promise.reject(new Error(`unexpected request: ${path}`)),
+    )
+  })
+
+  afterEach(() => {
+    window.localStorage.clear()
+    setCurrentTenant(null)
+  })
+
+  for (const viewport of VIEWPORTS) {
+    it(`ends the menu paper one spacing step above the divider over the account entry in the ${viewport.name} viewport`, async () => {
+      await page.viewport(viewport.width, viewport.height)
+      const preset = themePresets[0]
+      if (preset === undefined) {
+        throw new Error('the theme shelf is empty')
+      }
+      const gap = Number.parseFloat(
+        createAppTheme(preset.tokens, undefined, 'light').theme.spacing(1),
+      )
+      renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+      const user = userEvent.setup()
+      if (viewport.name === 'mobile') {
+        await user.click(
+          await screen.findByRole('button', { name: layoutEn.appShell.openNav }),
+        )
+      }
+      const trigger = await screen.findByTestId('account-entry-trigger')
+      const drawer = trigger.closest('.MuiDrawer-paper') as HTMLElement
+      await waitFor(() => expect(getComputedStyle(drawer).transform).toBe('none'))
+      const divider = (
+        trigger.closest('[data-testid="account-entry"]') as HTMLElement
+      ).querySelector('hr') as HTMLElement
+
+      const menu = await openSettledAccountMenu(trigger)
+      const paper = menu.parentElement as HTMLElement
+      const paperRect = paper.getBoundingClientRect()
+
+      expect(paperRect.top).toBeGreaterThanOrEqual(0)
+      expect(
+        paperRect.bottom,
+        `menu bottom ${px(paperRect.bottom)}px against divider top ${px(divider.getBoundingClientRect().top)}px and a ${gap}px gap`,
+      ).toBeLessThanOrEqual(
+        divider.getBoundingClientRect().top - gap + TOLERANCE,
+      )
+    })
+  }
+})
