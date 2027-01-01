@@ -247,6 +247,7 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
   },
   shape: {
     borderRadius: 24,
+    controlRadius: 12,
   },
   surface: {
     container: {

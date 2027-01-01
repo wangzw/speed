@@ -12,10 +12,10 @@ preset's `tokens` through `deepMerge`.
 | `ThemePreset` | `{ id, tokens }`; one named style |
 | `ThemePresetTokens` | `Omit<TokensOverride, 'breakpoints' \| 'zIndex'>`; the sections a preset may change |
 | `defaultThemePreset` | `{ id: 'default', tokens: {} }`; the baseline |
-| `classicThemePreset` | Traditional admin console: 4px radius, hard rules and shadows, tight leading, a deeper primary |
-| `modernThemePreset` | Fashion-forward product look: 14px radius, soft wide shadows, loose leading, a brighter accent |
+| `classicThemePreset` | Traditional admin console: 2px radius, hard rules and shadows, tight leading, a deeper primary |
+| `modernThemePreset` | Fashion-forward product look: 20px radius, soft wide shadows, loose leading, a brighter accent |
 | `compactThemePreset` | Information density: a smaller type scale, tight leading, a 6px spacing base |
-| `glassThemePreset` | Liquid glass: large radius, translucent surfaces (white paper in light mode, a light fill above a dark canvas in dark mode), backdrop blur and saturation, a tinted modal backdrop, a two-mode canvas gradient with lake teal, sky and mint light spots (indigo and cyan-blue glows in dark mode), a lit rim and shaded base on the raised surfaces with a light-mode gloss, a dark-mode inner glow and an edge refraction in Chromium, a nested-card tier without a second blur, soft teal shadows with an inset top highlight on the floating tiers |
+| `glassThemePreset` | Liquid glass: large radius with a smaller 12px input-control radius, translucent surfaces (white paper in light mode, a light fill above a dark canvas in dark mode), backdrop blur and saturation, a tinted modal backdrop, a two-mode canvas gradient with lake teal, sky and mint light spots (indigo and cyan-blue glows in dark mode), a lit rim and shaded base on the raised surfaces with a light-mode gloss, a dark-mode inner glow and an edge refraction in Chromium, a nested-card tier without a second blur, soft teal shadows with an inset top highlight on the floating tiers |
 | `asciiThemePreset` | ASCII terminal: one monospaced face (with CJK fallbacks), zero radius, near-black surfaces with hard green rules, green/amber roles, no shadows, a green text glow |
 | `themePresets` | The shipped shelf, `default` first |
 

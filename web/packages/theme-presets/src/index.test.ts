@@ -532,6 +532,16 @@ describe('the default family in light mode', () => {
 })
 
 describe('glass', () => {
+  it('rounds input controls at 12, below its surface radius, and is the only preset to set a control radius', () => {
+    const shape = glassThemePreset.tokens.shape
+    expect(shape?.controlRadius).toBe(12)
+    expect(shape?.controlRadius).toBeLessThan(shape?.borderRadius ?? 0)
+    for (const preset of themePresets) {
+      if (preset === glassThemePreset) continue
+      expect(preset.tokens.shape?.controlRadius, preset.id).toBeUndefined()
+    }
+  })
+
   it('makes container and overlay translucent, blurred and softly elevated', () => {
     for (const role of ['container', 'overlay'] as const) {
       const surface = glassThemePreset.tokens.surface?.[role]
