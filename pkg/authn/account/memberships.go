@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -438,8 +439,8 @@ func (p *product) lockMembershipRemoval(ctx context.Context, tenant string) (fun
 	var once sync.Once
 	releaseAll := func() {
 		once.Do(func() {
-			for i := len(releases) - 1; i >= 0; i-- {
-				releases[i]()
+			for _, release := range slices.Backward(releases) {
+				release()
 			}
 		})
 	}
