@@ -58,7 +58,7 @@
 
 从 `Start` 起就把外部消息交给订阅者的总线与入口一起先停，宽限期在其余模块收到 `Stop` 之前走完。
 
-**否决**：入口的判据要改（[ADR-lifecycle-shutdown-order](adr-lifecycle-shutdown-order.md) 以是否声明 `Serve` 为准）。总线先停之后拒收发布，仍在排空的其余模块（中继的发布、作业的终态事件）发布时被拒，失败只是换到了发布方；进程内总线不受影响。
+**否决**：入口的判据要改（[ADR-lifecycle-shutdown-order](adr-lifecycle-shutdown-order.md) 以是否声明 `Serve` 为准）。总线先停也排不开审计收到的工作：总线在 `Stop` 之后照常受理，之后接受的发布在发布方的协程上交给订阅者（[ADR-event-accepts-until-close](adr-event-accepts-until-close.md)），中继的发布、作业的终态事件与进程内总线上发布方在自己 `Stop` 里交出的事件，仍在审计的 `Stop` 之后到达。
 
 ### Stop 只关闭强制档
 

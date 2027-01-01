@@ -320,6 +320,7 @@
 | [投递承诺取所有实现都能满足的下界](adr-event-delivery.md) |
 | [事件携带发布时赋予的标识，作为使用方去重的键](adr-event-identity.md) |
 | [分发层为每个订阅者记一个跨度，事件跨进程携带追踪上下文](adr-event-tracing.md) |
+| [事件总线的受理持续到 Close，Stop 之后接受的发布在发布方的协程上交给本副本的订阅者](adr-event-accepts-until-close.md) |
 
 ## 事务发件箱
 

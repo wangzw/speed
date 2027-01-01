@@ -117,17 +117,24 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   touches anything else, so `TestASuppliedBusIsRefusedAtTheStartStage` holds
   every backend to it without a server; a new backend is added to that test's
   list.
-- **A publish is accepted between the start stage and the stop stage, and
-  nowhere else.** Before `Start` the table is still being filled, so a publish
-  would reach part of it; from `Stop` on no reader is left to deliver it. Both
-  are refused (`ErrNotStarted`, `ErrClosed`) rather than accepted and dropped.
-- **A transport's delivery ends at its own stop stage, not with the drive's
+- **A publish is accepted from the start stage until Close, and nowhere
+  else.** Before `Start` the table is still being filled, so a publish would
+  reach part of it, and it is refused with `ErrNotStarted`; after `Close` it is
+  refused with `ErrClosed`. From `Stop` on this replica's readers take nothing
+  more, so once a transport has written a publish to its backend for the other
+  replicas, it hands it to this replica's subscribers on the publisher's
+  goroutine and context if the bus is past `Stop` by then, as the in-process
+  bus does at every stage. A publish that only reached the backend would reach
+  nobody on a single replica whose group or durable is named after the
+  process, and nothing would say so.
+- **A transport's reading ends at its own stop stage, not with the drive's
   context.** The contexts a reader reads and handles under are derived from the
   start stage's without its cancellation; the stop stage ends reading, lets the
   subscribers already running finish on a live context within `dispatch.Grace`,
   and delivers and acknowledges what a reader had already taken. The stage
-  bookkeeping lives in `internal/dispatch` and an implementation takes it from
-  there rather than writing its own.
+  bookkeeping, the handover after the stop stage included, lives in
+  `internal/dispatch` and an implementation takes it from there rather than
+  writing its own.
 - **`Event.ID` reaches every subscriber unchanged, and it is the only key a
   consumer de-duplicates by.** Every `Publish` stamps an empty one through
   `dispatch.Stamp` before the event leaves the call, and every transport
