@@ -7,7 +7,9 @@ import (
 
 // Extractor reads a tenant name off the request surface; the roster turns it into an identifier,
 // and an extractor does not know the roster exists. A well-formed name that names no tenant is the
-// roster's to refuse. It runs on every guarded request and must not block or read the body.
+// roster's to refuse. It runs on every guarded request and must not block or read the body. An
+// assembly that serves a single tenant may select one that reads nothing off r and returns that
+// tenant's name.
 type Extractor interface {
 	Extract(r *nethttp.Request) (string, bool)
 }
