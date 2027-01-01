@@ -8,8 +8,9 @@ The handle stays open until the test's cleanup, which ends the assembly and
 closes the pool.
 
 `OpenWith` opens it the same way with `Options`: `Query` adds parameters to the
-fixture's locator, and `DeclarationsOnly` takes the given modules in for their
-declarations alone. `Open` is `OpenWith` with the zero `Options`.
+fixture's locator, `DeclarationsOnly` takes the given modules in for their
+declarations alone, and `Log` routes the assembly's log records to a test.
+`Open` is `OpenWith` with the zero `Options`.
 
 It registers no module and delivers nothing to an assembly of the host's. It is
 the one database fixture exported outside `pkg`, so its signature and behaviour
@@ -54,8 +55,13 @@ are public: a change to either is breaking.
 - **It imports no PostgreSQL package and not `pkg/internal/dbtest`.** A host's
   test closure gains the SQLite driver and nothing else; `deps_test.go` checks
   both that and that no non-test code under `pkg` imports this package.
-- **There is no assembly-level log module in it**, so the engine's statement
-  records go through the process default logger, as they do for `dbtest`.
+- **There is no assembly-level log module by default**, so the engine's
+  statement records go through the process default logger, as they do for
+  `dbtest`. When `Options.Log` is not nil the fixture registers a `log.Logger`
+  provider that writes every record, as text and without redaction rules, to
+  that `testing.TB`, and makes it a participant. A given module that provides
+  `log.Logger` as well leaves the capability with two providers, which fails
+  the test through the assembly's ambiguous-provider error.
 - **There is no PostgreSQL variant.** One, if it comes, is a subpackage of
   `pkg/db/postgres` of its own.
 

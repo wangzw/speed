@@ -37,6 +37,15 @@ type Options struct {
 	// not checked, no capability they provide can be resolved, and their input items are not
 	// loaded, so a required item without a value does not fail the test.
 	DeclarationsOnly bool
+	// Log, when not nil, receives every record the assembly writes through the log capability,
+	// among them the failed-statement records db.sqlite writes when a test provokes a refused
+	// write on purpose. The fixture registers a module that provides log.Logger and writes each
+	// record, as text, to Log.Log; it keeps no redaction rule. It is meant for the tests of
+	// a host, where that output belongs to the test. A given module that provides log.Logger
+	// as well makes the assembly fail the test, because the capability then has two providers.
+	// When nil, no such module is registered and the records go through the process default
+	// logger, as they do for Open.
+	Log testing.TB
 }
 
 // Open returns a db.Database handle on a separate database file in the test's temporary
@@ -53,7 +62,8 @@ func Open(t testing.TB, modules ...core.Module) db.Database {
 	return OpenWith(t, Options{}, modules...)
 }
 
-// OpenWith opens the database as Open does, with opts applied.
+// OpenWith opens the database as Open does, with opts applied. With opts.Log the assembly's log
+// records are written to that TB; a given module that provides log.Logger then fails the test.
 func OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database {
 	t.Helper()
 
@@ -103,9 +113,15 @@ func OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database {
 	for _, module := range modules {
 		reg.Register(module)
 	}
+	if opts.Log != nil {
+		reg.Register(logModule(opts.Log))
+	}
 	reg.Supply(reader, config.ModuleName)
 
 	participants := []string{sqlite.ModuleName}
+	if opts.Log != nil {
+		participants = append(participants, logModuleName)
+	}
 	var declaringOnly []core.Declaration
 	if opts.DeclarationsOnly {
 		declaringOnly = make([]core.Declaration, 0, len(modules))
