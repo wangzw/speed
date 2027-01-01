@@ -461,6 +461,31 @@ describe('SessionsPage', () => {
     expect(screen.getByText(zhCN.sessions.assurance.multi)).toBeInTheDocument()
   })
 
+  it('tags each session state with the shared status chip', async () => {
+    const user = userEvent.setup()
+    const operations = withSessions({
+      listAccountSessions: () =>
+        Promise.resolve([
+          session({ id: 'sess-live' }),
+          session({ id: 'sess-gone', revoked: true }),
+        ]),
+    })
+    renderWithProviders(<SessionsPage />, { operations })
+    await loadAccount(user)
+    await screen.findByText('sess-liv')
+
+    for (const [id, label] of [
+      ['sess-liv', zhCN.sessions.active],
+      ['sess-gon', zhCN.sessions.revoked],
+    ] as const) {
+      const row = screen.getByText(id).closest('tr') as HTMLElement
+      expect(
+        within(row).getByText(label).closest('.MuiChip-root'),
+        `${id} state chip`,
+      ).not.toBeNull()
+    }
+  })
+
   it('summarises the user agent into the device column with address and last activity below it', async () => {
     const user = userEvent.setup()
     const operations = withSessions({

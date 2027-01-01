@@ -373,9 +373,10 @@ export function TenantRosterPage({
                   rowGap: 0.5,
                 }}
               >
-                <Typography variant="body2" color="text.secondary">
-                  {statusLabel(tenant.status, t)}
-                </Typography>
+                <StatusTag
+                  label={statusLabel(tenant.status, t)}
+                  tone={tenant.status === 'active' ? 'success' : 'default'}
+                />
                 <TenantStatusControl
                   tenant={tenant}
                   onSuccess={handleSuccess}

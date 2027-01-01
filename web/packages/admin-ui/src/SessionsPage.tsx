@@ -30,6 +30,7 @@ import { InstantCell } from './internal/instant-cell.js'
 import { useSectionHeadingFocus } from './internal/section-heading-focus.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { SelectorRow } from './internal/selector-row.js'
+import { StatusTag } from './internal/status-tag.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   pageRefreshRead,
@@ -304,7 +305,11 @@ export function SessionsPage() {
       priority: 'high',
       cellWrap: 'nowrap',
       cell: (session) =>
-        session.revoked ? t('sessions.revoked') : t('sessions.active'),
+        session.revoked ? (
+          <StatusTag label={t('sessions.revoked')} />
+        ) : (
+          <StatusTag label={t('sessions.active')} tone="success" />
+        ),
     },
     {
       id: 'actions',

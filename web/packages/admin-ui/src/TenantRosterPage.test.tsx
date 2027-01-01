@@ -517,6 +517,39 @@ describe('TenantRosterPage', () => {
     expect(within(row).queryByRole('switch')).toBeNull()
   })
 
+  it('tags an enabled or disabled row with the shared status chip beside its switch', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+            tenantFixture({
+              name: 'old',
+              display_name: 'Old Co',
+              status: 'disabled',
+              disabled_by: 'operator',
+            }),
+          ]),
+      }),
+    )
+    renderWithProviders(<TenantRosterPage />, { operations })
+    await screen.findByText('Acme')
+
+    for (const [shown, name, label] of [
+      ['Acme', 'acme', zhCN.tenants.status.active],
+      ['Old Co', 'old', zhCN.tenants.status.disabled],
+    ] as const) {
+      const row = rowOf(shown)
+      expect(
+        within(row).getByText(label).closest('.MuiChip-root'),
+        `${shown} status chip`,
+      ).not.toBeNull()
+      expect(
+        within(row).getByRole('switch', { name: switchName(name) }),
+      ).toBeInTheDocument()
+    }
+  })
+
   it('offers the register action as the header primary link beside the outlined refresh', async () => {
     const operations = createAdminOperations(
       makeAdminBackend({ listTenants: () => Promise.resolve([]) }),
