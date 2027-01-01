@@ -178,7 +178,6 @@ describe('InvitationsPage member table parity in Chromium', () => {
 })
 
 describe('InvitationsPage filter rows in Chromium', () => {
-  // Checks that the member filter, the direct-add form, the issue form and the record filter each give every field a full line, with the action below, at 390x844.
   it('stacks the member filter, the inline forms and the record filter at 390x844', async () => {
     await page.viewport(390, 844)
     seedTenant('acme')
