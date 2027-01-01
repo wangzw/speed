@@ -100,6 +100,11 @@ describe('PhoneSection', () => {
     ).not.toBeNull()
     expect(screen.getByLabelText(zhCN.phone.code.label)).toHaveFocus()
 
+    // The pointer still rests where the send control was, so the unavailable
+    // verify control's tooltip is opening; a tooltip that mounts or unmounts
+    // during the scan shifts the sibling indices axe keys heading-order on.
+    await user.pointer({ target: document.body })
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
     await expectNoAxeViolations()
 
     await user.type(screen.getByLabelText(zhCN.phone.code.label), '123456')
