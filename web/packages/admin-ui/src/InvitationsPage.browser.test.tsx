@@ -228,7 +228,11 @@ describe('InvitationsPage filter rows in Chromium', () => {
       screen.getByRole('button', { name: enUS.invitations.issue.submit }),
     )
     expectStackedFilterRow([enUS.invitations.filter.label])
-    expectLabelsOnOutline([...memberFilter, ...issueForm])
+    expectLabelsOnOutline([
+      ...memberFilter,
+      enUS.members.add.accountLabel,
+      ...issueForm,
+    ])
   })
 })
 

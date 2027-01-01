@@ -461,7 +461,9 @@ describe('PermissionsPage inline forms in Chromium', () => {
       enUS.permissions.roles.create.roleLabel,
       enUS.permissions.roles.create.descriptionLabel,
       enUS.permissions.grants.permissionLabel,
+      enUS.permissions.bindings.accountLabel,
       enUS.permissions.bindings.roleLabel,
+      enUS.permissions.lookup.accountLabel,
     ])
   })
 

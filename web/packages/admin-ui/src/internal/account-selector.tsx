@@ -125,6 +125,8 @@ export interface AccountSelectorProps {
   readonly autoFocus?: boolean
   /** The id of a hint that describes the picker, linked on its input. */
   readonly describedBy?: string
+  /** Whether the label stays on the outline while the box is empty, as in a filter row. */
+  readonly labelOnOutline?: boolean
 }
 
 export function AccountSelector({
@@ -140,6 +142,7 @@ export function AccountSelector({
   excludeAccount,
   autoFocus = false,
   describedBy,
+  labelOnOutline = false,
 }: AccountSelectorProps) {
   const { t } = useAdminUiTranslation()
   const [input, setInput] = useState('')
@@ -225,6 +228,9 @@ export function AccountSelector({
             label={label}
             slotProps={{
               ...params.slotProps,
+              inputLabel: labelOnOutline
+                ? { ...params.slotProps.inputLabel, shrink: true }
+                : params.slotProps.inputLabel,
               htmlInput: {
                 ...params.slotProps.htmlInput,
                 ...(describedBy === undefined

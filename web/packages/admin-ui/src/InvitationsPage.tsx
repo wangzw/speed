@@ -768,6 +768,7 @@ function AddMemberForm({
           label={t('members.add.accountLabel')}
           value={account}
           onChange={setAccount}
+          labelOnOutline
         />
         {ssoExemption && (
           <FormControlLabel

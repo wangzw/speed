@@ -555,3 +555,37 @@ describe('AccountSelector account-kind filter on a phone-shaped search', () => {
     }
   })
 })
+
+describe('AccountSelector label position', () => {
+  function labelOf(): Element | null {
+    return (
+      screen
+        .getByLabelText(ACCOUNT_LABEL)
+        .closest('.MuiFormControl-root')
+        ?.querySelector('.MuiInputLabel-root') ?? null
+    )
+  }
+
+  it('rests the label inside the empty box by default', () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(
+      <AccountSelector label={ACCOUNT_LABEL} value={null} onChange={() => {}} />,
+      { operations },
+    )
+    expect(labelOf()).not.toHaveClass('MuiInputLabel-shrink')
+  })
+
+  it('keeps the label on the outline of the empty box when asked to', () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(
+      <AccountSelector
+        label={ACCOUNT_LABEL}
+        value={null}
+        onChange={() => {}}
+        labelOnOutline
+      />,
+      { operations },
+    )
+    expect(labelOf()).toHaveClass('MuiInputLabel-shrink')
+  })
+})

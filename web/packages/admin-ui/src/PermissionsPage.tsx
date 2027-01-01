@@ -1428,6 +1428,7 @@ function PermissionsPageBody({
                 value={bindAccount}
                 onChange={changeBindAccount}
                 disabled={bindingsFeedback.pending}
+                labelOnOutline
               />
               <TextField
                 size="small"
@@ -1508,6 +1509,7 @@ function PermissionsPageBody({
                 value={lookupAccount}
                 onChange={setLookupAccount}
                 disabled={lookupFeedback.pending}
+                labelOnOutline
               />
             </FilterRow>
             {lookupApplied !== '' && (
