@@ -1,5 +1,6 @@
 import { Fragment, type ReactElement, type ReactNode } from 'react'
 import Box from '@mui/material/Box'
+import Card from '@mui/material/Card'
 import CardActionArea from '@mui/material/CardActionArea'
 import Typography from '@mui/material/Typography'
 import { featurePresence, useAuthState, useFeatureState } from '@speed/auth-core'
@@ -207,28 +208,29 @@ function StartCardView({
   const { t } = useTranslation(DEMO_NAMESPACE)
   const link = useRouteLinkProps(card.path)
   return (
-    <CardActionArea
-      component="a"
-      href={link.href}
-      onClick={link.onClick}
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'flex-start',
-        gap: 1,
-        p: 2.5,
-        height: '100%',
-        border: 1,
-        borderColor: (theme) => theme.surface.container.borderColor,
-        borderRadius: 1,
-      }}
-    >
-      <Typography component="h2" variant="h6">
-        {t(`home.cards.${card.key}.title`)}
-      </Typography>
-      <Typography variant="body2" color="text.secondary">
-        {description ?? t(`home.cards.${card.key}.description`)}
-      </Typography>
-    </CardActionArea>
+    <Card variant="outlined" sx={{ height: '100%', overflow: 'visible' }}>
+      <CardActionArea
+        component="a"
+        href={link.href}
+        onClick={link.onClick}
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+          gap: 1,
+          p: 2.5,
+          height: '100%',
+          borderRadius: 'inherit',
+          overflow: 'hidden',
+        }}
+      >
+        <Typography component="h2" variant="h6">
+          {t(`home.cards.${card.key}.title`)}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {description ?? t(`home.cards.${card.key}.description`)}
+        </Typography>
+      </CardActionArea>
+    </Card>
   )
 }

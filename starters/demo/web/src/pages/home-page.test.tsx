@@ -72,6 +72,24 @@ describe('the start page', () => {
     )
   })
 
+  it('draws every capability card as an outlined Card around its link', () => {
+    renderDemoApp({
+      session: createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      ),
+    })
+
+    for (const card of [
+      demoEnUS.home.cards.account,
+      demoEnUS.home.cards.admin,
+      demoEnUS.home.cards.notifications,
+    ]) {
+      const anchor = cardFor(card.title)
+      expect(anchor.tagName).toBe('A')
+      expect(anchor.parentElement).toHaveClass('MuiCard-root', 'MuiPaper-outlined')
+    }
+  })
+
   it.each(['acme', 'personal-g2visitor'])(
     'offers the admin card to a platform administrator whose current organization is %s',
     (organization) => {
