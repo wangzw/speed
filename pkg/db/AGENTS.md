@@ -360,7 +360,15 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   one and one that fails through `Scan` to one record each, from the delivered
   handle and from one built with `Open`, and what the log configuration decides
   — a level of warn or error, an empty `outputs`, a redaction rule someone
-  registered — to the records it governs.
+  registered — to the records it governs. When the context of a write GORM
+  wraps in its default transaction ends before the COMMIT, database/sql rolls
+  the transaction back itself and GORM's COMMIT or ROLLBACK answers
+  `sql.ErrTxDone`; every handle this module opens makes that error match the
+  context's error as well, its text unchanged (`installCanceledTxDone`), so the
+  record treats it as any statement whose context was canceled or expired,
+  unless the write had already failed for another reason. `internal/dbsuite`
+  holds it on both engines, and `txdone_test.go` holds the errors it leaves
+  alone.
 - **A statement run through GORM's `Scan` finisher, `(*gorm.DB).Scan`, is
   written without its text.** The finisher swaps the handle's logger for GORM's
   recorder, whose `ParamsFilter` hands every value back, and gives the real

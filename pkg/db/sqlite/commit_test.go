@@ -34,6 +34,15 @@ func TestARefusedCommitLeavesTheConnectionOutsideTheTransaction(t *testing.T) {
 	dbsuite.RefusedCommit(t, capability.DB(), observer)
 }
 
+// TestCanceledBeforeCommitOnTheDeliveredHandle checks that a write canceled inside GORM's default
+// transaction reports the cancellation on the handle this engine's module delivers and is not
+// logged as a failed statement.
+func TestCanceledBeforeCommitOnTheDeliveredHandle(t *testing.T) {
+	capability := deliver(t, filepath.Join(t.TempDir(), "canceled.db"))
+	dbsuite.CanceledBeforeCommit(t, capability.DB())
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 0)
+}
+
 // TestACommitRefusedForTheLockLeavesTheConnectionOutsideTheTransaction runs the case over the other
 // refusal SQLite keeps a transaction open after.
 func TestACommitRefusedForTheLockLeavesTheConnectionOutsideTheTransaction(t *testing.T) {
