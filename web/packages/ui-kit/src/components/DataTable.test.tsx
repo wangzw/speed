@@ -1486,6 +1486,55 @@ describe('DataTable', () => {
         ]),
       )
     })
+
+    it('lets capped content fill the width the table gives its column, the cap being the width the column asks for', () => {
+      const withCopy = renderTable({ columns: CAPPED_COLUMNS })
+      const copyCell = withCopy
+        .getAllByText('Ada')
+        .map((element) => element.closest('td') as HTMLElement)[0]
+      const copyWrapper = copyCell!.firstElementChild as HTMLElement
+      expect(copyWrapper).toHaveStyle({ minWidth: '100%' })
+      expect(containerMaxWidthOf(copyWrapper)).toEqual(
+        new Map([
+          [0, 120],
+          [900, 180],
+        ]),
+      )
+      withCopy.unmount()
+
+      const columns: readonly DataTableColumn<Member>[] = [
+        {
+          id: 'name',
+          header: 'Name',
+          cellWrap: 'nowrap',
+          contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
+          cell: (row) => row.name,
+        },
+        {
+          id: 'code',
+          header: 'Code',
+          align: 'right',
+          cellWrap: 'nowrap',
+          cellFullValue: (row) => `code-${row.id}`,
+          contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
+          cell: (row) => `code-${row.id}`,
+        },
+      ]
+      const plain = renderTable({ columns })
+      const textBox = plain.getByText('Ada')
+      expect(textBox).toHaveStyle({
+        minWidth: '100%',
+        maxWidth: `${LONG_TEXT_COLUMN_MAX_WIDTH}px`,
+        textOverflow: 'ellipsis',
+      })
+      const rightButton = plain.getByRole('button', {
+        name: renderTemplate(zhCN.dataTable.copyValue, { value: 'code-1' }),
+      })
+      expect(rightButton.parentElement).toHaveStyle({
+        minWidth: '100%',
+        justifyContent: 'flex-end',
+      })
+    })
   })
 
   describe('row vertical alignment (opt-in)', () => {

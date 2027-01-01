@@ -9,9 +9,11 @@ import { describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { fireEvent, screen } from '@testing-library/react'
 import { zhCN as muiZhCN } from '@mui/material/locale'
+import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { renderWithProviders } from '../../test-utils/render.js'
 import { expectNoAxeViolations } from '../../test-utils/axe.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
+import { createAppTheme } from '../theme/createAppTheme.js'
 import { TablePager } from './TablePager.js'
 import type { TablePagerProps } from './TablePager.js'
 
@@ -122,6 +124,30 @@ describe('TablePager', () => {
     expect(screen.getByRole('combobox')).toHaveTextContent('2')
     expect(utils.next).toBeInTheDocument()
     expect(utils.previous).toBeInTheDocument()
+  })
+
+  it('insets the toolbar end by its start gutter below sm, keeping the range text off the right edge', () => {
+    const { container } = renderPager()
+    const toolbar = container.querySelector('.MuiTablePagination-toolbar')
+    if (toolbar === null) throw new Error('the pager toolbar is missing')
+    const { theme } = createAppTheme()
+    const narrow = `${theme.breakpoints.down('sm')}{`
+    const css = emittedStyleText()
+    const declarations: string[] = []
+    for (
+      let start = css.indexOf(narrow);
+      start >= 0;
+      start = css.indexOf(narrow, start + 1)
+    ) {
+      const body = css.slice(start + narrow.length, css.indexOf('}}', start) + 1)
+      for (const rule of body.split('}')) {
+        const [selector = '', block = ''] = rule.split('{')
+        if (selector !== '' && toolbar.matches(selector.trim())) {
+          declarations.push(block)
+        }
+      }
+    }
+    expect(declarations.join(';')).toContain(`padding-right:${theme.spacing(2)}`)
   })
 
   it('states the range of the rows the page holds with count: -1', () => {

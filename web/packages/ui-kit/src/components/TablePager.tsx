@@ -229,8 +229,14 @@ export function TablePager({
         }}
         ActionsComponent={PagerActions}
         slotProps={{ select: { disabled: unavailable } }}
-        sx={{
-          '& .MuiTablePagination-toolbar': { flexWrap: 'wrap' },
+        sx={(theme) => ({
+          '& .MuiTablePagination-toolbar': {
+            flexWrap: 'wrap',
+            // MUI ends the toolbar 2px from its edge, where the wrapped first
+            // line's range text then meets a narrow card's edge; below sm the
+            // end takes the start gutter.
+            [theme.breakpoints.down('sm')]: { paddingRight: theme.spacing(2) },
+          },
           // MUI's spacer defaults to flex: 1 1 100%, which takes a line of
           // its own once the toolbar wraps; give it a zero basis instead.
           '& .MuiTablePagination-spacer': { flex: '1 1 0' },
@@ -238,7 +244,7 @@ export function TablePager({
             flexShrink: 1,
             minWidth: 0,
           },
-        }}
+        })}
       />
     </PagerActionsContext.Provider>
   )

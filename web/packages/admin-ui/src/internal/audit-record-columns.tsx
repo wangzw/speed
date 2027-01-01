@@ -93,8 +93,9 @@ export function auditRecordColumns({
                 display: 'flex',
                 alignItems: 'flex-start',
                 columnGap: 0.5,
-                minWidth: 0,
                 ...primaryColumnMaxWidthSx,
+                // The cap sets the width the column asks for; the line fills any wider one.
+                minWidth: '100%',
               }}
             >
               <Typography

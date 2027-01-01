@@ -247,6 +247,23 @@ function contentMaxWidthSx(
 }
 
 /**
+ * A capped cell's outer box. Table column sizing resolves the percentage
+ * minimum against zero, so the cap alone sets the width the column asks
+ * for and a tight table truncates there; once the table hands the column
+ * more, the minimum lets the box fill it.
+ */
+function cappedBoxSx(value: DataTableColumnContentMaxWidth) {
+  return { maxWidth: contentMaxWidthSx(value), minWidth: '100%' }
+}
+
+/** Where a capped copy row packs its items once it fills a wider column. */
+const CAPPED_ROW_JUSTIFY = {
+  left: 'flex-start',
+  center: 'center',
+  right: 'flex-end',
+} as const
+
+/**
  * `PRIMARY_COLUMN_MAX_WIDTH` as a container-query `sx` value, for a capped
  * cell without a copy control; a column with `cellFullValue` uses `contentMaxWidth`.
  */
@@ -712,8 +729,8 @@ export function DataTable<T>({
                           capped ? (
                             <Box
                               sx={{
-                                maxWidth: contentMaxWidthSx(cap),
                                 ...cappedCellTextSx(column.cellWrap),
+                                ...cappedBoxSx(cap),
                               }}
                             >
                               {column.cell(row, index)}
@@ -732,7 +749,11 @@ export function DataTable<T>({
                                   : 'center',
                               columnGap: 0.5,
                               ...(capped
-                                ? { maxWidth: contentMaxWidthSx(cap) }
+                                ? {
+                                    ...cappedBoxSx(cap),
+                                    justifyContent:
+                                      CAPPED_ROW_JUSTIFY[column.align ?? 'left'],
+                                  }
                                 : {}),
                             }}
                           >

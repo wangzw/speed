@@ -63,14 +63,27 @@ function renderInWidth(width: number, columns: readonly DataTableColumn<Row>[]) 
   )
 }
 
+/** Uncapped one-line columns wide enough to overflow either container tier. */
+function fillerColumns(value: (row: Row) => string): DataTableColumn<Row>[] {
+  return ['a', 'b', 'c'].map((key) => ({
+    id: `filler-${key}`,
+    header: `Filler ${key}`,
+    cellWrap: 'nowrap' as const,
+    cell: value,
+  }))
+}
+
 describe('DataTable content caps in Chromium', () => {
   for (const { width, cap } of [
     { width: 800, cap: PRIMARY_COLUMN_MAX_WIDTH.belowMd },
     { width: 1000, cap: PRIMARY_COLUMN_MAX_WIDTH.fromMd },
   ]) {
-    it(`caps a primary-identity cell at ${cap}px in a ${width}px container`, async () => {
+    it(`caps a primary-identity cell at ${cap}px in a tight table in a ${width}px container`, async () => {
       await page.viewport(1280, 900)
-      renderInWidth(width, PRIMARY_COLUMNS)
+      renderInWidth(width, [
+        ...PRIMARY_COLUMNS,
+        ...fillerColumns((row) => row.name),
+      ])
 
       const text = await screen.findByText(LONG_ID)
       await waitFor(() => {
@@ -91,11 +104,31 @@ describe('DataTable content caps in Chromium', () => {
     })
   }
 
-  it('keeps a flat long-text cap the same at both container tiers', async () => {
+  it('lets a capped cell fill a column the table widens past its cap', async () => {
+    await page.viewport(1280, 900)
+    renderInWidth(1000, PRIMARY_COLUMNS)
+
+    const text = await screen.findByText(LONG_ID)
+    await waitFor(() => {
+      expect(text.getBoundingClientRect().width).toBeGreaterThan(0)
+    })
+    await document.fonts.ready
+    const wrapper = text.parentElement
+    expect(wrapper).not.toBeNull()
+    expect(wrapper?.getBoundingClientRect().width ?? 0).toBeGreaterThan(
+      PRIMARY_COLUMN_MAX_WIDTH.fromMd,
+    )
+    expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth)
+  })
+
+  it('keeps a flat long-text cap the same at both container tiers in a tight table', async () => {
     await page.viewport(1280, 900)
 
     for (const width of [800, 1000]) {
-      const { unmount } = renderInWidth(width, FLAT_COLUMNS)
+      const { unmount } = renderInWidth(width, [
+        ...FLAT_COLUMNS,
+        ...fillerColumns((row) => row.id),
+      ])
       const text = await screen.findByText(LONG_TEXT)
       await waitFor(() => {
         expect(text.getBoundingClientRect().width).toBeGreaterThan(0)

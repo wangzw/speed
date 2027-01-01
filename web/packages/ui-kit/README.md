@@ -1107,7 +1107,10 @@ an absent `rowsOnPage` states no range. The toolbar wraps within its own
 width when its container cannot hold one row (a 340 px section card at
 390×844, for example) and stays a single row when there is room, with the
 two directions wrapped together in previous-then-next order and every
-control inside the pager and its container's horizontal edges. The pager's two
+control inside the pager and its container's horizontal edges. Below the
+`sm` viewport the toolbar ends one gutter in from its right edge, as it
+starts from its left, so a wrapped first line's range text stays off a
+narrow card's edge. The pager's two
 directions are never natively disabled: they stay in the Tab order and
 carry `aria-disabled` when they cannot be used. `unavailable` owns the
 list's context while a write runs, making both directions unavailable and
@@ -1192,7 +1195,11 @@ the named pair is converted inside the component into a container query
 against the table container's width, like `priority` (`belowMd` below
 the container's `md`, 900px; `fromMd` from 900px up), so pages never
 write container-query syntax. Only capping the text would leave every
-such column one control wider than declared. Omitting the field leaves
+such column one control wider than declared. The cap is the width the
+column asks for when the table sizes its columns: a tight table stops the
+content at the cap, and when the table hands the column more, the content
+fills it and truncates at the column's width, leaving no blank space after
+the cut. Omitting the field leaves
 the column's rendering byte-identical to the one it had before the field
 existed; a row whose `cellFullValue` answers `undefined` is still capped
 but gains no control. The shared caps are exported as the primary

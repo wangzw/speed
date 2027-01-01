@@ -448,8 +448,16 @@ const LONG_RECORD = recordFixture({
 })
 
 describe('AuditPage vocabulary layout in Chromium', () => {
-  for (const width of [390, 1184] as const) {
-    it(`keeps the readable action title whole and truncates the recorded value first at ${width}px`, async () => {
+  // The action line asks for the primary cap; at 1184px the table hands its
+  // column enough to show the recorded value whole.
+  for (const { width, truncated } of [
+    { width: 390, truncated: true },
+    { width: 1184, truncated: false },
+  ] as const) {
+    const name = truncated
+      ? `keeps the readable action title whole and truncates the recorded value first at ${width}px`
+      : `shows the readable action title and the whole recorded value at ${width}px, where the table has room`
+    it(name, async () => {
       await renderAuditAt(width, {
         listRecords: () =>
           Promise.resolve({ entries: [LONG_RECORD], next: '' }),
@@ -472,7 +480,7 @@ describe('AuditPage vocabulary layout in Chromium', () => {
       const lineRect = line.getBoundingClientRect()
       expect(titleRect.width).toBeGreaterThan(0)
       expect(titleRect.right).toBeLessThanOrEqual(lineRect.right + 1)
-      expect(line.scrollWidth).toBeGreaterThan(line.clientWidth)
+      expect(line.scrollWidth > line.clientWidth).toBe(truncated)
       expect(raw).toBeVisible()
       await expectNoHorizontalOverflow()
     })

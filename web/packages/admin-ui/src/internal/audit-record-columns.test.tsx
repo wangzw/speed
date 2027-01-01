@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { containerMaxWidthOf } from '@speed/test-utils/emitted-css'
 import { auditRecordColumns } from './audit-record-columns.js'
 import type { AuditRecordColumnsOptions } from './audit-record-columns.js'
 import { buildAuditVocabularyLookup } from './audit-vocabulary.js'
@@ -103,6 +104,22 @@ describe('auditRecordColumns without a vocabulary', () => {
     const tag = within(outcomeCell).getByText('ok').closest('.MuiChip-root')
     expect(tag?.className).toContain('MuiChip-colorDefault')
     expect(within(actionCell).queryByText('ok')).toBeNull()
+  })
+
+  it('lets the action line fill its column, the primary cap being the width it asks for', () => {
+    renderAuditColumnCells(
+      recordFixture({ id: 'rec-9', action: 'tenant.read', object: '' }),
+    )
+    const actionCell = screen.getByTestId('action-cell')
+    const actionLine = within(actionCell).getByTitle('tenant.read').parentElement
+    if (actionLine === null) throw new Error('the action line box is missing')
+    expect(actionLine).toHaveStyle({ minWidth: '100%' })
+    expect(containerMaxWidthOf(actionLine)).toEqual(
+      new Map([
+        [0, 160],
+        [900, 200],
+      ]),
+    )
   })
 
   it.each([
