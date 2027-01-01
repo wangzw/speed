@@ -87,6 +87,19 @@ describe('DashboardPage', () => {
     count(zhCN.dashboard.kpi.deleted, 1)
   })
 
+  it('draws each KPI tile as an outlined Card list item holding its label and value', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listTenants: () => Promise.resolve(TENANTS) }),
+    )
+    renderDashboard({ operations })
+
+    const label = await screen.findByText(zhCN.dashboard.kpi.tenants)
+    const tile = label.closest('li')
+    expect(tile).toHaveClass('MuiCard-root', 'MuiPaper-outlined')
+    expect(label.nextElementSibling?.tagName).toBe('P')
+    expect(label.nextElementSibling).toHaveTextContent(String(TENANTS.length))
+  })
+
   it('lists the newest audit activity', async () => {
     const operations = createAdminOperations(
       makeAdminBackend({

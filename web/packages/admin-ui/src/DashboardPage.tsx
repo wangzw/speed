@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { focusManager, onlineManager } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import Box from '@mui/material/Box'
+import Card from '@mui/material/Card'
 import Skeleton from '@mui/material/Skeleton'
 import Typography from '@mui/material/Typography'
 import {
@@ -87,16 +88,10 @@ export function KpiCard({
   readonly value: ReactNode
 }) {
   return (
-    <Box
+    <Card
       component="li"
-      sx={{
-        p: 2,
-        flex: '1 1 12rem',
-        minWidth: 0,
-        border: 1,
-        borderColor: (theme) => theme.surface.container.borderColor,
-        borderRadius: 1,
-      }}
+      variant="outlined"
+      sx={{ p: 2, flex: '1 1 12rem', minWidth: 0 }}
     >
       <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
         {label}
@@ -104,7 +99,7 @@ export function KpiCard({
       <Typography variant="h4" component="p" sx={{ margin: 0 }}>
         {value}
       </Typography>
-    </Box>
+    </Card>
   )
 }
 
