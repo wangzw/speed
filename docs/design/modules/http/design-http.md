@@ -22,6 +22,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 - 在 operation 声明上接受导出为 MCP 工具的选项，由生成器把它写进片段的扩展 `x-speed-mcp`。
 - 定义默认的错误响应结构，经可选接口接受定制，并提供写出它的入口，供各层与 handler 取用（[ADR-http-errors](../../../adr/adr-http-errors.md)）。
 - 提供一个请求体绑定的入口 `BindJSON`，把绑定与校验的失败归成 413、400 或 422，并经写出入口答出（[ADR-http-bind-and-error-shape](../../../adr/adr-http-bind-and-error-shape.md)）。
+- 在子包 `pkg/http/egress` 公开受限出站客户端，供 `pkg` 之外的产品与宿主发出目的地址由外部输入决定的请求；它委托共享单元 `pkg/internal/egress`，不登记模块。
 
 登记接口用 gin 的类型表达：路由的 handler 与中间件的 `Handler` 都是 `gin.HandlerFunc`。**本模块是 gin 的封装**（[ADR-http-surface](../../../adr/adr-http-surface.md)、[ADR-module-packaging](../../../adr/adr-module-packaging.md)）：路由匹配与路径的语法、中间件的调度、请求体的绑定与校验、响应的渲染都由 gin 提供，本模块不在其上另设一层，也不包装它们；它承担的是装配。取用本模块的宿主因而承受 gin 的依赖闭包。
 
@@ -490,6 +491,18 @@ func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
 
 **监听处于监听中时才接受分派。** 绑定之前、排空中与已关闭的监听都以 `ErrNotAccepting` 拒绝，接受循环异常退出、`Accepting` 返回 `false` 之后同样拒绝。判定状态与计入在途是同一步，见排空的界。
 
+**受限出站客户端是公开能力。** `pkg/http/egress` 的 `New(Options) *http.Client` 交出共享单元 `pkg/internal/egress` 的客户端，`pkg` 之外的产品与宿主由此取用；speed 自己的模块仍直接用共享单元，行为不变。下列限制不随任何选项放开：只许 `https`，其他方案在建立连接之前失败；每次连接尝试都在实际连接的地址上判定；校验对端证书，从不关闭校验，TLS 1.2 为下限；不经代理；响应头上限 64 KiB；不设总超时，每次调用的期限取自它的 `context`。地址规则与特殊用途段见 [authn-sso](../authn/design-authn-sso.md) 的受限出站客户端。`Options` 的零值就是 speed 自己的模块所用的客户端，各选项与缺省值如下：
+
+| 选项 | 缺省 | 作用 |
+|---|---|---|
+| `AllowLoopback` | 假 | 只放开回环地址 |
+| `AllowPrivate` | 假 | 另放开私网段与回环，链路本地段、已知的云元数据主机与其余特殊用途段仍拒绝 |
+| `RootCAs` | 系统根证书 | 替换校验对端证书所用的根证书池 |
+| `MaxBodyBytes` | 1 MiB | 响应体上限，不论状态码；超出的读以 `ErrBodyTooLarge` 失败，不静默截断；负值使 `New` panic |
+| `Redirect` | `RedirectNone` | `RedirectNone` 原样返回 3xx 应答，不发第二个请求；`RedirectSameOrigin` 只跟随与本次调用首个请求同源的重定向，即协议相同、主机相同（ASCII 字母不分大小写，其余逐字节相同）、端口相同（省略的端口按协议的缺省端口算），一次调用至多跟随十次，每一跳照样经过地址判定、方案检查与体上限；目标不同源或超过十次时，调用带着该 3xx 应答以 `ErrRedirectRefused` 失败；未声明的取值使 `New` panic |
+
+地址被拒、方案不是 `https`、体超限与重定向被拒分别以 `ErrDestinationDenied`、`ErrSchemeNotHTTPS`、`ErrBodyTooLarge`、`ErrRedirectRefused` 表达，它们与共享单元的同名哨兵是同一个值。
+
 ### 对宿主的要求
 
 认领之内的路径由认领它的端点作答，认领之外的由兜底端点或分派作答，认领集合因此是一份对未认证者可读的配置。宿主写认领时守下列各条，这份清单是穷举的（[ADR-http-dispatch](../../../adr/adr-http-dispatch.md)）：
@@ -506,7 +519,7 @@ func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
 
 `pkg/http` 根包 import `pkg/core`、`pkg/config`、`pkg/log`、`pkg/i18n`、`pkg/clock` 与 gin：`core` 提供功能标识的类型与资源、实例的查询，`config` 用于声明输入项，`log` 提供可选依赖的功能标识与上下文存取，`i18n` 提供 `Localizer`、`Resolver` 功能标识与 `Catalog` 资源类型，`clock` 提供时钟的功能标识与按时钟计的期限，gin 提供登记接口的 handler 类型与路由、绑定、渲染。接口上除标准库与本包自己的类型之外，出现 `core` 的功能标识类型与 gin 的 `gin.HandlerFunc`、`*gin.Context`；本模块把它的消息目录作为 `i18n.Catalog` 资源声明在模块的 `Resources` 上，该资源类型不出现在任何导出签名里，因而不在这一接口上。
 
-**本模块封装 gin，取用本模块的宿主因而承受 gin 的依赖闭包，另承受 `pkg/config` 的解析工具依赖。** 声明输入项与读取配置都经由 `pkg/config`，它解析配置所用的那些库因而落在本模块的传递闭包里，这是 [ADR-config-parsing](../../../adr/adr-config-parsing.md) 记下的代价；gin 与它的传递依赖落在其中，是 [ADR-http-surface](../../../adr/adr-http-surface.md) 记下的代价。守住的那一条是本模块不在其上新增：`pkg/http/deps_test.go` 以“标准库 ∪ 本仓库模块 ∪ `pkg/config` 的当前闭包 ∪ gin 的当前闭包”为预算扫描本模块的全部包，预算之外的一个包即失败，OpenAPI 解析库因而仍然进不来。
+**本模块封装 gin，取用本模块的宿主因而承受 gin 的依赖闭包，另承受 `pkg/config` 的解析工具依赖。** 声明输入项与读取配置都经由 `pkg/config`，它解析配置所用的那些库因而落在本模块的传递闭包里，这是 [ADR-config-parsing](../../../adr/adr-config-parsing.md) 记下的代价；gin 与它的传递依赖落在其中，是 [ADR-http-surface](../../../adr/adr-http-surface.md) 记下的代价。守住的那一条是本模块不在其上新增：`pkg/http/deps_test.go` 以“标准库 ∪ 本仓库模块 ∪ `pkg/config` 的当前闭包 ∪ gin 的当前闭包”为预算扫描本模块的全部包，预算之外的一个包即失败，OpenAPI 解析库因而仍然进不来。子包 `pkg/http/egress` 除标准库外只 import 共享单元 `pkg/internal/egress`，后者只依赖标准库，预算因而不变。
 
 本模块声明对 `Logger` 功能的可选依赖：日志模块在场时注入它的 logger，不在场时不注入。可选依赖的缺失是一种合法配置，模块按文档所载的默认行为继续运行，这是架构允许的唯一降级形态（[ADR-dependency-resolution](../../../adr/adr-dependency-resolution.md)）。**代价**：没有日志模块时，请求路径上的日志照常写出，但进的是进程根 logger 的目的地即标准输出，而不是配置的目的地，且这不产生任何失败信号（[ADR-log-context](../../../adr/adr-log-context.md)）。
 
@@ -1015,3 +1028,4 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |
 | operation 路径末段捕获剩余路径的参数与片段里的 `x-speed-path-remainder` | 已实现 | `pkg/http/operation.go` `PathRemainderExtensionKey`、`NewOperation`、`NewReplyOperation`、`Operation.Descriptor`、`ReplyOperation.Descriptor`、`Operation.Handle`、`ReplyOperation.Handle`、`validateOperationPath`、`validCatchAllName`、`catchAllName`，`pkg/http/operation_bind.go` `bindParameters`、`catchAllParameter`；`pkg/internal/openapigen` `ginPathToOpenAPI`、`catchAllParameterName`、`hasPathParameter`、`applyPathRemainders` |
 | 参数的 `default`：请求没有给出时由绑定施加，兑现不了的声明 panic | 已实现 | `pkg/http/operation_bind.go` `bindParameters`、`validateOperationInput`，`pkg/http/operation.go` `NewOperation`、`NewReplyOperation`、`Operation.Descriptor`、`ReplyOperation.Descriptor`、`Operation.Handle`、`ReplyOperation.Handle` |
+| 受限出站客户端的公开入口 | 已实现 | `pkg/http/egress/egress.go` `New`、`Options`、`Redirect`；`pkg/internal/egress/egress.go` `New`、`Options` |

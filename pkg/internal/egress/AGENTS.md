@@ -21,7 +21,8 @@ stage.
   it. A package under `pkg/authn/internal` cannot be imported from
   `pkg/credential`, while `pkg/internal` is visible to both. A caller that builds
   a client of its own for such a URL, instead of calling this unit, is the shape
-  to reject.
+  to reject. `pkg/http/egress` forwards to it for code outside the `pkg` module,
+  so a rule changed here changes that public client too.
 - **No module is registered here, and no trace or log wrapper is offered.** A
   caller that carries the trace across the hop wraps `client.Transport` from
   outside, and a caller that records each exchange adds its own `log.Transport`
@@ -47,10 +48,11 @@ stage.
   `AllowPrivate` alone admits. The whole link-local range (`169.254.0.0/16`
   and `fe80::/10`, which holds the common cloud metadata address
   `169.254.169.254`), unspecified, multicast, documentation, reserved and every
-  other special-purpose block stay refused. The ranges are written in five
-  places that change together: the `Options.AllowPrivate` field comment,
-  `doc.go`, the table `privateBlocks` in `address.go`, this file, and the
-  configuration section of `docs/design/modules/credential/design-credential.md`.
+  other special-purpose block stay refused. The ranges are written in six
+  places that change together: the `Options.AllowPrivate` field comments here
+  and in `pkg/http/egress`, `doc.go`, the table `privateBlocks` in
+  `address.go`, this file, and the configuration section of
+  `docs/design/modules/credential/design-credential.md`.
 - **A few cloud metadata hosts inside the opened ranges stay refused, and the
   list is not complete.** Some platforms put their metadata endpoint in
   `100.64.0.0/10` or `fc00::/7`, which `AllowPrivate` opens, so the table
