@@ -192,6 +192,12 @@ func TestUnwritableItemReported(t *testing.T) {
 		bed.ExpectedLogs = []journeyLogExpect{{
 			Message: "credential.delivery: a delivery could not be written into the environment",
 			Fields:  map[string]any{"kind": credlocal.Kind, "environment_id": id, "path": blockedPath},
+		}, {
+			// On a loaded host the round the convergence loop runs at start can scan only after Apply
+			// and converge the environment again, failing on the same item; timing decides whether it does.
+			Message:  "credential.delivery: converging an environment failed",
+			Fields:   map[string]any{"kind": credlocal.Kind, "environment_id": id},
+			Optional: true,
 		}}
 		env := delivery.Environment{Kind: credlocal.Kind, ID: id}
 		if err = reg.Locals.Open(journeyBound(t, ctx), id, credlocal.LocalSpec{Root: bed.Root}); err != nil {
