@@ -146,6 +146,8 @@ interface SettingSwitchRowProps {
   readonly blocked?: boolean
   readonly blockedReason?: string
   readonly reminder?: ReactNode
+  readonly first: boolean
+  readonly last: boolean
   readonly registerScope: RegisterPolicyScope
   readonly onToggle: (next: boolean) => void
 }
@@ -158,6 +160,8 @@ function SettingSwitchRow({
   blocked,
   blockedReason,
   reminder,
+  first,
+  last,
   registerScope,
   onToggle,
 }: SettingSwitchRowProps) {
@@ -199,7 +203,7 @@ function SettingSwitchRow({
       .join(' ') || undefined
 
   return (
-    <Box sx={{ py: 2.5 }}>
+    <Box sx={{ pt: first ? 0 : 2.5, pb: last ? 0 : 2.5 }}>
       <Box
         sx={{
           display: 'flex',
@@ -572,7 +576,7 @@ export function OrganizationSecurityPage({
                   (setting) =>
                     ssoServed || !setting.key.endsWith('.require-sso'),
                 )
-                .map((setting, index) => {
+                .map((setting, index, visible) => {
                   const checked =
                     optimistic[setting.key] ??
                     setting.effective_value === 'true'
@@ -592,6 +596,8 @@ export function OrganizationSecurityPage({
                     saving: savingKeys.has(setting.key),
                     readOnly,
                     reminder,
+                    first: index === 0,
+                    last: index === visible.length - 1,
                     registerScope,
                     onToggle: (next: boolean) => toggle(setting, next),
                   }

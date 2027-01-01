@@ -337,4 +337,45 @@ describe('OrganizationSecurityPage policy row layout in Chromium', () => {
       section.getBoundingClientRect().right + 1,
     )
   })
+
+  it('adds no row padding above the first row or below the last row', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    const section = await ready()
+
+    const unit =
+      Number.parseFloat(
+        screen.getByTestId('spacing-probe').dataset.twoSteps ?? '0',
+      ) / 2
+    expect(unit).toBeGreaterThan(0)
+    const contentPadding = 3 * unit
+    const slack = 8
+
+    const description = screen.getByText(
+      enUS.organization.security.section.description,
+    )
+    const firstHeading = screen.getByRole('heading', {
+      level: 3,
+      name: MFA.title,
+    })
+    expect(
+      firstHeading.getBoundingClientRect().top -
+        description.getBoundingClientRect().bottom,
+    ).toBeLessThanOrEqual(contentPadding + slack)
+
+    const lastHeading = screen.getByRole('heading', {
+      level: 3,
+      name: SSO.title,
+    })
+    const lastRow = lastHeading.parentElement?.parentElement
+    expect(lastRow).not.toBeNull()
+    const lastContent = Array.from((lastRow as HTMLElement).children)
+      .reverse()
+      .find((child) => child.getBoundingClientRect().height > 0)
+    expect(lastContent).toBeDefined()
+    expect(
+      section.getBoundingClientRect().bottom -
+        (lastContent as Element).getBoundingClientRect().bottom,
+    ).toBeLessThanOrEqual(contentPadding + slack)
+  })
 })
