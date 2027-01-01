@@ -120,16 +120,15 @@ func Module() core.Module {
 			return nil
 		},
 
-		Stop: func(_ context.Context, _ *core.Registry, instance any) error {
+		// Acceptance ends here and not in Stop: what other modules hand over while
+		// they drain in their own stop stage is still recorded. The handle belongs
+		// to the database module, which closes it.
+		Close: func(_ context.Context, _ *core.Registry, instance any) error {
 			if j, ok := productOf(instance); ok {
 				j.accepting.Store(false)
 			}
 			return nil
 		},
-
-		// Nothing to release: the handle belongs to the database module, which
-		// closes it.
-		Close: func(_ context.Context, _ *core.Registry, _ any) error { return nil },
 	}
 }
 

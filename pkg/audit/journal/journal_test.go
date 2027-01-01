@@ -47,7 +47,7 @@ func applyMigration(t *testing.T, handle *gorm.DB, name string) {
 	if err != nil {
 		t.Fatalf("reading the migration %s: %v", name, err)
 	}
-	for _, statement := range strings.Split(string(sql), ";") {
+	for statement := range strings.SplitSeq(string(sql), ";") {
 		if strings.TrimSpace(statement) == "" {
 			continue
 		}
@@ -348,7 +348,7 @@ func TestTheSeamIsBehindTheGate(t *testing.T) {
 	j.accepting.Store(false)
 
 	if err := j.Record(context.Background(), audit.Entry{Action: "after"}); !errors.Is(err, audit.ErrNotAccepting) {
-		t.Fatalf("Record after Stop gave %v, want ErrNotAccepting", err)
+		t.Fatalf("Record after Close gave %v, want ErrNotAccepting", err)
 	}
 
 	rows := auditRows(t, handle)
@@ -358,8 +358,8 @@ func TestTheSeamIsBehindTheGate(t *testing.T) {
 }
 
 // The request path is behind the same gate as the paths the module
-// drives: a row for a request that finishes after Stop is not written.
-func TestARequestRowIsNotWrittenOnceTheJournalStoppedAccepting(t *testing.T) {
+// drives: a row for a request that finishes after Close is not written.
+func TestARequestRowIsNotWrittenOnceTheJournalClosed(t *testing.T) {
 	handle := open(t)
 	j := newTestJournal(handle, settings{})
 	request := httptest.NewRequest("GET", "/x", nil)
@@ -372,7 +372,7 @@ func TestARequestRowIsNotWrittenOnceTheJournalStoppedAccepting(t *testing.T) {
 	j.accepting.Store(false)
 	j.recordRequest(request, "public", "/x", "200")
 	if got := len(auditRows(t, handle)); got != 1 {
-		t.Errorf("a stopped journal wrote a request row: %d row(s), want the one written while accepting", got)
+		t.Errorf("a closed journal wrote a request row: %d row(s), want the one written while accepting", got)
 	}
 }
 
@@ -540,7 +540,6 @@ func TestTheCallbacksLeaveASuppliedInstanceAlone(t *testing.T) {
 	}{
 		{"Init", module.Init},
 		{"Start", module.Start},
-		{"Stop", module.Stop},
 		{"Close", module.Close},
 	} {
 		if err := callback.call(ctx, reg, suppliedAudit{}); err != nil {
@@ -557,8 +556,8 @@ func TestTheCallbacksLeaveASuppliedInstanceAlone(t *testing.T) {
 		t.Errorf("Start on the module's own product gave %v with accepting %v, want it accepting",
 			err, own.accepting.Load())
 	}
-	if err := module.Stop(ctx, reg, own); err != nil || own.accepting.Load() {
-		t.Errorf("Stop on the module's own product gave %v with accepting %v, want it stopped",
+	if err := module.Close(ctx, reg, own); err != nil || own.accepting.Load() {
+		t.Errorf("Close on the module's own product gave %v with accepting %v, want it closed",
 			err, own.accepting.Load())
 	}
 }

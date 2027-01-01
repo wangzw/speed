@@ -13,7 +13,7 @@ import (
 var ErrWriteFailed = errors.New("audit: the entry was not written")
 
 // ErrNotAccepting reports that the module is not taking records: it has
-// not started, or it has stopped.
+// not started, or it has closed.
 var ErrNotAccepting = errors.New("audit: the module is not accepting records")
 
 // Audit is the capability the implementation delivers.

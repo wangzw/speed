@@ -606,7 +606,7 @@ sequenceDiagram
 | 事件级捕获 | 已实现 | `pkg/audit/journal/event.go` `subscribe`、`handlerFor` |
 | 事件级按事件标识去重 | 已实现 | `pkg/audit/journal/event.go` `eventIDOf`；`pkg/audit/journal/entry.go` `insert` |
 | 记录接口 | 已实现 | `pkg/audit/journal/entry.go` `Record` |
-| 受理从 `Start` 持续到 `Close`，`Stop` 不改变受理 | 未实现 | — |
+| 受理从 `Start` 持续到 `Close`，`Stop` 不改变受理 | 已实现 | `pkg/audit/journal/journal.go` `Module` |
 | 主体列取责任键 `Key()`，代为操作时是实际操作者 | 已实现 | `pkg/audit/journal/entry.go` `actorOf`；`pkg/authn/internal/identity/identity.go` `Key` |
 | 主体种类列 `actor_kind`：补全时取身份的 `ActorKind()`，迁移 `0003_audit_entries_actor_kind.sql` | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`actorKindOf`；`pkg/audit/journal/migrations/postgres/0003_audit_entries_actor_kind.sql`、`pkg/audit/journal/migrations/sqlite/0003_audit_entries_actor_kind.sql` |
 | 审计组装在代为操作时补入 `on_behalf_of`、`impersonation_scope`、`session`，非代为操作行剥掉调用方的同名键 | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`withImpersonation`、`withoutImpersonationKeys` |
