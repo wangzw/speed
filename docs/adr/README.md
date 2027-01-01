@@ -345,6 +345,7 @@
 | [捕获的覆盖面由配置点名，审计不推断也不通配](adr-audit-reach.md) |
 | [审计自持一张表，不经事件总线中转、不做多后端](adr-audit-sink.md) |
 | [语句级的记录跟着那条语句成败，请求级与事件级按 fail-open 处置，记录接口返回错误](adr-audit-failure.md) |
+| [审计的受理持续到本模块的 Close，不随 Stop 结束](adr-audit-accepts-until-close.md) |
 | [审计的敏感键名取一个闭集，与日志共用一份登记](adr-audit-redaction.md) |
 | [一个登记单元承载各条捕获通路](adr-audit-packaging.md) |
 | [链上锚点用审计自己的接口类型，锚定方 import 接口包](adr-audit-anchor.md) |
