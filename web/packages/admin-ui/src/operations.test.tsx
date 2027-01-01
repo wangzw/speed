@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { restoreRealTimers } from '@speed/test-utils/timers'
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useIsFetching,
+  useIsMutating,
+} from '@tanstack/react-query'
 import {
   getAuthnAdminAccountsSessionsQueryKey,
   getAuthnServiceaccountAccountsGetQueryKey,
@@ -285,6 +290,143 @@ describe('adminOperations', () => {
     await waitFor(() => {
       expect(reads('/api/v1/system/settings')).toBe(3)
       expect(reads('/api/v1/system/settings/mail')).toBe(3)
+    })
+  })
+
+  it("addresses a named tenant's layer and sends no read while the tenant is empty", async () => {
+    const user = userEvent.setup()
+    const calls = bindAdminRequest((call) =>
+      call.method === 'GET' ? [settingFixture('mail.retry')] : undefined,
+    )
+    function Settings() {
+      const none = adminOperations.useSettings(undefined, '')
+      const all = adminOperations.useSettings(undefined, 'acme')
+      const one = adminOperations.useSettings('mail', 'acme')
+      const set = adminOperations.useSetSetting()
+      const remove = adminOperations.useRemoveSetting()
+      return (
+        <>
+          <p>{all.data && one.data && none.fetchStatus === 'idle' ? 'ready' : 'loading'}</p>
+          <button
+            onClick={() =>
+              set.mutate({ namespace: 'mail', key: 'retry', value: '5', tenant: 'acme' })
+            }
+          >
+            setSetting
+          </button>
+          <button
+            onClick={() => remove.mutate({ namespace: 'mail', key: 'retry', tenant: 'acme' })}
+          >
+            removeSetting
+          </button>
+        </>
+      )
+    }
+    renderWithProviders(<Settings />, { operations: adminOperations })
+    await screen.findByText('ready')
+    const tenantLayer = { layer: 'tenant', tenant: 'acme' }
+    expect(calls).toEqual([
+      { method: 'GET', path: '/api/v1/system/settings', query: tenantLayer },
+      { method: 'GET', path: '/api/v1/system/settings/mail', query: tenantLayer },
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'setSetting' }))
+    await user.click(screen.getByRole('button', { name: 'removeSetting' }))
+    await waitFor(() => {
+      expect(calls).toContainEqual({
+        method: 'PUT',
+        path: '/api/v1/system/settings/mail/retry',
+        query: tenantLayer,
+      })
+      expect(calls).toContainEqual({
+        method: 'DELETE',
+        path: '/api/v1/system/settings/mail/retry',
+        query: tenantLayer,
+      })
+    })
+  })
+
+  it("refreshes a tenant layer's reads after a global write, whose row that layer falls back to", async () => {
+    const user = userEvent.setup()
+    const calls = bindAdminRequest((call) =>
+      call.method === 'GET' ? [settingFixture('mail.retry')] : undefined,
+    )
+    function Settings() {
+      const all = adminOperations.useSettings(undefined, 'acme')
+      const one = adminOperations.useSettings('mail', 'acme')
+      const set = adminOperations.useSetSetting()
+      return (
+        <>
+          <p>{all.data && one.data ? 'ready' : 'loading'}</p>
+          <button onClick={() => set.mutate({ namespace: 'mail', key: 'retry', value: '5' })}>
+            setSetting
+          </button>
+        </>
+      )
+    }
+    renderWithProviders(<Settings />, { operations: adminOperations })
+    await screen.findByText('ready')
+    const reads = (path: string): number =>
+      calls.filter((call) => call.method === 'GET' && call.path === path).length
+
+    await user.click(screen.getByRole('button', { name: 'setSetting' }))
+    await waitFor(() => {
+      expect(reads('/api/v1/system/settings')).toBe(2)
+      expect(reads('/api/v1/system/settings/mail')).toBe(2)
+    })
+  })
+
+  it("re-reads only the written tenant's layer after a tenant write or removal", async () => {
+    const user = userEvent.setup()
+    const calls = bindAdminRequest((call) =>
+      call.method === 'GET' ? [settingFixture('mail.retry')] : undefined,
+    )
+    function Settings() {
+      const reads = [
+        adminOperations.useSettings(undefined, 'acme'),
+        adminOperations.useSettings('mail', 'acme'),
+        adminOperations.useSettings(undefined, 'globex'),
+        adminOperations.useSettings(undefined),
+      ]
+      const set = adminOperations.useSetSetting()
+      const remove = adminOperations.useRemoveSetting()
+      // Nothing in flight: every read a write invalidated has been sent.
+      const idle = useIsFetching() + useIsMutating() === 0
+      const target = { namespace: 'mail', key: 'retry', tenant: 'acme' }
+      return (
+        <>
+          <p>{idle && reads.every((read) => read.data) ? 'idle' : 'busy'}</p>
+          <button onClick={() => set.mutate({ ...target, value: '5' })}>setSetting</button>
+          <button onClick={() => remove.mutate(target)}>removeSetting</button>
+        </>
+      )
+    }
+    renderWithProviders(<Settings />, { operations: adminOperations })
+    const counts = () =>
+      [
+        ['/api/v1/system/settings', 'acme'],
+        ['/api/v1/system/settings/mail', 'acme'],
+        ['/api/v1/system/settings', 'globex'],
+        ['/api/v1/system/settings', undefined],
+      ].map(
+        ([path, tenant]) =>
+          calls.filter(
+            (call) =>
+              call.method === 'GET' && call.path === path && call.query?.['tenant'] === tenant,
+          ).length,
+      )
+    await screen.findByText('idle')
+    expect(counts()).toEqual([1, 1, 1, 1])
+
+    await user.click(screen.getByRole('button', { name: 'setSetting' }))
+    await waitFor(() => {
+      expect(screen.getByText('idle')).toBeInTheDocument()
+      expect(counts()).toEqual([2, 2, 1, 1])
+    })
+    await user.click(screen.getByRole('button', { name: 'removeSetting' }))
+    await waitFor(() => {
+      expect(screen.getByText('idle')).toBeInTheDocument()
+      expect(counts()).toEqual([3, 3, 1, 1])
     })
   })
 

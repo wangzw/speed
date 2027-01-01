@@ -1,7 +1,8 @@
 /**
  * SettingsPage is the console's settings read-write page over the global
- * layer: a namespace navigation beside a paged table of the declared settings
- * and a sticky save bar that writes every changed item in one batch.
+ * layer or a chosen tenant's layer: a layer choice, a namespace navigation
+ * beside a paged table of the declared settings and a sticky save bar that
+ * writes every changed item in one batch.
  */
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -22,6 +23,7 @@ import {
   ActionButton,
   CopyButton,
   DataTable,
+  EmptyState,
   ListSkeleton,
   SectionCard,
   primaryColumnMaxWidthSx,
@@ -35,7 +37,9 @@ import type { Theme } from '@mui/material/styles'
 import { AdminAsyncSection, isForbidden } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
+import { useAdminHasFeature } from './internal/features.js'
 import { settingTypeKey } from './internal/setting-type.js'
+import { TenantScope } from './internal/tenant-scope.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
@@ -198,6 +202,12 @@ const INVALID_VALUE_CODE = 'settings.invalid_value'
 const SAVE_STATUS_ID = 'settings-save-status'
 
 const FEEDBACK_ID = 'settings-feedback'
+
+const TENANT_HINT_ID = 'settings-tenant-hint'
+
+const LAYER_HINT_ID = 'settings-layer-hint'
+
+type SettingsLayer = 'global' | 'tenant'
 
 const NAMED_KEY_LIMIT = 3
 
@@ -376,10 +386,14 @@ function removalLandingKey(
 
 type SettingsRow = AdminSetting
 
+// `tenant` names the tenant layer read; undefined reads the global layer.
 interface SettingsOperations {
-  readonly useList: () => UseQueryResult<readonly SettingsRow[], unknown>
+  readonly useList: (
+    tenant: string | undefined,
+  ) => UseQueryResult<readonly SettingsRow[], unknown>
   readonly useNamespace: (
     namespace: string | undefined,
+    tenant: string | undefined,
   ) => UseQueryResult<readonly SettingsRow[], unknown>
   readonly useSetSetting: () => UseMutationResult<
     void,
@@ -397,32 +411,49 @@ function usePlatformSettingsOperations(
   operations: AdminOperations,
 ): SettingsOperations {
   return {
-    useList: () => operations.useSettings(undefined),
-    useNamespace: (namespace) => operations.useSettings(namespace),
+    useList: (tenant) => operations.useSettings(undefined, tenant),
+    useNamespace: (namespace, tenant) => operations.useSettings(namespace, tenant),
     useSetSetting: () => operations.useSetSetting(),
     useRemoveSetting: () => operations.useRemoveSetting(),
   }
 }
 
 /**
- * SettingsPage renders the platform surface's settings over the global layer.
- * The organization surface mounts `OrganizationSecurityPage` instead.
+ * SettingsPage renders the platform surface's settings over the global layer,
+ * or over a tenant's layer chosen from the roster while `tenant.admin` is
+ * present. The organization surface mounts `OrganizationSecurityPage` instead.
  */
 export function SettingsPage() {
   const operations = useAdminOperations()
+  const hasFeature = useAdminHasFeature()
   const data = usePlatformSettingsOperations(operations)
-  return <SettingsPageBody operations={data} />
+  return (
+    <SettingsPageBody
+      operations={data}
+      tenantLayerOffered={hasFeature('tenant.admin')}
+    />
+  )
 }
 
 function SettingsPageBody({
   operations,
+  tenantLayerOffered,
 }: {
   readonly operations: SettingsOperations
+  readonly tenantLayerOffered: boolean
 }) {
   const { t } = useAdminUiTranslation()
   const theme = useTheme()
   const wide = useMediaQuery(theme.breakpoints.up('md'))
   const namespaceMenu = useInertSelectMenu()
+  const layerMenu = useInertSelectMenu()
+  const [layer, setLayer] = useState<SettingsLayer>('global')
+  const [tenant, setTenant] = useState('')
+  // The chosen tenant stays across a trip to the global layer and back.
+  const layerTenant =
+    tenantLayerOffered && layer === 'tenant' ? tenant : undefined
+  const needTenant = layerTenant === ''
+  const scopeKey = layerTenant === undefined ? 'global' : `tenant:${layerTenant}`
   const [selected, setSelected] = useState<string>(ALL)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [page, setPage] = useState(0)
@@ -442,8 +473,11 @@ function SettingsPageBody({
       : null
   const failureText = failureCode === null ? null : resolveErrorText(failureCode)
 
-  const allSettings = operations.useList()
-  const settings = operations.useNamespace(selected === ALL ? undefined : selected)
+  const allSettings = operations.useList(layerTenant)
+  const settings = operations.useNamespace(
+    selected === ALL ? undefined : selected,
+    layerTenant,
+  )
   const setSetting = operations.useSetSetting()
   const removeSetting = operations.useRemoveSetting()
   const confirm = usePendingConfirm()
@@ -460,10 +494,10 @@ function SettingsPageBody({
   const pageRefresh = usePageRefresh(
     [
       pageRefreshRead(
-        selected === ALL ? 'settings:all' : `settings:${selected}`,
+        `settings:${scopeKey}:${selected === ALL ? '*' : selected}`,
         settings,
       ),
-      pageRefreshRead('settings:all', allSettings),
+      pageRefreshRead(`settings:${scopeKey}:*`, allSettings),
     ],
     () => {
       setFailedKey(null)
@@ -477,6 +511,16 @@ function SettingsPageBody({
     setFailedKey(null)
     feedback.reset()
   }, [selected, feedback.reset])
+
+  // A layer or tenant change is a context change: the previous context's
+  // drafts, page and result go in the same update as the change itself.
+  const switchScope = (apply: () => void) => {
+    setDrafts({})
+    setPage(0)
+    setFailedKey(null)
+    feedback.reset()
+    apply()
+  }
 
   // A settled failure scrolls the failed row into view: block 'center' clears
   // the sticky save bar, and reduced motion jumps instead of animating.
@@ -592,6 +636,7 @@ function SettingsPageBody({
             namespace: setting.namespace,
             key: settingKeyRest(setting.key, setting.namespace),
             value: drafts[setting.key] ?? '',
+            tenant: layerTenant,
           }),
         ),
       )
@@ -640,17 +685,40 @@ function SettingsPageBody({
     return setting.default
   }
 
-  const restoreDefault = (setting: SettingsRow) => {
+  // A tenant layer's removal falls back to the global value or the declared
+  // default, which this layer's view does not tell apart, so its copy names
+  // neither value.
+  const removalCopy = (setting: SettingsRow) => {
+    if (layerTenant !== undefined) {
+      const values = { key: setting.key, tenant: layerTenant }
+      return {
+        title: t('settings.tenantLayer.removeTitle'),
+        message: t('settings.tenantLayer.removeMessage', values),
+        confirmLabel: t('settings.tenantLayer.removeConfirm'),
+        done: () => t('settings.tenantLayer.removed', values),
+      }
+    }
     const hasDefault = setting.default !== '' && !setting.sensitive
-    confirm.ask({
+    const values = { key: setting.key, default: displayDefault(setting) }
+    return {
       title: t('settings.restoreTitle'),
       message: hasDefault
-        ? t('settings.restoreMessage', {
-            key: setting.key,
-            default: displayDefault(setting),
-          })
-        : t('settings.restoreMessageNoDefault', { key: setting.key }),
+        ? t('settings.restoreMessage', values)
+        : t('settings.restoreMessageNoDefault', values),
       confirmLabel: t('settings.restoreConfirm'),
+      done: () =>
+        hasDefault
+          ? t('settings.restored', values)
+          : t('settings.restoredNoDefault', values),
+    }
+  }
+
+  const restoreDefault = (setting: SettingsRow) => {
+    const copy = removalCopy(setting)
+    confirm.ask({
+      title: copy.title,
+      message: copy.message,
+      confirmLabel: copy.confirmLabel,
       variant: 'default',
       run: () => {
         setFailedKey(null)
@@ -664,6 +732,7 @@ function SettingsPageBody({
             await removeSetting.mutateAsync({
               namespace: setting.namespace,
               key: settingKeyRest(setting.key, setting.namespace),
+              tenant: layerTenant,
             })
           } catch (error) {
             pendingRemoval.current = null
@@ -671,12 +740,7 @@ function SettingsPageBody({
           } finally {
             setRemovingKey(null)
           }
-          return hasDefault
-            ? t('settings.restored', {
-                key: setting.key,
-                default: displayDefault(setting),
-              })
-            : t('settings.restoredNoDefault', { key: setting.key })
+          return copy.done()
         })
       },
     })
@@ -946,33 +1010,105 @@ function SettingsPageBody({
               }}
               type="button"
               size="small"
-              aria-label={t('settings.restoreAria', { key: setting.key })}
+              aria-label={
+                layerTenant === undefined
+                  ? t('settings.restoreAria', { key: setting.key })
+                  : t('settings.tenantLayer.removeAria', { key: setting.key })
+              }
               busy={removingKey === setting.key}
               unavailable={removingKey !== setting.key && feedback.pending}
               onClick={() => restoreDefault(setting)}
             >
-              {t('settings.restore')}
+              {layerTenant === undefined
+                ? t('settings.restore')
+                : t('settings.tenantLayer.remove')}
             </ActionButton>
           </Box>
         ) : null,
     },
   ]
 
+  const header = (
+    <AdminPageHeader
+      title={t('settings.title')}
+      breadcrumbs={[{ label: t('shell.title') }, { label: t('settings.title') }]}
+      actions={
+        <RefreshButton
+          busy={pageRefresh.busy}
+          disabled={needTenant}
+          writePending={feedback.pending}
+          describedBy={TENANT_HINT_ID}
+          disabledReason={t('settings.tenantLayer.needTenant.description')}
+          label={t('common.refresh')}
+          onClick={pageRefresh.refresh}
+        />
+      }
+      sx={{ mb: 2 }}
+    />
+  )
+
+  const layerChoice = tenantLayerOffered ? (
+    <Box sx={{ mb: 2 }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 1.5 }}>
+        <TextField
+          select
+          size="small"
+          label={t('settings.layer.label')}
+          value={layer}
+          disabled={feedback.pending}
+          onChange={(event) => {
+            const next = event.target.value === 'tenant' ? 'tenant' : 'global'
+            switchScope(() => setLayer(next))
+          }}
+          slotProps={{ select: layerMenu }}
+          sx={{ width: '10rem' }}
+        >
+          <MenuItem value="global">{t('settings.layer.global')}</MenuItem>
+          <MenuItem value="tenant">{t('settings.layer.tenant')}</MenuItem>
+        </TextField>
+        {layer === 'tenant' && (
+          <TenantScope
+            value={tenant}
+            onSelect={(next) => switchScope(() => setTenant(next))}
+            disabled={feedback.pending}
+            describedBy={LAYER_HINT_ID}
+          />
+        )}
+      </Box>
+      {layer === 'tenant' && (
+        <Typography id={LAYER_HINT_ID} variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          {t('settings.tenantLayer.hint')}
+        </Typography>
+      )}
+    </Box>
+  ) : null
+
+  // With no tenant chosen there is nothing to read, and the prompt stands where
+  // the namespaces and the table go. The header and the layer choice keep
+  // their positions in both trees, so the selectors keep their focus.
+  if (needTenant) {
+    return (
+      <Box>
+        {header}
+        {layerChoice}
+        <EmptyState
+          headingLevel="h2"
+          title={t('settings.tenantLayer.needTenant.title')}
+          description={
+            <span id={TENANT_HINT_ID}>
+              {t('settings.tenantLayer.needTenant.description')}
+            </span>
+          }
+        />
+        <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />
+      </Box>
+    )
+  }
+
   return (
     <Box>
-      <AdminPageHeader
-        title={t('settings.title')}
-        breadcrumbs={[{ label: t('shell.title') }, { label: t('settings.title') }]}
-        actions={
-          <RefreshButton
-            busy={pageRefresh.busy}
-            writePending={feedback.pending}
-            label={t('common.refresh')}
-            onClick={pageRefresh.refresh}
-          />
-        }
-        sx={{ mb: 2 }}
-      />
+      {header}
+      {layerChoice}
 
       <Box
         sx={{

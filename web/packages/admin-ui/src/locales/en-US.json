@@ -619,6 +619,24 @@
       "all": "All namespaces",
       "select": "Namespace"
     },
+    "layer": {
+      "label": "Layer",
+      "global": "Global",
+      "tenant": "Organization"
+    },
+    "tenantLayer": {
+      "hint": "Organization-layer values apply only to the selected organization. An item without an override takes the global value, or the declared default when the global layer has none.",
+      "needTenant": {
+        "title": "Choose an organization",
+        "description": "Choose an organization to list its organization-layer settings here."
+      },
+      "remove": "Remove override",
+      "removeAria": "Remove override {{key}}",
+      "removeTitle": "Remove organization override",
+      "removeMessage": "The override of {{key}} in the organization \"{{tenant}}\" will be removed, and the item falls back to the global value or the declared default.",
+      "removeConfirm": "Remove override",
+      "removed": "Removed the override of {{key}} in the organization \"{{tenant}}\""
+    },
     "loading": "Loading settings",
     "tableLabel": "Settings table",
     "empty": {

@@ -23,7 +23,9 @@ import { enableThemeExitDuration } from '../test-utils/motion.js'
 import {
   createAdminOperations,
   makeAdminBackend,
+  tenantFixture,
 } from '../test-utils/operations.js'
+import type { AdminBackend } from '../test-utils/operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { settingKeyText } from '../test-utils/settings.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
@@ -1215,7 +1217,9 @@ describe('SettingsPage', () => {
 
     // Nor can the page-size selector change the slice under the save: the
     // write disables it outright.
-    const sizeSelect = screen.getByRole('combobox')
+    const sizeSelect = within(
+      screen.getByRole('group', { name: zhCN.settings.tableLabel }),
+    ).getByRole('combobox')
     expect(sizeSelect).toHaveAttribute('aria-disabled', 'true')
     expect(sizeSelect).toHaveClass('Mui-disabled')
     expect(screen.getAllByRole('textbox')).toHaveLength(10)
@@ -1281,7 +1285,9 @@ describe('SettingsPage', () => {
     // Both stay in the tab order: the attribute, not a native disable.
     expect(next).not.toBeDisabled()
     expect(previous).not.toBeDisabled()
-    const sizeSelect = screen.getByRole('combobox')
+    const sizeSelect = within(
+      screen.getByRole('group', { name: zhCN.settings.tableLabel }),
+    ).getByRole('combobox')
     expect(sizeSelect).toHaveAttribute('aria-disabled', 'true')
     expect(sizeSelect).toHaveClass('Mui-disabled')
     await user.click(sizeSelect)
@@ -2087,6 +2093,348 @@ describe('SettingsPage', () => {
     )
     renderWithProviders(<SettingsPage />, { operations })
     await screen.findByDisplayValue('5')
+    await expectNoAxeViolations()
+  })
+})
+
+describe('SettingsPage organization layer', () => {
+  const GLOBAL = ''
+
+  const declared: readonly AdminSetting[] = [
+    { ...item, key: 'mail.retry', default: '3', written: '', has_row: false, value: '3' },
+    { ...item, key: 'mail.limit', default: '10', written: '', has_row: false, value: '10' },
+  ]
+
+  const roster = [
+    tenantFixture({ name: 'acme', display_name: 'Acme' }),
+    tenantFixture({ name: 'globex', display_name: 'Globex' }),
+  ]
+
+  // The server's fallback: a layer's value is its own row, then the global
+  // row, then the declared default. Rows are keyed by layer, '' for global.
+  function layered(
+    seed: Record<string, Record<string, string>>,
+    items: readonly AdminSetting[] = declared,
+  ) {
+    const rows = new Map<string, Map<string, string>>()
+    const rowsOf = (layer: string): Map<string, string> => {
+      const held = rows.get(layer) ?? new Map(Object.entries(seed[layer] ?? {}))
+      rows.set(layer, held)
+      return held
+    }
+    const reads: string[] = []
+    const writes: string[] = []
+    const backend: Pick<
+      AdminBackend,
+      'listTenants' | 'listSettings' | 'setSetting' | 'removeSetting'
+    > = {
+      listTenants: () => Promise.resolve(roster),
+      listSettings: (namespace, tenant) => {
+        reads.push(`${tenant ?? 'global'}:${namespace ?? '*'}`)
+        return Promise.resolve(
+          items
+            .filter((setting) => namespace === undefined || setting.namespace === namespace)
+            .map((setting) => {
+              const own = rowsOf(tenant ?? GLOBAL).get(setting.key)
+              return {
+                ...setting,
+                written: own ?? '',
+                has_row: own !== undefined,
+                value: own ?? rowsOf(GLOBAL).get(setting.key) ?? setting.default,
+              }
+            }),
+        )
+      },
+      setSetting: (input) => {
+        const key = `${input.namespace}.${input.key}`
+        writes.push(`set:${input.tenant ?? 'global'}:${key}=${input.value}`)
+        rowsOf(input.tenant ?? GLOBAL).set(key, input.value)
+        return Promise.resolve()
+      },
+      removeSetting: (input) => {
+        const key = `${input.namespace}.${input.key}`
+        writes.push(`remove:${input.tenant ?? 'global'}:${key}`)
+        rowsOf(input.tenant ?? GLOBAL).delete(key)
+        return Promise.resolve()
+      },
+    }
+    return { backend, rows: rowsOf, reads, writes }
+  }
+
+  type User = ReturnType<typeof userEvent.setup>
+
+  function renderLayered(backend: Partial<AdminBackend>): void {
+    renderWithProviders(<SettingsPage />, {
+      operations: createAdminOperations(makeAdminBackend(backend)),
+    })
+  }
+
+  const valueBox = (key: string): HTMLElement => screen.getByRole('textbox', { name: key })
+  const layerSelect = (): HTMLElement =>
+    screen.getByRole('combobox', { name: zhCN.settings.layer.label })
+  const tenantSelect = (): HTMLElement =>
+    screen.getByRole('combobox', { name: zhCN.common.tenant })
+  const removeButton = (key: string): HTMLElement | null =>
+    screen.queryByRole('button', { name: text(zhCN.settings.tenantLayer.removeAria, { key }) })
+  const removedText = (key: string): string =>
+    text(zhCN.settings.tenantLayer.removed, { key, tenant: 'acme' })
+
+  function expectRow(key: string, value: string, state: 'default' | 'overridden'): void {
+    expect(valueBox(key)).toHaveValue(value)
+    const row = valueBox(key).closest('tr') as HTMLElement
+    expect(within(row).getByText(zhCN.settings.state[state])).toBeInTheDocument()
+  }
+
+  async function choose(user: User, select: HTMLElement, option: string): Promise<void> {
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: option }))
+  }
+
+  async function openTenantLayer(user: User, tenant?: string): Promise<void> {
+    await screen.findByRole('combobox', { name: zhCN.settings.layer.label })
+    await choose(user, layerSelect(), zhCN.settings.layer.tenant)
+    if (tenant !== undefined) await choose(user, tenantSelect(), tenant)
+  }
+
+  async function removeOverride(user: User, key: string): Promise<void> {
+    await user.click(removeButton(key) as HTMLElement)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.settings.tenantLayer.removeConfirm }),
+    )
+  }
+
+  it("reads the global layer first and the chosen organization's layer once one is chosen", async () => {
+    const user = userEvent.setup()
+    const store = layered({ [GLOBAL]: { 'mail.retry': '5' }, acme: { 'mail.retry': '7' } })
+    renderLayered(store.backend)
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('5'))
+    expect(layerSelect()).toHaveTextContent(zhCN.settings.layer.global)
+    expect(screen.queryByLabelText(zhCN.common.tenant)).toBeNull()
+
+    await openTenantLayer(user)
+    const prompt = await screen.findByText(zhCN.settings.tenantLayer.needTenant.description)
+    expect(screen.getByText(zhCN.settings.tenantLayer.needTenant.title)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'mail.retry' })).toBeNull()
+    expect(store.reads.every((read) => read.startsWith('global:'))).toBe(true)
+    const refresh = screen.getByRole('button', { name: zhCN.common.refresh })
+    expect(refresh).toHaveAttribute('aria-disabled', 'true')
+    expect(refresh.getAttribute('aria-describedby')).toBe(prompt.id)
+
+    await choose(user, tenantSelect(), 'Acme')
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('7'))
+    expect(tenantSelect()).toHaveFocus()
+    expect(tenantSelect()).toHaveAccessibleDescription(zhCN.settings.tenantLayer.hint)
+    expect(store.reads).toContain('acme:*')
+    expect(refresh).not.toHaveAttribute('aria-disabled')
+
+    await choose(user, layerSelect(), zhCN.settings.layer.global)
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('5'))
+    expect(screen.queryByLabelText(zhCN.common.tenant)).toBeNull()
+    expect(screen.queryByText(zhCN.settings.tenantLayer.hint)).toBeNull()
+  })
+
+  it("re-reads the newly chosen organization's layer from its first page and drops the previous one's drafts", async () => {
+    const user = userEvent.setup()
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      ...defaultItem,
+      key: `mail.key-${index}`,
+    }))
+    const store = layered({ acme: { 'mail.key-10': '7' }, globex: { 'mail.key-10': '9' } }, many)
+    renderLayered(store.backend)
+    await openTenantLayer(user, 'Acme')
+    await screen.findByRole('textbox', { name: 'mail.key-0' })
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    await waitFor(() => expect(valueBox('mail.key-10')).toHaveValue('7'))
+    await user.clear(valueBox('mail.key-10'))
+    await user.type(valueBox('mail.key-10'), '70')
+
+    await choose(user, tenantSelect(), 'Globex')
+    await waitFor(() => expect(valueBox('mail.key-0')).toHaveValue('3'))
+    expect(screen.queryByRole('textbox', { name: 'mail.key-10' })).toBeNull()
+    expect(store.reads).toContain('globex:*')
+    expect(screen.getByText(zhCN.settings.saveBar.unchanged)).toBeInTheDocument()
+  })
+
+  it("writes the chosen organization's layer, shows the item overridden and leaves other layers alone", async () => {
+    const user = userEvent.setup()
+    const store = layered({ [GLOBAL]: { 'mail.retry': '5' } })
+    renderLayered(store.backend)
+    await openTenantLayer(user, 'Acme')
+    await waitFor(() => expectRow('mail.retry', '5', 'default'))
+
+    await user.clear(valueBox('mail.retry'))
+    await user.type(valueBox('mail.retry'), '8')
+    await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+    expect(await screen.findByText(savedOne('mail.retry'))).toBeInTheDocument()
+    expect(store.writes).toEqual(['set:acme:mail.retry=8'])
+    await waitFor(() => expectRow('mail.retry', '8', 'overridden'))
+
+    await choose(user, tenantSelect(), 'Globex')
+    await waitFor(() => expectRow('mail.retry', '5', 'default'))
+    await choose(user, layerSelect(), zhCN.settings.layer.global)
+    await waitFor(() => expectRow('mail.retry', '5', 'overridden'))
+    await choose(user, layerSelect(), zhCN.settings.layer.tenant)
+    await choose(user, tenantSelect(), 'Acme')
+    await waitFor(() => expectRow('mail.retry', '8', 'overridden'))
+  })
+
+  it('removes an organization override, falling back to the global value or else the declared default', async () => {
+    const user = userEvent.setup()
+    const store = layered({
+      [GLOBAL]: { 'mail.retry': '5' },
+      acme: { 'mail.retry': '7', 'mail.limit': '12' },
+    })
+    renderLayered(store.backend)
+    await openTenantLayer(user, 'Acme')
+    await waitFor(() => expectRow('mail.retry', '7', 'overridden'))
+    expect(
+      screen.queryByRole('button', { name: text(zhCN.settings.restoreAria, { key: 'mail.retry' }) }),
+    ).toBeNull()
+    expect(removeButton('mail.retry')).toHaveTextContent(zhCN.settings.tenantLayer.remove)
+
+    await user.click(removeButton('mail.retry') as HTMLElement)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(zhCN.settings.tenantLayer.removeTitle)).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        text(zhCN.settings.tenantLayer.removeMessage, { key: 'mail.retry', tenant: 'acme' }),
+      ),
+    ).toBeInTheDocument()
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.settings.tenantLayer.removeConfirm }),
+    )
+    expect(await screen.findByText(removedText('mail.retry'))).toBeInTheDocument()
+    await waitFor(() => expectRow('mail.retry', '5', 'default'))
+    expect(removeButton('mail.retry')).toBeNull()
+
+    await removeOverride(user, 'mail.limit')
+    await waitFor(() => expectRow('mail.limit', '10', 'default'))
+    expect(store.writes).toEqual(['remove:acme:mail.retry', 'remove:acme:mail.limit'])
+    expect(store.rows(GLOBAL).get('mail.retry')).toBe('5')
+  })
+
+  it('reports the removal of an override already gone as done and changes no value', async () => {
+    const user = userEvent.setup()
+    const store = layered({ [GLOBAL]: { 'mail.retry': '5' }, acme: { 'mail.retry': '7' } })
+    renderLayered(store.backend)
+    await openTenantLayer(user, 'Acme')
+    await waitFor(() => expectRow('mail.retry', '7', 'overridden'))
+
+    // Another operator removes the override after this page read it.
+    store.rows('acme').delete('mail.retry')
+    await removeOverride(user, 'mail.retry')
+    expect(await screen.findByText(removedText('mail.retry'))).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await waitFor(() => expectRow('mail.retry', '5', 'default'))
+    expect(store.rows(GLOBAL).get('mail.retry')).toBe('5')
+    expect(store.rows('acme').size).toBe(0)
+  })
+
+  // The store's read, answering 403 for the layers `refused` picks.
+  function refusing(
+    store: ReturnType<typeof layered>,
+    refused: (tenant: string | undefined) => boolean,
+  ): Partial<AdminBackend> {
+    return {
+      ...store.backend,
+      listSettings: (namespace, tenant) =>
+        refused(tenant)
+          ? Promise.reject({ status: 403, code: 'client.http.403' })
+          : store.backend.listSettings(namespace, tenant),
+    }
+  }
+
+  async function expectRefused(): Promise<void> {
+    expect(await screen.findByText(zhCN.forbidden.title)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'mail.retry' })).toBeNull()
+    expect(screen.queryByRole('button', { name: zhCN.settings.saveBar.save })).toBeNull()
+    expect(screen.queryByRole('button', { name: zhCN.settings.retry })).toBeNull()
+  }
+
+  it('renders the permission placeholder when the organization layer is refused to a global-only caller', async () => {
+    const user = userEvent.setup()
+    const store = layered({ [GLOBAL]: { 'mail.retry': '5' } })
+    renderLayered(refusing(store, (tenant) => tenant !== undefined))
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('5'))
+
+    await openTenantLayer(user, 'Acme')
+    await expectRefused()
+    await choose(user, layerSelect(), zhCN.settings.layer.global)
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('5'))
+  })
+
+  it("renders the permission placeholder for another organization's layer to a caller who holds only one", async () => {
+    const user = userEvent.setup()
+    const store = layered({ acme: { 'mail.retry': '7' } })
+    renderLayered(refusing(store, (tenant) => tenant === 'globex'))
+    await openTenantLayer(user, 'Acme')
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('7'))
+
+    await choose(user, tenantSelect(), 'Globex')
+    await expectRefused()
+    expect(screen.queryByDisplayValue('7')).toBeNull()
+  })
+
+  it('explains an empty roster beside the organization selector', async () => {
+    const user = userEvent.setup()
+    renderLayered({ ...layered({}).backend, listTenants: () => Promise.resolve([]) })
+    await openTenantLayer(user)
+    expect(await screen.findByText(zhCN.common.tenantEmpty)).toBeInTheDocument()
+    expect(screen.getByText(zhCN.settings.tenantLayer.needTenant.title)).toBeInTheDocument()
+  })
+
+  it('offers no layer choice and reads no roster when the roster feature is absent', async () => {
+    const store = layered({ [GLOBAL]: { 'mail.retry': '5' } })
+    let rosterReads = 0
+    renderWithProviders(<SettingsPage />, {
+      operations: createAdminOperations(
+        makeAdminBackend({
+          ...store.backend,
+          listTenants: () => {
+            rosterReads += 1
+            return Promise.resolve(roster)
+          },
+        }),
+      ),
+      hasFeature: (name) => name !== 'tenant.admin',
+    })
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('5'))
+    expect(screen.queryByRole('combobox', { name: zhCN.settings.layer.label })).toBeNull()
+    expect(rosterReads).toBe(0)
+  })
+
+  it('disables the layer and organization selectors while a batch save is in flight', async () => {
+    const user = userEvent.setup()
+    let release: (() => void) | undefined
+    const store = layered({ acme: { 'mail.retry': '7' } })
+    renderLayered({
+      ...store.backend,
+      setSetting: () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    })
+    await openTenantLayer(user, 'Acme')
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('7'))
+    await user.clear(valueBox('mail.retry'))
+    await user.type(valueBox('mail.retry'), '8')
+    await user.click(screen.getByRole('button', { name: zhCN.settings.saveBar.save }))
+
+    await waitFor(() => expect(layerSelect()).toHaveAttribute('aria-disabled', 'true'))
+    expect(tenantSelect()).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => {
+      release?.()
+    })
+  })
+
+  it('has no axe violations in the organization layer', async () => {
+    const user = userEvent.setup()
+    renderLayered(layered({ acme: { 'mail.retry': '7' } }).backend)
+    await openTenantLayer(user)
+    await expectNoAxeViolations()
+    await choose(user, tenantSelect(), 'Acme')
+    await waitFor(() => expect(valueBox('mail.retry')).toHaveValue('7'))
     await expectNoAxeViolations()
   })
 })

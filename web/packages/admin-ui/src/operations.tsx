@@ -180,8 +180,6 @@ import type { AdminTenantRole } from './organization-operations.js'
 import { profileWriteOf } from './TenantProfileFields.js'
 import type { TenantProfileFields } from './TenantProfileFields.js'
 
-const GLOBAL_LAYER = { layer: 'global' } as const
-
 /** One tenant as the roster read shows it. */
 export type AdminTenant = TenantAdminTenant
 
@@ -296,12 +294,23 @@ export interface AdminSetSettingInput {
   readonly namespace: string
   readonly key: string
   readonly value: string
+  /** The tenant whose layer the write lands on, by name; absent for the global layer. */
+  readonly tenant?: string
 }
 
 /** DELETE /api/v1/system/settings/:namespace/:key target (see AdminSetSettingInput). */
 export interface AdminRemoveSettingInput {
   readonly namespace: string
   readonly key: string
+  /** The tenant whose layer the row is dropped from, by name; absent for the global layer. */
+  readonly tenant?: string
+}
+
+/** The layer query of a settings request: the named tenant's, or the global one. */
+function settingsLayer(tenant: string | undefined) {
+  return tenant === undefined
+    ? ({ layer: 'global' } as const)
+    : ({ layer: 'tenant', tenant } as const)
 }
 
 /** The `:key` segment of a setting whose full key is `<namespace>.<key>`. */
@@ -691,9 +700,14 @@ export interface AdminOperations {
     unknown,
     AdminDeleteTenantInput
   >
-  /** GET /api/v1/system/settings[/:namespace] -- the declared items' views. */
+  /**
+   * GET /api/v1/system/settings[/:namespace] -- the declared items' views in the
+   * global layer, or in the layer of the tenant `tenant` names. An empty tenant
+   * name sends no request.
+   */
   readonly useSettings: (
     namespace: string | undefined,
+    tenant?: string,
   ) => UseQueryResult<readonly AdminSetting[], unknown>
   /** PUT /api/v1/system/settings/:namespace/:key -- write one item's value. */
   readonly useSetSetting: () => UseMutationResult<
@@ -1225,40 +1239,30 @@ export const adminOperations: AdminOperations = {
 
   // Both queries are declared every render and exactly one is enabled, so no
   // hook is called conditionally and an unfiltered read fires no request.
-  useSettings: (namespace) => {
+  useSettings: (namespace, tenant) => {
     // Titles, descriptions and option labels are rendered in the request's
     // language, so the language is part of the answer and part of the key.
     const { i18n } = useAdminUiTranslation()
+    const layer = settingsLayer(tenant)
+    const addressed = tenant !== ''
     const all = useQuery({
-      ...getSettingsAdminSettingsListQueryOptions(
-        { ...GLOBAL_LAYER },
-        {
-          query: {
-            queryKey: [
-              ...getSettingsAdminSettingsListQueryKey({ ...GLOBAL_LAYER }),
-              i18n.language,
-            ],
-          },
+      ...getSettingsAdminSettingsListQueryOptions(layer, {
+        query: {
+          queryKey: [...getSettingsAdminSettingsListQueryKey(layer), i18n.language],
         },
-      ),
-      enabled: namespace === undefined,
+      }),
+      enabled: addressed && namespace === undefined,
     })
     const one = useQuery({
-      ...getSettingsAdminSettingsListNamespaceQueryOptions(
-        namespace ?? '',
-        { ...GLOBAL_LAYER },
-        {
-          query: {
-            queryKey: [
-              ...getSettingsAdminSettingsListNamespaceQueryKey(namespace ?? '', {
-                ...GLOBAL_LAYER,
-              }),
-              i18n.language,
-            ],
-          },
+      ...getSettingsAdminSettingsListNamespaceQueryOptions(namespace ?? '', layer, {
+        query: {
+          queryKey: [
+            ...getSettingsAdminSettingsListNamespaceQueryKey(namespace ?? '', layer),
+            i18n.language,
+          ],
         },
-      ),
-      enabled: namespace !== undefined,
+      }),
+      enabled: addressed && namespace !== undefined,
     })
     return namespace === undefined ? all : one
   },
@@ -1271,10 +1275,10 @@ export const adminOperations: AdminOperations = {
           input.namespace,
           input.key,
           { value: input.value },
-          { ...GLOBAL_LAYER },
+          settingsLayer(input.tenant),
         ),
       onSuccess: (_answer, input) => {
-        invalidateSetting(queryClient, input.namespace)
+        invalidateSetting(queryClient, input.namespace, input.tenant)
       },
     })
   },
@@ -1283,11 +1287,13 @@ export const adminOperations: AdminOperations = {
     const queryClient = useQueryClient()
     return useMutation({
       mutationFn: (input: AdminRemoveSettingInput) =>
-        settingsAdminSettingsRemove(input.namespace, input.key, {
-          ...GLOBAL_LAYER,
-        }),
+        settingsAdminSettingsRemove(
+          input.namespace,
+          input.key,
+          settingsLayer(input.tenant),
+        ),
       onSuccess: (_answer, input) => {
-        invalidateSetting(queryClient, input.namespace)
+        invalidateSetting(queryClient, input.namespace, input.tenant)
       },
     })
   },
@@ -2205,18 +2211,22 @@ function invalidateSmsTemplates(
   })
 }
 
-/** Invalidates both settings reads a write can leave stale, from the generated factories. */
+/**
+ * Invalidates both settings reads a write can leave stale, from the generated
+ * factories: a tenant write the reads of that tenant's layer, a global write
+ * the reads of every layer, since a global row is every tenant layer's fallback.
+ */
 function invalidateSetting(
   queryClient: ReturnType<typeof useQueryClient>,
   namespace: string,
+  tenant: string | undefined,
 ): void {
+  const layer = tenant === undefined ? undefined : settingsLayer(tenant)
   void queryClient.invalidateQueries({
-    queryKey: getSettingsAdminSettingsListQueryKey({ ...GLOBAL_LAYER }),
+    queryKey: getSettingsAdminSettingsListQueryKey(layer),
   })
   void queryClient.invalidateQueries({
-    queryKey: getSettingsAdminSettingsListNamespaceQueryKey(namespace, {
-      ...GLOBAL_LAYER,
-    }),
+    queryKey: getSettingsAdminSettingsListNamespaceQueryKey(namespace, layer),
   })
 }
 

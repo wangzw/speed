@@ -135,8 +135,10 @@ export interface AdminBackend {
     input: AdminCancelTenantOwnerTransferInput,
   ) => Promise<void>
   deleteTenant: (input: AdminDeleteTenantInput) => Promise<void>
+  /** `tenant` names the tenant layer read; undefined reads the global layer. */
   listSettings: (
     namespace: string | undefined,
+    tenant?: string,
   ) => Promise<readonly AdminSetting[]>
   setSetting: (input: AdminSetSettingInput) => Promise<void>
   removeSetting: (input: AdminRemoveSettingInput) => Promise<void>
@@ -805,8 +807,8 @@ const AUDIT_VOCABULARY_KEY = ['console-test', 'audit-vocabulary'] as const
 function auditRecordKey(id: string) {
   return ['console-test', 'audit-record', id] as const
 }
-function settingsKey(namespace: string | undefined) {
-  return ['console-test', 'settings', namespace ?? null] as const
+function settingsKey(namespace: string | undefined, tenant: string | undefined) {
+  return ['console-test', 'settings', tenant ?? null, namespace ?? null] as const
 }
 const PERMISSIONS_KEY = ['console-test', 'permissions'] as const
 function rolesKey(tenant: string) {
@@ -976,10 +978,11 @@ export function createAdminOperations(
         },
       })
     },
-    useSettings: (namespace: string | undefined) =>
+    useSettings: (namespace: string | undefined, tenant?: string) =>
       useQuery({
-        queryKey: settingsKey(namespace),
-        queryFn: () => backend.listSettings(namespace),
+        queryKey: settingsKey(namespace, tenant),
+        queryFn: () => backend.listSettings(namespace, tenant),
+        enabled: tenant !== '',
       }),
     useSetSetting: () => {
       const client = useQueryClient()

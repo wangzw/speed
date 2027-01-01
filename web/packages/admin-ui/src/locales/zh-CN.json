@@ -619,6 +619,24 @@
       "all": "全部命名空间",
       "select": "命名空间"
     },
+    "layer": {
+      "label": "层",
+      "global": "全局",
+      "tenant": "组织"
+    },
+    "tenantLayer": {
+      "hint": "组织层的值只作用于所选组织；没有覆盖的项取全局值，全局层也没有时取声明默认值。",
+      "needTenant": {
+        "title": "请选择组织",
+        "description": "选择一个组织后，这里列出它的组织层设置。"
+      },
+      "remove": "移除覆盖",
+      "removeAria": "移除覆盖 {{key}}",
+      "removeTitle": "移除组织层覆盖",
+      "removeMessage": "将移除 {{key}} 在组织“{{tenant}}”的覆盖，该项回退到全局值或声明默认值。",
+      "removeConfirm": "移除覆盖",
+      "removed": "已移除 {{key}} 在组织“{{tenant}}”的覆盖"
+    },
     "loading": "正在加载设置",
     "tableLabel": "设置表",
     "empty": {
