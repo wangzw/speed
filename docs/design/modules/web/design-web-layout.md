@@ -69,7 +69,7 @@ layout 是 web 前端在布局与各宽度下的共同约定，不交付可调�
 - **标题层级。** 页面的 `h1` 是 `PageHeader`；内容节的标题由 `SectionCard` 渲染为 `h2`，节内再分的块为 `h3`，依次向下。页面切换后焦点落在这个 `h1` 上，故每页恰有一个，且位于 `main` 地标内。
 - **表格节贴边。** 表格所在的内容节用 `flushContent`，表格到达卡片的边缘，圆角由卡片裁切收住；表头底色取 `header` 表面。
 - **浮层不叠卡片。** 对话框、菜单、工具提示与临时抽屉取 `overlay` 表面；侧边面板本身是浮层表面，面板内不叠 `SectionCard`，用标题与分隔线分节。
-- **节内不叠第二个表面。** 仪表盘的指标块（`DashboardPage` 的 `KpiCard`）与起始页的能力卡（`HomePage` 的 `StartCardView`）是节内的描边内嵌块：取卡片表面的描边色（`surface.container.borderColor`）与 `shape.borderRadius` 圆角，不另起一层容器表面。两层半透明表面叠加会在玻璃主题里叠加不透明度，内层因此接近不透明，与外围卡片脱节。
+- **节内的卡片取嵌套一档。** 仪表盘的指标块（`DashboardPage` 的 `KpiCard`）与起始页的能力卡（`HomePage` 的 `StartCardView`）是 `SectionCard` 里的 outlined 卡片，取 `theme.surface.nested` 的填充、描边与光泽，不叠第二层背景模糊；`nested` 缺席时取容器表面（规则见 [ui-kit](design-web-ui-kit.md) 的“嵌套卡片取自己的一档”）。起始页在 sm 以下收紧这两层内边距：节内容区取 1.5 个间距步长，能力卡取 2 个；sm 起为 3 个与 2.5 个。
 - **常驻侧栏是 chrome，不是卡片。** 它取 `container` 表面：整列、无圆角、只在与内容相邻的一侧留描边，与顶栏的“只在下沿分隔”同构。
 - **表面不引入宽度上限。** `SectionCard` 占满所在的内容列；管理后台仍没有受限宽的内容区容器（见“内容区的宽度”）。
 

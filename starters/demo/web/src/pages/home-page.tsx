@@ -50,12 +50,13 @@ export function HomePage(): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
   return (
     <PageLayout title={t('home.heading')}>
-      <SectionCard>
+      <SectionCard flushContent>
         <Box
           sx={{
             display: 'grid',
             gridTemplateColumns: { '@': '1fr', '@sm': 'repeat(2, 1fr)' },
             gap: 2,
+            p: { xs: 1.5, sm: 3 },
           }}
         >
           {START_CARDS.map((card) => (
@@ -218,7 +219,7 @@ function StartCardView({
           flexDirection: 'column',
           alignItems: 'flex-start',
           gap: 1,
-          p: 2.5,
+          p: { xs: 2, sm: 2.5 },
           height: '100%',
           borderRadius: 'inherit',
           overflow: 'hidden',
