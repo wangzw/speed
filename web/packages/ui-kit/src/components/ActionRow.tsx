@@ -19,7 +19,7 @@ import { visuallyHiddenSx } from '../visually-hidden.js'
 export type ActionRowSize = 'medium' | 'small'
 
 /** The visual weight of an action in an action row. */
-export type ActionEmphasis = 'primary' | 'secondary'
+export type ActionEmphasis = 'primary' | 'moderate' | 'secondary'
 
 /** The semantic colour of an action in an action row. */
 export type ActionTone = 'default' | 'danger'
@@ -125,7 +125,7 @@ function ActionButtonInner(
   const variant =
     emphasis === 'primary'
       ? 'contained'
-      : tone === 'danger'
+      : emphasis === 'moderate' || tone === 'danger'
         ? 'outlined'
         : 'text'
   const color = tone === 'danger' ? 'error' : 'primary'

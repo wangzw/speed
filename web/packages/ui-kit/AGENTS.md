@@ -206,9 +206,10 @@ plumbing and deliberately not exported.
   right end. A call site must not separate buttons with
   `marginLeft: 'auto'` (or any automatic margin): the row is one group,
   never two ends. `ActionButton` derives its face from two independent
-  slots -- `emphasis` (`primary` = contained, `secondary` = text) and
-  `tone` (`default` = primary role, `danger` = error role, filled when
-  primary and outlined when secondary) -- and deliberately accepts no
+  slots -- `emphasis` (`primary` = contained, `moderate` = outlined,
+  `secondary` = text) and `tone` (`default` = primary role, `danger` =
+  error role, filled when primary and outlined otherwise) -- and
+  deliberately accepts no
   `variant`/`color`. `size` is the surface's decision: `medium` for page
   forms and dialogs, `small` for table rows and menus; the row passes it
   to every button below it, and a standalone `ActionButton` takes it
@@ -450,7 +451,8 @@ bundle -- and pin the code field's numeric six-character contract and
 the secondary-before-primary action order. The action row's suite pins
 the row's one-group layout (`flex-end`, the gap equal to the token's
 spacing unit) and the button's two slots -- text/contained by
-`emphasis`, error fill/outline by `tone` -- plus size inheritance from
+`emphasis` and outlined for `moderate`, error fill/outline by `tone` --
+plus size inheritance from
 the row and a standalone button's medium default; its browser case
 measures the rendered boxes in Chromium: both controls on one line,
 exactly one spacing unit between them, and the primary closing the group

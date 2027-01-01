@@ -629,12 +629,16 @@ is one group, never two ends.
 
 `ActionButton` is the row's button. Its weight and colour come from two
 independent slots, and `variant` / `color` are deliberately not accepted
-so a call site cannot introduce a third button face:
+so a call site cannot introduce a button face of its own:
 
 - `emphasis="secondary"` (the default) with `tone="default"`: a `text`
   button, for the row's secondary actions (cancel, back, change).
 - `emphasis="primary"` with `tone="default"`: a `contained` button. A
   row carries at most one, and it is the rightmost action.
+- `emphasis="moderate"` with `tone="default"`: an `outlined` button in
+  the primary role, for an ordinary action that needs a visible boundary
+  without being the primary one (request an ownership transfer, add a
+  second factor). With `tone="danger"` it is the danger secondary face.
 - `tone="danger"`: the error palette role. It is filled (`contained`)
   when the action carries the primary emphasis and outlined when it is
   secondary, for irreversible actions (delete, revoke, deactivate).

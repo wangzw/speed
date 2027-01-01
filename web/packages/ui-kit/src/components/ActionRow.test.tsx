@@ -98,6 +98,26 @@ describe('ActionButton', () => {
     )
   })
 
+  it('outlines a moderate action, from the primary role by default and the error role when dangerous', () => {
+    renderWithProviders(
+      <ActionRow>
+        <ActionButton emphasis="moderate">Transfer</ActionButton>
+        <ActionButton emphasis="moderate" tone="danger">
+          Revoke
+        </ActionButton>
+      </ActionRow>,
+    )
+
+    expect(screen.getByRole('button', { name: 'Transfer' })).toHaveClass(
+      'MuiButton-outlined',
+      'MuiButton-colorPrimary',
+    )
+    expect(screen.getByRole('button', { name: 'Revoke' })).toHaveClass(
+      'MuiButton-outlined',
+      'MuiButton-colorError',
+    )
+  })
+
   it('hands the row size to every action and lets one override it', () => {
     renderWithProviders(
       <ActionRow size="small">

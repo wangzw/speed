@@ -93,7 +93,7 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 | `PageLayout` | `title`（渲染为页面的 `h1`）、`description`、`breadcrumbs`、`actions`、子节点、`sx` | 面包屑链接的 `onClick` |
 | `PageHeader` | 标题（渲染为语义 `h1`）、可选面包屑、描述、动作区 | 面包屑链接的 `onClick` |
 | `SectionCard` | `title`、`icon`、`description`、`actions`、`headingLevel`（`h2`～`h6`，缺省 `h2`）、`flushContent`、`contentAligned`（缺省 `true`）、子节点、`sx` | — |
-| `ActionRow`／`ActionButton` | `ActionRow`：`children`（按显示顺序，主操作在后）、`size`（`medium`/`small`，缺省 `medium`）、`sx`；`ActionButton`：`emphasis`（`primary`/`secondary`，缺省 `secondary`）、`tone`（`default`/`danger`，缺省 `default`）、`size`（缺省继承所在行）、`busy`（本按钮发起的动作在途）、`unavailable`（前置条件不满足，或作用域有写入在途而本按钮会改变其上下文）、`unavailableReason`（不可用的原因文本）、`unavailableDescribedBy`（页面上已有说明文本的 id）、其余 MUI 按钮 props（不含 `variant`、`color`、`disabled`、`loading`） | 按钮自身的 `onClick` 等宿主回调；`busy` 或 `unavailable` 为真时不调用 |
+| `ActionRow`／`ActionButton` | `ActionRow`：`children`（按显示顺序，主操作在后）、`size`（`medium`/`small`，缺省 `medium`）、`sx`；`ActionButton`：`emphasis`（`primary`/`moderate`/`secondary`，缺省 `secondary`）、`tone`（`default`/`danger`，缺省 `default`）、`size`（缺省继承所在行）、`busy`（本按钮发起的动作在途）、`unavailable`（前置条件不满足，或作用域有写入在途而本按钮会改变其上下文）、`unavailableReason`（不可用的原因文本）、`unavailableDescribedBy`（页面上已有说明文本的 id）、其余 MUI 按钮 props（不含 `variant`、`color`、`disabled`、`loading`） | 按钮自身的 `onClick` 等宿主回调；`busy` 或 `unavailable` 为真时不调用 |
 | `EmptyState` | `variant`（`empty`/`noPermission`/`error`）、可覆写的标题与描述、动作、图标、`headingLevel`（`h1`～`h6` 或 `none`：`none` 把标题渲染为非标题元素、整块成为 `role="status"` 区域，用于不该进入目录层级的空/状态占位） | 动作节点内的宿主回调 |
 | `ConfirmDialog` | `open`、标题、消息、`variant`、`acknowledgement`（必须勾选的确认项的标签，勾选前确认按钮呈不可用）、`initialFocus`（`'cancel'` 或 `'host'`，危险变体缺省 `'cancel'`）、标签、`confirmLoading`、`children`（渲染在消息之后、不进 `aria-describedby`）、`confirmDisabled`（确认按钮呈不可用：可聚焦、激活被吞掉；与 `acknowledgement` 同时给出时两者都满足才可用）、`confirmDisabledReason`（`confirmDisabled` 成立时确认按钮的原因文本） | `onConfirm`、`onCancel` |
 | `SidePanel` | `open`、`title`（必填）、`description`、`size`（`medium` 或 `wide`，缺省 `medium`）、`busy`、`closeLabel`、`actions`（固定的底部操作行，位于滚动内容之外）、子节点 | `onClose`、`onExited` |
@@ -403,6 +403,7 @@ sequenceDiagram
 **层级由按钮档位表达，调用方不另立体。** `ActionButton` 以两个正交的档位描述一个动作：`emphasis` 定视觉权重，`tone` 定语义色。
 - `emphasis="secondary"`（缺省）配 `tone="default"`：`text` 变体，是行里的次要动作（取消、返回、更换）。
 - `emphasis="primary"` 配 `tone="default"`：`contained` 变体，一行至多一个，渲染在组的最右端。
+- `emphasis="moderate"` 配 `tone="default"`：`outlined` 变体，取 primary 语义色，是行内需要可见边界、又不是主操作的普通动作（请求转移所有权、添加两步验证因素）；配 `tone="danger"` 时与危险的次操作相同。
 - `tone="danger"`：取 error 语义色；作为主操作时是 `contained` 填充，作为次操作时是 `outlined` 描边。删除、撤销、停用这类不可逆动作使用它。
 
 `ActionButton` 不接受 `variant` 与 `color`：变体与语义色由档位决定，调用方无法在操作行里另立一套按钮外观；按钮的其他外观由主题承担，与主题工厂一节的映射一致。它也不接受 `disabled` 与 `loading`，不可用与忙态由下一段的 `busy` 与 `unavailable` 表达。
