@@ -13,8 +13,8 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
+import Link from '@mui/material/Link'
 import Tab from '@mui/material/Tab'
 import Tabs from '@mui/material/Tabs'
 import Typography from '@mui/material/Typography'
@@ -23,7 +23,6 @@ import type {
   AuthnMethodDescriptor,
   AuthnMethodList,
 } from '@speed/auth-core'
-import { ActionButton } from '@speed/ui-kit'
 import { PasswordSignInForm } from './PasswordSignInForm.js'
 import { PasswordRegisterForm } from './PasswordRegisterForm.js'
 import { SMSSignInForm } from './SMSSignInForm.js'
@@ -533,9 +532,15 @@ export function SignInScreen({
     selected === 'password' &&
     doc.password_reset?.enabled === true &&
     onForgotPassword !== undefined ? (
-      <ActionButton type="button" onClick={onForgotPassword}>
+      <Link
+        component="button"
+        type="button"
+        variant="body2"
+        underline="always"
+        onClick={onForgotPassword}
+      >
         {t('passwordSignIn.forgotPassword')}
-      </ActionButton>
+      </Link>
     ) : null
 
   const renderForm = (method: AuthnMethodDescriptor): ReactNode => {
@@ -761,14 +766,28 @@ export function SignInScreen({
             >
               {t('mode.registerHint')}
             </Typography>
-            <Button variant="text" onClick={() => requestMode('sign-in')}>
+            <Link
+              component="button"
+              type="button"
+              variant="body2"
+              underline="always"
+              sx={{ alignSelf: 'center' }}
+              onClick={() => requestMode('sign-in')}
+            >
               {t('mode.signInEntry')}
-            </Button>
+            </Link>
           </>
         ) : registerVisible ? (
-          <Button variant="text" onClick={() => requestMode('register')}>
+          <Link
+            component="button"
+            type="button"
+            variant="body2"
+            underline="always"
+            sx={{ alignSelf: 'center' }}
+            onClick={() => requestMode('register')}
+          >
             {t('mode.registerEntry')}
-          </Button>
+          </Link>
         ) : null}
         {inFlowSurface || shownInitialError === undefined ? null : (
           <InlineError

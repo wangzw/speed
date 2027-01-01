@@ -314,7 +314,7 @@ sequenceDiagram
 | `color.action` | `palette.action.disabled`、`disabledBackground` | 按活动模式取对应的一对；`disabledOpacity` 保留 MUI 的取值；合并树里没有它时保留 MUI 的禁用色 |
 | `typography.fontFamily.sans` | `typography.fontFamily` | 直接 |
 | `typography.fontFamily.mono` | `typography.fontFamilyMono` | MUI 主题没有等宽槽，经 `@mui/material/styles` 的模块扩充新增；工厂总会填入，主题选项里可选，取值方式与 `fontFamily` 相同（含 `sx` 回调） |
-| `typography` 字号/字重 | `typography` 排版角色 | 标题角色取大字号、紧行高、半粗；副标题与正文角色取相应字号、常规行高、中/常规字重；按钮、说明文字、上划线各自成角色；字号换算为以 16px 为基的 rem；**大写变换按变体区分**：实心与描边按钮保留组件库的缺省大写变换（它们是按钮外观），文本按钮按语言包原样大小写呈现（它们是链接式动作，如“创建账户”“忘记口令”） |
+| `typography` 字号/字重 | `typography` 排版角色 | 标题角色取大字号、紧行高、半粗；副标题与正文角色取相应字号、常规行高、中/常规字重；按钮、说明文字、上划线各自成角色；字号换算为以 16px 为基的 rem；**大写变换按变体区分**：实心与描边按钮保留组件库的缺省大写变换（它们是按钮外观），文本按钮按语言包原样大小写呈现（它们是行里的次要动作，如“取消”“更换”） |
 | `spacing.unit` | 主题间距基数 | token 单位即 MUI 单位：数值间距选项设置基数，`theme.spacing(n)` 即 `n × 单位` |
 | `shape.borderRadius` | `shape.borderRadius` | 直接 |
 | `shape.controlRadius` | `shape.controlRadius` 与 `MuiOutlinedInput` 的根 | MUI 的 `Shape` 没有这个槽，经 `@mui/material/styles` 的模块扩充新增；工厂总会填入，token 缺席时取 `shape.borderRadius`，主题选项里可选；OutlinedInput 的根圆角读它（见控件边界的规则） |

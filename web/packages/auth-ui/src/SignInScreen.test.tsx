@@ -1217,7 +1217,7 @@ describe('SignInScreen', () => {
     expect(harness.calls).toHaveLength(0)
   })
 
-  it('render its link-shaped actions as text buttons carrying the copy as written', async () => {
+  it('render its link-shaped actions as underlined links that stay buttons', async () => {
     const harness = makeHarness({})
     renderWithProviders(
       <SignInScreen
@@ -1231,14 +1231,23 @@ describe('SignInScreen', () => {
         onForgotPassword={() => undefined}
       />,
     )
-    const registerEntry = screen.getByRole('button', {
-      name: zhCN.mode.registerEntry,
-    })
-    expect(registerEntry.className).toContain('MuiButton-text')
     const forgot = screen.getByRole('button', {
       name: zhCN.passwordSignIn.forgotPassword,
     })
-    expect(forgot.className).toContain('MuiButton-text')
+    const registerEntry = screen.getByRole('button', {
+      name: zhCN.mode.registerEntry,
+    })
+    for (const entry of [forgot, registerEntry]) {
+      expect(entry.tagName).toBe('BUTTON')
+      expect(entry).toHaveAttribute('type', 'button')
+      expect(entry).toHaveClass('MuiLink-root', 'MuiLink-underlineAlways')
+    }
+    await userEvent.setup().click(registerEntry)
+    const signInEntry = screen.getByRole('button', {
+      name: zhCN.mode.signInEntry,
+    })
+    expect(signInEntry.tagName).toBe('BUTTON')
+    expect(signInEntry).toHaveClass('MuiLink-root', 'MuiLink-underlineAlways')
   })
 
   it('hide the forgot-password entry when the deployment does not offer it', () => {

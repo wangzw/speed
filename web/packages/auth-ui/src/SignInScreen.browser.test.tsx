@@ -220,6 +220,34 @@ describe('SignInScreen sign-in card hierarchy in Chromium', () => {
       getComputedStyle(reference).fontSize,
     )
   })
+
+  it('underline the mode switches and the forgot entry', async () => {
+    await page.viewport(1512, 982)
+    const harness = makeHarness({})
+    renderWithProviders(
+      <SignInScreen
+        session={harness.session}
+        discovery={methodList(
+          [
+            { name: 'password', kind: 'form' },
+            { name: 'sms', kind: 'form', opens_account: true },
+          ],
+          { signup: true, passwordReset: true, passwordResetMethods: ['email'] },
+        )}
+        onForgotPassword={() => undefined}
+      />,
+      { language: 'en-US' },
+    )
+    const underlined = (name: string): string =>
+      getComputedStyle(screen.getByRole('button', { name })).textDecorationLine
+
+    expect(underlined(enUS.passwordSignIn.forgotPassword)).toContain('underline')
+    expect(underlined(enUS.mode.registerEntry)).toContain('underline')
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: enUS.mode.registerEntry }))
+    expect(underlined(enUS.mode.signInEntry)).toContain('underline')
+  })
 })
 
 describe('SignInScreen registration auto-login handoff in Chromium', () => {
