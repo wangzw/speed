@@ -16,6 +16,7 @@
 - 远程主机与容器编排平台上的执行环境。
 - 启动与停止沙箱里提供签名入口的那个常驻程序：由业务模块在投放送达之后启动，在挂起沙箱之前停止，在沙箱恢复之后重新启动。
 - 执行环境的创建与销毁。
+- 业务进程运行在 macOS 上时以沙箱作执行环境的验收：见 REQ-credential-delivery-022。
 
 ## 参与者
 
@@ -205,9 +206,9 @@
 
 业务进程运行在 macOS 与 Linux 上时，本文档的其余各条功能需求都必须成立。
 
-- **验收**：业务进程分别运行在 macOS 与 Linux 上的部署，都通过 REQ-credential-delivery-020 与 REQ-credential-delivery-021 的验收。
-- **状态**：未实现
-- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`；`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`（这些用例只在 Linux 上验证，darwin 只经交叉 vet）
+- **验收**：业务进程运行在 Linux 上的部署，通过 REQ-credential-delivery-020 与 REQ-credential-delivery-021 的验收；运行在 macOS 上的部署，通过 REQ-credential-delivery-021 的验收。REQ-credential-delivery-020 只在 Linux 上验收，原因是 GitHub 托管的 macOS 运行器没有 Docker；沙箱里的通路沿平台与沙箱之间已有的连接，不要求沙箱连回宿主网络，在 macOS 与 Linux 上行为相同（[adr-credential-helper-channel](../../adr/adr-credential-helper-channel.md)）。
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`；`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`（local 包的用例每日在 macos-26 上由 integration.yml 的 integration-local-macos 运行；sandboxed 包的用例只在 Linux 上验证）
 
 ### REQ-credential-delivery-023
 

@@ -31,6 +31,7 @@
 - 组织删除时撤销第三方那里的令牌。
 - 平台运营者对组织凭据的查看与管理。
 - 平台里现有模块改用本能力保管它们的凭据。
+- 业务进程运行在 macOS 上时经沙箱的旅程的验收：见 REQ-credential-050。
 
 ## 参与者
 
@@ -346,9 +347,9 @@
 
 业务进程运行在 macOS 与 Linux 上时，本文档的其余各条功能需求都必须成立。
 
-- **验收**：业务进程分别运行在 macOS 与 Linux 上的部署，都通过凭据的各条旅程。
-- **状态**：未实现
-- **端到端测试**：`pkg/credential/internal/e2e/local/direct_use_integration_test.go` `TestBackendDirectUse`；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`；`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`；`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`（这些用例只在 Linux 上验证，darwin 只经交叉 vet）
+- **验收**：业务进程运行在 Linux 上的部署，通过凭据的各条旅程；运行在 macOS 上的部署，通过不经沙箱的各条旅程（后端直接使用、本机运行克隆）。经沙箱的旅程只在 Linux 上验收，原因是 GitHub 托管的 macOS 运行器没有 Docker；经沙箱的通路沿平台与沙箱之间已有的连接，不要求沙箱连回宿主网络，在 macOS 与 Linux 上行为相同（[adr-credential-helper-channel](../../adr/adr-credential-helper-channel.md)）。
+- **状态**：已实现
+- **端到端测试**：`pkg/credential/internal/e2e/local/direct_use_integration_test.go` `TestBackendDirectUse`；`pkg/credential/internal/e2e/local/local_run_integration_test.go` `TestLocalRunClone`；`pkg/credential/internal/e2e/sandboxed/repository_integration_test.go` `TestAuthorizedRepositoryWork`；`pkg/credential/internal/e2e/sandboxed/tool_login_integration_test.go` `TestSharedToolLogin`（local 包的用例每日在 macos-26 上由 integration.yml 的 integration-local-macos 运行；sandboxed 包的用例只在 Linux 上验证）
 
 ### REQ-credential-051
 
