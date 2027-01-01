@@ -1953,6 +1953,7 @@ function AccountCreateForm({
         {attributeFields === undefined ? (
           <FormField
             name="attributes"
+            sx={{ gridColumn: '1 / -1' }}
             rules={{
               validate: (value) =>
                 value.trim() === '' ||

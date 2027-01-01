@@ -233,6 +233,41 @@ describe('AccountsPage detail tables in Chromium', () => {
   })
 })
 
+describe('AccountsPage create panel layout in Chromium', () => {
+  it('gives the multi-line attributes field a whole row of the two-column form at 1512×982', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: ACCOUNTS, next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+    await screen.findByText('Ada Lovelace')
+    await userEvent.click(
+      screen.getByRole('button', { name: enUS.accounts.create.title }),
+    )
+    const panel = await screen.findByRole('dialog', {
+      name: enUS.accounts.create.title,
+    })
+    const attributes = within(panel).getByLabelText(
+      enUS.accounts.create.attributesLabel,
+    )
+    const field = attributes.closest('.MuiFormControl-root') as HTMLElement
+    const form = attributes.closest('form') as HTMLElement
+    const fieldBox = field.getBoundingClientRect()
+    const formBox = form.getBoundingClientRect()
+    expect(
+      Math.abs(fieldBox.left - formBox.left),
+      'the attributes field should start at the form left edge',
+    ).toBeLessThanOrEqual(1)
+    expect(
+      Math.abs(fieldBox.width - formBox.width),
+      `the attributes field is ${fieldBox.width}px wide in a ${formBox.width}px form`,
+    ).toBeLessThanOrEqual(1)
+  })
+})
+
 describe('AccountsPage horizontal overflow in Chromium', () => {
   for (const width of FLOOR_WIDTHS) {
     it(`keeps the account table inside a ${width}px viewport`, async () => {
