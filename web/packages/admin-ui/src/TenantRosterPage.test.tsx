@@ -567,6 +567,24 @@ describe('TenantRosterPage', () => {
     expect(screen.queryAllByRole('textbox')).toHaveLength(0)
   })
 
+  it('puts the header refresh before the register primary action', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listTenants: () => Promise.resolve([]) }),
+    )
+    renderWithProviders(<TenantRosterPage basePath="/admin/tenants" />, {
+      operations,
+    })
+    await screen.findByText(zhCN.tenants.empty.title)
+
+    const refresh = screen.getByRole('button', { name: zhCN.common.refresh })
+    const register = screen.getByRole('link', { name: zhCN.tenants.register })
+    expect(
+      refresh.compareDocumentPosition(register) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      'the register action follows the refresh',
+    ).not.toBe(0)
+  })
+
   it('offers no registration link when the host gives no roster path', async () => {
     const operations = createAdminOperations(makeAdminBackend())
     renderWithProviders(<TenantRosterPage />, { operations })

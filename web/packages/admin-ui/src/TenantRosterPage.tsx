@@ -528,15 +528,13 @@ export function TenantRosterPage({
           { label: t('tenants.title') },
         ]}
         actions={
-          <Box
-            sx={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              columnGap: 2,
-              rowGap: 1,
-            }}
-          >
+          <>
+            <RefreshButton
+              busy={pageRefresh.busy}
+              writePending={pendingRowWrites.size > 0}
+              label={t('common.refresh')}
+              onClick={pageRefresh.refresh}
+            />
             {basePath === undefined ? null : (
               <Button
                 component="a"
@@ -558,13 +556,7 @@ export function TenantRosterPage({
                 {t('tenants.register')}
               </Button>
             )}
-            <RefreshButton
-              busy={pageRefresh.busy}
-              writePending={pendingRowWrites.size > 0}
-              label={t('common.refresh')}
-              onClick={pageRefresh.refresh}
-            />
-          </Box>
+          </>
         }
         sx={{ mb: 2 }}
       />
