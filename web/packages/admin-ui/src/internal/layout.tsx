@@ -43,7 +43,7 @@ export function DetailLayout({ main, side, sideFirst = false }: DetailLayoutProp
         display: 'flex',
         flexDirection: { xs: 'column', md: 'row' },
         gap: 3,
-        alignItems: 'flex-start',
+        alignItems: { xs: 'stretch', md: 'flex-start' },
       }}
     >
       {sideFirst && hasSide && sideColumn}

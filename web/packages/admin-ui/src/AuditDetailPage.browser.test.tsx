@@ -134,4 +134,34 @@ describe('AuditDetailPage layout in Chromium', () => {
     expect(sideBox.bottom).toBeLessThanOrEqual(mainBox.top + TOLERANCE)
     expectNoHorizontalOverflow()
   })
+
+  it('gives every main card the side column width at 390px wide when the record is short', async () => {
+    await page.viewport(390, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getRecord: () =>
+          Promise.resolve(
+            recordFixture({
+              action: 'settings.set',
+              object: 'ratelimit.limit',
+              detail: { key: 'ratelimit.limit' },
+            }),
+          ),
+      }),
+    )
+    renderWithProviders(
+      <AuditDetailPage id="rec-1" parentHref="/admin/audit" />,
+      { operations, language: 'zh-CN' },
+    )
+    await screen.findByRole('heading', { level: 1, name: /settings\.set/ })
+    await document.fonts.ready
+    const sideWidth = screen.getByRole('complementary').getBoundingClientRect().width
+    for (const name of [zhCN.auditDetail.summary, zhCN.auditDetail.detailTitle]) {
+      const width = screen.getByRole('region', { name }).getBoundingClientRect().width
+      expect(
+        Math.abs(width - sideWidth),
+        `the ${name} card is ${width}px wide beside a ${sideWidth}px side column`,
+      ).toBeLessThanOrEqual(TOLERANCE)
+    }
+  })
 })

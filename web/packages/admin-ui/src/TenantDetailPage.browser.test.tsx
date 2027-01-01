@@ -3,10 +3,14 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import Box from '@mui/material/Box'
+import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
 import { TenantDetailPage } from './TenantDetailPage.js'
+import { AdminRouteTableProvider } from './internal/route-table.js'
 import type { AdminTenant } from './operations.js'
+import type { AdminRoute } from './route.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
@@ -213,6 +217,74 @@ describe('TenantDetailPage layout in Chromium', () => {
           (textRect.top + textRect.height / 2),
       ),
     ).toBeLessThanOrEqual(2)
+  })
+})
+
+const RELATED_ROUTES: readonly AdminRoute[] = [
+  { id: 'permissions', path: '/admin/permissions', view: () => null },
+  { id: 'invitations', path: '/admin/invitations', view: () => null },
+]
+
+function SpacingProbe() {
+  const theme = useTheme()
+  return (
+    <Box
+      data-testid="spacing-probe"
+      sx={{ height: theme.spacing(3), position: 'absolute', visibility: 'hidden' }}
+    />
+  )
+}
+
+async function renderOperatorDetail(): Promise<void> {
+  attachSession(
+    createStepUpSession({
+      ...AUTHENTICATED_SNAPSHOT,
+      permissionSets: { system: ['tenant.manage'], tenant: null },
+    }),
+  )
+  const operations = createAdminOperations(
+    makeAdminBackend({
+      getTenant: () =>
+        Promise.resolve(
+          tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+        ),
+    }),
+  )
+  renderWithProviders(
+    <AdminRouteTableProvider routes={RELATED_ROUTES}>
+      <SpacingProbe />
+      <TenantDetailPage name="acme" parentHref="/admin/tenants" rootHref="/admin" />
+    </AdminRouteTableProvider>,
+    { operations, language: 'zh-CN' },
+  )
+  await screen.findAllByText('Acme')
+  await document.fonts.ready
+}
+
+describe('TenantDetailPage card spacing in Chromium', () => {
+  it('separates each stacked card from the next by the theme spacing at 390x844', async () => {
+    await page.viewport(390, 844)
+    await renderOperatorDetail()
+    const step = parseFloat(
+      getComputedStyle(screen.getByTestId('spacing-probe')).height,
+    )
+    expect(step).toBeGreaterThan(0)
+    const names = [
+      zhCN.tenantDetail.summary,
+      zhCN.tenantLifecycle.sectionTitle,
+      zhCN.tenantProfile.form.title,
+      zhCN.tenantDetail.related.title,
+    ]
+    const cards = names.map((name) => screen.getByRole('region', { name }))
+    for (let i = 0; i < cards.length - 1; i += 1) {
+      const gap =
+        cards[i + 1]!.getBoundingClientRect().top -
+        cards[i]!.getBoundingClientRect().bottom
+      expect(
+        Math.abs(gap - step),
+        `the gap from ${names[i]} to ${names[i + 1]} is ${gap}px`,
+      ).toBeLessThanOrEqual(0.5)
+    }
   })
 })
 

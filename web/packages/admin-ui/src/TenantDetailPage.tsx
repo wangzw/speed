@@ -296,9 +296,9 @@ export function TenantDetailPage({
       identityLabel(settled.owner_display_name, settled.owner_username) ??
       t('common.emptyValue')
     return (
-      <>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         {deleted && (
-          <Alert severity="info" sx={{ mb: 3 }}>
+          <Alert severity="info">
             {t('tenantDetail.tombstone', {
               name: displayNameOf(settled.display_name, settled.name),
               time: formatTime(settled.deleted_at ?? ''),
@@ -308,7 +308,6 @@ export function TenantDetailPage({
         <SectionCard
           ref={summaryFocus.sectionRef}
           title={t('tenantDetail.summary')}
-          sx={{ mb: 3 }}
         >
           <Box component="dl" sx={{ margin: 0 }}>
             <DefinitionRow label={t('tenantDetail.field.name')} value={settled.name} />
@@ -404,7 +403,7 @@ export function TenantDetailPage({
         )}
 
         {sections?.(settled)}
-      </>
+      </Box>
     )
   }
 
@@ -543,7 +542,6 @@ function TenantLifecycleCard({
     <SectionCard
       title={t('tenantLifecycle.sectionTitle')}
       description={t('tenantLifecycle.sectionDescription')}
-      sx={{ mb: 3 }}
     >
       <TenantLifecycleActions
         tenant={tenant}
@@ -582,7 +580,6 @@ function TenantProfileCard({ tenant }: { readonly tenant: AdminTenant }) {
     <SectionCard
       title={t('tenantProfile.form.title')}
       description={t('tenantProfile.form.description')}
-      sx={{ mb: 3 }}
     >
       <TenantProfileForm
         value={draft}
