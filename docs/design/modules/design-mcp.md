@@ -513,10 +513,12 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 ### 对宿主的要求
 
 - **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具（含 `tenants` 作用域与目标端点解析租户的 operation），命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；解析模块交付 `tenant.EndpointTenancy`，mcp 据它认出目标端点解析租户的操作。内建的 `header`、`subdomain` 与 `path` 都实现写入，但 `path` 只能替换配置的 `path-index` 段。`Start` 对每个租户寻址工具探测选定的 `Addresser`：路径不带租户段、而 `path` 取法会改写非租户段的工具（例如收件箱读取）从服务器去掉并写一行 Warn；部署要提供这些工具须选 `header` 或 `subdomain` 取法。调用这些工具的令牌要带限定租户：授权码的限定由用户在同意页选定；令牌交换与[服务密钥](../../glossary.md)得来的访问，限定在承接账户或[服务账户](../../glossary.md)所属的租户（见 [authn-authorize](authn/design-authn-authorize.md)、[authn-workload](authn/design-authn-workload.md) 与 [authn-serviceaccount](authn/design-authn-serviceaccount.md)）。
-- **服务器所在的端点受认证网关守卫。** MCP 客户端靠网关的 401 开始授权（REQ-programmatic-access-007）。本模块不核对这一条：不受守卫的端点上，不带凭据的请求也能列出工具，调用在重放时由目标端点拒绝。
+- **服务器所在的端点受认证网关守卫。** MCP 客户端靠网关的 401 开始授权（REQ-programmatic-access-007）。租户寻址工具的限定租户与订阅时告诉来源的账户取自这个网关认定的身份，工具调用的判定读目标端点的网关以同一凭据认定的身份。本模块不核对这一条：不受守卫的端点上，不带凭据的请求也能列出工具，不带凭据的工具调用照样重放。目标端点受守卫时，受保护的 operation 得到 401 的错误结果；目标端点也不受守卫时，受保护的 operation 照样执行，这是网关缺席时的 fail-open（见 [design-authn](authn/design-authn.md) 的非保证），不是本模块的缺陷。租户寻址的工具在 MCP 请求上取不到身份，以没有限定租户的错误结果拒绝。这样的装配不在本模块的契约之内。
+- **没有账户体系的宿主以自写的校验后端满足上一条，这是唯一受支持的形式。** 后端认领一个 `Authorization` 方案（例如 `Run`）或一个 cookie，声明非空的账户前缀，交出的身份以调用方所属的租户为限定租户（见 [authn-gate](authn/design-authn-gate.md) 的校验后端的接口与对宿主的要求）。重放保留 `Authorization` 与 `Cookie`，目标端点的网关核对同一凭据。调用方写在别的请求头里的标识，重放不去掉的照样到达目标端点的层与 handler，但到不了认证，不成为身份，也不建立租户。
 - **服务器挂在专用的端点上，MCP 才是单独的限流单元。** 服务器与导出的 operation 在同一个端点上时，工具调用与直接调用落进同一份计数（见限流的记账）。
 - **服务器所在的端点受配额层守卫，协议消息才受限。** 不受守卫时，只有重放在目标端点的配额层计数，`initialize`、`tools/list` 与没有走到重放的工具调用都不计数（见限流的记账）。
 - **服务器所在的端点不解析租户。** 端点上装了租户解析时，读不出租户名的 MCP 请求在到达本模块之前得到 404。重放的租户由目标端点解析，成员关系由目标端点的准入层核对。
+- **目标端点不由租户解析层守护时，本模块不给重放写租户。** operation 也不是 `tenants` 作用域时，工具不是租户寻址的，重放在目标端点的链上没有租户。宿主要让这样的请求属于某个租户，推荐把目标端点写进 `tenant.resolve.endpoints`，工具随之成为租户寻址的（单租户的装配见 [tenant](tenant/design-tenant.md) 对宿主的要求里没有账户体系的宿主一条）；不写进清单时，按 tenant 的请求路径上的进入取租户：取自网关认定的身份的限定租户，不取调用方写在请求头里的值。
 - **所在监听把服务器的路径交给点名的端点。** 服务器路径的字面前导路径落在该端点的认领之下，例如 `/mcp/agent` 落在认领 `/mcp` 之下；不满足时入口模块的 `Serve` 以 `http.ErrUnclaimedRoute` 终止启动（见 [http](http/design-http.md) 的分派 handler）。
 - **服务器的 URL 是受众之内的地址。** 客户端以服务器的 URL 作 `resource`，地址不在 `authn.token.audience` 之内时，授权端点答 `invalid_target`；规则见 [authn-token](authn/design-authn-token.md) 的 grant 登记点。
 - **MCP 服务器所在监听的写出时限长于最慢的工具调用。** 工具调用阻塞到重放应答为止，受该监听的 `write-timeout` 约束。重放是进程内调用，不经目标监听的套接字级写出时限（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
