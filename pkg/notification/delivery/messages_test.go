@@ -47,8 +47,20 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 	if len(items) != 5 {
 		t.Fatalf("the module declares %d settings, want 5", len(items))
 	}
+	bounds := map[string][2]int{
+		perRecipientHourlyKey:   {minPerRecipientHourly, maxPerRecipientHourly},
+		perRecipientDailyKey:    {minPerRecipientDaily, maxPerRecipientDaily},
+		globalHourlyKey:         {minGlobalHourly, maxGlobalHourly},
+		tenantDistinctHourlyKey: {minTenantDistinctHourly, maxTenantDistinctHourly},
+		attemptHourlyKey:        {minAttemptHourly, maxAttemptHourly},
+	}
 	for key, item := range items {
 		full := ModuleName + "." + key
+		lo, hi := item.Domain.Bounds()
+		if item.Domain.Kind() != settings.RuleIntegersBetween || lo != bounds[key][0] || hi != bounds[key][1] {
+			t.Errorf("%s declares the rule %q with bounds (%v, %v), want %q from %d to %d",
+				full, item.Domain.Kind(), lo, hi, settings.RuleIntegersBetween, bounds[key][0], bounds[key][1])
+		}
 		if item.Control != settings.ControlNone || len(item.Options) != 0 {
 			t.Errorf("%s declares a control or options, want none", full)
 		}
