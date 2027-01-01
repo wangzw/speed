@@ -312,7 +312,7 @@ func (q *queue) start(ctx context.Context) {
 
 	go func() {
 		var wg sync.WaitGroup
-		for i := 0; i < workers; i++ {
+		for range workers {
 			wg.Add(1)
 			w := &worker{token: newToken()}
 			go func() {
