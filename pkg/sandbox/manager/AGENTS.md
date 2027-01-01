@@ -286,12 +286,13 @@ another area does not collide with it.
   returns `io.EOF`; otherwise the classified call error. `Close` cancels the
   call, waits for the goroutine and is idempotent. The context given to
   `Output` and `ReadFile` must stay valid until the reader is closed.
-- **`Output`'s `Offset()` never blocks.** It is the offset of the first
-  buffered byte, else of the next received data frame (so a jump is visible
-  before the `Read`), else the end of what was delivered, starting from the
-  requested offset. An offset past the delivered end is a jump to the first
-  retained byte and is not an error; a backward offset is malformed. A
-  `Read` never merges bytes across a jump. A data frame without bytes moves
+- **`Output`'s `Offset()` never blocks.** It changes only in `Read` and never
+  reads a frame ahead: it is the offset of the first buffered byte, else the
+  end of what was delivered, starting from the requested offset. An offset
+  past the delivered end is a jump to the first retained byte and is not an
+  error; a backward offset is malformed. A `Read` delivers the bytes of one
+  data frame at most and never merges bytes across a jump, so the n bytes of
+  one `Read` start at `Offset() - n`. A data frame without bytes moves
   the position to its offset, which is how the supervisor reports that the
   end of the stream jumped to the total length; `Offset()` never decreases.
   A stream that ends without an end frame returns an error wrapping

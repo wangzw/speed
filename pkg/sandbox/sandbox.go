@@ -373,9 +373,14 @@ const (
 	Stderr Stream = "stderr"
 )
 
-// OutputReader returns the bytes of one stream. Offset is the offset in the
-// whole stream of the first byte the next Read returns; when it is ahead of
-// the position last read, the output in between has been deleted.
+// OutputReader returns the bytes of one stream. The bytes one Read returns are
+// contiguous in the stream and never span a gap. Offset is the position
+// reading has reached: the requested offset at first, then just past the last
+// byte returned or past deleted output a Read skipped. It changes only in
+// Read, never decreases and does not block. After a Read returns n bytes they
+// start at Offset() - n; a start ahead of the earlier Offset means the output
+// in between has been deleted, and after Read returns io.EOF, an Offset past
+// the last byte returned means the end of the stream has been deleted.
 type OutputReader interface {
 	io.ReadCloser
 	Offset() int64

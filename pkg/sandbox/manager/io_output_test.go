@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/vislake/speed/pkg/core/coretest"
@@ -171,57 +172,98 @@ func TestOutputHeaderAndEOF(t *testing.T) {
 	}
 }
 
-// TestOutputOffsetJump checks that when the supervisor's first or a later
-// frame starts beyond the position, the reader jumps its offset to the
-// frame's offset and returns the bytes from there.
-func TestOutputOffsetJump(t *testing.T) {
+// TestOutputReadStartsAtOffsetMinusN checks that the n bytes a Read returns
+// start at Offset() - n even when the frame after a gap has already arrived,
+// and that Offset never decreases, following or not.
+func TestOutputReadStartsAtOffsetMinusN(t *testing.T) {
+	type read struct {
+		data  string // empty for the Read that returns io.EOF
+		start int64  // Offset() - len(data) after the Read
+	}
+	gapped := []ioOutputChunk{{0, "ab"}, {10, "cd"}}
 	tests := []struct {
-		name    string
-		offset  int64
-		chunks  []ioOutputChunk
-		reads   []string
-		offsets []int64 // Offset() before each read, once the frame has arrived
+		name   string
+		offset int64
+		chunks []ioOutputChunk
+		size   int // the buffer each Read is given
+		reads  []read
 	}{
 		{
-			name:    "after the first frame",
-			chunks:  []ioOutputChunk{{0, "ab"}, {10, "cd"}},
-			reads:   []string{"ab", "cd"},
-			offsets: []int64{0, 10},
+			name:   "earliest output removed",
+			offset: 3,
+			chunks: []ioOutputChunk{{7, "xy"}, {20, "w"}},
+			size:   64,
+			reads:  []read{{"xy", 7}, {"w", 20}, {"", 21}},
 		},
 		{
-			name:    "before the first frame",
-			offset:  3,
-			chunks:  []ioOutputChunk{{7, "xy"}},
-			reads:   []string{"xy"},
-			offsets: []int64{7},
+			name:   "new bytes dropped while reading",
+			chunks: gapped,
+			size:   64,
+			reads:  []read{{"ab", 0}, {"cd", 10}, {"", 12}},
+		},
+		{
+			name:   "new bytes dropped, read a byte at a time",
+			chunks: gapped,
+			size:   1,
+			reads:  []read{{"a", 0}, {"b", 1}, {"c", 10}, {"d", 11}, {"", 12}},
+		},
+		{
+			name:   "tail of the stream removed",
+			chunks: []ioOutputChunk{{0, "abc"}, {10, ""}},
+			size:   64,
+			reads:  []read{{"abc", 0}, {"", 10}},
 		},
 	}
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			forEachEngine(t, func(t *testing.T, e engine) {
-				f := ioNewOutputFixture(t, e, ioOutputChunks(tc.chunks...))
-				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout, Offset: tc.offset})
-				if err != nil {
-					t.Fatalf("Output: %v", err)
-				}
-				defer r.Close()
-				buf := make([]byte, 64)
-				for i, want := range tc.reads {
-					ioEventually(t, "the offset of the next frame", func() bool { return r.Offset() == tc.offsets[i] })
-					n, err := r.Read(buf)
-					if err != nil || string(buf[:n]) != want {
-						t.Fatalf("read %d = %q, %v; want %q", i, buf[:n], err, want)
-					}
-				}
-				last := tc.chunks[len(tc.chunks)-1]
-				if got, want := r.Offset(), last.offset+int64(len(last.data)); got != want {
-					t.Errorf("Offset after the last byte = %d, want %d", got, want)
-				}
-				if _, err := r.Read(buf); !errors.Is(err, io.EOF) {
-					t.Errorf("final Read = %v, want io.EOF", err)
-				}
+		for _, mode := range []struct {
+			name   string
+			follow bool
+		}{{"without follow", false}, {"following", true}} {
+			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+				forEachEngine(t, func(t *testing.T, e engine) {
+					f := ioNewOutputFixture(t, e, ioOutputChunks(tc.chunks...))
+					synctest.Test(t, func(t *testing.T) {
+						ctx, cancel := context.WithCancel(f.ctx)
+						defer cancel()
+						q := sandbox.OutputQuery{Stream: sandbox.Stdout, Offset: tc.offset, Follow: mode.follow}
+						r, err := f.tm.m.Output(ctx, "cmd-1", q)
+						if err != nil {
+							t.Fatalf("Output: %v", err)
+						}
+						defer r.Close()
+
+						// Wait lets the next frame reach Recv before each Offset,
+						// so an Offset that reads ahead is caught every time.
+						synctest.Wait()
+						last := r.Offset()
+						if last != tc.offset {
+							t.Errorf("Offset before the first Read = %d, want the requested %d", last, tc.offset)
+						}
+						buf := make([]byte, tc.size)
+						for i, want := range tc.reads {
+							n, err := r.Read(buf)
+							synctest.Wait()
+							off := r.Offset()
+							if off < last {
+								t.Errorf("Offset = %d after read %d, after it returned %d", off, i, last)
+							}
+							last = off
+							if want.data == "" {
+								if n != 0 || !errors.Is(err, io.EOF) {
+									t.Fatalf("read %d = %q, %v; want io.EOF", i, buf[:n], err)
+								}
+							} else if err != nil || string(buf[:n]) != want.data {
+								t.Fatalf("read %d = %q, %v; want %q", i, buf[:n], err, want.data)
+							}
+							if got := off - int64(n); got != want.start {
+								t.Errorf("read %d returned %q with Offset %d: it starts at %d by Offset() - n, want %d",
+									i, buf[:n], off, got, want.start)
+							}
+						}
+					})
+				})
 			})
-		})
+		}
 	}
 }
 
@@ -276,8 +318,9 @@ func TestOutputEmptyFrameMovesOffset(t *testing.T) {
 	}
 }
 
-// TestOutputOffsetNeverDecreases checks that Offset never returns less than it
-// returned before, across a read ahead of a frame, the next Read and Close.
+// TestOutputOffsetNeverDecreases checks that Offset moves only in Read, not for
+// a frame that arrives ahead of it, stays at the end of the delivered bytes
+// after Close, and never decreases.
 func TestOutputOffsetNeverDecreases(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -307,38 +350,48 @@ func TestOutputOffsetNeverDecreases(t *testing.T) {
 					}
 				}
 				f := ioNewOutputFixture(t, e, script)
-				r, err := f.tm.m.Output(f.ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
-				if err != nil {
-					t.Fatalf("Output: %v", err)
-				}
-				defer r.Close()
-				var last int64
-				offset := func() int64 {
-					t.Helper()
-					off := r.Offset()
-					if off < last {
-						t.Fatalf("Offset = %d after it returned %d", off, last)
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(f.ctx)
+					defer cancel()
+					r, err := f.tm.m.Output(ctx, "cmd-1", sandbox.OutputQuery{Stream: sandbox.Stdout})
+					if err != nil {
+						t.Fatalf("Output: %v", err)
 					}
-					last = off
-					return off
-				}
-				buf := make([]byte, 64)
-				offset()
-				if n, err := r.Read(buf); err != nil || string(buf[:n]) != "abc" {
-					t.Fatalf("Read = %q, %v; want abc", buf[:n], err)
-				}
-				offset()
-				ioEventually(t, "the offset of the next frame", func() bool { return offset() == 10 })
-				if tc.hold {
-					if err := r.Close(); err != nil {
-						t.Fatalf("Close: %v", err)
+					defer r.Close()
+					var last int64
+					offset := func() int64 {
+						t.Helper()
+						off := r.Offset()
+						if off < last {
+							t.Fatalf("Offset = %d after it returned %d", off, last)
+						}
+						last = off
+						return off
 					}
-				} else if _, err := r.Read(buf); !errors.Is(err, io.EOF) {
-					t.Fatalf("final Read = %v, want io.EOF", err)
-				}
-				if off := offset(); off != 10 {
-					t.Errorf("Offset at the end = %d, want 10", off)
-				}
+					buf := make([]byte, 64)
+					offset()
+					if n, err := r.Read(buf); err != nil || string(buf[:n]) != "abc" {
+						t.Fatalf("Read = %q, %v; want abc", buf[:n], err)
+					}
+					synctest.Wait()
+					if off := offset(); off != 3 {
+						t.Errorf("Offset with the next frame waiting in Recv = %d, want 3, the end of the bytes read", off)
+					}
+					want := int64(3)
+					if tc.hold {
+						if err := r.Close(); err != nil {
+							t.Fatalf("Close: %v", err)
+						}
+					} else {
+						if _, err := r.Read(buf); !errors.Is(err, io.EOF) {
+							t.Fatalf("final Read = %v, want io.EOF", err)
+						}
+						want = 10
+					}
+					if off := offset(); off != want {
+						t.Errorf("Offset at the end = %d, want %d", off, want)
+					}
+				})
 			})
 		})
 	}

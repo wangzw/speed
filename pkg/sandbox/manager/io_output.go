@@ -81,18 +81,17 @@ func (m *manager) Output(ctx context.Context, commandID string, q sandbox.Output
 	return reader, nil
 }
 
-// ioOutputReader reads one output stream. pos is the offset of the next byte
-// Read delivers, which is the first byte of buf while buf is not empty.
+// ioOutputReader reads one output stream. pos is the position reading has
+// reached, which is the offset of the first byte of buf while buf is not empty.
 type ioOutputReader struct {
 	m      *manager
 	sb     sandboxRow
 	stream *ioStream
 	follow bool
 
-	buf     []byte
-	pos     int64
-	pending *frame // received by Offset, not yet processed by Read
-	err     error  // the sticky end of the stream
+	buf []byte
+	pos int64
+	err error // the sticky end of the stream
 
 	closed   atomic.Bool
 	stop     chan struct{}
@@ -115,7 +114,7 @@ func (r *ioOutputReader) Read(p []byte) (int, error) {
 		if len(p) == 0 {
 			return 0, nil
 		}
-		f, err := r.pull()
+		f, err := r.stream.next()
 		if err != nil {
 			r.finish(err)
 			return 0, err
@@ -129,14 +128,6 @@ func (r *ioOutputReader) Read(p []byte) (int, error) {
 	r.buf = r.buf[n:]
 	r.pos += int64(n)
 	return n, nil
-}
-
-func (r *ioOutputReader) pull() (frame, error) {
-	if f := r.pending; f != nil {
-		r.pending = nil
-		return *f, nil
-	}
-	return r.stream.next()
 }
 
 // accept validates a response frame and makes its bytes the buffer. A frame
@@ -156,33 +147,10 @@ func (r *ioOutputReader) accept(f frame) error {
 	return nil
 }
 
-// Offset returns the stream offset of the next byte Read delivers. It does not
-// block: a gap in front of a frame that has not arrived yet shows only after
-// the bytes before it are read. A data frame received ahead of Read moves the
-// position to its offset, so the value never decreases.
+// Offset returns the position reading has reached. It does not block and
+// changes only in Read: after a Read that returns n bytes, they start at
+// Offset() - n.
 func (r *ioOutputReader) Offset() int64 {
-	if len(r.buf) > 0 || r.err != nil || r.closed.Load() {
-		return r.pos
-	}
-	if r.pending == nil {
-		select {
-		case f, ok := <-r.stream.frames:
-			if !ok {
-				return r.pos
-			}
-			r.pending = &f
-		default:
-			return r.pos
-		}
-	}
-	if r.pending.Kind == byte(wire.KindData) {
-		if offset, data, err := wire.DecodeOutputChunk(r.pending.Payload); err == nil && offset >= r.pos {
-			r.pos = offset
-			if len(data) == 0 {
-				r.pending = nil
-			}
-		}
-	}
 	return r.pos
 }
 
