@@ -282,6 +282,7 @@ function tokensToThemeOptions(
     success: roleOptions(tokens.color.semantic.success, mode, neutral),
     grey: neutralAsGrey(neutral),
     ...surfaceSlots,
+    ...(tokens.color.action === undefined ? {} : { action: { ...tokens.color.action[mode] } }),
   }
   return {
     palette,

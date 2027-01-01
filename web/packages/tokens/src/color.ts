@@ -91,6 +91,18 @@ export interface ColorTokens {
    * neutral 700 and the divider and table-row rules to a text-ink alpha.
    */
   readonly dividerDark?: string
+  /**
+   * An unavailable control's colors, a pair per color mode: `disabled` for
+   * its text, icon and outline, `disabledBackground` for a contained fill.
+   * The default tree gives both modes; an override replaces the whole pair
+   * set, and a tree without it keeps MUI's disabled colors.
+   */
+  readonly action?: {
+    readonly [Mode in 'light' | 'dark']: {
+      readonly disabled: string
+      readonly disabledBackground: string
+    }
+  }
 }
 
 export const colorTokens: ColorTokens = {
@@ -176,4 +188,16 @@ export const colorTokens: ColorTokens = {
     paper: '#FFFFFF',
   },
   divider: '#D5DBD2',
+  // Each mode's body ink, thinned: the outline and label stay at 3:1 on every
+  // shipped preset's surfaces and on the fill.
+  action: {
+    light: {
+      disabled: 'rgba(28, 39, 54, 0.58)',
+      disabledBackground: 'rgba(28, 39, 54, 0.12)',
+    },
+    dark: {
+      disabled: 'rgba(230, 232, 227, 0.52)',
+      disabledBackground: 'rgba(230, 232, 227, 0.12)',
+    },
+  },
 }

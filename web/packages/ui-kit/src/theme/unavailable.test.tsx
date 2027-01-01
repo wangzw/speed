@@ -3,19 +3,36 @@ import { describe, expect, it } from 'vitest'
 import type { ReactNode } from 'react'
 import { render, screen } from '@testing-library/react'
 import { ThemeProvider } from '@mui/material/styles'
-import Button, { buttonClasses } from '@mui/material/Button'
+import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import IconButton from '@mui/material/IconButton'
 import ListItemButton from '@mui/material/ListItemButton'
 import Switch from '@mui/material/Switch'
 import { alpha, lighten } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
+import { defaultThemePreset, glassThemePreset } from '@speed/theme-presets'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
 import { mergeThemeComponents } from './surface.js'
 import { touchFloorComponents } from './touch-floor.js'
 import { unavailableComponents } from './unavailable.js'
 import { POINTER_COARSE_QUERY, TOUCH_TARGET_MIN_PX } from '../internal/pointer.js'
+import { compositeOver, contrastRatio, parseRgba } from '../../test-utils/color.js'
+import type { Rgb } from '../../test-utils/color.js'
+
+/** A CSS color as jsdom computes it. */
+function normalized(color: string): string {
+  const probe = document.createElement('span')
+  probe.style.color = color
+  document.body.appendChild(probe)
+  const computed = getComputedStyle(probe).color
+  probe.remove()
+  return computed
+}
+
+function rgbOf(color: string): Rgb {
+  return parseRgba(normalized(color)).rgb
+}
 
 interface FlatRule {
   readonly selector: string
@@ -86,6 +103,32 @@ function rulesMatching(
 
 function renderTheme(theme: Theme, node: ReactNode) {
   return render(<ThemeProvider theme={theme}>{node}</ThemeProvider>)
+}
+
+/**
+ * Expects the disabled switch face under `root`: the track's translucency
+ * folded into a fill of `trackColor`, and a ring in the disabled ink around
+ * the track and the thumb.
+ */
+function expectDisabledSwitchFace(theme: Theme, root: Element, trackColor: string) {
+  const { action, mode } = theme.palette
+  const rules = flatRules(emittedStyleText()).filter(
+    (rule) =>
+      rule.selector.includes('[aria-disabled="true"]') || rule.selector.includes('.Mui-disabled'),
+  )
+  const track = rulesMatching(root.querySelector('.MuiSwitch-track') as Element, rules)
+  const thumb = rulesMatching(root.querySelector('.MuiSwitch-thumb') as Element, rules)
+  const trackFill = alpha(trackColor, mode === 'light' ? 0.12 : 0.2)
+  expect(track.some((rule) => declares(rule, 'opacity', '1'))).toBe(true)
+  expect(track.some((rule) => declares(rule, 'background-color', trackFill))).toBe(true)
+  expect(
+    track.some((rule) => declares(rule, 'box-shadow', `inset 0 0 0 1px ${action.disabled}`)),
+  ).toBe(true)
+  expect(
+    thumb.some((rule) =>
+      declares(rule, 'box-shadow', `${theme.shadows[1]}, 0 0 0 1px ${action.disabled}`),
+    ),
+  ).toBe(true)
 }
 
 describe('theme unavailable appearance', () => {
@@ -179,9 +222,14 @@ describe('theme unavailable appearance', () => {
     }
   })
 
-  for (const mode of ['light', 'dark'] as const) {
-    it(`keeps an unavailable error button in its role colour, faded to the disabled opacity, in ${mode} mode`, () => {
-      const { theme } = createAppTheme(undefined, undefined, mode)
+  for (const [preset, mode] of [
+    [defaultThemePreset, 'light'],
+    [defaultThemePreset, 'dark'],
+    [glassThemePreset, 'light'],
+    [glassThemePreset, 'dark'],
+  ] as const) {
+    it(`keeps an unavailable error button in its role colour with its label at 3:1 (${preset.id}, ${mode})`, () => {
+      const { theme } = createAppTheme(preset.tokens, undefined, mode)
       renderTheme(
         theme,
         <>
@@ -191,58 +239,37 @@ describe('theme unavailable appearance', () => {
           <Button color="error" variant="outlined" aria-disabled="true">
             danger outlined
           </Button>
+          <Button color="error" aria-disabled="true">
+            danger text
+          </Button>
           <Button variant="contained" aria-disabled="true">
             primary contained
           </Button>
-          <Button variant="outlined" aria-disabled="true">
-            primary outlined
-          </Button>
-          <span data-testid="contrast-text" style={{ color: theme.palette.error.contrastText }} />
-          <span
-            data-testid="faded-error"
-            style={{
-              color: alpha(
-                theme.palette.error.main,
-                theme.palette.action.disabledOpacity,
-              ),
-            }}
-          />
         </>,
       )
-      const { error, action } = theme.palette
-      const faded = alpha(error.main, action.disabledOpacity)
-      const probe = (id: string) => getComputedStyle(screen.getByTestId(id)).color
-      expect(probe('contrast-text')).not.toBe(probe('faded-error'))
-      expect(
-        getComputedStyle(screen.getByRole('button', { name: 'danger contained' }))
-          .color,
-      ).toBe(probe('contrast-text'))
-      expect(
-        getComputedStyle(screen.getByRole('button', { name: 'danger outlined' }))
-          .color,
-      ).toBe(probe('faded-error'))
-      const rules = unavailableRules()
-      const roleRules = (name: string) =>
-        rulesMatching(screen.getByRole('button', { name }), rules).filter(
-          (rule) => rule.selector.includes(`.${buttonClasses.colorError}`),
-        )
+      const container = theme.surface.container
+      const surface = rgbOf(container.solidFill ?? container.fill)
+      const errorRgb = rgbOf(theme.palette.error.main)
+      const face = (name: string) => getComputedStyle(screen.getByRole('button', { name }))
 
-      const contained = roleRules('danger contained')
-      expect(
-        contained.some((rule) => declares(rule, 'background-color', faded)),
-      ).toBe(true)
-      expect(
-        contained.some((rule) => declares(rule, 'color', error.contrastText)),
-      ).toBe(true)
+      const contained = face('danger contained')
+      const fill = parseRgba(contained.backgroundColor)
+      const label = parseRgba(contained.color)
+      expect(fill.rgb).toEqual(errorRgb)
+      expect(label.rgb).toEqual(errorRgb)
+      expect(fill.alpha).toBeLessThan(label.alpha)
+      const filled = compositeOver(fill, surface)
+      expect(contrastRatio(compositeOver(label, filled), filled)).toBeGreaterThanOrEqual(3)
 
-      const outlined = roleRules('danger outlined')
-      expect(
-        outlined.some((rule) => declares(rule, 'border', `1px solid ${faded}`)),
-      ).toBe(true)
-      expect(outlined.some((rule) => declares(rule, 'color', faded))).toBe(true)
-
-      expect(roleRules('primary contained')).toEqual([])
-      expect(roleRules('primary outlined')).toEqual([])
+      for (const name of ['danger outlined', 'danger text']) {
+        const ink = parseRgba(face(name).color)
+        expect(ink.rgb, name).toEqual(errorRgb)
+        expect(contrastRatio(compositeOver(ink, surface), surface), name).toBeGreaterThanOrEqual(3)
+      }
+      expect(face('danger outlined').borderTopColor).toBe(face('danger outlined').color)
+      expect(face('primary contained').backgroundColor).toBe(
+        normalized(theme.palette.action.disabledBackground),
+      )
     })
   }
 
@@ -363,11 +390,7 @@ describe('theme unavailable appearance', () => {
         declares(rule, 'color', grey[100]),
       ),
     ).toBe(true)
-    expect(
-      rulesMatching(track as Element, rules).some((rule) =>
-        declares(rule, 'opacity', '0.12'),
-      ),
-    ).toBe(true)
+    expectDisabledSwitchFace(theme, switchRoot as Element, theme.palette.common.black)
     expect(
       declares(
         rulesForClass(switchBase as Element, rules).find((rule) =>
@@ -391,7 +414,30 @@ describe('theme unavailable appearance', () => {
         declares(rule, 'color', lighten(theme.palette.primary.main, 0.62)),
       ),
     ).toBe(true)
+    expectDisabledSwitchFace(theme, checkedRoot as Element, theme.palette.primary.main)
   })
+
+  for (const mode of ['light', 'dark'] as const) {
+    it(`paints the same disabled switch face on a natively disabled switch (${mode})`, () => {
+      const { theme } = createAppTheme(undefined, undefined, mode)
+      renderTheme(
+        theme,
+        <>
+          <Switch disabled slotProps={{ input: { 'aria-label': 'disabled switch' } }} />
+          <Switch
+            disabled
+            defaultChecked
+            slotProps={{ input: { 'aria-label': 'disabled checked switch' } }}
+          />
+        </>,
+      )
+      const root = (name: string) =>
+        screen.getByRole('switch', { name }).closest('.MuiSwitch-root') as Element
+      const { common, primary } = theme.palette
+      expectDisabledSwitchFace(theme, root('disabled switch'), mode === 'light' ? common.black : common.white)
+      expectDisabledSwitchFace(theme, root('disabled checked switch'), primary.main)
+    })
+  }
 
   it('reads the dark mode disabled tones from the dark end of the ramp', () => {
     const { theme } = createAppTheme(undefined, undefined, 'dark')
@@ -414,18 +460,13 @@ describe('theme unavailable appearance', () => {
     })
     const switchRoot = switchInput.closest('.MuiSwitch-root')
     const thumb = (switchRoot as Element).querySelector('.MuiSwitch-thumb')
-    const track = (switchRoot as Element).querySelector('.MuiSwitch-track')
 
     expect(
       rulesMatching(thumb as Element, rules).some((rule) =>
         declares(rule, 'color', theme.palette.grey[600]),
       ),
     ).toBe(true)
-    expect(
-      rulesMatching(track as Element, rules).some((rule) =>
-        declares(rule, 'opacity', '0.2'),
-      ),
-    ).toBe(true)
+    expectDisabledSwitchFace(theme, switchRoot as Element, theme.palette.common.white)
   })
 
   it('keeps the touch-target floor composed at the same component slots', () => {

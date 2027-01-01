@@ -236,6 +236,27 @@ describe('createAppTheme color modes', () => {
       divider,
     )
   })
+
+  it("maps the mode's disabled colors onto palette.action and keeps MUI's disabled opacity", () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { action } = createAppTheme(undefined, undefined, mode).theme.palette
+      expect(action.disabled, mode).toBe(defaultTokens.color.action?.[mode].disabled)
+      expect(action.disabledBackground, mode).toBe(
+        defaultTokens.color.action?.[mode].disabledBackground,
+      )
+      expect(action.disabledOpacity, mode).toBe(0.38)
+    }
+    const dark = { disabled: 'rgba(255, 255, 255, 0.6)', disabledBackground: 'rgba(255, 255, 255, 0.1)' }
+    const override = {
+      color: {
+        action: {
+          light: { disabled: 'rgba(0, 0, 0, 0.6)', disabledBackground: 'rgba(0, 0, 0, 0.1)' },
+          dark,
+        },
+      },
+    }
+    expect(createAppTheme(override, undefined, 'dark').theme.palette.action).toMatchObject(dark)
+  })
 })
 
 function relativeLuminance(hex: string): number {

@@ -951,6 +951,9 @@ describe('contrast', () => {
     'success',
   ] as const
 
+  /** The surfaces a contained control sits on; menus, popovers, tooltips and table heads carry none. */
+  const CONTAINED_CONTROL_HOSTS = ['page', 'container', 'nested card', 'dialog and temporary drawer']
+
   /** The worst contrast of `color` on what the theme paints, MUI's dark elevation tint included where it is kept. */
   function worstOn(tokens: SpeedTokens, mode: ColorMode, color: string): number {
     const ratios = paintedSurfaces(tokens, mode).flatMap((surface) =>
@@ -1014,6 +1017,28 @@ describe('contrast', () => {
           worstOn(tokens, mode, semanticText(tokens, mode, 'primary')),
           `${preset.id}: ${mode} mode focus ring`,
         ).toBeGreaterThanOrEqual(3)
+      }
+    })
+
+    it(`${preset.id} keeps the disabled ink at 3:1 on every surface, and on the fill where contained controls sit`, () => {
+      const tokens = deepMerge(defaultTokens, preset.tokens)
+      for (const mode of ['light', 'dark'] as const) {
+        const action = tokens.color.action?.[mode]
+        expect(action, `${preset.id}: ${mode} mode disabled colors`).toBeDefined()
+        const ink = parseColor(action?.disabled ?? '')
+        const fill = parseColor(action?.disabledBackground ?? '')
+        for (const surface of paintedSurfaces(tokens, mode)) {
+          for (const body of surface.bodies) {
+            const label = `${preset.id}: ${mode} mode, ${surface.label} at ${JSON.stringify(body)}`
+            expect(contrastRatio(compositeRgba(ink, body), body), `${label}, ink`).toBeGreaterThanOrEqual(3)
+            if (!CONTAINED_CONTROL_HOSTS.includes(surface.label)) continue
+            const filled = compositeRgba(fill, body)
+            expect(
+              contrastRatio(compositeRgba(ink, filled), filled),
+              `${label}, ink on the fill`,
+            ).toBeGreaterThanOrEqual(3)
+          }
+        }
       }
     })
   }

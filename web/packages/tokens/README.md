@@ -9,7 +9,7 @@ theme factory, apps that need raw values) import data and types only.
 
 | Module | Section of the token tree |
 |---|---|
-| `color.ts` | Semantic palette (6 roles x main/light/dark/contrastText, each with an optional `lightDark`), neutral ramp (warm grey-green, 50..950) and the optional dark-mode `neutralDark` ramp, text/background/divider, optional `dividerDark` |
+| `color.ts` | Semantic palette (6 roles x main/light/dark/contrastText, each with an optional `lightDark`), neutral ramp (warm grey-green, 50..950) and the optional dark-mode `neutralDark` ramp, text/background/divider, optional `dividerDark`, and the optional `action` pair per mode (`disabled`, `disabledBackground`) the default tree fills |
 | `typography.ts` | Font families (Latin-first stacks ending in CJK-capable fallbacks), font sizes 12..48px, weights, line heights, letter spacing |
 | `spacing.ts` | Spacing unit (8px base) |
 | `shape.ts` | Border radius (single 8px value) |

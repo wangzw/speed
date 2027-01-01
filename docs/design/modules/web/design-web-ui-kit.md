@@ -311,6 +311,7 @@ sequenceDiagram
 | `color.semantic.<角色>` | `palette.<角色>` | 浅色模式逐键：`main`/`light`/`dark`/`contrastText` 取 token 值；深色模式 `main` 与 `light` 取该角色的 `lightDark`（缺席时为 `light`）、`contrastText` 取深色色阶 900、`dark` 取该色调向白色混入 20%（MUI 的悬停填充） |
 | `color.neutral`/`neutralDark` | `palette.grey` | 浅色读 `neutral`，深色读 `neutralDark`（缺席时为 `neutral`）；数值步按号映射；A 系列别名复用同号步；无 MUI 槽的色阶只在 token 里 |
 | `color.text`/`background`/`divider`/`dividerDark` | `palette.text`/`background`/`divider` | 浅色模式 `text` 与 `background` 同名槽直接映射，深色模式取深色色阶（正文 50、300、500，背景 900、800）；MUI 没有 `dividerDark` 槽，浅色的 `palette.divider` 取 `divider`，深色的 `palette.divider` 取 `dividerDark`，缺席时取深色色阶 700；分隔线与表格行线的规则色另见分隔线一节 |
+| `color.action` | `palette.action.disabled`、`disabledBackground` | 按活动模式取对应的一对；`disabledOpacity` 保留 MUI 的取值；合并树里没有它时保留 MUI 的禁用色 |
 | `typography.fontFamily.sans` | `typography.fontFamily` | 直接 |
 | `typography.fontFamily.mono` | `typography.fontFamilyMono` | MUI 主题没有等宽槽，经 `@mui/material/styles` 的模块扩充新增；工厂总会填入，主题选项里可选，取值方式与 `fontFamily` 相同（含 `sx` 回调） |
 | `typography` 字号/字重 | `typography` 排版角色 | 标题角色取大字号、紧行高、半粗；副标题与正文角色取相应字号、常规行高、中/常规字重；按钮、说明文字、上划线各自成角色；字号换算为以 16px 为基的 rem；**大写变换按变体区分**：实心与描边按钮保留组件库的缺省大写变换（它们是按钮外观），文本按钮按语言包原样大小写呈现（它们是链接式动作，如“创建账户”“忘记口令”） |
@@ -413,11 +414,11 @@ sequenceDiagram
 
 **程序落点不画轮廓。** 焦点由程序交给不可操作的落点时，落点不画轮廓，浏览器缺省的焦点轮廓同样压下。这类落点是带 `tabindex="-1"`、不进 Tab 序列的非交互元素：整页替换后的一级标题或 `main`，写入移除发起控件后交给的控件组容器或节标题，宿主的分支容器与确认提示。焦点交给它们是为了让读屏从这里读起，键盘用户不在这里操作；而触发导航的往往是键盘，浏览器会把随后的程序焦点也当作键盘焦点画出轮廓，看上去像渲染错误。规则落在页面基线里，只作用于非交互元素：以 `ButtonBase` 为根的控件与原生可交互元素即使带 `tabindex="-1"`（例如菜单里漫游焦点的条目），仍保留各自的焦点样式，以 `ButtonBase` 为根的照常显示统一焦点环。
 
-**不可用外观随 `aria-disabled` 出现。** 主题为 `MuiButton`、`MuiIconButton`、`MuiSwitch` 与 `MuiCheckbox` 在根元素或输入元素带 `aria-disabled="true"` 时给出与 `Mui-disabled` 相同的视觉，指针悬停不出现可点击的反馈；统一焦点环照常显示，不可用的控件被键盘聚焦时仍可见焦点位置。error 语义色的按钮不退成中性外观，保持 error 色并按 `palette.action.disabledOpacity` 淡化：`contained` 的填充取淡化后的 `error.main`、文字取 `error.contrastText`，`outlined` 的描边与文字取淡化后的 `error.main`。破坏性动作在前置条件满足之前因而仍看得出是破坏性的。
+**不可用外观随 `aria-disabled` 出现。** 主题为 `MuiButton`、`MuiIconButton`、`MuiSwitch` 与 `MuiCheckbox` 在根元素或输入元素带 `aria-disabled="true"` 时给出与 `Mui-disabled` 相同的视觉，指针悬停不出现可点击的反馈；统一焦点环照常显示，不可用的控件被键盘聚焦时仍可见焦点位置。中性的不可用外观读 `palette.action.disabled` 与 `disabledBackground`，二者来自 token 的 `color.action`。error 语义色的按钮不退成中性外观，保持 error 色：文字与 `outlined` 的描边取 alpha 0.76 的 `error.main`，`contained` 的填充取 alpha 0.16 的 `error.main`；默认与 `glass` 两种模式下，文字叠在填充上、落在 container 上不低于 3:1，与中性的不可用文字一样可读。破坏性动作在前置条件满足之前因而仍看得出是破坏性的。
 
 **输入框的静止描边取 `palette.text.secondary`。** MUI 默认以 23% 的前景色画描边，在本主题的表面上约为 2:1，低于 WCAG 1.4.11（[REF-wcag21](../../../references.md)）对“标识控件的边界”要求的 3:1。静止态因此改取 `palette.text.secondary`，在两种模式的每个表面角色上都超过 3:1；悬停与聚焦态分别由 MUI 改取 `text.primary` 与 `primary.main`，不受影响。项目覆写文字色时描边随之移动。
 
-**关闭态开关的边界同样取 `palette.text.secondary`。** MUI 的关闭态开关是浅色圆钮压在半透明的轨道上，浅色模式下白色圆钮落在白色卡片上，轨道约 2.7:1，`ascii` 这类没有投影的预设更低，达不到 WCAG 1.4.11 对“标识控件的边界”要求的 3:1。未选中且可用的开关因此在圆钮与轨道上各加一圈 1px 的边界，颜色取 `palette.text.secondary`，用 `box-shadow` 画，不改尺寸；轨道的透明度折进填色，边界不随透明度变淡，填色看起来不变。轨道的 `outline` 仍留给统一焦点环。选中态、不可用态不加这圈边界，外观不变。
+**关闭态开关的边界同样取 `palette.text.secondary`。** MUI 的关闭态开关是浅色圆钮压在半透明的轨道上，浅色模式下白色圆钮落在白色卡片上，轨道约 2.7:1，`ascii` 这类没有投影的预设更低，达不到 WCAG 1.4.11 对“标识控件的边界”要求的 3:1。未选中且可用的开关因此在圆钮与轨道上各加一圈 1px 的边界，颜色取 `palette.text.secondary`，用 `box-shadow` 画，不改尺寸；轨道的透明度折进填色，边界不随透明度变淡，填色看起来不变。轨道的 `outline` 仍留给统一焦点环。选中且可用的开关不加这圈边界。不可用的开关（原生禁用与带 `aria-disabled` 的同一外观）同样把轨道的透明度折进填色，浅色取前景色 12%、深色 20%，选中时换成该角色的 `main`；圆钮与轨道各加一圈 1px 边界，颜色取 `palette.action.disabled`，在每个表面上不低于 3:1，比可用态的 `text.secondary` 淡一档；圆钮的颜色沿用 MUI 的禁用色。
 
 **描边 Chip 的边界取 `currentColor`。** MUI 的描边 Chip 根以 `grey[400]`（浅色）或 `grey[700]`（深色）画 1px 边框，彩色角色改用主色的 70% 透明度；前者在预设的表面上低于 WCAG 1.4.11 对边界要求的 3:1。主题的 `MuiChip` 描边槽把 `borderColor` 设为 `currentColor`，描边与标签同色；标签色取 `palette.text.primary` 或语义角色的 `main`／`light`，预设的对比度测试保证它在每个表面角色上不低于 4.5:1，描边因此同时保持 3:1 以上的边界并随角色保留色相。
 
@@ -607,6 +608,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 统一焦点环 | 已实现 | `web/packages/ui-kit/src/theme/focus-ring.ts` `focusRingComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 输入框静止描边取 `text.secondary`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 关闭态开关的圆钮与轨道边界取 `text.secondary`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents` |
+| 禁用色取 token 的 `color.action`，不可用与原生禁用的开关共用一套外观 | 已实现 | `web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme`；`web/packages/ui-kit/src/theme/unavailable.ts` `unavailableComponents`；`web/packages/tokens/src/color.ts` `colorTokens` |
 | 描边 Chip 的边界取 `currentColor`（非文本 3:1） | 已实现 | `web/packages/ui-kit/src/theme/control-borders.ts` `controlBorderComponents` |
 | 降级动效 | 已实现 | `web/packages/ui-kit/src/theme/reduced-motion.ts` `reducedMotionComponents`、`REDUCED_MOTION_QUERY`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
 | 主题provider、本地化联动与颜色模式 | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`useAppThemeMode`、`AppThemeModeControl` |

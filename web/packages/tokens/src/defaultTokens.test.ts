@@ -345,6 +345,40 @@ describe('defaultTokens dark-mode color fields', () => {
   })
 })
 
+describe('defaultTokens disabled action colors', () => {
+  const RGBA = /^rgba\((\d+), (\d+), (\d+), (0?\.\d+)\)$/
+
+  it('gives both modes a translucent ink and a fill of the same ink, thinner', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const colors = defaultTokens.color.action?.[mode]
+      const ink = RGBA.exec(colors?.disabled ?? '')
+      const fill = RGBA.exec(colors?.disabledBackground ?? '')
+      expect(ink, `${mode} disabled`).not.toBeNull()
+      expect(fill, `${mode} disabledBackground`).not.toBeNull()
+      expect(fill?.slice(1, 4), mode).toEqual(ink?.slice(1, 4))
+      expect(Number(fill?.[4]), mode).toBeLessThan(Number(ink?.[4]))
+    }
+  })
+
+  it('accepts only a whole override, both modes with both colors', () => {
+    const action = {
+      light: { disabled: 'rgba(0, 0, 0, 0.6)', disabledBackground: 'rgba(0, 0, 0, 0.1)' },
+      dark: { disabled: 'rgba(255, 255, 255, 0.6)', disabledBackground: 'rgba(255, 255, 255, 0.1)' },
+    }
+    expect(deepMerge(defaultTokens, { color: { action } }).color.action).toEqual(action)
+    deepMerge(defaultTokens, {
+      // @ts-expect-error the disabled colors are replaced whole, like the canvas
+      color: { action: { light: action.light } },
+    })
+    deepMerge(defaultTokens, {
+      color: {
+        // @ts-expect-error each mode gives both colors
+        action: { light: { disabled: '#000000' }, dark: action.dark },
+      },
+    })
+  })
+})
+
 describe('defaultTokens light-mode contrast', () => {
   const roles = [
     'primary',

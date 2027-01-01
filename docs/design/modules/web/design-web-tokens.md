@@ -117,6 +117,7 @@ classDiagram
         +neutralDark NeutralScale
         +divider string
         +dividerDark string
+        +action 明暗各一对禁用色
     }
     class SemanticColor {
         +main string
@@ -163,7 +164,7 @@ classDiagram
 
 | 段 | 结构 |
 |---|---|
-| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText` 与可选的 `lightDark`：`main` 是浅色表面上的色调、`light` 是浅色调（浅色模式下提示组件的文字色与描边变体的描边由它派生）、`lightDark` 是深色模式的角色色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶，`neutralDark` 可选，是深色模式读取的色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}`，每种模式可另带光斑列表 `spots` |
+| `color` | `semantic` 为若干语义角色，每个角色带 `main`/`light`/`dark`/`contrastText` 与可选的 `lightDark`：`main` 是浅色表面上的色调、`light` 是浅色调（浅色模式下提示组件的文字色与描边变体的描边由它派生）、`lightDark` 是深色模式的角色色调、`dark` 是最深的一档、`contrastText` 是落在 `main` 上的文字色；`neutral` 为数值色阶，`neutralDark` 可选，是深色模式读取的色阶；`text`/`background`/`divider`；`dividerDark` 可选，给出深色模式的分隔线与表格行线颜色；缺席时深色的 `palette.divider` 回落到中性色阶 700，而分隔线与表格行线的规则色回落到 `alpha(text.primary, 0.16)`（见 [ui-kit](design-web-ui-kit.md) 的分隔线一节）；`background.canvas` 可选，按明暗两模式各给一对渐变止色 `{from, to}`，每种模式可另带光斑列表 `spots`；`action` 可选，按明暗两模式各给一对不可用控件的颜色 `{disabled, disabledBackground}`：前者是文字、图标与轮廓色，后者是实心控件的填充 |
 | `typography` | `fontFamily.sans`/`mono`（拉丁优先、附 CJK 回退）、`fontSize` 命名步、`fontWeight` 命名权重、`lineHeight`、`letterSpacing`；可选 `textGlow`（正文 `text-shadow` 值） |
 | `spacing` | `unit`，布局间隙为它的整数倍 |
 | `shape` | `borderRadius` 单一半径 |
@@ -199,7 +200,7 @@ classDiagram
 - **绘制次序：背景图在背景色之上。** 不透明的画布会盖住 `surface.page.fill`；需要页填充参与合成时，画布止色要自带透明度。以画布作为页面底色的预设不设 `surface.page` 填充。
 - **`textGlow` 是正文的 `text-shadow` 值。** 它放在排版段，因为它是文字的取值而不是表面的取值；沿用 `surface.backdropFilter` 允许一个 CSS 值的先例，它是设计取值而非组件覆盖。缺席即无辉光。
 
-`color.dividerDark`、`opacity`、表面角色的深色对应字段、光泽 `sheen`、`sheenDark` 与折射 `refraction`、`surface.backdrop`、`surface.nested`、`textGlow`、`canvas` 与画布的 `spots` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`color.neutralDark`、语义角色的 `lightDark` 以及 `container`、`overlay`、`header` 的 `fillDark` 同为可选字段，但默认树给出了它们，深色模式的取值因此来自它们：只覆写对应共用字段的预设深色仍取默认值，要改深色就写对应的 `…Dark` 字段；默认树没给的 `…Dark` 字段，缺省时深色沿用共用字段。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标与按结构给出的光斑，不接受任意 CSS 背景，也不引入图片资源。
+`color.dividerDark`、`opacity`、表面角色的深色对应字段、光泽 `sheen`、`sheenDark` 与折射 `refraction`、`surface.backdrop`、`surface.nested`、`textGlow`、`canvas` 与画布的 `spots` 都是有意的纯附加扩展，全为可选字段，缺席时默认树与引入它们之前逐字节一致，深度冻结不受影响。`color.neutralDark`、语义角色的 `lightDark` 以及 `container`、`overlay`、`header` 的 `fillDark` 同为可选字段，但默认树给出了它们，深色模式的取值因此来自它们：只覆写对应共用字段的预设深色仍取默认值，要改深色就写对应的 `…Dark` 字段；默认树没给的 `…Dark` 字段，缺省时深色沿用共用字段。`color.action` 同样可选而默认树给出：每种模式取该模式正文墨色的半透明版本，浅色 `rgba(28, 39, 54, 0.58)` 配填充 `0.12`，深色 `rgba(230, 232, 227, 0.52)` 配填充 `0.12`，半透明使它落在玻璃表面上也随底色变化。theme-presets 的对比度测试断言它在每个随包预设、两种模式的每个表面上不低于 3:1；叠在填充上的文字只在放实心控件的表面上断言不低于 3:1，即页面、卡片、嵌套卡片、对话框与临时抽屉。菜单、弹出层、提示气泡与表头上不放实心控件，不作这项断言：`glass` 深色最亮的合成色是叠在卡片上的菜单，要在那里达标，深色墨色的 alpha 得提到约 0.6，默认深色纸面上的禁用文字就接近次要文字，不再读作禁用。它与 `canvas` 一样是整体叶子：覆写须同时给出两种模式与每种模式的两色；合并后的树里没有它时，主题保留 MUI 的禁用色。`dividerDark` 供以画布为底色的预设声明自身的深色线色：单一 `divider` 只能服务浅色表面，深色表面需要另一份墨色才能在画布渐变与半透明填充上保持可读。画布是对表面系统“不引入背景图”边界的有意延伸：它只接受两套色标与按结构给出的光斑，不接受任意 CSS 背景，也不引入图片资源。
 
 **颜色字面量按段各置一处**：`defaultTokens` 从各段模块装配，同一段里的十六进制值只在该段模块里拼写一次。
 

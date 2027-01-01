@@ -1,6 +1,7 @@
 /**
  * The unavailable appearance at the theme layer: the disabled face for a
- * control that carries `aria-disabled="true"` and stays focusable.
+ * control that carries `aria-disabled="true"` and stays focusable. The
+ * switch's track and thumb face is painted for its native disabled state too.
  */
 
 import { buttonClasses } from '@mui/material/Button'
@@ -30,13 +31,18 @@ function capitalize(value: string): string {
   return `${value.charAt(0).toUpperCase()}${value.slice(1)}`
 }
 
-// An unavailable error button keeps its role colour at the disabled opacity,
-// so a destructive action still reads as one while it cannot run.
+// An unavailable error button keeps its role colour, so a destructive action
+// still reads as one while it cannot run: its label, outline and text in a
+// thinned `error.main`, its contained fill thinner still. The label stays at
+// 3:1 on that fill over the container in both modes, like the disabled ink.
 const UNAVAILABLE_ERROR = `&.${buttonClasses.colorError}${UNAVAILABLE}`
 
+const ERROR_INK_ALPHA = 0.76
+
+const ERROR_FILL_ALPHA = 0.16
+
 function fadedError(theme: Theme): string {
-  const { error, action } = theme.palette
-  return alpha(error.main, action.disabledOpacity)
+  return alpha(theme.palette.error.main, ERROR_INK_ALPHA)
 }
 
 // `pointer-events` stays: hover is needed to show an unavailable reason in a tooltip.
@@ -54,7 +60,7 @@ function buttonRootStyle({ theme }: { theme: Theme }): CSSObject {
 
 function buttonContainedStyle({ theme }: { theme: Theme }): CSSObject {
   const { action, error } = theme.palette
-  const errorFill = fadedError(theme)
+  const errorFill = alpha(error.main, ERROR_FILL_ALPHA)
   return {
     [`&${UNAVAILABLE}`]: {
       color: action.disabled,
@@ -70,7 +76,7 @@ function buttonContainedStyle({ theme }: { theme: Theme }): CSSObject {
       },
     },
     [UNAVAILABLE_ERROR]: {
-      color: error.contrastText,
+      color: fadedError(theme),
       backgroundColor: errorFill,
       '&:hover': { backgroundColor: errorFill },
       '&:active': { backgroundColor: errorFill },
@@ -135,12 +141,28 @@ function checkboxStyle({ theme }: { theme: Theme }): CSSObject {
   }
 }
 
-// The attribute sits on the inner input; the thumb is its following sibling, the track a sibling of the base.
+/**
+ * The switch base in either disabled state: natively disabled, it carries
+ * MUI's disabled class; unavailable, it holds the input with the attribute.
+ */
+const SWITCH_DISABLED_BASES = [
+  `.${switchClasses.switchBase}.${switchClasses.disabled}`,
+  `.${switchClasses.switchBase}:has(.${switchClasses.input}${UNAVAILABLE})`,
+] as const
+
+/**
+ * The thumb takes MUI's disabled colours. Both disabled states share one
+ * track and thumb face: the track's translucency folds into its fill, so the
+ * 1px ring in the disabled ink around track and thumb keeps its contrast.
+ */
 function switchStyle({ theme }: { theme: Theme }): CSSObject {
-  const { palette } = theme
-  const uncheckedThumb =
-    palette.mode === 'light' ? palette.grey[100] : palette.grey[600]
-  const trackOpacity = palette.mode === 'light' ? 0.12 : 0.2
+  const { palette, shadows } = theme
+  const light = palette.mode === 'light'
+  const uncheckedThumb = light ? palette.grey[100] : palette.grey[600]
+  const trackAlpha = light ? 0.12 : 0.2
+  const onBackground = light ? palette.common.black : palette.common.white
+  const ring = `0 0 0 1px ${palette.action.disabled}`
+  const restingThumbShadow = shadows[1] as string
   const style: CSSObject = {
     [`&:has(.${switchClasses.input}${UNAVAILABLE})`]: {
       cursor: 'default',
@@ -148,20 +170,33 @@ function switchStyle({ theme }: { theme: Theme }): CSSObject {
       [`& .${switchClasses.switchBase}:hover`]: {
         backgroundColor: 'transparent',
       },
-      [`& .${switchClasses.track}`]: { opacity: trackOpacity },
     },
     [`& .${switchClasses.input}${UNAVAILABLE} ~ .${switchClasses.thumb}`]: {
       color: uncheckedThumb,
     },
   }
+  for (const base of SWITCH_DISABLED_BASES) {
+    style[`& ${base} + .${switchClasses.track}`] = {
+      opacity: 1,
+      backgroundColor: alpha(onBackground, trackAlpha),
+      boxShadow: `inset ${ring}`,
+    }
+    style[`& ${base} .${switchClasses.thumb}`] = {
+      boxShadow: restingThumbShadow === 'none' ? ring : `${restingThumbShadow}, ${ring}`,
+    }
+  }
   for (const color of SWITCH_COLORS) {
     const main = palette[color].main
-    const checkedThumb =
-      palette.mode === 'light' ? lighten(main, 0.62) : darken(main, 0.55)
+    const checkedThumb = light ? lighten(main, 0.62) : darken(main, 0.55)
     const colorClass = `${SWITCH_COLOR_CLASS_PREFIX}${capitalize(color)}`
     style[
       `& .${colorClass}.${switchClasses.checked} .${switchClasses.input}${UNAVAILABLE} ~ .${switchClasses.thumb}`
     ] = { color: checkedThumb }
+    for (const base of SWITCH_DISABLED_BASES) {
+      style[`& ${base}.${colorClass}.${switchClasses.checked} + .${switchClasses.track}`] = {
+        backgroundColor: alpha(main, trackAlpha),
+      }
+    }
   }
   return style
 }

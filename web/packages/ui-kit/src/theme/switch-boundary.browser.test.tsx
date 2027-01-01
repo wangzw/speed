@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 import Switch from '@mui/material/Switch'
+import { alpha } from '@mui/material/styles'
 import { themePresets } from '@speed/theme-presets'
 import { SectionCard } from '../components/SectionCard.js'
 import { createAppTheme } from './createAppTheme.js'
@@ -222,22 +223,26 @@ describe('unchecked switch boundary in Chromium', () => {
         )
 
         const unavailable = switchParts('unavailable switch')
+        const ink = resolvedColor(theme.palette.action.disabled)
         expect(
           boundaryRings(getComputedStyle(unavailable.thumb).boxShadow),
-        ).toEqual([])
+        ).toEqual([{ inset: false, color: ink }])
         expect(
           boundaryRings(getComputedStyle(unavailable.track).boxShadow),
-        ).toEqual([])
-        expect(getComputedStyle(unavailable.track).opacity).toBe(
-          mode === 'light' ? '0.12' : '0.2',
-        )
+        ).toEqual([{ inset: true, color: ink }])
+        expect(getComputedStyle(unavailable.track).opacity).toBe('1')
         expect(getComputedStyle(unavailable.track).backgroundColor).toBe(
           resolvedColor(
-            mode === 'light'
-              ? theme.palette.common.black
-              : theme.palette.common.white,
+            alpha(
+              mode === 'light' ? theme.palette.common.black : theme.palette.common.white,
+              mode === 'light' ? 0.12 : 0.2,
+            ),
           ),
         )
+        expect(
+          contrastRatio(compositeOver(parseColor(ink), surface), surface),
+          `${preset.id} ${mode} unavailable boundary contrast`,
+        ).toBeGreaterThanOrEqual(MIN_NON_TEXT_CONTRAST)
       })
     }
   }

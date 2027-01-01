@@ -399,6 +399,7 @@ MUI's theme surface:
 | `color.semantic.<role>` | `palette.<role>` (main/light/dark/contrastText) | light mode: key-for-key; dark mode: `main` and `light` map to the role's `lightDark` tone (else `light`), `contrastText` to the dark ramp's 900, and `dark` to that tone mixed 20% toward white (MUI's hover fill under that label) |
 | `color.neutral` / `color.neutralDark` | `palette.grey` | light mode reads `neutral`, dark mode `neutralDark` (else `neutral`); steps 50-900 by number; A100/A200/A400/A700 alias the same-number steps (MUI's own grey aliasing); tone 950 has no MUI slot and stays token-only |
 | `color.text/background/divider/dividerDark` | `palette.text/background/divider` | light mode maps `text` and `background` directly, dark mode reads the dark ramp (text 50/300/500, background 900/800); MUI has no `dividerDark` slot, so light `palette.divider` is `divider` and dark `palette.divider` is `dividerDark`, or the dark ramp's 700 when absent; the divider and table-row rule colour is described with the divider |
+| `color.action` | `palette.action.disabled` / `disabledBackground` | the active mode's pair: `disabled` colors an unavailable control's text, icon and outline, `disabledBackground` a contained one's fill; MUI's `disabledOpacity` stays, and a tree without `action` keeps MUI's disabled colors |
 | `typography.fontFamily.sans` | `typography.fontFamily` | direct; the stack ends in CJK-capable fallbacks |
 | `typography.fontFamily.mono` | `typography.fontFamilyMono` | module augmentation on MUI's typography surface (MUI has no monospace slot); read it like `fontFamily`, including from `sx` callbacks |
 | `typography` sizes/weights | `typography` variant roles | h1-h6 from 5xl..lg (tight line height, semibold); subtitle1/2 from md/sm (normal, medium); body1/2 from md/sm (normal, regular); button from sm (medium); caption from xs; overline from xs (semibold, wide spacing). Converted to rem on MUI's 16px default base; `fontWeight.light` has no token and keeps MUI's 300 |
@@ -636,8 +637,9 @@ so a call site cannot introduce a third button face:
 - `tone="danger"`: the error palette role. It is filled (`contained`)
   when the action carries the primary emphasis and outlined when it is
   secondary, for irreversible actions (delete, revoke, deactivate).
-  While unavailable it keeps the error role, faded to the theme's
-  `palette.action.disabledOpacity`, rather than the neutral disabled face.
+  While unavailable it keeps the error role rather than the neutral
+  disabled face: its label and outline take `error.main` at 0.76 alpha
+  and its fill `error.main` at 0.16, the label at 3:1 on that fill.
 
 `size` is the surface's decision, not the button's: page forms and
 dialogs pass `'medium'` (the default), table rows and menus pass
