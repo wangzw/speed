@@ -10,8 +10,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/provisioning"
 	pkgclock "github.com/vislake/speed/pkg/clock"
+	"github.com/vislake/speed/pkg/db"
 )
 
 const hookTimeout = 30 * time.Second
@@ -122,7 +122,8 @@ func (p *product) Delete(ctx context.Context, id authn.AccountID, reason string)
 		return err
 	}
 	b := &batch{}
-	ctx, after := provisioning.WithAfterCommit(ctx)
+	ctx, after := db.WithAfterCommit(ctx)
+	defer after.Discard()
 	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Exec("UPDATE "+tableAccounts+" SET updated_at = ? WHERE id = ?", p.at(), id.String())
 		if res.Error != nil {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/model"
-	"github.com/vislake/speed/pkg/authn/provisioning"
+	"github.com/vislake/speed/pkg/db"
 )
 
 const (
@@ -72,7 +72,8 @@ func (p *product) Register(ctx context.Context, in authn.RegisterAccount) (authn
 
 	var row accountRow
 	b := &batch{}
-	ctx, after := provisioning.WithAfterCommit(ctx)
+	ctx, after := db.WithAfterCommit(ctx)
+	defer after.Discard()
 	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		now := p.at()
 		var idErr error

@@ -296,8 +296,7 @@ func TestAnUnverifiedSweepTheStopCancelsReportsNoFailure(t *testing.T) {
 				seam := provisioningtest.New()
 				seam.OnDelete = func(ctx context.Context, _ *gorm.DB, _ provisioning.AccountFacts) error {
 					if c.hook {
-						provisioning.AfterCommitOf(ctx).Add(func(context.Context) error { end(); return nil })
-						return nil
+						return db.AfterCommit(ctx, func(context.Context) { end() })
 					}
 					end()
 					return cmp.Or(c.fail, ctx.Err())
@@ -319,24 +318,20 @@ func TestAnUnverifiedSweepTheStopCancelsReportsNoFailure(t *testing.T) {
 	}
 }
 
-// Work handed to the after-commit collector runs once the transaction commits, so it reads the committed account.
+// Work registered with db.AfterCommit runs once the transaction commits, so it reads the committed account.
 func TestTheProvisioningAfterCommitWorkRunsAfterTheCommit(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, h *harness) {
 		seam := provisioningtest.New()
 		ran := false
 		seam.OnCreate = func(ctx context.Context, _ *gorm.DB, facts provisioning.AccountFacts) error {
-			after := provisioning.AfterCommitOf(ctx)
-			if after == nil {
-				t.Errorf("the seam was handed a context with no after-commit collector")
-				return nil
-			}
-			after.Add(func(context.Context) error {
+			if err := db.AfterCommit(ctx, func(context.Context) {
 				ran = true
 				if n := h.count(tableAccounts, "id = ?", facts.ID); n != 1 {
 					t.Errorf("the after-commit work reads no committed account")
 				}
-				return nil
-			})
+			}); err != nil {
+				t.Errorf("the seam was handed a context with no after-commit scope: %v", err)
+			}
 			return nil
 		}
 		h.p.provisioning = seam

@@ -17,7 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/model"
 	"github.com/vislake/speed/pkg/authn/internal/password"
-	"github.com/vislake/speed/pkg/authn/provisioning"
+	"github.com/vislake/speed/pkg/db"
 )
 
 const (
@@ -90,7 +90,8 @@ func (p *product) Create(ctx context.Context, in authn.CreateAccount) (authn.Acc
 
 	b := &batch{}
 	row := plan.row
-	ctx, after := provisioning.WithAfterCommit(ctx)
+	ctx, after := db.WithAfterCommit(ctx)
+	defer after.Discard()
 	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err = tx.Create(&row).Error; err != nil {
 			return err
@@ -127,7 +128,9 @@ func (p *product) Create(ctx context.Context, in authn.CreateAccount) (authn.Acc
 			if memErr != nil {
 				return memErr
 			}
-			after.Add(membershipAfter)
+			if err = db.AfterCommit(ctx, p.warnOnFailure(membershipAfter)); err != nil {
+				return err
+			}
 		}
 		if err = p.provisioning.ProvisionAccount(ctx, tx, accountFactsFor(row, plan.username)); err != nil {
 			return err

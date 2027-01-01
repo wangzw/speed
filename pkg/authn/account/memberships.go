@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/provisioning"
+	"github.com/vislake/speed/pkg/db"
 )
 
 func checkTenant(tenant string) error {
@@ -518,7 +518,13 @@ func (p *product) RemoveTenantMembershipsTx(ctx context.Context, tx *gorm.DB, te
 		string(authn.KindService), tenant).Order("id").Find(&serviceAccounts).Error; err != nil {
 		return nil, failed("reading a tenant's service accounts", err)
 	}
-	ctx, afterCommit := provisioning.WithAfterCommit(ctx)
+	ctx, afterCommit := db.WithAfterCommit(ctx)
+	handed := false
+	defer func() {
+		if !handed {
+			afterCommit.Discard()
+		}
+	}()
 	b := &batch{}
 	tombstoned := make([]authn.AccountID, 0, len(serviceAccounts))
 	for _, candidate := range serviceAccounts {
@@ -551,6 +557,7 @@ func (p *product) RemoveTenantMembershipsTx(ctx context.Context, tx *gorm.DB, te
 			}
 		}
 	}
+	handed = true
 	return func(afterCtx context.Context) error {
 		p.publish(afterCtx, b)
 		p.runAfterCommit(afterCtx, afterCommit)

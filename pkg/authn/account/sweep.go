@@ -12,7 +12,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/password"
-	"github.com/vislake/speed/pkg/authn/provisioning"
+	"github.com/vislake/speed/pkg/db"
 )
 
 const (
@@ -194,7 +194,8 @@ func (p *product) sweepUnverified(ctx context.Context) (int64, error) {
 func (p *product) deleteUnverified(ctx context.Context, id authn.AccountID, horizon time.Time) (bool, error) {
 	b := &batch{}
 	deleted := false
-	ctx, after := provisioning.WithAfterCommit(ctx)
+	ctx, after := db.WithAfterCommit(ctx)
+	defer after.Discard()
 	err := p.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		row, err := p.lock(tx, id)
 		if errors.Is(err, authn.ErrAccountNotFound) {

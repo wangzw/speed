@@ -45,8 +45,9 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   erase, because the erase takes the username identifier and the display name
   away. `SetStatus` calls neither method. Work a provisioning implementation
   owes after the commit — a roster or policy snapshot reread, an event — is
-  queued on the `provisioning.AfterCommit` collector the module puts on the
-  context, and the module runs it once the transaction has committed.
+  registered with `db.AfterCommit` on the `db.WithAfterCommit` scope the module
+  puts on the context, and the module runs it once the transaction has
+  committed; the implementation logs its own failures.
 - **The member listing narrows by account kind.** `Memberships.Members` reads
   `MemberQuery.Kind`: the zero value lists every kind, and a non-empty value
   lists only accounts whose `kind` column holds that kind, without changing the

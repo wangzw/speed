@@ -40,18 +40,14 @@ func TestRemoveTenantMembershipsRunsProvisioningAfterCommit(t *testing.T) {
 		seam := provisioningtest.New()
 		ran := false
 		seam.OnDelete = func(seamCtx context.Context, _ *gorm.DB, facts provisioning.AccountFacts) error {
-			after := provisioning.AfterCommitOf(seamCtx)
-			if after == nil {
-				t.Errorf("the provisioning deletion seam ran without an after-commit collector")
-				return nil
-			}
-			after.Add(func(context.Context) error {
+			if err := db.AfterCommit(seamCtx, func(context.Context) {
 				ran = true
 				if n := h.count(tableAccounts, "id = ? AND status = ?", facts.ID, statusDeleted); n != 1 {
 					t.Errorf("the after-commit work for %s saw %d committed tombstone(s), want one", facts.ID, n)
 				}
-				return nil
-			})
+			}); err != nil {
+				t.Errorf("the provisioning deletion seam ran without an after-commit scope: %v", err)
+			}
 			return nil
 		}
 		h.p.provisioning = seam

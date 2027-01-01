@@ -8,6 +8,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/provisioning"
+	"github.com/vislake/speed/pkg/db"
 )
 
 type noopProvisioning struct{}
@@ -55,13 +56,21 @@ func deletionFacts(tx *gorm.DB, row accountRow) (provisioning.AccountFacts, erro
 	return accountFactsFor(row, username), nil
 }
 
-func (p *product) runAfterCommit(ctx context.Context, after *provisioning.AfterCommit) {
-	if after == nil {
-		return
+func (p *product) runAfterCommit(ctx context.Context, after *db.Pending) {
+	after.Run(ctx)
+}
+
+// warnOnFailure adapts work that reports its failure to the function
+// db.AfterCommit takes, logging the failure as a warning.
+func (p *product) warnOnFailure(work func(context.Context) error) func(context.Context) {
+	if work == nil {
+		return nil
 	}
-	if err := after.Run(ctx); err != nil {
-		p.logger.Warn(ModuleName+": the work a provisioning implementation left for after the commit failed; "+
-			"this process may serve a snapshot older than the write",
-			slog.String("cause", describe(err)))
+	return func(ctx context.Context) {
+		if err := work(ctx); err != nil {
+			p.logger.Warn(ModuleName+": the work a provisioning implementation left for after the commit failed; "+
+				"this process may serve a snapshot older than the write",
+				slog.String("cause", describe(err)))
+		}
 	}
 }

@@ -4,8 +4,6 @@ package provisioning
 
 import (
 	"context"
-	"errors"
-	"sync"
 
 	"gorm.io/gorm"
 
@@ -88,60 +86,4 @@ type TenantSSOReleaser interface {
 	// it is handed, keeps every row, and is idempotent. after runs once the
 	// caller's transaction has committed, and is nil when nothing changed.
 	ReleaseTenantSSOTx(ctx context.Context, tx *gorm.DB, tenant string) (after func(context.Context) error, err error)
-}
-
-type afterCommitKey struct{}
-
-// WithAfterCommit returns a context carrying a fresh collector, and the
-// collector. The caller runs it once the transaction it covers has committed.
-func WithAfterCommit(ctx context.Context) (context.Context, *AfterCommit) {
-	a := &AfterCommit{}
-	return context.WithValue(ctx, afterCommitKey{}, a), a
-}
-
-// AfterCommitOf returns the collector the context carries, or nil. A nil
-// collector drops its work, so a call outside the transaction needs no special case.
-func AfterCommitOf(ctx context.Context) *AfterCommit {
-	if a, ok := ctx.Value(afterCommitKey{}).(*AfterCommit); ok {
-		return a
-	}
-	return nil
-}
-
-// AfterCommit collects the work that must run once the transaction a
-// provisioning implementation was handed has committed.
-type AfterCommit struct {
-	mu  sync.Mutex
-	fns []func(context.Context) error
-}
-
-// Add queues one closure. A nil closure is no work. The closures run in the
-// order they were added.
-func (a *AfterCommit) Add(after func(context.Context) error) {
-	if a == nil || after == nil {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.fns = append(a.fns, after)
-}
-
-// Run runs every queued closure, once, in order, and returns their failures
-// joined. Every closure runs whatever the ones before it did: one stale
-// snapshot must not keep the rest of the work from running.
-func (a *AfterCommit) Run(ctx context.Context) error {
-	if a == nil {
-		return nil
-	}
-	a.mu.Lock()
-	fns := a.fns
-	a.fns = nil
-	a.mu.Unlock()
-	var failures []error
-	for _, fn := range fns {
-		if err := fn(ctx); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
 }
