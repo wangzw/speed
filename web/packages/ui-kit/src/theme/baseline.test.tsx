@@ -205,7 +205,7 @@ function baselineStyles(theme: Theme): Record<string, unknown> {
   return (overrides as (theme: Theme) => CSSInterpolation)(theme) as Record<string, unknown>
 }
 
-describe('page baseline scrollbars and selection', () => {
+describe('page baseline scrollbars, selection and wrapping', () => {
   it('thins every scrollbar and draws its thumb in the body ink over a transparent track', () => {
     for (const mode of ['light', 'dark'] as const) {
       const { theme } = createAppTheme(undefined, undefined, mode)
@@ -227,6 +227,21 @@ describe('page baseline scrollbars and selection', () => {
         backgroundColor: alpha(theme.palette.primary.main, strength),
       })
     }
+  })
+
+  it('wraps text pretty from the root and balances headings', () => {
+    const styles = baselineStyles(createAppTheme().theme)
+    expect(styles.html).toMatchObject({ textWrap: 'pretty' })
+    expect(styles['h1, h2, h3, h4, h5, h6']).toEqual({ textWrap: 'balance' })
+    const { theme } = createAppTheme()
+    render(
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+      </ThemeProvider>,
+    )
+    const css = emittedStyleText().replace(/\s+/g, '')
+    expect(css).toMatch(/html\{[^}]*text-wrap:pretty/)
+    expect(css).toContain('h1,h2,h3,h4,h5,h6{text-wrap:balance')
   })
 
   it('emits the scrollbar and selection rules through the rendered baseline', () => {

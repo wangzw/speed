@@ -1,7 +1,7 @@
 /**
  * The page-level baseline at the theme layer: page fill, text glow, canvas
- * gradient and spots, scrollbars, the text selection tint, and the
- * programmatic-landing outline rule.
+ * gradient and spots, scrollbars, the text selection tint, text wrapping,
+ * and the programmatic-landing outline rule.
  */
 
 import { alpha } from '@mui/material/styles'
@@ -56,11 +56,15 @@ export function baselineComponents(
     MuiCssBaseline: {
       styleOverrides: (theme: Theme): CSSObject => ({
         [PROGRAMMATIC_LANDING_SELECTOR]: { outline: 'none' },
-        // scrollbar-color inherits from the root; scrollbar-width does not.
+        // scrollbar-color and the wrap style inherit from the root;
+        // scrollbar-width does not. Pretty wrapping keeps a lone word or
+        // character off a paragraph's last line.
         html: {
           scrollbarColor: `${alpha(theme.palette.text.primary, SCROLLBAR_THUMB_ALPHA)} transparent`,
+          textWrap: 'pretty',
         },
         '*': { scrollbarWidth: 'thin' },
+        'h1, h2, h3, h4, h5, h6': { textWrap: 'balance' },
         '::selection': {
           backgroundColor: alpha(theme.palette.primary.main, SELECTION_ALPHA[mode]),
         },
