@@ -2428,7 +2428,7 @@ test.describe('an impersonated session hides the organization', () => {
         .poll(() => new URL(page.url()).pathname)
         .toBe('/admin/impersonations')
       await expect(
-        page.getByText(
+        page.getByRole('note').getByText(
           copy('authUi', 'impersonation.endedNotice.ended', {
             subject: `${e2eTenantAdmin.displayName} (${e2eTenantAdmin.username})`,
           }),
