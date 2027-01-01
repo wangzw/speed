@@ -9,7 +9,7 @@ import (
 	"math"
 	"os"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,7 +111,7 @@ func newEngine(catalogs []core.Resource[i18n.Catalog], profiles []i18n.Profile, 
 	for locale := range index {
 		supported = append(supported, locale)
 	}
-	sort.Slice(supported, func(a, b int) bool { return supported[a] < supported[b] })
+	slices.Sort(supported)
 	tags := make([]language.Tag, 0, len(supported))
 	localeTags := make(map[i18n.Locale]language.Tag, len(supported))
 	printers := make(map[i18n.Locale]*message.Printer, len(supported))
