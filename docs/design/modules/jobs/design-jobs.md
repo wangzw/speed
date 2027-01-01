@@ -125,7 +125,7 @@ var (
     ErrJobNotFound error // Get/Cancel 点名了本租户看不见的作业（未知 id、他人租户的 id 一律不作区分，不泄露存在性）
     ErrInvalidTask error // Task 的格式不合法
     ErrNoHandler   error // Enqueue 遇一个没有已登记 handler 的 Type
-    ErrNotRunning  error // 队列未在运行（Start 之前 / Stop 之后）
+    ErrNotRunning  error // 队列不在受理期（Start 之前 / Close 之后）
 )
 ```
 
@@ -192,7 +192,7 @@ var ErrOtherDatabase error // 事务不在交付的连接池上
 | `ErrJobNotFound` | `pkg/jobs` | `Get` 或 `Cancel` 点名了本租户看不见的作业：未知 id、他人租户的 id 一律不作区分，不泄露存在性 |
 | `ErrInvalidTask` | `pkg/jobs` | `Task` 的格式不合法（例如 `Type` 为空） |
 | `ErrNoHandler` | `pkg/jobs` | `Enqueue` 遇一个没有已登记 handler 的 `Type`，拒绝且不写行 |
-| `ErrNotRunning` | `pkg/jobs` | 队列未在运行（`Start` 之前 / `Stop` 之后） |
+| `ErrNotRunning` | `pkg/jobs` | 队列不在受理期（`Start` 之前 / `Close` 之后） |
 | `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.EnqueueTx` 的会话不在事务中，什么都不写 |
 | `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.EnqueueTx` 的事务不出自交付句柄的连接池，什么都不写 |
 
@@ -354,7 +354,7 @@ stateDiagram-v2
 | 崩溃恢复 | [jobs.db](design-jobs-db.md) | 认领到期后由别的副本接手，遗留的 `running` 行照此处置 |
 | 多副本周期调度 | [jobs.scheduler](design-jobs-scheduler.md) | 窗口幂等键 `sha256(声明键 + 窗口起点的十进制 UnixNano)` 的十六进制作为 `IdempotencyKey`，同一窗口的多次 tick 收敛成一个作业，不需要选主 |
 | 公平性 | [jobs.db](design-jobs-db.md) | 跨租户轮转，一个租户不得饿死其他租户（认领语句的排序里含租户维度） |
-| 停机宽限 | [jobs.db](design-jobs-db.md) | `Stop` 不再认领；进行中的作业跑完 `shutdown-grace`；持有的行全部交还 |
+| 停机宽限 | [jobs.db](design-jobs-db.md) | `Stop` 不再认领；进行中的作业跑完 `shutdown-grace`；持有的行全部交还；提交照常受理到 `Close` |
 | 延迟作业 | [jobs.db](design-jobs-db.md) | `available_at = ScheduledAt`，到期即可被认领 |
 | 单次超时与退避 | [jobs.db](design-jobs-db.md) | 每作业 `Timeout`（默认 `DefaultTimeout`）；失败后退避自 `retry-base` 起翻倍至多 `retry-max`；`Attempts` 超过 `MaxRetries` 时进 `dead_letter` |
 | 终态发事件 | [jobs.db](design-jobs-db.md) | 进入终态时向总线发事件；发布义务记在作业行自己身上（`terminal_published_at` 为空即补发），对 `pkg/event` 是可选依赖 |
@@ -370,7 +370,7 @@ stateDiagram-v2
 | 上下文无租户 | 以租户模块的错误拒绝，与数据库的租户过滤同一条判据 |
 | 幂等键已被占用 | 返回既有作业的 `JobID`，不新建、不报错 |
 | `Get` 或 `Cancel` 点名本租户看不见的作业 | `ErrJobNotFound`，未知 id、他人租户的 id、已不可见的 id 不作区分，不泄露存在性 |
-| 队列未在运行 | `ErrNotRunning`（`Start` 之前 / `Stop` 之后） |
+| `Start` 之前或 `Close` 之后调用队列 | `ErrNotRunning`；`Stop` 之后、`Close` 之前照常受理（[ADR-jobs-accepts-until-close](../../../adr/adr-jobs-accepts-until-close.md)） |
 | `Enqueue` 的 `Type` 没有已登记的 handler | 以 `ErrNoHandler` 拒绝，不写行 |
 | 交给 `txqueue.Queue.EnqueueTx` 的会话不在事务中 | `ErrNoTransaction`，什么都不写 |
 | 交给 `txqueue.Queue.EnqueueTx` 的事务不出自交付句柄的连接池 | `ErrOtherDatabase`，什么都不写 |

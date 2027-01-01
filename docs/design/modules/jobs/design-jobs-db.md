@@ -63,7 +63,7 @@ type Handler interface {
 - **`IdempotencyKey` 非空时 `Enqueue` 幂等。** `(tenant_id, idempotency_key)` 唯一，重复提交返回既有作业的 `JobID`，不新建行、不报错。
 - **`Get` 在本租户可见范围内按 `id` 取一行。** 未知 `id`、他人的 `id`、不属于本租户的行一律是同一个 `ErrJobNotFound`，不泄露存在性。
 - **`Cancel` 按行的当前状态分档。** 未知或被隐藏的行以 `ErrJobNotFound` 拒绝。未认领的行（`claimed_by` 为空，状态 `pending` 或 `retrying`）在一条语句里直接置 `cancelled`。已认领的行只置 `cancel_requested`，由认领者在认领与执行之间查它，命中即以 `cancelled` 结清。已进入终态的行（`succeeded`／`dead_letter`／`cancelled`）是幂等空操作，返回 `nil`、不改任何行。
-- **队列未运行时它的每个方法都以 `ErrNotRunning` 拒绝。** 运行与否以 `Start` 与 `Stop` 为界：`Start` 之前、`Stop` 之后，队列都不服务。
+- **受理期从 `Start` 持续到 `Close`，受理期之外它的每个方法都以 `ErrNotRunning` 拒绝。** `Stop` 只停止认领，不结束受理：`Stop` 之后、`Close` 之前的调用照常进行；`Start` 之前、`Close` 之后，队列都不服务（[ADR-jobs-accepts-until-close](../../../adr/adr-jobs-accepts-until-close.md)）。
 
 `Handlers` 的契约，约束的主体是本模块交付的这一个 `Handlers`：
 
@@ -138,7 +138,7 @@ type Queue interface {
 | `ErrJobNotFound` | `pkg/jobs` | `Get`／`Cancel` 点名了本租户看不见的作业：未知 id、他人租户的 id 一律相同 |
 | `ErrInvalidTask` | `pkg/jobs` | `Task` 的格式不合法（`Type` 为空） |
 | `ErrNoHandler` | `pkg/jobs` | `Enqueue` 遇一个没有已登记 handler 的 `Type`，拒绝且不写行 |
-| `ErrNotRunning` | `pkg/jobs` | 队列未在运行：`Start` 之前或 `Stop` 之后 |
+| `ErrNotRunning` | `pkg/jobs` | 队列不在受理期：`Start` 之前或 `Close` 之后 |
 | `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给 `EnqueueTx` 的会话不在事务中 |
 | `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给 `EnqueueTx` 的事务不出自交付句柄的连接池 |
 | `ErrInvalidConfig` | `pkg/jobs/db` | 本模块的某个配置项取值超出队列可运行的范围，`Prepare` 拒绝并点名那一项 |
@@ -300,8 +300,8 @@ stateDiagram-v2
 | `Migrate` | 数据库模块施加本模块声明的迁移集，建立 `jobs` 表；`New` 里表还不存在 |
 | `Init` | 表已就绪；消费模块在这一阶段经 `Handlers.Register` 登记自己的 handler |
 | `Start` | 执行协程开始运行，先读一次表，接手此前遗留的到期作业 |
-| `Stop` | 不再认领；进行中作业跑完 `shutdown-grace`，超出即取消，被取消的执行不算失败；持有的行全部交还 |
-| `Close` | 未经 `Stop` 时先执行它；库句柄属于数据库模块，本模块不关闭它 |
+| `Stop` | 不再认领；进行中作业跑完 `shutdown-grace`，超出即取消，被取消的执行不算失败；持有的行全部交还；不结束受理 |
+| `Close` | 未经 `Stop` 时先执行它，然后结束受理；库句柄属于数据库模块，本模块不关闭它 |
 
 生命周期阶段序是 `Prepare → New → Migrate → Init → Start → Serve`：`Migrate` 早于 `Init`，所以本模块在 `New` 里读不到表，首次读表落在 `Start` 的第一次读。宿主为本模块预置的实例不是本模块的产物时，`Start`、`Stop` 与 `Close` 都不对它做任何事（[ADR-supplied-instance](../../../adr/adr-supplied-instance.md)）。
 
@@ -362,6 +362,8 @@ handler 返回的错误里以 `errors.As` 取得 `jobs.RetryAtError`（由 `jobs
 
 工作上下文取消之后，读表、认领、取消核对、进入租户、进度记录、结清与终态事件的发布因此失败的，都不算失败：一轮不计失败，间隔不翻倍，只记调试日志。取消核对或进入租户因此失败的那一行，以及进入租户之后工作上下文已取消的那一行，都当即交还、不交 handler，与被取消的执行相同；进入租户得到 `ErrTenantDeleted` 的行除外，它照旧去结清为 `cancelled`；结清没写进的行和其余持有的行在执行协程退出时交还；未发布的终态事件由下一次补发接手。
 
+`Stop` 不结束受理：`Stop` 之后、`Close` 之前，`Enqueue` 与 `EnqueueTx` 照常写行，`Get` 与 `Cancel` 照常读写，宽限期里的 handler 入队下一件作业也在其内。这期间写下的行本副本不再认领，由同一个库上别的副本在下一轮认领，或等下一次启动。`Close` 结束受理；它在全部模块的 `Stop` 返回之后才开始，早于数据库模块的 `Close`，连接池在整个受理期里都开着（[ADR-jobs-accepts-until-close](../../../adr/adr-jobs-accepts-until-close.md)）。
+
 ## 错误与失败语义
 
 | 情形 | 表现 |
@@ -375,7 +377,7 @@ handler 返回的错误里以 `errors.As` 取得 `jobs.RetryAtError`（由 `jobs
 | 事务内入队写行失败 | 返回包着数据库错误的错误；PostgreSQL 上调用方的事务随之提交不了 |
 | 事务内入队之后调用方回滚 | 作业行随之撤销，不会被认领 |
 | `Get`／`Cancel` 点名未知 id、他人的 id、不可见的行 | `ErrJobNotFound`（相同，不泄露存在性） |
-| 队列未在运行 | `ErrNotRunning` |
+| `Start` 之前或 `Close` 之后调用队列 | `ErrNotRunning`；`Stop` 之后、`Close` 之前照常受理 |
 | 本模块的输入项取值超出可运行范围（间隔、计数或时长非正，退避上限低于起点） | `Prepare` 以 `ErrInvalidConfig` 拒绝，点名那一项与取值 |
 | `Register` 重复 `Type` | `ErrDuplicateHandler`，handler 集不变 |
 | `Register` 收到 `nil` 或 `Type()` 为空的 handler | `ErrInvalidHandler`，handler 集不变 |
@@ -429,6 +431,7 @@ handler 返回的错误里以 `errors.As` 取得 `jobs.RetryAtError`（由 `jobs
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | `Queue` 实现（`Enqueue`、`Get`、`Cancel`） | 已实现 | `pkg/jobs/db/store.go` `Enqueue`、`Get`、`Cancel` |
+| 受理从 `Start` 持续到 `Close` | 未实现 | — |
 | `txqueue.Queue` 实现（事务内入队） | 已实现 | `pkg/jobs/db/txqueue.go` `EnqueueTx`、`judge` |
 | `Handlers` 登记接口与 handler 集 | 已实现 | `pkg/jobs/db/jobs.go` `Register`、`Registered`、`handlerOf` |
 | 作业表、迁移集与幂等唯一索引 | 已实现 | `pkg/jobs/db/statements.go` `tableName`、`build`；`pkg/jobs/db/migrations` |

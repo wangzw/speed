@@ -71,7 +71,10 @@ declare them as `core.Requirement{Token: (*jobs.Queue)(nil)}` and the same for
   observes before it executes the job and then settles it as `cancelled`. A job
   already in a terminal status is an idempotent no-op that returns nil.
 - **Every method returns `jobs.ErrNotRunning` before the queue's start stage and
-  after its stop stage.**
+  after its `Close`.** The stop stage ends claiming, not acceptance: a call
+  between the stop stage and `Close` is served, so a submission another module
+  makes during its own stop stage, or a handler makes in the shutdown grace, is
+  written.
 
 ### Handlers
 
@@ -107,8 +110,8 @@ declare them as `core.Requirement{Token: (*jobs.Queue)(nil)}` and the same for
 | `Migrate` | The database module applies this module's migration set, which creates the `jobs` table. |
 | `Init` | Nothing here; this is where a consumer module registers its handler through the `Handlers` face. |
 | `Start` | The executors begin, reading the table at once, which is how a start takes over the due jobs a previous run left behind. |
-| `Stop` | Claims nothing more; an execution under way is given the shutdown grace to finish, then cancelled; every row an executor still holds is given back. |
-| `Close` | Runs the stop stage if it has not run; the database handle belongs to the database module and is not closed here. |
+| `Stop` | Claims nothing more; an execution under way is given the shutdown grace to finish, then cancelled; every row an executor still holds is given back. The queue keeps accepting calls. |
+| `Close` | Runs the stop stage if it has not run, then ends acceptance; the database handle belongs to the database module and is not closed here. |
 
 An instance the host supplies for this module is left alone: the start, stop and
 close callbacks act on this module's own product and on nothing else.
@@ -214,6 +217,14 @@ execution past its own `timeout_ms` still fails, and so does a handler error
 wrapping `context.Canceled` returned while the context is live. Other work the
 stop cuts short, such as a read, a claim, a settle or a publish, logs at Debug
 and counts no failure.
+
+The stop stage does not end acceptance. A job written after it is not claimed by
+this replica: another replica on the same database claims it at its next round,
+or the next start does. `Close` ends acceptance. It runs only after every
+module's stop stage has returned and before the database module's `Close`, so
+the pool is open for the whole of the acceptance window. Do not move the end of
+acceptance back into the stop stage: a bus subscriber in its grace and this
+queue's own handlers submit on a live context after this module has stopped.
 
 ## Terminal events
 
