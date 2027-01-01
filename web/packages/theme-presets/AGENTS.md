@@ -53,7 +53,7 @@ the provider wiring.
    sRGB-encoded and once on linear values, and both results count. MUI's
    dark elevation tint counts wherever the theme keeps it, on a role
    without `fillDark` and an overlay without a gloss. A preset of the
-   default family (default, compact, classic, modern) also keeps its light
+   default family (`default` on the shipped shelf) also keeps its light
    page at least 1.08:1 from the paper and its divider at least 1.35:1 on
    the paper.
 4. Add the display name to every host locale resource that offers the
@@ -71,9 +71,8 @@ deep-frozen presets, the exclusion of `breakpoints`/`zIndex` (a pair of
 `@ts-expect-error` assignments, so the typecheck leg fails if the
 exclusion ever loosens, plus the merged tree's identity sharing those
 two branches with `defaultTokens`), every preset merging into a complete
-token tree, the visible distinction among classic/modern/compact, the
-default family's light page at least 1.08:1 from the paper with its
-divider at least 1.35:1 on the paper, glass's translucent and blurred
+token tree, the default preset's light page at least 1.08:1 from the
+paper with its divider at least 1.35:1 on the paper, glass's translucent and blurred
 roles with a two-mode canvas, its light canvas spots no darker than the
 stops and its dark ones brighter and more saturated than them, its canvas
 stops, light spots, primary role and light backdrop held in one teal hue

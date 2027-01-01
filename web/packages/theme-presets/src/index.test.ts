@@ -3,11 +3,8 @@ import { defaultTokens, deepMerge } from '@speed/tokens'
 import type { SpeedTokens } from '@speed/tokens'
 import {
   asciiThemePreset,
-  classicThemePreset,
-  compactThemePreset,
   defaultThemePreset,
   glassThemePreset,
-  modernThemePreset,
   themePresets,
 } from './index'
 import type { ThemePresetTokens } from './index'
@@ -407,12 +404,9 @@ function isTextShadow(value: string): boolean {
 }
 
 describe('the shipped shelf', () => {
-  it('ships default, classic, modern, compact, glass and ascii, baseline first', () => {
+  it('ships default, glass and ascii, baseline first', () => {
     expect(themePresets.map((preset) => preset.id)).toEqual([
       'default',
-      'classic',
-      'modern',
-      'compact',
       'glass',
       'ascii',
     ])
@@ -476,44 +470,8 @@ describe('every preset', () => {
   })
 })
 
-describe('classic and modern are visibly distinct', () => {
-  it('differs from the default and from each other in radius, shadows and leading', () => {
-    const classic = deepMerge(defaultTokens, classicThemePreset.tokens)
-    const modern = deepMerge(defaultTokens, modernThemePreset.tokens)
-
-    expect(classic.shape.borderRadius).not.toBe(defaultTokens.shape.borderRadius)
-    expect(modern.shape.borderRadius).not.toBe(defaultTokens.shape.borderRadius)
-    expect(classic.shape.borderRadius).not.toBe(modern.shape.borderRadius)
-
-    expect(classic.shadows).not.toEqual(defaultTokens.shadows)
-    expect(modern.shadows).not.toEqual(defaultTokens.shadows)
-    expect(classic.shadows).not.toEqual(modern.shadows)
-
-    expect(classic.typography.lineHeight).not.toEqual(defaultTokens.typography.lineHeight)
-    expect(modern.typography.lineHeight).not.toEqual(defaultTokens.typography.lineHeight)
-    expect(classic.typography.lineHeight).not.toEqual(modern.typography.lineHeight)
-
-    expect(classic.spacing.unit).toBeLessThan(defaultTokens.spacing.unit)
-    expect(modern.spacing.unit).toBeGreaterThan(defaultTokens.spacing.unit)
-    expect(classic.color.semantic.primary.main).not.toBe(
-      modern.color.semantic.primary.main,
-    )
-  })
-})
-
-describe('compact', () => {
-  it('shrinks the type scale, tightens leading and drops the spacing base to 6', () => {
-    const tokens = deepMerge(defaultTokens, compactThemePreset.tokens)
-    expect(tokens.spacing.unit).toBe(6)
-    expect(tokens.typography.fontSize.md).toBeLessThan(defaultTokens.typography.fontSize.md)
-    expect(tokens.typography.lineHeight.normal).toBeLessThan(
-      defaultTokens.typography.lineHeight.normal,
-    )
-  })
-})
-
 describe('the default family in light mode', () => {
-  const family = [defaultThemePreset, compactThemePreset, classicThemePreset, modernThemePreset]
+  const family = [defaultThemePreset]
 
   for (const preset of family) {
     it(`${preset.id} sets the page apart from the paper and draws a divider that reads on the paper`, () => {

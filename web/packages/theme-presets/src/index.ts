@@ -32,118 +32,6 @@ function createPreset(id: string, tokens: ThemePresetTokens): ThemePreset {
 /** The baseline: no diff at all, byte-identical to the default token tree. */
 export const defaultThemePreset: ThemePreset = createPreset('default', {})
 
-/** Classic: the traditional admin-console look. */
-export const classicThemePreset: ThemePreset = createPreset('classic', {
-  color: {
-    divider: '#858E84',
-    semantic: {
-      primary: {
-        main: '#163A73',
-        light: '#4F88D0',
-        lightDark: '#8DB0E0',
-        dark: '#0F2950',
-        contrastText: '#FFFFFF',
-      },
-      secondary: {
-        main: '#58616C',
-        light: '#A7AFA5',
-        lightDark: '#A3AAB1',
-        dark: '#3E4752',
-        contrastText: '#FFFFFF',
-      },
-    },
-  },
-  typography: {
-    lineHeight: {
-      tight: 1.15,
-      normal: 1.4,
-      relaxed: 1.6,
-    },
-  },
-  spacing: {
-    unit: 7,
-  },
-  shape: {
-    borderRadius: 2,
-  },
-  shadows: {
-    1: '0 1px 0 0 rgba(15, 23, 42, 0.18)',
-    2: '0 2px 0 0 rgba(15, 23, 42, 0.16), 0 1px 0 0 rgba(15, 23, 42, 0.12)',
-    4: '0 3px 0 0 rgba(15, 23, 42, 0.18), 0 1px 0 0 rgba(15, 23, 42, 0.10)',
-    8: '0 4px 0 0 rgba(15, 23, 42, 0.20)',
-    16: '0 6px 0 0 rgba(15, 23, 42, 0.22)',
-    24: '0 8px 0 0 rgba(15, 23, 42, 0.24)',
-  },
-})
-
-/** Modern: the fashion-forward product look. */
-export const modernThemePreset: ThemePreset = createPreset('modern', {
-  color: {
-    semantic: {
-      primary: {
-        main: '#6A45C2',
-        light: '#A68FE0',
-        lightDark: '#B4A0EC',
-        dark: '#4E2F96',
-        contrastText: '#FFFFFF',
-      },
-      secondary: {
-        main: '#A8335F',
-        light: '#E29AB4',
-        lightDark: '#EE95B5',
-        dark: '#7E2246',
-        contrastText: '#FFFFFF',
-      },
-    },
-  },
-  typography: {
-    lineHeight: {
-      tight: 1.35,
-      normal: 1.7,
-      relaxed: 1.95,
-    },
-  },
-  spacing: {
-    unit: 9,
-  },
-  shape: {
-    borderRadius: 20,
-  },
-  shadows: {
-    1: '0 2px 8px 0 rgba(15, 23, 42, 0.06)',
-    2: '0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.06)',
-    4: '0 8px 24px -4px rgba(15, 23, 42, 0.10), 0 4px 10px -4px rgba(15, 23, 42, 0.08)',
-    8: '0 16px 40px -8px rgba(15, 23, 42, 0.12), 0 8px 20px -8px rgba(15, 23, 42, 0.10)',
-    16: '0 24px 60px -12px rgba(15, 23, 42, 0.14), 0 12px 28px -12px rgba(15, 23, 42, 0.10)',
-    24: '0 32px 80px -16px rgba(15, 23, 42, 0.18)',
-  },
-})
-
-/** Compact: information density -- a smaller type scale, tighter leading, a 6px spacing base. */
-export const compactThemePreset: ThemePreset = createPreset('compact', {
-  typography: {
-    fontSize: {
-      xs: 11,
-      sm: 12,
-      md: 14,
-      lg: 16,
-      xl: 18,
-      '2xl': 22,
-      '3xl': 26,
-      '4xl': 30,
-      '5xl': 40,
-    },
-    lineHeight: {
-      tight: 1.15,
-      normal: 1.35,
-      relaxed: 1.5,
-    },
-  },
-  spacing: {
-    unit: 6,
-  },
-})
-
 /**
  * Glass: liquid glass -- large radii, translucent surfaces over a canvas
  * gradient with soft light spots, blur and saturation. Light raised surfaces
@@ -451,9 +339,6 @@ export const asciiThemePreset: ThemePreset = createPreset('ascii', {
 /** The shipped shelf, baseline first (the default-preset fallback reads presets[0]). */
 export const themePresets: readonly ThemePreset[] = Object.freeze([
   defaultThemePreset,
-  classicThemePreset,
-  modernThemePreset,
-  compactThemePreset,
   glassThemePreset,
   asciiThemePreset,
 ])
