@@ -65,8 +65,9 @@ export type SectionCardProps = {
   /** Removes the content padding so a table sits edge to edge. */
   readonly flushContent?: boolean
   /**
-   * Aligns the content with the title's rail when the card has an icon;
-   * defaults to true. A table-bearing card passes false for the full width.
+   * Aligns the content with the title's rail from the sm viewport up when
+   * the card has an icon; defaults to true. A table-bearing card passes
+   * false for the full width.
    */
   readonly contentAligned?: boolean
   /** The section's content. */
@@ -75,6 +76,29 @@ export type SectionCardProps = {
   readonly sx?: SxProps<Theme>
   /** Extra class applied to the card root. */
   readonly className?: string
+}
+
+/**
+ * The heading block's grid areas. Below sm the icon shares the title's line
+ * only, and the description and the actions each take a full row; from sm
+ * the icon and the actions flank the title and the description.
+ */
+function headingAreas(
+  icon: boolean,
+  description: boolean,
+  actions: boolean,
+  wide: boolean,
+): string {
+  const rows = wide
+    ? ['title', ...(description ? ['description'] : [])].map((area) =>
+        [...(icon ? ['icon'] : []), area, ...(actions ? ['actions'] : [])].join(' '),
+      )
+    : [
+        icon ? 'icon title' : 'title',
+        ...(description ? ['description'] : []),
+        ...(actions ? ['actions'] : []),
+      ].map((row) => (icon && !row.includes(' ') ? `${row} ${row}` : row))
+  return rows.map((row) => `"${row}"`).join(' ')
 }
 
 function SectionCardInner(
@@ -95,6 +119,9 @@ function SectionCardInner(
   const surface = useSectionSurface()
   const titleId = useId()
   const hasTitle = title !== undefined && title !== null
+  const hasIcon = icon !== undefined && icon !== null
+  const hasDescription = description !== undefined && description !== null
+  const hasActions = actions !== undefined && actions !== null
 
   if (surface === 'plain') {
     // A plain surface drops the card and heading, not the section's name.
@@ -130,17 +157,18 @@ function SectionCardInner(
           sx={{
             display: 'grid',
             gridTemplateColumns: {
-              xs: (icon !== undefined && icon !== null
-                ? '2rem '
-                : '') + 'minmax(0, 1fr)',
+              xs: (hasIcon ? '2rem ' : '') + 'minmax(0, 1fr)',
               sm:
-                (icon !== undefined && icon !== null ? '2rem ' : '') +
+                (hasIcon ? '2rem ' : '') +
                 'minmax(0, 1fr)' +
-                (actions !== undefined && actions !== null ? ' auto' : ''),
+                (hasActions ? ' auto' : ''),
+            },
+            gridTemplateAreas: {
+              xs: headingAreas(hasIcon, hasDescription, hasActions, false),
+              sm: headingAreas(hasIcon, hasDescription, hasActions, true),
             },
             alignItems: 'center',
             columnGap: 2,
-            rowGap: 2,
             px: 3,
             pt: 3,
             // A flush child starts at the card's edge, so the separation is explicit padding:
@@ -148,9 +176,10 @@ function SectionCardInner(
             ...(flushContent ? { pb: 3 } : {}),
           }}
         >
-          {icon !== undefined && icon !== null && (
+          {hasIcon && (
             <Box
               sx={{
+                gridArea: 'icon',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -160,19 +189,26 @@ function SectionCardInner(
               {icon}
             </Box>
           )}
-          <Box sx={{ minWidth: 0 }}>
-            <Typography id={titleId} component={headingLevel} variant="h5">
-              {title}
+          <Typography
+            id={titleId}
+            component={headingLevel}
+            variant="h5"
+            sx={{ gridArea: 'title', minWidth: 0 }}
+          >
+            {title}
+          </Typography>
+          {hasDescription && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ gridArea: 'description', minWidth: 0, mt: 0.5 }}
+            >
+              {description}
             </Typography>
-            {description !== undefined && description !== null && (
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                {description}
-              </Typography>
-            )}
-          </Box>
-          {actions !== undefined && actions !== null && (
+          )}
+          {hasActions && (
             <ActionRow
-              sx={{ flexShrink: 0, gridColumn: { xs: '1 / -1', sm: 'auto' } }}
+              sx={{ flexShrink: 0, gridArea: 'actions', mt: { xs: 2, sm: 0 } }}
             >
               {actions}
             </ActionRow>
@@ -183,15 +219,17 @@ function SectionCardInner(
         sx={
           flushContent
             ? undefined
-            : {
+            : (theme) => ({
                 p: 3,
-                ...(icon !== undefined && icon !== null && contentAligned
+                // Below sm the content takes the full width under the title line.
+                ...(hasIcon && contentAligned
                   ? {
-                      pl: (theme: { spacing: (n: number) => string }) =>
-                        `calc(2rem + ${theme.spacing(2)} + ${theme.spacing(3)})`,
+                      pl: {
+                        sm: `calc(2rem + ${theme.spacing(2)} + ${theme.spacing(3)})`,
+                      },
                     }
                   : {}),
-              }
+              })
         }
       >
         {children}

@@ -3,9 +3,31 @@ import { createRef } from 'react'
 import { describe, expect, it } from 'vitest'
 import { within } from '@testing-library/react'
 import { cardClasses } from '@mui/material/Card'
+import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { renderWithProviders } from '../../test-utils/render.js'
 import { expectNoAxeViolations } from '../../test-utils/axe.js'
+import { createAppTheme } from '../theme/createAppTheme.js'
 import { SectionCard, SectionSurfaceProvider } from './SectionCard.js'
+
+const { breakpoints } = createAppTheme().theme
+const FROM_XS = breakpoints.up('xs')
+const FROM_SM = breakpoints.up('sm')
+
+/** The declarations of the element's own emotion rule, or of its rule under `media`. */
+function ruleOf(element: Element, media?: string): string {
+  const css = emittedStyleText()
+  return Array.from(element.classList)
+    .filter((name) => name.startsWith('css-'))
+    .map((name) => {
+      const selector = `\\.${name}\\{([^}]*)\\}`
+      const pattern =
+        media === undefined
+          ? new RegExp(selector)
+          : new RegExp(`${media.replace(/[()]/g, '\\$&')}\\{${selector}`)
+      return pattern.exec(css)?.[1] ?? ''
+    })
+    .join(';')
+}
 
 describe('SectionCard', () => {
   it('renders the title as an h2 heading and names the section with it', () => {
@@ -68,24 +90,55 @@ describe('SectionCard', () => {
     expect(container.querySelector('section')).toHaveClass(cardClasses.root)
   })
 
-  it('aligns the content with the icon rail unless contentAligned is false', () => {
+  it('keeps the icon on the title line below sm and gives the description, actions and content the full width', () => {
+    const { getByRole, getByText } = renderWithProviders(
+      <SectionCard
+        title="Billing"
+        icon={<span>i</span>}
+        description="Plans and invoices."
+        actions={<button type="button">Edit</button>}
+      >
+        Body
+      </SectionCard>,
+    )
+    const heading = getByRole('heading', { name: 'Billing' })
+    const block = heading.parentElement
+    if (block === null) throw new Error('the heading block is missing')
+    expect(/grid-template-areas:([^;]*)/.exec(ruleOf(block, FROM_XS))?.[1]).toBe(
+      '"icon title" "description description" "actions actions"',
+    )
+    expect(/grid-template-areas:([^;]*)/.exec(ruleOf(block, FROM_SM))?.[1]).toBe(
+      '"icon title actions" "icon description actions"',
+    )
+    expect(ruleOf(heading)).toContain('grid-area:title')
+    expect(ruleOf(getByText('Plans and invoices.'))).toContain(
+      'grid-area:description',
+    )
+    // jsdom matches media queries against its 1024px window, so the rules are read as text.
+    const body = getByText('Body')
+    expect(ruleOf(body)).toContain('padding:24px')
+    expect(ruleOf(body)).not.toContain('padding-left')
+    expect(ruleOf(body, FROM_XS)).not.toContain('padding-left')
+  })
+
+  it('aligns the content with the icon rail from sm unless contentAligned is false', () => {
     const aligned = renderWithProviders(
       <SectionCard title="Billing" icon={<span>i</span>}>
         Body
       </SectionCard>,
     )
-    expect(within(aligned.container).getByText('Body')).not.toHaveStyle({
-      paddingLeft: '24px',
-    })
+    expect(
+      ruleOf(within(aligned.container).getByText('Body'), FROM_SM),
+    ).toMatch(/padding-left:calc\(2rem \+ /)
 
     const fullWidth = renderWithProviders(
       <SectionCard title="Billing" icon={<span>i</span>} contentAligned={false}>
         Body
       </SectionCard>,
     )
-    expect(within(fullWidth.container).getByText('Body')).toHaveStyle({
-      paddingLeft: '24px',
-    })
+    const fullBody = within(fullWidth.container).getByText('Body')
+    expect(fullBody).toHaveStyle({ paddingLeft: '24px' })
+    expect(ruleOf(fullBody, FROM_SM)).not.toContain('padding-left')
   })
 
   it('forwards sx to the card root', () => {
