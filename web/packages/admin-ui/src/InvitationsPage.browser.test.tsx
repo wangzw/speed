@@ -12,6 +12,10 @@ import {
   tenantFixture,
 } from '../test-utils/operations.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectLabelsOnOutline,
+  expectStackedFilterRow,
+} from '../test-utils/filter-row.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
 import type { AdminInvitation, AdminMember } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -170,6 +174,62 @@ describe('InvitationsPage member table parity in Chromium', () => {
 
     await screen.findByText('ada.lovelace@example.com')
     await expectNoHorizontalOverflow()
+  })
+})
+
+describe('InvitationsPage filter rows in Chromium', () => {
+  // Checks that the member filter, the direct-add form, the issue form and the record filter each give every field a full line, with the action below, at 390x844.
+  it('stacks the member filter, the inline forms and the record filter at 390x844', async () => {
+    await page.viewport(390, 844)
+    seedTenant('acme')
+
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listInvitations: () =>
+          Promise.resolve({ invitations: [...INVITATIONS], next_cursor: '' }),
+        listMembers: () =>
+          Promise.resolve({ members: [...MEMBERS], next_cursor: '' }),
+        listTenantRoles: () =>
+          Promise.resolve([
+            {
+              role: 'tenant-inviter',
+              tenant: 'acme',
+              description: '',
+              builtin: false,
+              can_manage: true,
+              member_count: null,
+              permission_count: 0,
+              created_at: '2026-10-15T12:00:00Z',
+            },
+          ]),
+      }),
+    )
+    renderWithProviders(<InvitationsPage />, { operations, language: 'en-US' })
+
+    await screen.findByText('ada.lovelace@example.com')
+    await screen.findByLabelText(enUS.invitations.issue.roleLabel)
+    await document.fonts.ready
+    const memberFilter = [
+      enUS.members.search.label,
+      enUS.members.filter.roleLabel,
+    ]
+    const issueForm = [
+      enUS.invitations.issue.emailLabel,
+      enUS.invitations.issue.quickLabel,
+      enUS.invitations.issue.roleLabel,
+    ]
+    expectStackedFilterRow(memberFilter)
+    expectStackedFilterRow(
+      [enUS.members.add.accountLabel],
+      screen.getByRole('button', { name: enUS.members.add.submit }),
+    )
+    expectStackedFilterRow(
+      issueForm,
+      screen.getByRole('button', { name: enUS.invitations.issue.submit }),
+    )
+    expectStackedFilterRow([enUS.invitations.filter.label])
+    expectLabelsOnOutline([...memberFilter, ...issueForm])
   })
 })
 

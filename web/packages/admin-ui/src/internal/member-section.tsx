@@ -36,6 +36,7 @@ import { ADMIN_UI_NAMESPACE } from '../resources.js'
 import { identityLabel } from './account-identity.js'
 import { AdminAsyncSection } from './async-section.js'
 import { CursorPager } from './cursor-pager.js'
+import { FilterRow } from './filter-row.js'
 import { AccountsIcon, ClearIcon } from './icons.js'
 import { COMPACT_TABLE_SX } from './compact-table.js'
 import { MemberPanel } from './member-panel.js'
@@ -582,16 +583,7 @@ export function MemberSection({
       >
         {/* The toolbar stays outside the async section, so a loading, empty or
             failed list cannot swallow its controls. */}
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            columnGap: 2,
-            rowGap: 1,
-            mb: 2,
-          }}
-        >
+        <FilterRow sx={{ mb: 2 }}>
           <TextField
             size="small"
             value={memberSearch}
@@ -603,6 +595,7 @@ export function MemberSection({
             label={t('members.search.label')}
             placeholder={t('members.search.placeholder')}
             slotProps={{
+              inputLabel: { shrink: true },
               input: {
                 endAdornment:
                   memberSearch === '' ? undefined : (
@@ -681,7 +674,7 @@ export function MemberSection({
               </MenuItem>
             ))}
           </TextField>
-        </Box>
+        </FilterRow>
         {/* The fallback focus target after a removal; it stays mounted through
             the empty and failed branches. */}
         <Box

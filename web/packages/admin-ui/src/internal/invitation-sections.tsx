@@ -29,6 +29,7 @@ import type { AdminTenantRole } from '../organization-operations.js'
 import type { AdminInvitation } from '../operations.js'
 import { AdminAsyncSection } from './async-section.js'
 import { CursorPager } from './cursor-pager.js'
+import { FilterRow } from './filter-row.js'
 import { INVITATION_IDENTITY_MAX_WIDTH } from './invitation-columns.js'
 import {
   InvitationLinkPanel,
@@ -127,15 +128,22 @@ export function IssueInvitationSection({
       <Typography component="h3" variant="subtitle1" sx={{ mb: 2 }}>
         {t('invitations.issue.title')}
       </Typography>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-start',
-          columnGap: 2,
-          rowGap: 1,
-          mb: 2,
-        }}
+      <FilterRow
+        sx={{ mb: 2 }}
+        actions={
+          <ActionButton
+            type="button"
+            emphasis="primary"
+            busy={issueBusy}
+            unavailable={
+              issueExplanation !== undefined || issueOtherWritePending
+            }
+            {...(issueExplanation ?? {})}
+            onClick={onSubmit}
+          >
+            {t('invitations.issue.submit')}
+          </ActionButton>
+        }
       >
         <TextField
           size="small"
@@ -145,6 +153,7 @@ export function IssueInvitationSection({
           label={t('invitations.issue.emailLabel')}
           error={emailError !== null}
           helperText={emailError ?? undefined}
+          slotProps={{ inputLabel: { shrink: true } }}
           sx={{ minWidth: 260 }}
         />
         <TextField
@@ -195,19 +204,7 @@ export function IssueInvitationSection({
             ))}
           </TextField>
         )}
-        <ActionButton
-          type="button"
-          emphasis="primary"
-          busy={issueBusy}
-          unavailable={
-            issueExplanation !== undefined || issueOtherWritePending
-          }
-          {...(issueExplanation ?? {})}
-          onClick={onSubmit}
-        >
-          {t('invitations.issue.submit')}
-        </ActionButton>
-      </Box>
+      </FilterRow>
       {canManageRoles && roleCheck.selected && (
         <Box sx={{ mb: 2 }}>
           {roleCheck.pending && (
@@ -564,16 +561,7 @@ export function InvitationRecordsSection({
       <Typography component="h3" variant="subtitle1" sx={{ mb: 2 }}>
         {t('invitations.records.title')}
       </Typography>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          columnGap: 2,
-          rowGap: 1,
-          mb: 2,
-        }}
-      >
+      <FilterRow sx={{ mb: 2 }}>
         <TextField
           select
           slotProps={{ select: statusMenu }}
@@ -595,7 +583,7 @@ export function InvitationRecordsSection({
             </MenuItem>
           ))}
         </TextField>
-      </Box>
+      </FilterRow>
       <AdminAsyncSection
         pending={pending}
         payload={payload}

@@ -36,6 +36,7 @@ import {
 } from './internal/invitation-sections.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
 import { useAdminHasFeature } from './internal/features.js'
+import { FilterRow } from './internal/filter-row.js'
 import { InvitationsIcon } from './internal/icons.js'
 import { useAdminInvitationLink } from './internal/invitation-link.js'
 import type { InvitationLinkPanelProps } from './internal/invitation-link-panel.js'
@@ -717,14 +718,49 @@ function AddMemberForm({
       <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
         {t('members.add.title')}
       </Typography>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          columnGap: 2,
-          rowGap: 1,
-        }}
+      <FilterRow
+        actions={
+          <ActionButton
+            type="button"
+            emphasis="primary"
+            busy={busy}
+            unavailable={account === null || scopePending}
+            unavailableReason={
+              account === null
+                ? t('members.add.accountRequired')
+                : undefined
+            }
+            onClick={() => {
+              if (account === null) {
+                return
+              }
+              const target = account
+              setBusy(true)
+              void feedback
+                .run(async () => {
+                  await writeMember.mutateAsync({
+                    tenant,
+                    account: target.id,
+                    active: true,
+                    ...(ssoExemption ? { sso_exempt: ssoExempt } : {}),
+                  })
+                  setAccount(null)
+                  setSsoExempt(false)
+                  return accountNotice(
+                    t,
+                    {
+                      named: 'members.add.saved',
+                      unnamed: 'members.add.savedUnnamed',
+                    },
+                    accountIdentityValue(target),
+                  )
+                })
+                .finally(() => setBusy(false))
+            }}
+          >
+            {t('members.add.submit')}
+          </ActionButton>
+        }
       >
         <AccountSelector
           label={t('members.add.accountLabel')}
@@ -742,47 +778,7 @@ function AddMemberForm({
             label={t('members.add.ssoExemptLabel')}
           />
         )}
-        <ActionButton
-          type="button"
-          emphasis="primary"
-          busy={busy}
-          unavailable={account === null || scopePending}
-          unavailableReason={
-            account === null
-              ? t('members.add.accountRequired')
-              : undefined
-          }
-          onClick={() => {
-            if (account === null) {
-              return
-            }
-            const target = account
-            setBusy(true)
-            void feedback
-              .run(async () => {
-                await writeMember.mutateAsync({
-                  tenant,
-                  account: target.id,
-                  active: true,
-                  ...(ssoExemption ? { sso_exempt: ssoExempt } : {}),
-                })
-                setAccount(null)
-                setSsoExempt(false)
-                return accountNotice(
-                  t,
-                  {
-                    named: 'members.add.saved',
-                    unnamed: 'members.add.savedUnnamed',
-                  },
-                  accountIdentityValue(target),
-                )
-              })
-              .finally(() => setBusy(false))
-          }}
-        >
-          {t('members.add.submit')}
-        </ActionButton>
-      </Box>
+      </FilterRow>
     </Box>
   )
 }
