@@ -24,7 +24,7 @@ import (
 // logPrefix opens the message of every record the backend writes.
 const logPrefix = "sandbox.docker: "
 
-// operation names one of the nineteen outbound calls of the backend. The set is closed: the
+// operation names one of the twenty outbound calls of the backend. The set is closed: the
 // backend calls no other endpoint of the daemon.
 type operation string
 
@@ -48,6 +48,7 @@ const (
 	opVolumeList       operation = "volume-list"
 	opNetworkCreate    operation = "network-create"
 	opExec             operation = "exec"
+	opPing             operation = "ping"
 )
 
 // isProbe reports whether the callers of op accept a not-found answer: op asks whether an object
@@ -164,7 +165,9 @@ var _ client.ResponseHook = recordStatus
 // calls is the daemon the backend talks to, wrapped so that every call writes one record through
 // the module's logger: Info on success, Error on failure, except that a not-found answer to a probe
 // (see operation.isProbe) is written at Info and a failure returned after the call's context was
-// canceled is written at Debug; a context past its deadline is not canceled. Each method takes the
+// canceled is written at Debug; a context past its deadline is not canceled. A ping is written at
+// Debug whatever its outcome: a caller may ping periodically, and the failure reaches it as the
+// error to record as it sees fit. Each method takes the
 // sandbox the call belongs to right after the context; "" leaves the sandbox_id field out, as for
 // the networks and mount source volumes made at start and for the listings.
 //
@@ -199,7 +202,11 @@ func (c *calls) record(op operation, sandboxID string, started time.Time, st *ca
 	attrs = append(attrs, "duration_ms", time.Since(started).Milliseconds())
 	if err == nil {
 		attrs = append(attrs, "outcome", "ok")
-		c.logger.Info(logPrefix+"a daemon call succeeded", attrs...)
+		level := slog.LevelInfo
+		if op == opPing {
+			level = slog.LevelDebug
+		}
+		c.logger.Log(context.Background(), level, logPrefix+"a daemon call succeeded", attrs...)
 		return
 	}
 	cause, answered := causeOf(err)
@@ -209,7 +216,7 @@ func (c *calls) record(op operation, sandboxID string, started time.Time, st *ca
 	}
 	level := slog.LevelError
 	switch {
-	case canceled:
+	case canceled, op == opPing:
 		level = slog.LevelDebug
 	case cause == causeNotFound && op.isProbe():
 		level = slog.LevelInfo
@@ -393,6 +400,16 @@ func (c *calls) VolumeList(ctx context.Context, sandboxID string, opts client.Vo
 	return call(ctx, c, opVolumeList, sandboxID, func(ctx context.Context) (client.VolumeListResult, error) {
 		return c.d.VolumeList(ctx, opts)
 	})
+}
+
+// Ping makes one probe of the daemon's /_ping endpoint under one record, without version
+// negotiation, so the client's state does not change. The client sends a HEAD request and, when it
+// does not get a 200, a GET, so at most two HTTP requests; a status outside 200 to 399 is an error.
+func (c *calls) Ping(ctx context.Context) error {
+	_, err := call(ctx, c, opPing, "", func(ctx context.Context) (client.PingResult, error) {
+		return c.d.Ping(ctx, client.PingOptions{})
+	})
+	return err
 }
 
 // execResult is what an exec left behind. PID is zero when the process did not start; ExitCode is

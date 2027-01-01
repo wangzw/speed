@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ func TestDaemonCallsAgainstTheHostDaemon(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(2*time.Minute))
 	defer cancel()
 
+	must("pinging the daemon", c.Ping(ctx))
 	_, err = c.ImageInspect(ctx, id, dockertest.Image)
 	must("inspecting the image", err)
 	_, err = c.NetworkCreate(ctx, "", network, client.NetworkCreateOptions{Labels: deploymentLabels(deployment)})
@@ -121,10 +123,10 @@ func TestDaemonCallsAgainstTheHostDaemon(t *testing.T) {
 
 	var out bytes.Buffer
 	res, err := c.Exec(ctx, id, name, sandbox.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", "cat"}, Stdin: strings.NewReader("ping"), Stdout: &out,
+		Argv: []string{"/bin/sh", "-c", "cat"}, Stdin: strings.NewReader("knock"), Stdout: &out,
 	})
 	must("running cat", err)
-	if res.ExitCode != 0 || res.PID == 0 || out.String() != "ping" {
+	if res.ExitCode != 0 || res.PID == 0 || out.String() != "knock" {
 		t.Errorf("cat gave %+v and %q", res, out.String())
 	}
 	res, err = c.Exec(ctx, id, name, sandbox.ExecRequest{Argv: []string{"/bin/sh", "-c", "exit 3"}, Stdout: io.Discard})
@@ -172,9 +174,31 @@ func TestDaemonCallsAgainstTheHostDaemon(t *testing.T) {
 		missing["http_status"] != float64(404) {
 		t.Errorf("the failure record of the missing container is %v", missing)
 	}
-	for _, leaked := range []string{"busybox", "sha256", "hello", "ping", "sleep"} {
+	for _, leaked := range []string{"busybox", "sha256", "hello", "knock", "sleep"} {
 		if strings.Contains(logs.text(), leaked) {
 			t.Errorf("the records contain %q", leaked)
 		}
+	}
+}
+
+// TestPingAgainstTheHostDaemon checks that the backend's Ping answers nil against the host's Docker
+// daemon with one record at debug level.
+func TestPingAgainstTheHostDaemon(t *testing.T) {
+	t.Parallel()
+	dockertest.Client(t) // fails the test, naming DOCKER_HOST, when the daemon cannot be reached
+	cli, err := client.New(client.FromEnv, client.WithHTTPResponseHook(recordStatus))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	logger, logs := newLogCapture()
+	ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(time.Minute))
+	defer cancel()
+	if err := newDockerRuntime(cli, dockertest.Deployment(t), logger).Ping(ctx); err != nil {
+		t.Fatalf("Ping (DOCKER_HOST=%q): %v", os.Getenv("DOCKER_HOST"), err)
+	}
+	recs := logs.records(t)
+	if len(recs) != 1 || recs[0]["level"] != "DEBUG" || recs[0]["operation"] != "ping" || recs[0]["outcome"] != "ok" {
+		t.Errorf("the records are %v", recs)
 	}
 }

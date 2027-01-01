@@ -169,14 +169,18 @@ func TestModuleDescriptor(t *testing.T) {
 		}
 	}
 
-	if len(m.Provides) != 2 {
-		t.Fatalf("Provides = %d entries, want 2", len(m.Provides))
+	if len(m.Provides) != 3 {
+		t.Fatalf("Provides = %d entries, want 3", len(m.Provides))
 	}
 	for _, p := range m.Provides {
 		switch p.Token.(type) {
 		case *sandbox.Sandboxes:
 			if !p.Exclusive {
 				t.Error("Sandboxes is not provided exclusively")
+			}
+		case *sandbox.Pinger:
+			if !p.Exclusive {
+				t.Error("Pinger is not provided exclusively")
 			}
 		case *quiesce.Quiescer:
 			if p.Exclusive {
@@ -203,8 +207,8 @@ func TestModuleDescriptor(t *testing.T) {
 }
 
 // TestModuleAssembles checks that the module assembles around a runtime, the
-// database and the tenant catalog, and provides the sandbox service and a
-// quiescer.
+// database and the tenant catalog, and provides the sandbox service, the
+// backend probe and a quiescer.
 func TestModuleAssembles(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		err := driveModule(t, e, moduleAssembly{}, func(_ context.Context, reg *core.Registry) error {
@@ -214,6 +218,9 @@ func TestModuleAssembles(t *testing.T) {
 			}
 			if _, ok := sandboxes.(*product); !ok {
 				t.Errorf("Sandboxes is %T, want *product", sandboxes)
+			}
+			if _, err = core.Resolve[sandbox.Pinger](reg); err != nil {
+				return err
 			}
 			if _, err = core.Resolve[quiesce.Quiescer](reg); err != nil {
 				return err

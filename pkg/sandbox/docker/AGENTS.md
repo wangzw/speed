@@ -68,6 +68,11 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
   connection alive. When the container is stopped or removed the stream ends
   and `Exec` returns, with the exit code when the daemon can still report one
   and otherwise with an error wrapping `sandbox.ErrRuntimeUnavailable`.
+- **`Ping`.** One probe of the daemon's `/_ping` endpoint: the client sends a
+  HEAD request and, when it does not get a 200, a GET, so at most two requests.
+  It negotiates no version, so the client's state does not change; it touches
+  no container or volume and is not retried. The start does not ping: its first
+  call is still the connectivity check.
 - **Mount refusals that carry the mount.** Every error `Ensure` returns
   wrapping `sandbox.ErrMountNotAllowed` is inside a
   `sandbox.MountNotAllowedError`. An undeclared source carries the mount's
@@ -92,9 +97,10 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
 - **Names, labels and the mount resolution record are a persistent format**:
   containers and volumes made by an earlier release are found by them. They do
   not change between versions.
-- **The backend calls the nineteen operations of the call record and nothing
-  else**, not even `Ping` or `Info`. Every call goes through `calls`, which
-  writes one record for it. A log line or a record holds no environment value,
+- **The backend calls the twenty operations of the call record and nothing
+  else**, `ping` among them and `Info` not. Every call goes through `calls`,
+  which writes one record for it; a `ping` record is written at Debug whether
+  it succeeds or fails. A log line or a record holds no environment value,
   command line, standard input, command output, image name, mount source root
   or registry credential.
 - **Mount source roots are compared as written.** Two roots count as the same

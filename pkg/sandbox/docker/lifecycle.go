@@ -72,3 +72,9 @@ func (r *dockerRuntime) Observe(ctx context.Context) ([]sandbox.Observed, error)
 	slices.SortFunc(out, func(a, b sandbox.Observed) int { return strings.Compare(a.SandboxID, b.SandboxID) })
 	return out, nil
 }
+
+// Ping asks the daemon once whether it answers, through the ping operation, and touches no
+// container. A failure wraps sandbox.ErrRuntimeUnavailable and is not retried.
+func (r *dockerRuntime) Ping(ctx context.Context) error {
+	return r.calls.Ping(ctx)
+}

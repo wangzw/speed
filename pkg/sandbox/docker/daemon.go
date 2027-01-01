@@ -6,9 +6,9 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// daemon is the part of the Docker client the backend calls: the twenty-one methods behind the
-// nineteen operations of the outbound call record. The backend calls nothing else, not even Ping
-// or Info, so the first call of a start is also its connectivity check.
+// daemon is the part of the Docker client the backend calls: the twenty-two methods behind the
+// twenty operations of the outbound call record. The backend calls nothing else, not even Info, and
+// does not ping at start, so the first call of a start is also its connectivity check.
 type daemon interface {
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
@@ -36,6 +36,8 @@ type daemon interface {
 	ExecCreate(ctx context.Context, containerID string, options client.ExecCreateOptions) (client.ExecCreateResult, error)
 	ExecAttach(ctx context.Context, execID string, options client.ExecAttachOptions) (client.ExecAttachResult, error)
 	ExecInspect(ctx context.Context, execID string, options client.ExecInspectOptions) (client.ExecInspectResult, error)
+
+	Ping(ctx context.Context, options client.PingOptions) (client.PingResult, error)
 }
 
 var _ daemon = (*client.Client)(nil)

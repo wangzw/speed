@@ -249,6 +249,10 @@ func (f *fakeDaemon) ExecInspect(ctx context.Context, id string, o client.ExecIn
 	return res.(client.ExecInspectResult), nil
 }
 
+func (f *fakeDaemon) Ping(ctx context.Context, o client.PingOptions) (client.PingResult, error) {
+	return result[client.PingResult](f.do(ctx, "Ping", o))
+}
+
 // fakePull is the answer stream of an image pull; Wait returns err.
 type fakePull struct{ err error }
 

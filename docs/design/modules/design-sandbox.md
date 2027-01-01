@@ -81,6 +81,11 @@ type Sandboxes interface {
     RemoveFile(ctx context.Context, id, path string) error
 }
 
+// Pinger 说明后端此刻是否可达，由 sandbox.manager 与 Sandboxes 一同排他交付。
+type Pinger interface {
+    Ping(ctx context.Context) error // 只答 nil 或包裹 ErrRuntimeUnavailable 的错误
+}
+
 type WriteOptions struct {
     Mode    fs.FileMode // 权限位；零值取 0644 再经运行身份的掩码
     Parents bool        // 为真时建出路径上缺少的各级目录
@@ -332,6 +337,9 @@ type Runtime interface {
     // Observe 列出本部署名下的全部计算实例及其是否在运行，已停止的与只剩
     // 记录目录的也在内。
     Observe(ctx context.Context) ([]Observed, error)
+    // Ping 问一次后端此刻是否接受调用，答 nil 或包裹 ErrRuntimeUnavailable
+    // 的错误。它不触及任何计算实例。
+    Ping(ctx context.Context) error
 }
 
 type Capabilities struct {
@@ -494,13 +502,15 @@ type MountNotAllowedError struct {
 - 沙箱被挂起、恢复与销毁之后各发布一个事件，见“状态变化的事件”。
 - 本模块与各后端写的日志不含 `Declaration.Env` 与 `CommandSpec.Env` 的取值、命令行、工作目录、写进标准输入的字节与命令的输出（REQ-sandbox-078）；诊断凭沙箱与命令的标识。
 
+`Pinger.Ping` 的语义，约束的主体同样是交付它的模块：在 `ctx` 与 `exec-timeout` 两者先到的期限内调一次 `Runtime.Ping`，不重试。它不读租户，`ctx` 里没有租户也照常执行；它也不读存储，答复只来自后端此刻的应答，不来自记下的状态（REQ-sandbox-091）。它只答 nil 或包裹 `ErrRuntimeUnavailable` 的错误：`ctx` 结束时错误另包裹 `ctx` 的错误，`exec-timeout` 到期时不包裹期限的错误。失败在本模块与后端都只记 `Debug`，错误原样交给调用方，由调用方决定怎样记录：调用方可能周期性地探测，每次失败都记高级别会刷屏。`Pinger` 不并入 `Sandboxes`，`Sandboxes` 已有的实现与测试替身因此不必补一个用不到的方法，`Ping` 也不必落在“租户一律取自 `ctx`”之下；要用它的调用方在依赖里另声明这一项。
+
 ### 登记单元与名字
 
 | 包 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
-| `pkg/sandbox` | 不登记 | `Sandboxes`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`、`LinkDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，镜像允许清单的判定 `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`，后端工厂与哨兵 | — |
+| `pkg/sandbox` | 不登记 | `Sandboxes`、`Pinger`、`Runtime` 接口，公共类型，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`ScratchDir`、`LinkDir`，`CallPath`、`CallHandler` 接口，审计动作与状态变化事件的类型名常量，状态变化事件的载荷类型 `StateChanged`，镜像允许清单的判定 `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`，后端工厂与哨兵 | — |
 | `pkg/sandbox/supervisor` | 不登记 | 监督程序的源码，一个 `main` 包 | — |
-| `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | 排他 |
+| `pkg/sandbox/manager` | `sandbox.manager` | `Sandboxes` 与 `Pinger`，另声明 `quiesce.Quiescer` 以报告对账循环是否静止 | `Sandboxes` 与 `Pinger` 排他 |
 | `pkg/sandbox/docker` | `sandbox.docker` | `Runtime`（Docker 后端，REQ-sandbox-073） | 排他 |
 
 Kubernetes 后端（REQ-sandbox-074）尚未设计，不在本设计范围内，没有登记单元，见“扩展点”。
@@ -564,7 +574,7 @@ const (
 | `file-limit` | `WriteFile` 与 `ReadFile` 的文件大小上限 | 整数 | 16 MiB | 必须为正 | 每次读写文件 |
 | `call-limit` | 沙箱里发出的一次请求及其应答各自的大小上限 | 整数 | 1 MiB | 必须为正 | 每次请求 |
 | `call-timeout` | `CallHandler` 处理一次请求的时限 | 时长 | `30s` | `1s` 到 `10m` | 每次请求 |
-| `exec-timeout` | 对监督程序的一次短调用的时限 | 时长 | `30s` | `1s` 到 `10m` | 每次调用监督程序 |
+| `exec-timeout` | 对监督程序的一次短调用与一次 `Ping` 的时限 | 时长 | `30s` | `1s` 到 `10m` | 每次调用监督程序与每次 `Ping` |
 | `start-grace` | 一条命令从最近一次尝试启动到在沙箱里出现的宽限 | 时长 | `1m` | `10s` 到 `1h` | 每次状态查询 |
 | `lease-duration` | 一次占有的期限 | 时长 | `2m` | `10s` 到 `1h` | 每次取得占有 |
 
@@ -595,7 +605,7 @@ const (
 
 ### 对外接口
 
-- `Sandboxes`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`LinkDir`，镜像允许清单的补全与匹配规则（`NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`），全部哨兵与 `MountNotAllowedError` 各字段何时有值，是与调用方及后端实现之间的接口。
+- `Sandboxes`、`Pinger`、`Runtime` 的方法集，公共类型的字段，`State`、`CommandState`、`Reason` 的取值，`RecordDir`、`SupervisorDir`、`SupervisorPath`、`GenerationPath`、`LinkDir`，镜像允许清单的补全与匹配规则（`NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`），全部哨兵与 `MountNotAllowedError` 各字段何时有值，是与调用方及后端实现之间的接口。
 - `CallPath` 的调用方式与退出码，状态变化事件的类型名与载荷的字段，同样是接口。
 - 记录目录之内的文件布局，以及`sandbox.manager`与监督程序之间的调用约定，是本能力的内部约定，后端与调用方都不得依赖；`idle` 子命令例外，它不带版本号、不读请求，供后端用作计算实例的主进程。
 - 本包处于早期阶段，接口不做稳定性承诺（[ADR-no-stability-promise](../../adr/adr-no-stability-promise.md)）。
@@ -622,7 +632,7 @@ const (
 
 ## UML 图
 
-本能力的结构是一个生命周期接口、一个后端接口与它们各自的实现。图里的约束不在图中：`Runtime` 的各实现之间互斥，排他性由描述符声明、由消解阶段裁定；`managerImpl` 只经 `Runtime` 触达后端。
+本能力的结构是生命周期接口 `Sandboxes`、可达探测接口 `Pinger`、后端接口 `Runtime` 与它们的实现。图里的约束不在图中：`Runtime` 的各实现之间互斥，排他性由描述符声明、由消解阶段裁定；`managerImpl` 只经 `Runtime` 触达后端。
 
 ```mermaid
 classDiagram
@@ -646,6 +656,10 @@ classDiagram
         +ReadFile(ctx, id, path) io.ReadCloser
         +RemoveFile(ctx, id, path) error
     }
+    class Pinger {
+        <<interface>>
+        +Ping(ctx) error
+    }
     class Runtime {
         <<interface>>
         +Name() string
@@ -655,6 +669,7 @@ classDiagram
         +Remove(ctx, sandboxID) error
         +Exec(ctx, sandboxID, req) int
         +Observe(ctx) []Observed
+        +Ping(ctx) error
     }
     class Sandbox {
         +ID string
@@ -676,6 +691,7 @@ classDiagram
     class managerImpl
     class dockerRuntime
     managerImpl ..|> Sandboxes
+    managerImpl ..|> Pinger
     dockerRuntime ..|> Runtime
     managerImpl ..> Runtime : 计算实例与命令经接口进出
     Sandboxes ..> Sandbox
@@ -1098,6 +1114,7 @@ RowsAffected == 0 → 该范围到上限
 `sandbox.docker` 把一个沙箱映射为一个容器、一个记录卷与一组标签，把一个挂载源映射为一个卷。
 
 - **识别。** 容器名与卷名由沙箱标识导出；容器与记录卷都带标签 `speed.sandbox.deployment`（取配置 `deployment`）与 `speed.sandbox.id`。`Observe` 按第一个标签过滤列举容器与卷，已停止的容器与没有容器的记录卷都列出。
+- **`Ping`。** 一次探测经 Docker 的 Go 客户端访问守护进程的 `/_ping` 端点：客户端先发 HEAD，没拿到 200 时再发 GET，最多两个请求；不协商接口版本，客户端的状态不因它改变；不触及容器与卷。`/_ping` 的应答状态不在 200～399 时探测失败，答 `ErrRuntimeUnavailable`；探测成功只说明守护进程对 `/_ping` 给出了成功应答，不说明别的能力（如能建容器）可用。后端启动时不调它，启动的连通性仍由第一个调用检查。
 - **`Ensure`。** 按名字查看容器：在运行即只补放监督程序与 `CallPath`，不再判定挂载；存在而未运行即启动；不存在即建立再启动。之后读出容器当前的端口映射并交回，主机一侧的端口在容器每次启动时由守护进程重新分配。建立之前按 `pull` 拉取镜像，带 `registries` 里匹配的凭据。挂载的源名在 `mount-sources` 里找不到，或挂载被“挂载”与“启动之前的查看”拒绝，答 `ErrMountNotAllowed`。已有的容器不随配置的改动而重建：`publish-address`、`network` 一类的配置只对此后建立的容器生效。例外是从未启动过、主进程又不是当前那一份监督程序的容器：后端删掉它（记录卷保留），按建立的路径重建再启动。
 - **挂载。** 每个挂载源在守护进程里是一个绑定到其根目录的卷，卷名由部署名与源名导出，后端在启动时使它存在并指向配置的根目录。一条挂载是这个卷加 `SubPath` 作卷内子路径，子路径与根的拼接由守护进程在容器每次启动时完成（[REF-docker-engine-api](../../references.md)）：拼接结果经符号链接越出根目录，或子路径不存在，守护进程在启动之前的查看或启动时拒绝，后端都答 `ErrMountNotAllowed`；它不代建子路径。这类拒绝的类别与状态码和别的失败分不开，后端凭应答的文本认出它，再凭文本认出是哪一条挂载：子路径不存在时守护进程答 “cannot access path <p>”，`<p>` 是源卷在守护进程里的挂载点拼上 `SubPath`；后端检查挂载源时已经查看过各源的卷，拿其中的挂载点与各条挂载的 `SubPath` 拼出路径，与 `<p>` 相同的恰好一条时 `MountNotAllowedError` 的 `Source`、`SubPath` 与 `Target` 都填，几条同源同子路径时只填 `Source` 与 `SubPath`，一条都对不上时不填。经符号链接越出根目录的 “path concatenation escapes the base directory” 与建立容器时的 “subpath must be a relative path within the volume” 不点名路径，认不出是哪一条。每条挂载都以不预填充的方式声明：缺省时守护进程会在建立容器时把镜像里 `Target` 处的内容拷进空的挂载源，只读的挂载也不例外。子路径上的符号链接由守护进程在它自己的卷挂载点上逐级解析，是否越出根目录也按这个挂载点判断：相对写法的照常跟随，解析结果仍在挂载点之内即接受；绝对写法的按守护进程所在主机的路径解析，即使按主机路径指向根目录之内，也落在挂载点之外，守护进程一样拒绝。本模块不查看子路径上的符号链接。挂载源的根目录按规整之后的字面写法比较，有包含关系或相同，启动以 `ErrInvalidConfig` 失败；根目录按守护进程所在的主机解释，后端不解析其中的符号链接，只经符号链接才相同或相互包含的两个根目录查不出来。
 - **目标路径的解析。** 容器以声明的 `Target` 作挂载的目标建立，守护进程在启动时自己顺着容器文件系统里的符号链接把挂载落到实处；`Target` 经过 `/var/run`、`/bin` 一类镜像自带的符号链接时因此照常可用，沙箱里按声明的写法访问得到。从未启动过的容器，即状态里没有启动时刻的，后端在启动之前依次做下面几件事，它们可以重复执行，中途失败的下一次整个重做。其一，经 archive 端点逐级查看各 `Target`，按其中的符号链接解析出不含符号链接的路径；解析出的路径是 `/`，与 `RecordDir`、`SupervisorDir`、`ScratchDir` 或准备项要写的路径相同、在它们之内或是它们的上级，或有挂载解析出同一个路径，答 `ErrMountNotAllowed`。其二，取容器的文件系统差异，把其中标为新增、且是某条 `Target` 解析出的路径的上级的目录改为归沙箱的运行身份：archive 端点每次调用都会先放好各挂载，并以 root 建出缺少的挂载位置，凭查看分不出哪一级是镜像自带的，而文件系统差异只比较容器的可写层与镜像，不经过挂载。准备项要写的路径的各级上级不在此列，即声明了 `Passwd` 时的 `/etc`、声明了 `Links` 时的 `/usr` 与 `/usr/local`：它们保持守护进程建出时的 root，“准备步骤”所说建出的目录属主与属组都是 0 因此仍然成立。`Target` 自身不改属主，它在 archive 的视图里就是挂载源；不在差异里的各级是镜像自带的，或在另一条挂载之内，都不动。其三，把解析结果记在 `SupervisorDir` 下后端自己的一个文件里。容器丢失之后重建时重新解析、重新记下。交给调用方的 `Mount.Target` 仍是声明的写法。
@@ -1132,15 +1149,16 @@ RowsAffected == 0 → 该范围到上限
 | 读取设置失败或取值越域；读不出与越域各一条消息 | `Error` | `key`、`cause` |
 | 沙箱向外的请求进不去沙箱所属的租户，请求答 1 | `Error` | `sandbox_id`、`cause` |
 | 对账的一轮结束 | `Debug` | `duration_ms`、`sandboxes`、`actions` |
+| `Ping` 失败 | `Debug` | `duration_ms`、`cause` |
 
-接口各方法返回给调用方的错误不另写日志，调用方持有它；对账这一轮的上下文因取消而结束（模块正在停止）时，对账的失败只记 `Debug`，墓碑删不掉也不计入连续次数；上下文因超过期限而结束的照常记 `Warn` 并计次。监督程序的应答没有结束帧时，沙箱已挂起或销毁的，只记 `Debug`。沙箱向外的请求进不去租户时，这次 `serve-calls` 连接的上下文已因取消而结束的（模块停止、承接标记丢失或续不上、这次调用已经返回），只记 `Debug`；判断只看这个上下文，上下文因超过期限而结束、或上下文仍有效而错误里包着取消，照常记 `Error`。
+接口各方法返回给调用方的错误不另写日志，调用方持有它，`Ping` 的失败例外，只记上表那一条 `Debug`；对账这一轮的上下文因取消而结束（模块正在停止）时，对账的失败只记 `Debug`，墓碑删不掉也不计入连续次数；上下文因超过期限而结束的照常记 `Warn` 并计次。监督程序的应答没有结束帧时，沙箱已挂起或销毁的，只记 `Debug`。沙箱向外的请求进不去租户时，这次 `serve-calls` 连接的上下文已因取消而结束的（模块停止、承接标记丢失或续不上、这次调用已经返回），只记 `Debug`；判断只看这个上下文，上下文因超过期限而结束、或上下文仍有效而错误里包着取消，照常记 `Error`。
 
 **后端的出站调用记录。** `sandbox.docker` 每一次向守护进程发出的调用写一条记录，成功与失败各一条：
 
 | 字段 | 取值 |
 |---|---|
-| `operation` | `image-pull`、`container-inspect`、`container-create`、`container-start`、`container-stop`、`container-remove`、`container-list`、`archive-put`、`archive-get`、`archive-stat`、`container-changes`、`image-inspect`、`network-inspect`、`volume-inspect`、`volume-create`、`volume-remove`、`volume-list`、`network-create`、`exec` |
-| `sandbox_id` | 这次调用所属的沙箱；启动时建网络与挂载源的卷、列举容器与卷时没有这一项 |
+| `operation` | `image-pull`、`container-inspect`、`container-create`、`container-start`、`container-stop`、`container-remove`、`container-list`、`archive-put`、`archive-get`、`archive-stat`、`container-changes`、`image-inspect`、`network-inspect`、`volume-inspect`、`volume-create`、`volume-remove`、`volume-list`、`network-create`、`exec`、`ping` |
+| `sandbox_id` | 这次调用所属的沙箱；启动时建网络与挂载源的卷、列举容器与卷、`ping` 时没有这一项 |
 | `subcommand` | `operation` 为 `exec` 时监督程序的子命令 |
 | `exit_code` | `operation` 为 `exec` 且进程已结束时它的退出码 |
 | `duration_ms` | 从发出调用到它返回的毫秒数；跟随读取的 `exec` 算到读取结束 |
@@ -1150,16 +1168,16 @@ RowsAffected == 0 → 该范围到上限
 
 镜像名、挂载源的根目录与仓库凭据不进记录；`registries` 的口令经工厂的 `Secrets` 钩子登记为日志的字面量脱敏匹配器。上下文在调用发出之前已结束时不写记录。
 
-记录的级别：成功记 `Info`；失败返回时调用所用的上下文已因取消而结束的记 `Debug`，不论 `cause` 是哪一类；其余失败中，探测得到 `not-found` 的记 `Info`，别的记 `Error`，上下文因超过期限而结束的也归入其余失败。探测指调用方接受对象不存在的调用，分两类：询问对象是否存在的 `image-inspect`、`container-inspect`、`network-inspect`、`volume-inspect`、`archive-get`、`archive-stat`；以对象不存在为目标状态的 `container-stop`、`container-remove`、`volume-remove`。
+记录的级别：`ping` 成功与失败都记 `Debug`，调用方可能周期性地探测；其余调用成功记 `Info`；失败返回时调用所用的上下文已因取消而结束的记 `Debug`，不论 `cause` 是哪一类；其余失败中，探测得到 `not-found` 的记 `Info`，别的记 `Error`，上下文因超过期限而结束的也归入其余失败。探测指调用方接受对象不存在的调用，分两类：询问对象是否存在的 `image-inspect`、`container-inspect`、`network-inspect`、`volume-inspect`、`archive-get`、`archive-stat`；以对象不存在为目标状态的 `container-stop`、`container-remove`、`volume-remove`。
 
 **指标。** `sandbox.manager` 取到 `observability.MeterProvider` 时在名为 `sandbox` 的 Meter 上报下列仪器，取不到时不报，行为不变：
 
 | 仪器 | 类型 | 单位 | 属性 | 含义 |
 |---|---|---|---|---|
 | `sandbox.sandboxes` | 可观察的量表 | `{sandbox}` | `state`（`running`、`suspended`、`destroying`） | 对账最近一轮读到的整个部署各状态的沙箱数，每个副本各报一份，汇总时取最大值而不求和；`destroying` 是还没有删净的墓碑 |
-| `sandbox.operations` | 计数器 | `{operation}` | `operation`（`Sandboxes` 的方法名）、`outcome`（`ok`、哨兵的名字、`ctx` 结束时的 `canceled`，其余为 `internal`） | 接口各方法的调用次数 |
+| `sandbox.operations` | 计数器 | `{operation}` | `operation`（`Sandboxes` 与 `Pinger` 的方法名）、`outcome`（`ok`、哨兵的名字、`ctx` 结束时的 `canceled`，其余为 `internal`） | 接口各方法的调用次数 |
 | `sandbox.commands.finished` | 计数器 | `{command}` | `reason` | 落库为已结束的命令数 |
-| `sandbox.runtime.duration` | 直方图 | `s` | `operation`（`ensure`、`release`、`remove`、`exec`、`observe`）、`outcome` | 一次后端调用的耗时；跟随读取、写入输入与 `serve-calls` 的 `exec` 不计 |
+| `sandbox.runtime.duration` | 直方图 | `s` | `operation`（`ensure`、`release`、`remove`、`exec`、`observe`、`ping`）、`outcome` | 一次后端调用的耗时；跟随读取、写入输入与 `serve-calls` 的 `exec` 不计 |
 | `sandbox.reconcile.duration` | 直方图 | `s` | 无 | 对账一轮的耗时 |
 | `sandbox.reconcile.actions` | 计数器 | `{action}` | `action`（`suspend-lost`、`release`、`commands-lost`、`destroy-tenant-deleted`、`remove-tombstone`、`remove-orphan`、`ensure-published`、`slots-corrected`、`serve-calls`） | 对账做出的各类处置的次数 |
 
@@ -1191,6 +1209,7 @@ RowsAffected == 0 → 该范围到上限
 | 对 `running` 的沙箱 `Resume` 而 `Ensure` 失败 | 返回 `ErrRuntimeUnavailable` 或后端给出的哨兵，沙箱的状态不变 |
 | `Suspend` 的 `Release` 或 `Destroy` 的 `Remove` 失败 | 返回 `ErrRuntimeUnavailable`，行已是 `suspended` 或墓碑；再调一次即再试，对账也会重试 |
 | 后端缺席、不可达，或一次后端调用失败 | `ErrRuntimeUnavailable`，后端自己的错误包裹其中 |
+| `Ping` 时后端不应答、应答失败或超过 `exec-timeout` | `ErrRuntimeUnavailable`，`ctx` 结束时另包裹 `ctx` 的错误；不重试，不影响别的方法，按标识查询沙箱照常成功 |
 | 镜像拉取失败 | `ErrImageUnusable`；`Resume` 时行留在 `suspended`，`Create` 不留下沙箱 |
 | `Run` 调监督程序失败 | 返回 `ErrRuntimeUnavailable` 或 `ErrSupervisorUnavailable`，连同带着标识的 `Command`，命令行留在 `running`；命令已启动的照常运行，没有启动的在宽限（`start-grace` 与 `exec-timeout` 中较大的一个）过后由状态查询判为 `lost`，此后不会再启动 |
 | 没有与计算实例架构相符的监督程序 | `ErrSupervisorUnavailable`；`Resume` 时行留在 `suspended`，`Create` 不留下沙箱 |
@@ -1286,6 +1305,7 @@ RowsAffected == 0 → 该范围到上限
 - 各方法及时响应 `ctx` 的取消。
 - `Release` 在做得到时留下计算实例里挂载之外的文件系统改动，供下一次 `Ensure` 接着用；做不到的后端不留，这不算违约。
 - `Observe` 只列出带本部署名的计算实例，已停止的与只剩记录目录的都列出。
+- `Ping` 每次都向后端实际发出一次询问，不答缓存的结果，不触及计算实例；答 nil 或包裹 `ErrRuntimeUnavailable` 的错误。
 - 承载凭据的实现经 `Secrets` 钩子交出凭据；承载出站请求的实现为每一次调用写一条记录。
 - `Ensure` 按 `Instance.Ports` 发布端口，交回每个端口在计算实例之外可达的地址；地址由后端分配。
 - `Limits` 里后端兑现不了的项，在启动诊断里写明；`Capabilities` 如实说明可选项是否兑现。
@@ -1310,7 +1330,7 @@ Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`、`WriteOptions`、`EnsureResult`、`CallHandler`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`、`CallPath`、`ScratchDir`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`、`MountNotAllowedError`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`、`EventStateSuspended`、`EventStateResumed`、`EventStateDestroyed`、`StateChanged`；`pkg/sandbox/images.go` `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
+| 接口与根包类型、后端工厂、哨兵 | 已实现 | `pkg/sandbox/sandbox.go` `Sandboxes`、`Pinger`、`State`、`SuspendOptions`、`SuspendReason`、`Declaration`、`Protocol`、`Port`、`PublishedPort`、`User`、`Mount`、`Limits`、`Sandbox`、`ListQuery`、`CommandSpec`、`TerminalSize`、`CommandState`、`Reason`、`Command`、`CommandQuery`、`Stream`、`OutputReader`、`OutputQuery`、`Runtime`、`Capabilities`、`Instance`、`ExecRequest`、`Observed`、`WriteOptions`、`EnsureResult`、`CallHandler`；`pkg/sandbox/paths.go` `RecordDir`、`SupervisorDir`、`GenerationPath`、`SupervisorPath`、`CallPath`、`ScratchDir`；`pkg/sandbox/errors.go` `ErrSandboxNotFound`、`ErrCommandNotFound`、`ErrStateConflict`、`ErrCommandsRunning`、`ErrSandboxBusy`、`ErrIdempotencyConflict`、`ErrQuotaExceeded`、`ErrCapacityExceeded`、`ErrImageNotAllowed`、`ErrImageUnusable`、`ErrMountNotAllowed`、`ErrInvalidRequest`、`ErrFileNotFound`、`ErrSupervisorUnavailable`、`ErrRuntimeUnavailable`、`ErrInvalidConfig`、`MountNotAllowedError`；`pkg/sandbox/events.go` `EventSandboxCreated`、`EventSandboxDestroyed`、`EventStateSuspended`、`EventStateResumed`、`EventStateDestroyed`、`StateChanged`；`pkg/sandbox/images.go` `NormalizeImage`、`ImagePolicy`、`ParseImagePolicy`；`pkg/sandbox/module.go` `Spec`、`NewModule` |
 | 生命周期与命令 `sandbox.manager` | 已实现 | `pkg/sandbox/manager/module.go` `Module`；`pkg/sandbox/manager/config.go` `ModuleName` |
 | Docker 后端 `sandbox.docker` | 已实现 | `pkg/sandbox/docker/module.go` `ModuleName` |
 | 监督程序 `pkg/sandbox/supervisor` | 已实现 | `pkg/sandbox/supervisor/main.go` `main` |
@@ -1322,3 +1342,4 @@ Kubernetes 后端尚未设计，不在本设计范围内：REQ-sandbox-074、REQ
 | 镜像允许清单的判定 | 已实现 | `pkg/sandbox/images.go` `NormalizeImage`、`ParseImagePolicy`、`ImagePolicy.Allows`；`pkg/sandbox/manager/config.go` `readConfig`；`pkg/sandbox/manager/declaration.go` `completeDeclaration`、`revalidateStoredDeclaration` |
 | 启动之前的准备项 | 已实现 | `pkg/sandbox/sandbox.go` `Preparation`、`PasswdEntry`、`Link`、`Capabilities`；`pkg/sandbox/paths.go` `LinkDir`；`pkg/sandbox/manager/declaration.go` `checkDeclaredPreparation`、`revalidateStoredDeclaration`；`pkg/sandbox/manager/models.go` `encodePreparation`、`decodePreparation`；`pkg/sandbox/docker/prestart.go` `inspectPreparation`、`writePreparation`；`pkg/sandbox/docker/mounts.go` `refusePreparedMountTargets`、`handNewMountParentsToTheUser`；`pkg/sandbox/docker/runtime.go` `Capabilities` |
 | 挂载被拒的错误类型 | 已实现 | `pkg/sandbox/errors.go` `MountNotAllowedError`；`pkg/sandbox/manager/shared.go` `runtimeErr`；`pkg/sandbox/manager/declaration.go` `checkDeclaredSubPath`；`pkg/sandbox/docker/ensure.go` `attributeMountRefusal`、`checkMountSources`；`pkg/sandbox/docker/mounts.go` `refuseMountTarget`、`mountLocationRefusal` |
+| 后端可达探测 | 已实现 | `pkg/sandbox/manager/ping.go` `Ping`；`pkg/sandbox/docker/lifecycle.go` `Ping`；`pkg/sandbox/docker/calls.go` `Ping` |

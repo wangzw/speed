@@ -3,8 +3,11 @@ package docker
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/containerd/errdefs"
@@ -195,5 +198,55 @@ func TestObserveIgnoresMountSourceVolumes(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("Observe returned %+v, want nothing for volumes without a sandbox identity", got)
+	}
+}
+
+// TestPingAsksTheDaemonOnce checks that Ping makes one daemon call, the ping without version
+// negotiation, and nothing else, and that a refused ping is not retried and wraps
+// ErrRuntimeUnavailable.
+func TestPingAsksTheDaemonOnce(t *testing.T) {
+	rt, d, _ := newLifecycleRuntime(t)
+	if err := rt.Ping(t.Context()); err != nil {
+		t.Fatalf("Ping = %v", err)
+	}
+	if got := receivedMethods(d); !slices.Equal(got, []string{"Ping"}) || d.received("Ping")[0].Args[0] != (client.PingOptions{}) {
+		t.Fatalf("the daemon received %v with %v, want one ping without negotiation", got, d.calls)
+	}
+	d.fail("Ping", fmt.Errorf("the daemon is shutting down: %w", errdefs.ErrUnavailable))
+	if err := rt.Ping(t.Context()); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+		t.Errorf("a refused Ping = %v, want ErrRuntimeUnavailable", err)
+	}
+	if n := len(d.received("Ping")); n != 2 {
+		t.Errorf("two Ping calls reached the daemon %d times", n)
+	}
+}
+
+// TestPingFailsWhenTheDaemonAnswers500 checks with the real client that a /_ping answered with 500
+// fails the probe with ErrRuntimeUnavailable after the client tried a HEAD and then a GET.
+func TestPingFailsWhenTheDaemonAnswers500(t *testing.T) {
+	var mu sync.Mutex
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"the daemon is unhealthy"}`))
+	}))
+	defer srv.Close()
+	cli, err := client.New(client.WithHost("tcp://"+srv.Listener.Addr().String()), client.WithHTTPResponseHook(recordStatus))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	logger, _ := newLogCapture()
+	if err := newDockerRuntime(cli, lifecycleDeployment, logger).Ping(t.Context()); !errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+		t.Errorf("Ping = %v, want ErrRuntimeUnavailable", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"HEAD /_ping", "GET /_ping"}; !slices.Equal(requests, want) {
+		t.Errorf("the daemon received %v, want %v", requests, want)
 	}
 }

@@ -59,12 +59,14 @@ type fakeRuntime struct {
 	removeFn  func(ctx context.Context, sandboxID string) error
 	execFn    func(ctx context.Context, sandboxID string, req sandbox.ExecRequest) (int, error)
 	observeFn func(ctx context.Context) ([]sandbox.Observed, error)
+	pingFn    func(ctx context.Context) error
 
 	ensureCalls  fakeCalls[sandbox.Instance]
 	releaseCalls fakeCalls[string]
 	removeCalls  fakeCalls[string]
 	execCalls    fakeCalls[fakeExecCall]
 	observeCalls fakeCalls[struct{}]
+	pingCalls    fakeCalls[struct{}]
 }
 
 // fakeExecCall is one Exec call of a fakeRuntime.
@@ -128,6 +130,14 @@ func (r *fakeRuntime) Observe(ctx context.Context) ([]sandbox.Observed, error) {
 		return nil, nil
 	}
 	return r.observeFn(ctx)
+}
+
+func (r *fakeRuntime) Ping(ctx context.Context) error {
+	r.pingCalls.record(struct{}{})
+	if r.pingFn == nil {
+		return nil
+	}
+	return r.pingFn(ctx)
 }
 
 // fakeTunables answers each setting with the field of that name. The Err

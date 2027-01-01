@@ -110,6 +110,9 @@ func operationCases() []opCase {
 			_, err := c.Exec(ctx, id, "name", sandbox.ExecRequest{Argv: []string{"/bin/true", "run"}})
 			return err
 		}},
+		{opPing, "Ping", false, func(ctx context.Context, c *calls, _ string) error {
+			return c.Ping(ctx)
+		}},
 	}
 }
 
@@ -118,7 +121,7 @@ var designOperations = []string{
 	"image-pull", "container-inspect", "container-create", "container-start", "container-stop",
 	"container-remove", "container-list", "archive-put", "archive-get", "archive-stat",
 	"container-changes", "image-inspect", "network-inspect", "volume-inspect", "volume-create",
-	"volume-remove", "volume-list", "network-create", "exec",
+	"volume-remove", "volume-list", "network-create", "exec", "ping",
 }
 
 // probeOperations are the operations whose callers accept a not-found answer, listed here by hand
@@ -128,12 +131,24 @@ var probeOperations = []operation{
 	opArchiveStat, opContainerStop, opContainerRemove, opVolumeRemove,
 }
 
-// notFoundLevel is the level the record of a not-found answer to op is written at.
+// notFoundLevel is the level the record of a not-found answer to op is written at. A ping is
+// recorded at debug level whatever its outcome.
 func notFoundLevel(op operation) string {
-	if slices.Contains(probeOperations, op) {
+	switch {
+	case op == opPing:
+		return "DEBUG"
+	case slices.Contains(probeOperations, op):
 		return "INFO"
 	}
 	return "ERROR"
+}
+
+// okLevel is the level the record of a successful call of op is written at.
+func okLevel(op operation) string {
+	if op == opPing {
+		return "DEBUG"
+	}
+	return "INFO"
 }
 
 func (tc opCase) idFor() string {
@@ -151,8 +166,8 @@ func newTestCalls(t *testing.T) (*calls, *fakeDaemon, *logCapture) {
 }
 
 // TestEachOperationWritesOneRecord covers every operation the design lists and checks that each
-// call logs one record, at info level on success and, on a not-found failure, with its cause and
-// HTTP status at the level notFoundLevel gives.
+// call logs one record, at the level okLevel gives on success and, on a not-found failure, with its
+// cause and HTTP status at the level notFoundLevel gives.
 func TestEachOperationWritesOneRecord(t *testing.T) {
 	cases := operationCases()
 	var covered []string
@@ -181,7 +196,7 @@ func TestEachOperationWritesOneRecord(t *testing.T) {
 				t.Fatalf("a successful call wrote %d records, want 1: %s", len(recs), logs.text())
 			}
 			ok := recs[0]
-			if ok["level"] != "INFO" || ok["operation"] != string(tc.op) || ok["outcome"] != "ok" {
+			if ok["level"] != okLevel(tc.op) || ok["operation"] != string(tc.op) || ok["outcome"] != "ok" {
 				t.Errorf("the success record is %v", ok)
 			}
 			if _, has := ok["duration_ms"]; !has {
@@ -218,7 +233,7 @@ func TestEachOperationWritesOneRecord(t *testing.T) {
 
 // TestOnlyAProbeMayAnswerNotFoundBelowError checks that a not-found answer to an operation whose
 // callers expect it is logged below error level with the failure's fields, and that the same answer
-// to any other operation, and any other cause of a probe, is still an error.
+// to any other operation but a ping, and any other cause of a probe, is still an error.
 func TestOnlyAProbeMayAnswerNotFoundBelowError(t *testing.T) {
 	cases := operationCases()
 	for _, tc := range cases {
@@ -840,8 +855,11 @@ func TestSubPathRefusalsMapToMountNotAllowed(t *testing.T) {
 	for _, tc := range operationCases() {
 		t.Run(string(tc.op), func(t *testing.T) {
 			refusals := texts
-			if tc.op == opArchiveStat {
+			switch tc.op {
+			case opArchiveStat:
 				refusals = nil // a HEAD request: its failures carry no text
+			case opPing:
+				refusals = nil // the ping endpoint lays no mount
 			}
 			for _, text := range refusals {
 				for _, a := range answers {
@@ -929,5 +947,39 @@ func TestAnUnreachableDaemonRecordsConnection(t *testing.T) {
 	}
 	if _, has := recs[0]["http_status"]; has {
 		t.Errorf("a failure without an answer carries a status: %v", recs[0])
+	}
+}
+
+// TestAPingIsRecordedAtDebug checks that a ping writes its one record at debug level whether it
+// succeeds, the daemon refuses it or the daemon cannot be reached, since a caller may ping
+// periodically, and that a failed ping wraps ErrRuntimeUnavailable.
+func TestAPingIsRecordedAtDebug(t *testing.T) {
+	refuse := func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ECONNREFUSED}
+	}
+	unreachable, err := client.New(client.WithHost("tcp://127.0.0.1:1"), client.WithDialContext(refuse))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusing := newFakeDaemon()
+	refusing.fail("Ping", fmt.Errorf("the daemon is shutting down: %w", errdefs.ErrUnavailable))
+	for _, tc := range []struct {
+		name, outcome, cause string
+		d                    daemon
+	}{
+		{"a success", "ok", "", newFakeDaemon()},
+		{"a refusal", "failed", "unavailable", refusing},
+		{"an unreachable daemon", "failed", "connection", unreachable},
+	} {
+		logger, logs := newLogCapture()
+		err := newCalls(tc.d, logger).Ping(t.Context())
+		if (err != nil) != (tc.outcome == "failed") || (err != nil && !errors.Is(err, sandbox.ErrRuntimeUnavailable)) {
+			t.Errorf("%s: Ping = %v", tc.name, err)
+		}
+		recs := logs.records(t)
+		if len(recs) != 1 || recs[0]["level"] != "DEBUG" || recs[0]["operation"] != "ping" || recs[0]["outcome"] != tc.outcome ||
+			(tc.cause != "" && recs[0]["cause"] != tc.cause) {
+			t.Errorf("%s: the records are %v", tc.name, recs)
+		}
 	}
 }

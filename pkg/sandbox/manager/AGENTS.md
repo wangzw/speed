@@ -50,6 +50,7 @@ file records what a contributor to the package needs and does not restate it.
 | `destroy.go` | `newDestroyer`, the `destroyer` implementation, which stages the destroyed event where a row becomes a tombstone, and the `Destroy` method |
 | `declaration.go` | the validation and completion of a declaration (a mount target may not overlap the record, supervisor or scratch directory, nor a path the preparation items write), the same-key comparison, which includes `Calls` and `Preparation`, and the re-validation of a stored row before it resumes, which refuses preparation items the backend no longer honours |
 | `query.go` | the `Get` and `List` methods, the read of one live sandbox and the grouped read of label rows |
+| `ping.go` | the `Ping` method of `sandbox.Pinger`: one `Runtime.Ping` under `exec-timeout`, no tenant, no database |
 | `suspend.go` | the `Suspend` method, which stages the suspended event |
 | `resume.go` | the `Resume` method, `resumeStored` that `Create` uses for an existing sandbox, the pending mark of a resume, and the steps `Create` shares under a held lease: the `Ensure` call, `writeEnsured` (the published addresses, the architecture and the resumed event) and the row update |
 | `create.go` | the `Create` method, its limit defaults, idempotency-key handling and the undo of a failed start |
@@ -131,7 +132,8 @@ which has the same value.
   without a store each setting reads its declared default, without a meter no
   gauges are registered, and without an outbox `manager.outbox` is nil and no
   state event is published (see State events). It
-  provides `sandbox.Sandboxes` exclusively and `quiesce.Quiescer`, which reports
+  provides `sandbox.Sandboxes` and `sandbox.Pinger` exclusively, both from the
+  one product, and `quiesce.Quiescer`, which reports
   quiet when reconciliation is off and otherwise follows the loop.
 - **Configuration.** The four items (`images`, `allow-root`,
   `reconcile-interval`, `supervisor`), their defaults and their domains are in

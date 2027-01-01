@@ -28,6 +28,7 @@ func init() { core.ProcessRegistry.Register(Module()) }
 
 var (
 	_ sandbox.Sandboxes = (*product)(nil)
+	_ sandbox.Pinger    = (*product)(nil)
 	_ quiesce.Quiescer  = (*product)(nil)
 )
 
@@ -49,6 +50,7 @@ func Module() core.Module {
 		},
 		Provides: []core.Provision{
 			{Token: (*sandbox.Sandboxes)(nil), Exclusive: true},
+			{Token: (*sandbox.Pinger)(nil), Exclusive: true},
 			{Token: (*quiesce.Quiescer)(nil)},
 		},
 		Resources: []any{

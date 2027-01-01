@@ -1,8 +1,8 @@
 // Package sandbox is the agent sandbox capability's interface package. It
-// carries the contract types, the Sandboxes interface a caller takes up, the
-// Runtime interface a backend implements, the image allow-list decision, the
-// sentinels, the in-instance path constants and the audit event type names. It
-// registers no module.
+// carries the contract types, the Sandboxes and Pinger interfaces a caller
+// takes up, the Runtime interface a backend implements, the image allow-list
+// decision, the sentinels, the in-instance path constants and the audit event
+// type names. It registers no module.
 package sandbox
 
 import (
@@ -45,6 +45,19 @@ type Sandboxes interface {
 	// no trailing slash, "." or ".." element or repeated slash; any other
 	// path answers ErrInvalidRequest.
 	RemoveFile(ctx context.Context, id, path string) error
+}
+
+// Pinger reports whether the backend is reachable now. The sandbox.manager
+// module delivers it exclusively, beside Sandboxes.
+type Pinger interface {
+	// Ping asks the backend once and answers nil, or an error wrapping
+	// ErrRuntimeUnavailable, and ctx's error as well when ctx ended. It reads
+	// no stored state and no tenant, and ends within the exec-timeout setting.
+	// With the Docker backend a /_ping status outside 200 to 399 fails the
+	// probe. A nil answer says only that the backend answered the probe
+	// successfully, not that anything else, such as creating a compute
+	// instance, is available.
+	Ping(ctx context.Context) error
 }
 
 // WriteOptions are the options of WriteFile; the zero value is the default.
@@ -414,6 +427,9 @@ type Runtime interface {
 	// it is running, including stopped ones and ones of which only the record
 	// directory remains.
 	Observe(ctx context.Context) ([]Observed, error)
+	// Ping asks the backend whether it takes calls now and answers nil, or an
+	// error wrapping ErrRuntimeUnavailable. It touches no compute instance.
+	Ping(ctx context.Context) error
 }
 
 // EnsureResult is the result of Runtime.Ensure.

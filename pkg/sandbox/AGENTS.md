@@ -3,7 +3,7 @@
 The agent sandbox capability: a caller declares an isolated compute instance,
 runs commands in it, streams their input and output, moves files in and out, and
 suspends, resumes or destroys it. The root package is the interface package. It
-carries the contract types, the two interfaces, the image allow-list decision,
+carries the contract types, the interfaces, the image allow-list decision,
 the sentinels, the in-instance path constants and the audit event type names. It
 registers no module of its own: it carries the factory a backend registers
 through.
@@ -15,8 +15,14 @@ through.
   `WriteOptions` (the permission bits and whether to create missing parent
   directories), `ReadFile` reads and `RemoveFile` deletes. The `sandbox.manager`
   module delivers it; the tenant always comes from the context.
+- **`Pinger`** is delivered exclusively by `sandbox.manager` beside
+  `Sandboxes`. Its `Ping` asks the backend once, within the context and the
+  `exec-timeout` setting, and answers nil or an error wrapping
+  `ErrRuntimeUnavailable`; it reads no tenant and no stored state, does not
+  retry, and logs a failure at Debug only.
 - **`Runtime`** is the backend interface: `Ensure`, `Release`, `Remove`, `Exec`
-  and `Observe` on a compute instance, with `Capabilities`, `Instance`,
+  and `Observe` on a compute instance, and `Ping`, which asks the backend
+  whether it takes calls now and touches no instance, with `Capabilities`, `Instance`,
   `ExecRequest` and `Observed`. `Ensure` returns an `EnsureResult`: the
   published ports and the instance's processor architecture in `GOARCH`
   spelling.
@@ -89,7 +95,7 @@ its own. For the supervisor program, read `pkg/sandbox/supervisor/AGENTS.md`.
 - **A backend registers through `NewModule`**, not through a module of its own
   making, so every backend delivers `Runtime` the same way and two backends
   enabled at once fail the startup.
-- **The types, the two interfaces, the image allow-list decision, the sentinels
+- **The types, the interfaces, the image allow-list decision, the sentinels
   and the constants are the contract with a caller and a backend.** Adding a
   method, changing a signature or renaming a field is incompatible for every
   implementation and caller.

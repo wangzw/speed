@@ -120,7 +120,7 @@ func outcomeOf(err error) string {
 	return outcomeInternal
 }
 
-// recordOperation counts one call of the Sandboxes method named method.
+// recordOperation counts one call of the Sandboxes or Pinger method named method.
 func (m *manager) recordOperation(ctx context.Context, method string, err error) {
 	m.inst.operations.Add(ctx, 1, metric.WithAttributes(
 		attribute.String(operationAttribute, method),
@@ -142,7 +142,7 @@ func (m *manager) recordCommandsFinished(ctx context.Context, reason sandbox.Rea
 }
 
 // recordRuntime records the seconds one backend call took, from start to the
-// clock's present reading. op is ensure, release, remove, exec or observe.
+// clock's present reading. op is ensure, release, remove, exec, observe or ping.
 func (m *manager) recordRuntime(ctx context.Context, op string, start time.Time, err error) {
 	m.inst.runtimeDuration.Record(ctx, m.clock.Now().Sub(start).Seconds(), metric.WithAttributes(
 		attribute.String(operationAttribute, op),
