@@ -186,7 +186,14 @@ compatibility break for a dashboard written against it.
   path, records one of the ten outcomes and refunds a certain failure's row.
   `Stop` drains the queue within its own bound
   (`pool`, `TestTheWorkersDrainQueuedMessagesOffTheRequestPath`,
-  `TestStopDrainsTheQueueWithinItsBound`, `TestEveryOutcomeIsRecorded`). The
+  `TestStopDrainsTheQueueWithinItsBound`, `TestEveryOutcomeIsRecorded`). A send
+  `Stop` cancels before the carrier's outcome is known records no outcome, no
+  `Warn` and no refund, only a `Debug` line, because the message may have gone
+  out; a certain failure answered then is recorded as usual, and its refund runs
+  under a context of its own, bounded by `refundTimeout` and not ended by the
+  stop or the drain's bound (`debugInterrupted`, `refundRefusal`,
+  `TestASendTheStopInterruptsRecordsNoOutcome`,
+  `TestACertainFailureAtTheStopIsStillRefunded`). The
   `dropped` path reached after the row is written — the queue filling between the
   pre-check and the enqueue — refunds the row, as a refusing registry does:
   nothing reached the carrier, so neither spends the budget. A case holds that

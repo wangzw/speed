@@ -3,11 +3,13 @@ package sms
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/core/coretest"
@@ -216,5 +218,161 @@ func TestStopDrainsTheQueueWithinItsBound(t *testing.T) {
 	}
 	if got := r.sender.count(); got != 2 {
 		t.Errorf("the carrier received %d messages, want 2 (the queue drained on Stop)", got)
+	}
+}
+
+func (r *rig) takeQueued() sms.Resolved {
+	r.t.Helper()
+	select {
+	case msg := <-r.p.pool.queue:
+		return msg
+	default:
+		r.t.Fatal("the send queued no message")
+		return sms.Resolved{}
+	}
+}
+
+// sendContext is a context for a send that the stop cancels during the call
+// when ends is context.Canceled, whose deadline has passed when ends is
+// context.DeadlineExceeded, and that stays live when ends is nil.
+func sendContext(ends error) (context.Context, context.CancelFunc, func()) {
+	if errors.Is(ends, context.DeadlineExceeded) {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+		return ctx, cancel, func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if ends == nil {
+		return ctx, cancel, func() {}
+	}
+	return ctx, cancel, cancel
+}
+
+// TestASendTheStopInterruptsRecordsNoOutcome checks that a send whose outcome
+// is unknown because the stop cancelled the call records no outcome, writes no
+// Warn and refunds nothing, while an unknown outcome past the drain's deadline,
+// under a live context, or wrapping context.Canceled under a live context is
+// still counted as uncertain and logged at Warn.
+func TestASendTheStopInterruptsRecordsNoOutcome(t *testing.T) {
+	cases := []struct {
+		name    string
+		ends    error
+		result  error
+		counted bool
+	}{
+		{name: "the stop interrupts the call", ends: context.Canceled, result: sms.Unsettled("fake")},
+		{
+			name: "the stop interrupts the call and the carrier answers outside the closed set",
+			ends: context.Canceled, result: errors.New("a carrier defect"),
+		},
+		{name: "the call runs past the drain's deadline", ends: context.DeadlineExceeded, result: sms.Unsettled("fake"), counted: true},
+		{name: "the outcome is unknown under a live context", result: sms.ErrUncertain, counted: true},
+		{
+			name:   "the carrier wraps a cancellation under a live context",
+			result: fmt.Errorf("%w: %w", sms.ErrUncertain, context.Canceled), counted: true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRigSQLite(t)
+			r.allow()
+			id, err := r.sendLogin()
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			msg := r.takeQueued()
+			ctx, cancel, stop := sendContext(c.ends)
+			defer cancel()
+			r.sender.onSend = func(sms.Resolved) { stop() }
+			r.sender.setResult(c.result)
+
+			r.p.deliverOne(ctx, msg)
+			counted := r.counter(sendsName, attribute.String(outcomeAttribute, outcomeUncertain))
+			warned := len(r.logs.lines("level=WARN", "was not sent"))
+			switch {
+			case c.counted && (counted != 1 || warned != 1):
+				t.Errorf("the send counted %d uncertain outcome(s) and warned %d time(s), want one of each", counted, warned)
+			case !c.counted && (counted != 0 || warned != 0 || len(r.logs.lines("level=DEBUG", "interrupted")) != 1):
+				t.Errorf("the interrupted send counted %d uncertain outcome(s) and warned %d time(s), want none and one Debug line:\n%s",
+					counted, warned, r.logs.String())
+			}
+			if r.refundedAt(t, id) != nil {
+				t.Error("the challenge carries a refund marker after an unknown outcome")
+			}
+		})
+	}
+}
+
+// TestACertainFailureAtTheStopIsStillRefunded checks that a definite refusal the
+// carrier answers while the stop cancels the send, or past the drain's deadline,
+// is counted, logged at Warn and refunded under a bounded context the stop does
+// not cancel, while a refund that fails under a live context, with its own error
+// or one wrapping context.Canceled, is still logged at Warn and leaves the row
+// counted.
+func TestACertainFailureAtTheStopIsStillRefunded(t *testing.T) {
+	cases := []struct {
+		name     string
+		ends     error
+		fail     error
+		refunded bool
+	}{
+		{name: "the stop interrupts the call", ends: context.Canceled, refunded: true},
+		{name: "the call runs past the drain's deadline", ends: context.DeadlineExceeded, refunded: true},
+		{name: "the refund fails under a live context", fail: errors.New("the database is down")},
+		{name: "the refund fails with a cancellation under a live context", fail: fmt.Errorf("a statement: %w", context.Canceled)},
+	}
+	for _, result := range []error{sms.ErrThrottled, sms.ErrRejected, sms.ErrUnroutable} {
+		for _, c := range cases {
+			t.Run(result.Error()+"/"+c.name, func(t *testing.T) {
+				r := newRigSQLite(t)
+				r.allow()
+				r.liftBudgets()
+				r.store.set(resendIntervalPath, 30*time.Second)
+				r.store.set(perPhoneHourlyPath, 1)
+				id, err := r.sendLogin()
+				if err != nil {
+					t.Fatalf("the first Send: %v", err)
+				}
+				msg := r.takeQueued()
+				ctx, cancel, stop := sendContext(c.ends)
+				defer cancel()
+				r.sender.onSend = func(sms.Resolved) { stop() }
+				r.sender.setResult(result)
+				refund := func(tx *gorm.DB) {
+					if !strings.Contains(tx.Statement.SQL.String(), "refunded_at") {
+						return
+					}
+					if c.fail != nil {
+						_ = tx.AddError(c.fail)
+						return
+					}
+					refundCtx := tx.Statement.Context
+					if deadline, bounded := refundCtx.Deadline(); refundCtx.Err() != nil || !bounded || time.Until(deadline) > 2*time.Second {
+						t.Errorf("the refund ran under a context that ended with %v and has the deadline %v (set: %v), "+
+							"want a live one at most the design's two seconds away", refundCtx.Err(), deadline, bounded)
+					}
+				}
+				if err := r.h.Callback().Raw().Before("gorm:raw").Register("test:refund", refund); err != nil {
+					t.Fatalf("registering the refund check: %v", err)
+				}
+
+				r.p.deliverOne(ctx, msg)
+				if got := len(r.logs.lines("level=WARN", "was not sent")); got != 1 {
+					t.Errorf("the refusal was logged at Warn %d time(s), want once", got)
+				}
+				if failed := len(r.logs.lines("level=WARN", "could not be refunded")) > 0; failed == c.refunded {
+					t.Errorf("a refund failure was logged = %v, want %v:\n%s", failed, !c.refunded, r.logs.String())
+				}
+				if marked := r.refundedAt(t, id) != nil; marked != c.refunded {
+					t.Errorf("the challenge carries a refund marker = %v, want %v", marked, c.refunded)
+				}
+				if !c.refunded {
+					return
+				}
+				r.clock.advance(31 * time.Second)
+				if _, err := r.sendLogin(); err != nil {
+					t.Errorf("a send after the refusal returned %v, want success: the refusal's budget was not given back", err)
+				}
+			})
+		}
 	}
 }
