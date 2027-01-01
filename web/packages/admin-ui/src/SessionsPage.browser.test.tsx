@@ -270,8 +270,8 @@ describe('SessionsPage columns at laptop width in Chromium', () => {
 describe('SessionsPage device detail wrapping in Chromium', () => {
   for (const { preset, language } of [
     { preset: 'default', language: 'en-US' },
-    { preset: 'compact', language: 'zh-CN' },
-    { preset: 'compact', language: 'en-US' },
+    { preset: 'ascii', language: 'zh-CN' },
+    { preset: 'ascii', language: 'en-US' },
     { preset: 'default', language: 'zh-CN' },
   ] as const) {
     it(`keeps the date and clock segments whole when the detail line wraps at phone width (${preset}, ${language})`, async () => {

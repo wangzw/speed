@@ -27,7 +27,7 @@ const swatchPresets: readonly ThemePresetChoice[] = [
 
 const presets: readonly ThemePresetChoice[] = [
   { id: 'default', label: 'Default' },
-  { id: 'classic', label: 'Classic' },
+  { id: 'ascii', label: 'ASCII' },
   { id: 'glass', label: 'Glass' },
 ]
 
@@ -67,7 +67,7 @@ describe('AppearanceSection', () => {
       'aria-selected',
       'true',
     )
-    expect(screen.getByRole('option', { name: 'Classic' })).toHaveAttribute(
+    expect(screen.getByRole('option', { name: 'ASCII' })).toHaveAttribute(
       'aria-selected',
       'false',
     )
@@ -104,10 +104,10 @@ describe('AppearanceSection', () => {
     )
 
     fireEvent.mouseDown(presetSelect())
-    fireEvent.click(screen.getByRole('option', { name: 'Classic' }))
+    fireEvent.click(screen.getByRole('option', { name: 'ASCII' }))
 
     expect(onChange).toHaveBeenCalledTimes(1)
-    expect(onChange).toHaveBeenCalledWith('classic')
+    expect(onChange).toHaveBeenCalledWith('ascii')
 
     expect(presetSelect()).toHaveTextContent('Default')
   })
@@ -138,10 +138,10 @@ describe('AppearanceSection', () => {
     expect(container).not.toHaveAttribute('inert')
 
     fireEvent.mouseDown(presetSelect())
-    expect(screen.getByRole('option', { name: 'Classic' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'ASCII' })).toBeTruthy()
     expect(container).toHaveAttribute('inert')
 
-    fireEvent.click(screen.getByRole('option', { name: 'Classic' }))
+    fireEvent.click(screen.getByRole('option', { name: 'ASCII' }))
     expect(container).not.toHaveAttribute('inert')
   })
 

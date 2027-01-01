@@ -9,7 +9,7 @@ import TextField from '@mui/material/TextField'
 import { alpha } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
 import {
-  classicThemePreset,
+  asciiThemePreset,
   glassThemePreset,
   themePresets,
 } from '@speed/theme-presets'
@@ -371,7 +371,7 @@ describe('theme control boundaries', () => {
 
   for (const [preset, radius] of [
     [undefined, '8px'],
-    [classicThemePreset, '2px'],
+    [asciiThemePreset, '0'],
   ] as const) {
     it(`keeps the outlined input on the surface radius on the ${preset?.id ?? 'default'} preset`, () => {
       const { theme } = createAppTheme(preset?.tokens, undefined, 'light')
