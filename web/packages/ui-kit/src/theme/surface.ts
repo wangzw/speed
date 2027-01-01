@@ -350,6 +350,22 @@ function autocompletePaperStyle(theme: Theme): CSSObject {
   }
 }
 
+/** Where a group heading sits inside an overlay paper: a popover (menus included) or an autocomplete. */
+const OVERLAY_PAPER_SELECTOR = '.MuiPopover-paper &, .MuiAutocomplete-paper &'
+
+/**
+ * A group heading in an overlay paper. On a translucent overlay it neither
+ * sticks nor paints, since a sticky fill would need a second blur to hide the
+ * rows scrolling under it; on an opaque one it keeps sticking over the
+ * overlay fill.
+ */
+function groupHeadingStyle(theme: Theme): CSSObject {
+  const { overlay } = theme.surface
+  return overlay.solidFill !== undefined || overlay.backdropFilter !== undefined
+    ? { position: 'static', backgroundColor: 'transparent' }
+    : { backgroundColor: overlay.fill }
+}
+
 /**
  * The role tint a standard alert lays over the container fill, per mode. The
  * dark alpha keeps the role tone readable at 4.5:1 on the tinted container
@@ -424,7 +440,15 @@ export const surfaceComponents: ThemeOptions['components'] = {
     styleOverrides: { paper: ({ theme }) => overlayPaperStyle(theme) },
   },
   MuiAutocomplete: {
-    styleOverrides: { paper: ({ theme }) => autocompletePaperStyle(theme) },
+    styleOverrides: {
+      paper: ({ theme }) => autocompletePaperStyle(theme),
+      groupLabel: ({ theme }) => groupHeadingStyle(theme),
+    },
+  },
+  MuiListSubheader: {
+    styleOverrides: {
+      root: ({ theme }) => ({ [OVERLAY_PAPER_SELECTOR]: groupHeadingStyle(theme) }),
+    },
   },
   MuiBackdrop: {
     styleOverrides: {

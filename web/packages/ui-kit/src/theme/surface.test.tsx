@@ -7,13 +7,16 @@ import { enUS } from '@mui/material/locale'
 import Alert from '@mui/material/Alert'
 import type { AlertColor } from '@mui/material/Alert'
 import AppBar from '@mui/material/AppBar'
+import Autocomplete from '@mui/material/Autocomplete'
 import { backdropClasses } from '@mui/material/Backdrop'
 import Card from '@mui/material/Card'
 import Dialog, { dialogClasses } from '@mui/material/Dialog'
 import Drawer, { drawerClasses } from '@mui/material/Drawer'
+import ListSubheader from '@mui/material/ListSubheader'
 import Menu, { menuClasses } from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 import Popover, { popoverClasses } from '@mui/material/Popover'
+import TextField from '@mui/material/TextField'
 import Tooltip, { tooltipClasses } from '@mui/material/Tooltip'
 import { themePresets } from '@speed/theme-presets'
 import { deepMerge, defaultTokens } from '@speed/tokens'
@@ -1158,6 +1161,158 @@ describe('autocomplete paper', () => {
       expect(style.backgroundColor, mode).toBe(theme.surface.overlay.fill)
       expect(style.backdropFilter, mode).toBe(theme.surface.overlay.backdropFilter)
     }
+  })
+})
+
+const POPOVER_AND_AUTOCOMPLETE_PAPER = '.MuiPopover-paper &, .MuiAutocomplete-paper &'
+
+const TRANSPARENT = 'rgba(0, 0, 0, 0)'
+
+type GroupHeadingSlot = 'listSubheader' | 'autocompleteGroupLabel'
+
+/** The group heading style the theme paints in `slot`, evaluated for `theme`. */
+function groupHeadingStyle(theme: Theme, slot: GroupHeadingSlot): Record<string, unknown> {
+  const override =
+    slot === 'listSubheader'
+      ? theme.components?.MuiListSubheader?.styleOverrides?.root
+      : theme.components?.MuiAutocomplete?.styleOverrides?.groupLabel
+  const style = (typeof override === 'function' ? override({ theme } as never) : (override ?? {})) as Record<
+    string,
+    unknown
+  >
+  return slot === 'listSubheader'
+    ? ((style[POPOVER_AND_AUTOCOMPLETE_PAPER] ?? {}) as Record<string, unknown>)
+    : style
+}
+
+const GROUP_HEADING_SLOTS: readonly GroupHeadingSlot[] = ['listSubheader', 'autocompleteGroupLabel']
+
+function presetTheme(id: string, mode: 'light' | 'dark') {
+  return createAppTheme(themePresets.find((preset) => preset.id === id)?.tokens, undefined, mode)
+}
+
+describe('group heading inside an overlay paper', () => {
+  it('is static and transparent on the translucent glass overlay', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { theme } = presetTheme('glass', mode)
+      for (const slot of GROUP_HEADING_SLOTS) {
+        const style = groupHeadingStyle(theme, slot)
+        expect(style, `${mode} ${slot}`).toEqual({ position: 'static', backgroundColor: 'transparent' })
+      }
+    }
+  })
+
+  for (const id of ['default', 'ascii']) {
+    it(`keeps sticking and takes the overlay fill on the opaque ${id} overlay`, () => {
+      for (const mode of ['light', 'dark'] as const) {
+        const { theme } = presetTheme(id, mode)
+        for (const slot of GROUP_HEADING_SLOTS) {
+          const style = groupHeadingStyle(theme, slot)
+          expect(style, `${mode} ${slot}`).toEqual({ backgroundColor: theme.surface.overlay.fill })
+        }
+      }
+    })
+  }
+
+  it('matches the dark default overlay rather than the page paper color', () => {
+    const { theme } = presetTheme('default', 'dark')
+    for (const slot of GROUP_HEADING_SLOTS) {
+      const { backgroundColor } = groupHeadingStyle(theme, slot)
+      expect(backgroundColor).toBe('#313840')
+      expect(backgroundColor).not.toBe(theme.palette.background.paper)
+    }
+  })
+
+  it('reads the overlay surface signal, not the preset id', () => {
+    const base = presetTheme('default', 'dark')
+    const translucent = darkThemeWithSurface({
+      ...base.tokens.surface,
+      overlay: { ...base.tokens.surface.overlay, opacityDark: 0.5, backdropFilterDark: 'blur(8px)' },
+    })
+    for (const slot of GROUP_HEADING_SLOTS) {
+      expect(groupHeadingStyle(translucent, slot), slot).toEqual({
+        position: 'static',
+        backgroundColor: 'transparent',
+      })
+    }
+
+    const glass = presetTheme('glass', 'dark')
+    const opaque = darkThemeWithSurface({
+      ...glass.tokens.surface,
+      overlay: {
+        ...glass.tokens.surface.overlay,
+        opacity: undefined,
+        opacityDark: undefined,
+        backdropFilter: undefined,
+        backdropFilterDark: undefined,
+      },
+    })
+    for (const slot of GROUP_HEADING_SLOTS) {
+      expect(groupHeadingStyle(opaque, slot), slot).toEqual({
+        backgroundColor: opaque.surface.overlay.fill,
+      })
+    }
+  })
+
+  function renderGroupedAutocomplete(theme: Theme): void {
+    render(
+      <ThemeProvider theme={theme}>
+        <Autocomplete
+          open
+          disablePortal
+          options={['alpha', 'beta']}
+          groupBy={(option) => option.slice(0, 1)}
+          renderInput={(params) => <TextField {...params} label="pick" />}
+        />
+      </ThemeProvider>,
+    )
+  }
+
+  function renderMenuSubheader(theme: Theme): void {
+    render(
+      <ThemeProvider theme={theme}>
+        <Menu open anchorEl={document.body} disablePortal>
+          <ListSubheader>section</ListSubheader>
+          <MenuItem>item</MenuItem>
+        </Menu>
+      </ThemeProvider>,
+    )
+  }
+
+  it('paints the group label of an open autocomplete from the overlay surface', () => {
+    const glass = presetTheme('glass', 'dark').theme
+    renderGroupedAutocomplete(glass)
+    const label = document.querySelector('.MuiAutocomplete-groupLabel')
+    expect(label).not.toBeNull()
+    expect(getComputedStyle(label as Element).position).toBe('static')
+    expect(getComputedStyle(label as Element).backgroundColor).toBe(TRANSPARENT)
+  })
+
+  it('keeps the group label of an open autocomplete sticking on an opaque overlay', () => {
+    const { theme } = presetTheme('default', 'dark')
+    renderGroupedAutocomplete(theme)
+    const label = document.querySelector('.MuiAutocomplete-groupLabel')
+    expect(label).not.toBeNull()
+    expect(getComputedStyle(label as Element).position).toBe('sticky')
+    expect(getComputedStyle(label as Element).backgroundColor).toBe(
+      normalizedColor(theme.surface.overlay.fill),
+    )
+  })
+
+  it('paints a list subheader inside a menu from the overlay surface', () => {
+    const glass = presetTheme('glass', 'dark').theme
+    renderMenuSubheader(glass)
+    const heading = screen.getByText('section')
+    expect(getComputedStyle(heading).position).toBe('static')
+    expect(getComputedStyle(heading).backgroundColor).toBe(TRANSPARENT)
+  })
+
+  it('keeps a list subheader inside a menu sticking on an opaque overlay', () => {
+    const { theme } = presetTheme('default', 'dark')
+    renderMenuSubheader(theme)
+    const heading = screen.getByText('section')
+    expect(getComputedStyle(heading).position).toBe('sticky')
+    expect(getComputedStyle(heading).backgroundColor).toBe(normalizedColor(theme.surface.overlay.fill))
   })
 })
 
