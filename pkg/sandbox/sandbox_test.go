@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"strings"
 	"testing"
@@ -63,6 +64,25 @@ func TestSentinelsAreDistinct(t *testing.T) {
 				t.Errorf("errors.Is(%q, %q) = %v", a, b, got)
 			}
 		}
+	}
+}
+
+// TestMountNotAllowedErrorKeepsSentinelAndText checks that a MountNotAllowedError has the text of
+// the error it carries, matches that error's sentinel and no other, and is found by errors.As under
+// further wrapping with its fields.
+func TestMountNotAllowedErrorKeepsSentinelAndText(t *testing.T) {
+	inner := fmt.Errorf("%w: mount target %q: does not exist", sandbox.ErrMountNotAllowed, "/work")
+	refused := &sandbox.MountNotAllowedError{Source: "repo", SubPath: "a/b", Target: "/work", Err: inner}
+	var err error = refused
+	if err.Error() != inner.Error() {
+		t.Errorf("Error() = %q, want %q", err.Error(), inner.Error())
+	}
+	if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
+		t.Errorf("errors.Is does not follow Err alone: %v", err)
+	}
+	got, ok := errors.AsType[*sandbox.MountNotAllowedError](fmt.Errorf("creating: %w", err))
+	if !ok || got != refused {
+		t.Errorf("errors.As found %+v, %v; want %+v", got, ok, refused)
 	}
 }
 

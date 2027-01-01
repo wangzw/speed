@@ -29,7 +29,21 @@ const (
 	ensureStartedAt    = "2026-12-29T10:00:00Z"
 	ensureEnvSecret    = "env-value-that-must-not-be-logged"
 	ensureImageName    = "registry.example.com/team/app:1"
+	// ensureVolumes is where the fake daemon's volumes are mounted, and ensureSrcData the mountpoint
+	// of the "src" source's volume.
+	ensureVolumes = "/var/lib/docker/volumes/"
+	ensureSrcData = ensureVolumes + "speed-prod-src-src/_data"
 )
+
+// refusedMount is the mount a *sandbox.MountNotAllowedError in err carries, and whether err holds
+// one.
+func refusedMount(err error) (sandbox.Mount, bool) {
+	refused, ok := errors.AsType[*sandbox.MountNotAllowedError](err)
+	if !ok {
+		return sandbox.Mount{}, false
+	}
+	return sandbox.Mount{Source: refused.Source, SubPath: refused.SubPath, Target: refused.Target}, true
+}
 
 // ensureWorld is a fake daemon that keeps one container the way a daemon would: Ensure's creation
 // and start calls change what the next inspection answers. It sits on a prestartWorld for the
@@ -83,7 +97,9 @@ func newEnsureWorld(t *testing.T, edit func(*moduleConfig)) *ensureWorld {
 		name := c.Args[0].(string)
 		for source, root := range w.cfg.MountSources {
 			if name == "speed-prod-src-"+source {
-				return client.VolumeInspectResult{Volume: volume.Volume{Options: map[string]string{"device": root}}}, nil
+				return client.VolumeInspectResult{Volume: volume.Volume{
+					Mountpoint: ensureVolumes + name + "/_data", Options: map[string]string{"device": root},
+				}}, nil
 			}
 		}
 		return nil, errNoSuchObject
@@ -886,14 +902,19 @@ func TestEnsureUsesTheMatchingRegistryCredentials(t *testing.T) {
 }
 
 // TestEnsureRefusesAnUndeclaredMountSource checks that a mount naming a source the configuration
-// does not declare is refused with ErrMountNotAllowed before any daemon object is made.
+// does not declare is refused with ErrMountNotAllowed carrying that mount before any daemon object
+// is made.
 func TestEnsureRefusesAnUndeclaredMountSource(t *testing.T) {
 	w := newEnsureWorld(t, nil)
 	inst := w.instance()
-	inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}, {Source: "elsewhere", Target: "/b"}}
+	undeclared := sandbox.Mount{Source: "elsewhere", SubPath: "y", Target: "/b"}
+	inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}, undeclared}
 	_, err := w.ensure(inst)
 	if !errors.Is(err, sandbox.ErrMountNotAllowed) || !strings.Contains(err.Error(), `"elsewhere"`) {
 		t.Fatalf("Ensure = %v, want ErrMountNotAllowed naming the source", err)
+	}
+	if got, ok := refusedMount(err); !ok || got != undeclared {
+		t.Errorf("the refusal carries %+v (%v), want %+v", got, ok, undeclared)
 	}
 	for _, m := range []string{"ContainerCreate", "VolumeCreate", "ImagePull", "VolumeInspect", "ImageInspect"} {
 		if n := len(w.d.received(m)); n != 0 {
@@ -927,10 +948,13 @@ func TestEnsureChecksEachMountSourceVolumeBeforeCreate(t *testing.T) {
 			w := newEnsureWorld(t, two)
 			tc.setup(w)
 			inst := w.instance()
-			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/a"}}
+			inst.Mounts = []sandbox.Mount{{Source: "src", SubPath: "x", Target: "/a"}}
 			_, err := w.ensure(inst)
 			if !errors.Is(err, sandbox.ErrMountNotAllowed) {
 				t.Fatalf("Ensure = %v, want ErrMountNotAllowed", err)
+			}
+			if got, ok := refusedMount(err); !ok || got != (sandbox.Mount{Source: "src"}) {
+				t.Errorf("the refusal carries %+v (%v), want the source alone", got, ok)
 			}
 			if strings.Contains(err.Error(), "/srv/") {
 				t.Errorf("the error names a root directory: %v", err)
@@ -1065,25 +1089,37 @@ func TestEnsureMapsAPullFailureToImageUnusable(t *testing.T) {
 }
 
 // TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed checks that a daemon refusal of a
-// sub-path mount while resolving or starting is ErrMountNotAllowed and leaves the container
-// unstarted, while a stat failure, which carries no text, stays a runtime failure.
+// sub-path mount while resolving or starting is ErrMountNotAllowed carrying the mount whose path it
+// names, or no mount when it names none, and leaves the container unstarted, while a stat failure,
+// which carries no text, stays a runtime failure.
 func TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed(t *testing.T) {
+	work := sandbox.Mount{Source: "src", SubPath: "link", Target: "/work"}
 	inst := func(w *ensureWorld) sandbox.Instance {
 		i := w.instance()
-		i.Mounts = []sandbox.Mount{{Source: "src", SubPath: "link", Target: "/work"}}
+		i.Mounts = []sandbox.Mount{work}
 		return i
 	}
+	missing := "cannot access path " + ensureSrcData + "/link: lstat " + ensureSrcData + "/link: no such file or directory"
 	t.Run("from the first archive-get", func(t *testing.T) {
-		for _, text := range []string{"cannot access path /x", "path concatenation escapes the base directory"} {
+		for _, tc := range []struct {
+			text string
+			want sandbox.Mount
+		}{
+			{missing, work},
+			{"path concatenation escapes the base directory", sandbox.Mount{}},
+		} {
 			w := newEnsureWorld(t, nil)
 			w.d.fail("ContainerStatPath", errStatWithoutText)
-			w.d.fail("CopyFromContainer", daemonAnswer(text, errdefs.ErrInternal))
+			w.d.fail("CopyFromContainer", daemonAnswer(tc.text, errdefs.ErrInternal))
 			_, err := w.ensure(inst(w))
 			if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
-				t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed", text, err)
+				t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed", tc.text, err)
+			}
+			if got, ok := refusedMount(err); !ok || got != tc.want {
+				t.Errorf("%q: the refusal carries %+v (%v), want %+v", tc.text, got, ok, tc.want)
 			}
 			if n := len(w.d.received("ContainerStart")); n != 0 {
-				t.Errorf("%q: the container was started", text)
+				t.Errorf("%q: the container was started", tc.text)
 			}
 		}
 	})
@@ -1099,9 +1135,10 @@ func TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed(t *testing.T) {
 		for _, tc := range []struct {
 			text string
 			kind error
+			want sandbox.Mount
 		}{
-			{"cannot access path /x", errdefs.ErrNotFound},
-			{"path concatenation escapes the base directory", errdefs.ErrInvalidArgument},
+			{missing, errdefs.ErrNotFound, work},
+			{"path concatenation escapes the base directory", errdefs.ErrInvalidArgument, sandbox.Mount{}},
 		} {
 			w := newEnsureWorld(t, nil)
 			mountFS{}.dir("/work").install(w.d)
@@ -1109,6 +1146,9 @@ func TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed(t *testing.T) {
 			_, err := w.ensure(inst(w))
 			if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 				t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed", tc.text, err)
+			}
+			if got, ok := refusedMount(err); !ok || got != tc.want {
+				t.Errorf("%q: the refusal carries %+v (%v), want %+v", tc.text, got, ok, tc.want)
 			}
 		}
 	})
@@ -1118,6 +1158,9 @@ func TestEnsureMapsAStartRefusalOfTheSubPathToMountNotAllowed(t *testing.T) {
 		_, err := w.ensure(inst(w))
 		if !errors.Is(err, sandbox.ErrMountNotAllowed) {
 			t.Errorf("Ensure = %v, want ErrMountNotAllowed", err)
+		}
+		if got, ok := refusedMount(err); !ok || got != (sandbox.Mount{}) {
+			t.Errorf("the refusal carries %+v (%v), want no mount", got, ok)
 		}
 	})
 	t.Run("any other start failure is a runtime failure", func(t *testing.T) {
@@ -1232,15 +1275,18 @@ func TestEnsureInspectsBeforeItWritesAnything(t *testing.T) {
 }
 
 // TestEnsureRefusesASubPathAtTheInspection checks that a sub-path refusal answered to the
-// inspection's archive-get of the root stops Ensure before anything is put into the container.
+// inspection's archive-get of the root stops Ensure before anything is put into the container, and
+// carries the mount only when the daemon names its path.
 func TestEnsureRefusesASubPathAtTheInspection(t *testing.T) {
+	work := sandbox.Mount{Source: "src", SubPath: "link", Target: "/work"}
 	for _, tc := range []struct {
 		text string
 		kind error
+		want sandbox.Mount
 	}{
-		{"Error response from daemon: cannot access path /v/_data/missing: lstat /v/_data/missing: no such file or directory", errdefs.ErrInternal},
-		{"Error response from daemon: path concatenation escapes the base directory, base: /v/_data, subpath: link", errdefs.ErrInvalidArgument},
-		{"Error response from daemon: subpath must be a relative path within the volume", errdefs.ErrInvalidArgument},
+		{"Error response from daemon: cannot access path " + ensureSrcData + "/link: lstat " + ensureSrcData + "/link: no such file or directory", errdefs.ErrInternal, work},
+		{"Error response from daemon: path concatenation escapes the base directory, base: /v/_data, subpath: link", errdefs.ErrInvalidArgument, sandbox.Mount{}},
+		{"Error response from daemon: subpath must be a relative path within the volume", errdefs.ErrInvalidArgument, sandbox.Mount{}},
 	} {
 		w := newEnsureWorld(t, nil)
 		mountFS{}.dir("/work").install(w.d)
@@ -1252,10 +1298,13 @@ func TestEnsureRefusesASubPathAtTheInspection(t *testing.T) {
 			return get(c)
 		})
 		inst := w.instance()
-		inst.Mounts = []sandbox.Mount{{Source: "src", SubPath: "link", Target: "/work"}}
+		inst.Mounts = []sandbox.Mount{work}
 		_, err := w.ensure(inst)
 		if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 			t.Errorf("%q: Ensure = %v, want ErrMountNotAllowed alone", tc.text, err)
+		}
+		if got, ok := refusedMount(err); !ok || got != tc.want {
+			t.Errorf("%q: the refusal carries %+v (%v), want %+v", tc.text, got, ok, tc.want)
 		}
 		if n := len(w.d.received("CopyToContainer")) + len(w.d.received("ContainerStart")); n != 0 {
 			t.Errorf("%q: %d archive puts and starts followed the refusal", tc.text, n)
@@ -1265,8 +1314,9 @@ func TestEnsureRefusesASubPathAtTheInspection(t *testing.T) {
 
 // TestEnsureNamesTheTargetOfALevelNoLongerADirectory checks that the daemon's refusal to lay a
 // mount below a level that is no longer a directory is answered with ErrMountNotAllowed naming the
-// target, whichever archive call meets it first.
+// target and carrying that mount, whichever archive call meets it first.
 func TestEnsureNamesTheTargetOfALevelNoLongerADirectory(t *testing.T) {
+	data := sandbox.Mount{Source: "src", SubPath: "d", Target: "/mnt-swap/mid/data"}
 	for _, st := range ensureStates[1:] {
 		t.Run(st.name, func(t *testing.T) {
 			w := newEnsureWorld(t, nil)
@@ -1274,7 +1324,7 @@ func TestEnsureNamesTheTargetOfALevelNoLongerADirectory(t *testing.T) {
 			w.d.fail("ContainerStatPath", errStatWithoutText)
 			w.d.fail("CopyFromContainer", daemonAnswer("Error response from daemon: lstat /var/lib/docker/rootfs/overlayfs/abc/mnt-swap/mid/data: not a directory", errdefs.ErrInternal))
 			inst := w.instance()
-			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/mnt-swap/mid/data"}}
+			inst.Mounts = []sandbox.Mount{{Source: "src", Target: "/work"}, data}
 			_, err := w.ensure(inst)
 			if !errors.Is(err, sandbox.ErrMountNotAllowed) || errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 				t.Fatalf("Ensure = %v, want ErrMountNotAllowed alone", err)
@@ -1282,10 +1332,110 @@ func TestEnsureNamesTheTargetOfALevelNoLongerADirectory(t *testing.T) {
 			if !strings.Contains(err.Error(), `mount target "/mnt-swap/mid/data"`) {
 				t.Errorf("the error %q does not name the target", err)
 			}
+			if got, ok := refusedMount(err); !ok || got != data {
+				t.Errorf("the refusal carries %+v (%v), want %+v", got, ok, data)
+			}
 			if n := len(w.d.received("CopyToContainer")) + len(w.d.received("ContainerStart")); n != 0 {
 				t.Errorf("%d archive puts and starts followed the refusal", n)
 			}
 		})
+	}
+}
+
+// TestMountRefusalsCarryTheDeclaredMount checks how a refusal of a missing sub-path is tied to a
+// declared mount by the path the daemon names, the mountpoint of the source's volume joined with the
+// sub-path: the one mount with that path gets all three fields, several mounts of one source and
+// sub-path get Source and SubPath, and a path no mount has or an answer naming no path gets none.
+func TestMountRefusalsCarryTheDeclaredMount(t *testing.T) {
+	const cacheData = ensureVolumes + "speed-prod-src-cache/_data"
+	two := func(c *moduleConfig) { c.MountSources = map[string]string{"src": "/srv/src", "cache": "/srv/cache"} }
+	mounts := []sandbox.Mount{
+		{Source: "cache", SubPath: "a/b", Target: "/one"},
+		{Source: "src", SubPath: "a/b", Target: "/two"},
+		{Source: "src", SubPath: "c", Target: "/three"},
+		{Source: "src", SubPath: "c", Target: "/four"},
+	}
+	for _, tc := range []struct {
+		name, answer string
+		want         sandbox.Mount
+	}{
+		{"the one mount with the named path", "cannot access path " + ensureSrcData + "/a/b: lstat " + ensureSrcData + "/a: no such file or directory", mounts[1]},
+		{"the same sub-path of another source", "cannot access path " + cacheData + "/a/b: lstat " + cacheData + "/a: no such file or directory", mounts[0]},
+		{"several mounts of one source and sub-path", "cannot access path " + ensureSrcData + "/c: lstat " + ensureSrcData + "/c: no such file or directory", sandbox.Mount{Source: "src", SubPath: "c"}},
+		{"a path no declared mount has", "cannot access path " + ensureSrcData + "/a: lstat " + ensureSrcData + "/a: no such file or directory", sandbox.Mount{}},
+		{"an answer that names no path", "path concatenation escapes the base directory, base: " + ensureSrcData + ", subpath: c", sandbox.Mount{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, two)
+			w.d.fail("CopyFromContainer", daemonAnswer("Error response from daemon: "+tc.answer, errdefs.ErrInternal))
+			inst := w.instance()
+			inst.Mounts = mounts
+			_, err := w.ensure(inst)
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) || !strings.Contains(err.Error(), tc.answer) {
+				t.Fatalf("Ensure = %v, want ErrMountNotAllowed with the daemon's answer", err)
+			}
+			if got, ok := refusedMount(err); !ok || got != tc.want {
+				t.Errorf("the refusal carries %+v (%v), want %+v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// refusalOf runs Ensure for mounts on w while every archive-get meets the daemon's refusal of the
+// missing path named, and returns the mount the refusal carries.
+func refusalOf(t *testing.T, w *ensureWorld, mounts []sandbox.Mount, named string) sandbox.Mount {
+	t.Helper()
+	w.d.fail("CopyFromContainer", daemonAnswer("Error response from daemon: cannot access path "+named+": lstat "+named+": no such file or directory", errdefs.ErrInternal))
+	inst := w.instance()
+	inst.Mounts = mounts
+	_, err := w.ensure(inst)
+	got, ok := refusedMount(err)
+	if !errors.Is(err, sandbox.ErrMountNotAllowed) || !ok {
+		t.Fatalf("Ensure = %v, want ErrMountNotAllowed inside a *MountNotAllowedError", err)
+	}
+	return got
+}
+
+// TestMountRefusalIsNotTiedThroughAMountpointPrefix checks that a refused path under one source's
+// volume is not tied to a mount of a source whose mountpoint is a prefix of that volume's, as a
+// string or as a path.
+func TestMountRefusalIsNotTiedThroughAMountpointPrefix(t *testing.T) {
+	two := func(c *moduleConfig) { c.MountSources = map[string]string{"src": "/srv/src", "cache": "/srv/cache"} }
+	for _, tc := range []struct {
+		name, cacheMountpoint string
+		mounts                []sandbox.Mount
+	}{
+		{"a string prefix", "/mnt/v2", []sandbox.Mount{{Source: "src", SubPath: "x", Target: "/one"}, {Source: "cache", SubPath: "x", Target: "/two"}}},
+		{"a path prefix", "/mnt/v/cache", []sandbox.Mount{{Source: "src", SubPath: "cache", Target: "/one"}, {Source: "cache", SubPath: "x", Target: "/two"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEnsureWorld(t, two)
+			mountpoints := map[string]string{"speed-prod-src-src": "/mnt/v", "speed-prod-src-cache": tc.cacheMountpoint}
+			w.d.on("VolumeInspect", func(c fakeCall) (any, error) {
+				name := c.Args[0].(string)
+				root := w.cfg.MountSources[strings.TrimPrefix(name, "speed-prod-src-")]
+				return client.VolumeInspectResult{Volume: volume.Volume{Mountpoint: mountpoints[name], Options: map[string]string{"device": root}}}, nil
+			})
+			if got := refusalOf(t, w, tc.mounts, tc.cacheMountpoint+"/x"); got != tc.mounts[1] {
+				t.Errorf("the refusal carries %+v, want %+v", got, tc.mounts[1])
+			}
+		})
+	}
+}
+
+// TestMountRefusalIsNotTiedThroughAParentSubPath checks that a refused sub-path is not tied to a
+// mount of the same source whose sub-path is its parent or a string prefix of it, nor the other
+// way round.
+func TestMountRefusalIsNotTiedThroughAParentSubPath(t *testing.T) {
+	mounts := []sandbox.Mount{
+		{Source: "src", SubPath: "a", Target: "/one"},
+		{Source: "src", SubPath: "a/b", Target: "/two"},
+		{Source: "src", SubPath: "ab", Target: "/three"},
+	}
+	for _, want := range mounts {
+		if got := refusalOf(t, newEnsureWorld(t, nil), mounts, ensureSrcData+"/"+want.SubPath); got != want {
+			t.Errorf("a refusal of %s carries %+v, want %+v", want.SubPath, got, want)
+		}
 	}
 }
 

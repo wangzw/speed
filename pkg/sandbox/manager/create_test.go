@@ -866,6 +866,60 @@ func TestCreateSameKeyBusyAfterDestroyed(t *testing.T) {
 	})
 }
 
+// TestMountRefusalFromRuntimeCarriesType checks that a mount refusal the
+// backend returns without a *sandbox.MountNotAllowedError reaches the caller of
+// Create and Resume inside one with empty fields and the backend's text, and
+// that one the backend typed reaches it as it is.
+func TestMountRefusalFromRuntimeCarriesType(t *testing.T) {
+	typed := &sandbox.MountNotAllowedError{
+		Source: "repo", SubPath: "a", Target: "/work",
+		Err: fmt.Errorf("%w: mount target %q", sandbox.ErrMountNotAllowed, "/work"),
+	}
+	cases := []struct {
+		name string
+		fail error
+		// want is the value the caller must find, nil for a new one with empty fields.
+		want *sandbox.MountNotAllowedError
+	}{
+		{"untyped", fmt.Errorf("%w: the daemon refused", sandbox.ErrMountNotAllowed), nil},
+		{"typed", typed, typed},
+	}
+	forEachEngine(t, func(t *testing.T, e engine) {
+		for _, tc := range cases {
+			check := func(t *testing.T, err error) {
+				t.Helper()
+				got, ok := errors.AsType[*sandbox.MountNotAllowedError](err)
+				switch {
+				case !ok:
+					t.Fatalf("error = %v, want a *MountNotAllowedError", err)
+				case tc.want != nil && got != tc.want:
+					t.Errorf("error carries %+v, want the backend's %+v", got, tc.want)
+				case tc.want == nil && (got.Source != "" || got.SubPath != "" || got.Target != ""):
+					t.Errorf("error carries %+v, want empty fields", got)
+				}
+				if err.Error() != tc.fail.Error() {
+					t.Errorf("error text %q, want the backend's %q", err.Error(), tc.fail.Error())
+				}
+			}
+			ensureFn := func(context.Context, sandbox.Instance) (sandbox.EnsureResult, error) {
+				return sandbox.EnsureResult{}, tc.fail
+			}
+			t.Run("create "+tc.name, func(t *testing.T) {
+				f := newCreateFixture(t, e)
+				f.runtime.ensureFn = ensureFn
+				_, err := f.m.Create(f.ctx, createDeclaration())
+				check(t, err)
+			})
+			t.Run("resume "+tc.name, func(t *testing.T) {
+				f := newResumeFixture(t, e)
+				id := f.seed(t, tablesTestTenant, nil)
+				f.runtime.ensureFn = ensureFn
+				check(t, f.m.Resume(f.ctx, id))
+			})
+		}
+	})
+}
+
 // TestCreateUndoesOnEnsureFailure checks that Create turns a failed instance
 // start into a tombstone, frees the slot, destroys what was started and
 // returns the matching error and no sandbox, even when that destroy fails.

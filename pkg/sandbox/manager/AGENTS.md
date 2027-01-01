@@ -41,7 +41,7 @@ file records what a contributor to the package needs and does not restate it.
 | `manager.go` | `manager`, `deps`, `newManager` |
 | `seams.go` | the internal interfaces below (`callsServer` included), `config`, `sandboxRef`, `leaseMode`, `errIdempotencyTaken`, `frame`, `supervisorCall` |
 | `metrics.go` | `instruments`, `newInstruments`, `outcomeOf`, `recordOperation`, `recordRuntime`, `recordCommandsFinished` |
-| `shared.go` | `tenantOf`, `cleanupContext`, `pageOf`, `runtimeErr` |
+| `shared.go` | `tenantOf`, `cleanupContext`, `pageOf`, `runtimeErr`, which also puts a backend's mount refusal that lacks a `sandbox.MountNotAllowedError` inside one with empty fields |
 | `models.go` | the row types, their views (`Calls` and `Arch` included) and the column encoding, `migrations` |
 | `events.go` | `stageStateEvent`, the one place a state event is staged |
 | `statements.go` | `statements`, `statementsFor`, `finishCommands` |

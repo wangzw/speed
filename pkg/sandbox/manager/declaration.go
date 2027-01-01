@@ -90,7 +90,7 @@ func checkDeclaredMounts(mounts []sandbox.Mount) error {
 			return fmt.Errorf("%w: mounts[%d] target %q is declared twice", sandbox.ErrInvalidRequest, i, m.Target)
 		}
 		seen[target] = struct{}{}
-		if err := checkDeclaredSubPath(i, m.SubPath); err != nil {
+		if err := checkDeclaredSubPath(i, m); err != nil {
 			return err
 		}
 	}
@@ -103,8 +103,10 @@ func pathWithin(p, dir string) bool {
 }
 
 // checkDeclaredSubPath rejects an absolute sub path and one whose ".." leaves
-// the source's root; a ".." that stays inside the root is fine.
-func checkDeclaredSubPath(index int, sub string) error {
+// the source's root, the latter carrying the mount; a ".." that stays inside
+// the root is fine.
+func checkDeclaredSubPath(index int, m sandbox.Mount) error {
+	sub := m.SubPath
 	if path.IsAbs(sub) {
 		return fmt.Errorf("%w: mounts[%d] sub path %q is absolute", sandbox.ErrInvalidRequest, index, sub)
 	}
@@ -115,7 +117,10 @@ func checkDeclaredSubPath(index int, sub string) error {
 		case "..":
 			depth--
 			if depth < 0 {
-				return fmt.Errorf("%w: mounts[%d] sub path %q leaves the source", sandbox.ErrMountNotAllowed, index, sub)
+				return &sandbox.MountNotAllowedError{
+					Source: m.Source, SubPath: sub, Target: m.Target,
+					Err: fmt.Errorf("%w: mounts[%d] sub path %q leaves the source", sandbox.ErrMountNotAllowed, index, sub),
+				}
 			}
 		default:
 			depth++

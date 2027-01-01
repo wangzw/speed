@@ -217,8 +217,10 @@ func (c *calls) record(op operation, sandboxID string, started time.Time, st *ca
 	c.logger.Log(context.Background(), level, logPrefix+"a daemon call failed", attrs...)
 }
 
-// The three texts of the daemon's answers that refuse the sub-path of a mount source volume, which
-// is the one place the backend reads an error's text. The daemon words them: an archive call
+// The three texts of the daemon's answers that refuse the sub-path of a mount source volume. The
+// backend reads them in two places: isSubPathRefusal tells a refusal by them, and
+// attributeMountRefusal reads the path the first one names to find the mount it is about, the
+// mountpoint of the source's volume joined with the sub-path. The daemon words them: an archive call
 // answers "cannot access path" with 500 and a start with 404, "path concatenation escapes the base
 // directory" comes with 400 from both, and container creation answers "subpath must be a relative
 // path within the volume" with 400. Neither the status nor the category tells them from other

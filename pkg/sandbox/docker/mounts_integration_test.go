@@ -230,7 +230,7 @@ func (b *ensureBed) stopped(t *testing.T, id string) {
 
 // TestAParentSwappedForAFileIsRefusedBeforeRestart checks against the host daemon that Ensure
 // refuses to restart a container whose mount target has a parent swapped for a file, with
-// ErrMountNotAllowed naming the target.
+// ErrMountNotAllowed naming the target and carrying the mount declared for it.
 func TestAParentSwappedForAFileIsRefusedBeforeRestart(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)
@@ -247,6 +247,9 @@ func TestAParentSwappedForAFileIsRefusedBeforeRestart(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `"/mnt-swap/mid/data"`) {
 		t.Errorf("the error %q does not name the mount target", err)
+	}
+	if got, ok := refusedMount(err); !ok || got != inst.Mounts[0] {
+		t.Errorf("the refusal carries %+v (%v), want %+v", got, ok, inst.Mounts[0])
 	}
 }
 

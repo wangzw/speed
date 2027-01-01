@@ -58,12 +58,17 @@ func pageOf(limit int, after string) (int, error) {
 	return limit, nil
 }
 
-// runtimeErr classifies the error of a backend call. Nil stays nil; an ended
-// ctx gives an error wrapping ctx's error; an error that already wraps a
-// sentinel is returned as is; anything else wraps ErrRuntimeUnavailable.
+// runtimeErr classifies the error of a backend call. Nil stays nil; a mount
+// refusal without a *sandbox.MountNotAllowedError is put inside one with empty
+// fields first; an ended ctx gives an error wrapping ctx's error; an error that
+// already wraps a sentinel is returned as is; anything else wraps
+// ErrRuntimeUnavailable.
 func runtimeErr(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
+	}
+	if _, typed := errors.AsType[*sandbox.MountNotAllowedError](err); !typed && errors.Is(err, sandbox.ErrMountNotAllowed) {
+		err = &sandbox.MountNotAllowedError{Err: err}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("%w: %w", ctxErr, err)

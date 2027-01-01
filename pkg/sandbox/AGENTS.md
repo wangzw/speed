@@ -43,6 +43,11 @@ through.
   list names every malformed entry at once; the zero `ImagePolicy` allows
   nothing.
 - **The sentinels** live in `errors.go`. Callers match them with `errors.Is`.
+  Every `ErrMountNotAllowed` a `Sandboxes` method answers is inside a
+  `MountNotAllowedError`, found with `errors.As`: its `Source`, `SubPath` and
+  `Target` are the refused mount as declared, a refusal of the source alone
+  sets `Source` only, and one the backend cannot tie to a mount leaves all
+  three empty. A backend sets them as far as it can tell the mount.
 - **The path constants** `RecordDir`, `SupervisorDir`, `GenerationPath`,
   `CallPath`, `ScratchDir` and `LinkDir` and the function `SupervisorPath` live
   in `paths.go`. `SupervisorPath` only concatenates the digest of one supervisor

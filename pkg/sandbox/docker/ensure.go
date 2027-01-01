@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,7 +60,20 @@ const defaultRegistryHost = "docker.io"
 // A pull the daemon answered with an error wraps sandbox.ErrImageUnusable, one that failed without
 // an answer wraps sandbox.ErrRuntimeUnavailable. Every other failure of the daemon wraps
 // sandbox.ErrRuntimeUnavailable.
+//
+// Every error wrapping sandbox.ErrMountNotAllowed comes back inside a *sandbox.MountNotAllowedError
+// carrying the declared mount as far as attributeMountRefusal can tell it.
 func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) (sandbox.EnsureResult, error) {
+	mountpoints := make(map[string]string, len(inst.Mounts))
+	res, err := r.ensure(ctx, inst, mountpoints)
+	if errors.Is(err, sandbox.ErrMountNotAllowed) {
+		err = attributeMountRefusal(inst.Mounts, mountpoints, err)
+	}
+	return res, err
+}
+
+// ensure is Ensure before the refused mount is attributed; checkMountSources fills mountpoints.
+func (r *dockerRuntime) ensure(ctx context.Context, inst sandbox.Instance, mountpoints map[string]string) (sandbox.EnsureResult, error) {
 	name := containerName(r.deployment, inst.SandboxID)
 	res, err := r.calls.ContainerInspect(ctx, inst.SandboxID, name)
 	var arch string
@@ -77,17 +91,17 @@ func (r *dockerRuntime) Ensure(ctx context.Context, inst sandbox.Instance) (sand
 		if arch, err = r.imageArchitecture(ctx, inst.SandboxID, res.Container.Image); err != nil {
 			return sandbox.EnsureResult{}, err
 		}
-		if err = r.checkMountSources(ctx, inst); err != nil {
+		if err = r.checkMountSources(ctx, inst, mountpoints); err != nil {
 			return sandbox.EnsureResult{}, err
 		}
 		neverStarted = neverStartedState(res.Container.State)
 		if neverStarted {
-			if arch, err = r.replaceStaleContainer(ctx, inst, name, res.Container.Config, arch); err != nil {
+			if arch, err = r.replaceStaleContainer(ctx, inst, name, res.Container.Config, arch, mountpoints); err != nil {
 				return sandbox.EnsureResult{}, err
 			}
 		}
 	case errdefs.IsNotFound(err):
-		if arch, err = r.createContainer(ctx, inst, name); err != nil {
+		if arch, err = r.createContainer(ctx, inst, name, mountpoints); err != nil {
 			return sandbox.EnsureResult{}, err
 		}
 		neverStarted = true
@@ -123,8 +137,8 @@ func neverStartedState(s *container.State) bool {
 
 // createContainer makes the record volume and the container of a sandbox that has none, after the
 // checks Ensure describes, and returns the architecture of the image.
-func (r *dockerRuntime) createContainer(ctx context.Context, inst sandbox.Instance, name string) (string, error) {
-	if err := r.checkMountSources(ctx, inst); err != nil {
+func (r *dockerRuntime) createContainer(ctx context.Context, inst sandbox.Instance, name string, mountpoints map[string]string) (string, error) {
+	if err := r.checkMountSources(ctx, inst, mountpoints); err != nil {
 		return "", err
 	}
 	image, err := r.ensureImage(ctx, inst)
@@ -170,7 +184,9 @@ func supervisorDigest(inst sandbox.Instance, arch string) (string, error) {
 // keeping the record volume.
 // A container whose main process is current is left as it is. It returns the
 // architecture of the image the container now has.
-func (r *dockerRuntime) replaceStaleContainer(ctx context.Context, inst sandbox.Instance, name string, cfg *container.Config, arch string) (string, error) {
+func (r *dockerRuntime) replaceStaleContainer(ctx context.Context, inst sandbox.Instance, name string, cfg *container.Config, arch string,
+	mountpoints map[string]string,
+) (string, error) {
 	digest, err := supervisorDigest(inst, arch)
 	if err != nil {
 		return "", err
@@ -181,38 +197,77 @@ func (r *dockerRuntime) replaceStaleContainer(ctx context.Context, inst sandbox.
 	if err = r.calls.ContainerRemove(ctx, inst.SandboxID, name, client.ContainerRemoveOptions{RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 		return "", err
 	}
-	return r.createContainer(ctx, inst, name)
+	return r.createContainer(ctx, inst, name, mountpoints)
 }
 
 // checkMountSources refuses an instance that mounts a source the configuration does not declare,
 // or whose volume is missing or bound to another directory than the configured root. The daemon
 // would make an empty volume of a missing name when the container is created, so the volumes are
-// looked at first. Nothing is made.
-func (r *dockerRuntime) checkMountSources(ctx context.Context, inst sandbox.Instance) error {
+// looked at first. Nothing is made. Each source's volume mountpoint is put in mountpoints.
+func (r *dockerRuntime) checkMountSources(ctx context.Context, inst sandbox.Instance, mountpoints map[string]string) error {
 	used := map[string]struct{}{}
 	for _, m := range inst.Mounts {
 		if _, ok := r.mountRoots[m.Source]; !ok {
-			return fmt.Errorf("%w: the mount source %q is not declared", sandbox.ErrMountNotAllowed, m.Source)
+			return &sandbox.MountNotAllowedError{
+				Source: m.Source, SubPath: m.SubPath, Target: m.Target,
+				Err: fmt.Errorf("%w: the mount source %q is not declared", sandbox.ErrMountNotAllowed, m.Source),
+			}
 		}
 		used[m.Source] = struct{}{}
 	}
 	for _, source := range slices.Sorted(maps.Keys(used)) {
+		refused := func(err error) error { return &sandbox.MountNotAllowedError{Source: source, Err: err} }
 		volume, err := sourceVolumeName(r.deployment, source)
 		if err != nil {
-			return fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err)
+			return refused(fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err))
 		}
 		res, err := r.calls.VolumeInspect(ctx, inst.SandboxID, volume)
 		if errdefs.IsNotFound(err) {
-			return fmt.Errorf("%w: the volume of the mount source %q does not exist", sandbox.ErrMountNotAllowed, source)
+			return refused(fmt.Errorf("%w: the volume of the mount source %q does not exist", sandbox.ErrMountNotAllowed, source))
 		}
 		if err != nil {
 			return err
 		}
 		if res.Volume.Options[sourceDeviceOption] != r.mountRoots[source] {
-			return fmt.Errorf("%w: the volume of the mount source %q is not bound to its configured root", sandbox.ErrMountNotAllowed, source)
+			return refused(fmt.Errorf("%w: the volume of the mount source %q is not bound to its configured root", sandbox.ErrMountNotAllowed, source))
 		}
+		mountpoints[source] = res.Volume.Mountpoint
 	}
 	return nil
+}
+
+// attributeMountRefusal returns err, which wraps sandbox.ErrMountNotAllowed, inside a
+// *sandbox.MountNotAllowedError that carries the declared mount it is about, as far as that can be
+// told. A refusal that carries a Target alone gets the Source and SubPath of the mount with that
+// Target; the declaration checks keep targets distinct. The daemon's "cannot access path <p>"
+// names the mountpoint of the source's volume joined with the sub-path, which mountpoints holds
+// from checkMountSources: the one mount whose path that is gets all three fields, several mounts of
+// one source and sub-path get Source and SubPath alone. Any other refusal carries no mount.
+func attributeMountRefusal(mounts []sandbox.Mount, mountpoints map[string]string, err error) error {
+	if refused, ok := errors.AsType[*sandbox.MountNotAllowedError](err); ok {
+		for _, m := range mounts {
+			if refused.Source == "" && refused.Target != "" && m.Target == refused.Target {
+				refused.Source, refused.SubPath = m.Source, m.SubPath
+			}
+		}
+		return err
+	}
+	refused := &sandbox.MountNotAllowedError{Err: err}
+	text := err.Error()
+	var named []sandbox.Mount
+	for _, m := range mounts {
+		mountpoint, ok := mountpoints[m.Source]
+		if ok && m.SubPath != "" && strings.Contains(text, subPathMissingText+path.Join(mountpoint, m.SubPath)+": ") {
+			named = append(named, m)
+		}
+	}
+	switch {
+	case len(named) == 1:
+		refused.Source, refused.SubPath, refused.Target = named[0].Source, named[0].SubPath, named[0].Target
+	case len(named) > 1:
+		refused.Source, refused.SubPath = named[0].Source, named[0].SubPath
+	}
+	return refused
 }
 
 // ensureImage makes the image available by the pull policy and returns what the daemon holds of
@@ -323,7 +378,10 @@ func (r *dockerRuntime) containerSpec(inst sandbox.Instance, name, digest string
 	for _, m := range inst.Mounts {
 		volume, err := sourceVolumeName(r.deployment, m.Source)
 		if err != nil {
-			return client.ContainerCreateOptions{}, fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err)
+			return client.ContainerCreateOptions{}, &sandbox.MountNotAllowedError{
+				Source: m.Source, SubPath: m.SubPath, Target: m.Target,
+				Err: fmt.Errorf("%w: %w", sandbox.ErrMountNotAllowed, err),
+			}
 		}
 		mounts = append(mounts, mount.Mount{
 			Type:          mount.TypeVolume,

@@ -146,7 +146,8 @@ func (r *dockerRuntime) compareMountTargets(ctx context.Context, inst sandbox.In
 const notADirectoryText = ": not a directory"
 
 // mountLocationRefusal answers an archive call's failure that is that refusal with an error
-// wrapping sandbox.ErrMountNotAllowed that names the mount. The daemon names only the location
+// wrapping sandbox.ErrMountNotAllowed that names the mount and carries its target alone, as
+// refuseMountTarget does. The daemon names only the location
 // under the container's root file system, so the mount is the one whose Target ends that path,
 // the longest when several do. Any other error is returned as it is.
 func mountLocationRefusal(mounts []sandbox.Mount, err error) error {
@@ -171,17 +172,18 @@ func mountLocationRefusal(mounts []sandbox.Mount, err error) error {
 	if longest == 0 {
 		return err
 	}
-	return fmt.Errorf("%w: mount target %q: a level of its location is no longer a directory: %w",
-		sandbox.ErrMountNotAllowed, named, withoutUnavailable(err))
+	return &sandbox.MountNotAllowedError{Target: named, Err: fmt.Errorf("%w: mount target %q: a level of its location is no longer a directory: %w",
+		sandbox.ErrMountNotAllowed, named, withoutUnavailable(err))}
 }
 
-// refuseMountTarget is the error for a target the backend does not accept. level is the level the
-// refusal is about, "" for the target as a whole.
+// refuseMountTarget is the error for a target the backend does not accept, carrying the target
+// alone. level is the level the refusal is about, "" for the target as a whole.
 func refuseMountTarget(target, level, why string) error {
+	err := fmt.Errorf("%w: mount target %q: level %q %s", sandbox.ErrMountNotAllowed, target, level, why)
 	if level == "" {
-		return fmt.Errorf("%w: mount target %q: %s", sandbox.ErrMountNotAllowed, target, why)
+		err = fmt.Errorf("%w: mount target %q: %s", sandbox.ErrMountNotAllowed, target, why)
 	}
-	return fmt.Errorf("%w: mount target %q: level %q %s", sandbox.ErrMountNotAllowed, target, level, why)
+	return &sandbox.MountNotAllowedError{Target: target, Err: err}
 }
 
 // walkMountTarget resolves target from the root, one level per archive-stat call. A stat of a

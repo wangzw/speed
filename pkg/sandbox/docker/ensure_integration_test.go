@@ -342,7 +342,8 @@ func subPathBed(t *testing.T) *ensureBed {
 }
 
 // TestSubPathEscapeIsMountNotAllowed checks that a sub-path leaving the mount source root through a
-// link is refused with ErrMountNotAllowed, and that the refused sandbox does not run.
+// link is refused with ErrMountNotAllowed carrying no mount, since the daemon's answer names no
+// path, and that the refused sandbox does not run.
 func TestSubPathEscapeIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, subPath string }{
@@ -360,6 +361,9 @@ func TestSubPathEscapeIsMountNotAllowed(t *testing.T) {
 			if errors.Is(err, sandbox.ErrRuntimeUnavailable) {
 				t.Errorf("the refusal also wraps ErrRuntimeUnavailable: %v", err)
 			}
+			if got, ok := refusedMount(err); !ok || got != (sandbox.Mount{}) {
+				t.Errorf("the refusal carries %+v (%v), want no mount: %v", got, ok, err)
+			}
 			if seen := b.observed(t); len(seen) == 1 && seen[0].Running {
 				t.Errorf("the refused sandbox runs")
 			}
@@ -368,17 +372,38 @@ func TestSubPathEscapeIsMountNotAllowed(t *testing.T) {
 }
 
 // TestMissingSubPathIsMountNotAllowed checks that a sub-path that does not exist is refused with
-// ErrMountNotAllowed and is not created on the host.
+// ErrMountNotAllowed carrying the declared mount whose path the daemon names, out of two mounts of
+// the same source, and is not created on the host. Both sub-paths are missing: the daemon lays the
+// mounts in no fixed order and does not release one it laid before refusing the next, which would
+// leave the source volume with an active mount.
 func TestMissingSubPathIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	b := subPathBed(t)
-	inst := b.instance(sandbox.Mount{Source: "repo", SubPath: "no/such/dir", Target: "/work"})
-	_, err := b.ensure(t, inst)
+	mounts := []sandbox.Mount{
+		{Source: "repo", SubPath: "no/such/dir", Target: "/work"},
+		{Source: "repo", SubPath: "gone", Target: "/other"},
+	}
+	_, err := b.ensure(t, b.instance(mounts...))
 	if !errors.Is(err, sandbox.ErrMountNotAllowed) {
 		t.Fatalf("Ensure = %v, want ErrMountNotAllowed", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(b.root, "no")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Errorf("the missing sub-path was made on the host: %v", statErr)
+	refused, ok := errors.AsType[*sandbox.MountNotAllowedError](err)
+	if !ok {
+		t.Fatalf("Ensure = %v, want a *MountNotAllowedError", err)
+	}
+	volume, inspectErr := b.cli.VolumeInspect(t.Context(), "speed-"+b.cfg.Deployment+"-src-repo", client.VolumeInspectOptions{})
+	if inspectErr != nil {
+		t.Fatalf("inspecting the volume of the mount source: %v", inspectErr)
+	}
+	got := sandbox.Mount{Source: refused.Source, SubPath: refused.SubPath, Target: refused.Target}
+	named := subPathMissingText + filepath.Join(volume.Volume.Mountpoint, got.SubPath) + ": "
+	if !slices.Contains(mounts, got) || !strings.Contains(err.Error(), named) {
+		t.Errorf("the refusal carries %+v, want the declared mount whose path the daemon names: %v", got, err)
+	}
+	for _, m := range mounts {
+		if _, statErr := os.Stat(filepath.Join(b.root, strings.Split(m.SubPath, "/")[0])); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("the missing sub-path %s was made on the host: %v", m.SubPath, statErr)
+		}
 	}
 }
 
@@ -398,7 +423,8 @@ func TestSubPathThroughARelativeLinkInsideTheRootMounts(t *testing.T) {
 }
 
 // TestMissingMountSourceVolumeIsMountNotAllowed checks that a mount source whose volume has been
-// removed is refused with ErrMountNotAllowed without recreating the volume or creating a container.
+// removed is refused with ErrMountNotAllowed carrying the source alone, without recreating the
+// volume or creating a container.
 func TestMissingMountSourceVolumeIsMountNotAllowed(t *testing.T) {
 	t.Parallel()
 	b := newEnsureBed(t, nil)
@@ -410,6 +436,9 @@ func TestMissingMountSourceVolumeIsMountNotAllowed(t *testing.T) {
 	_, err := b.ensure(t, inst)
 	if !errors.Is(err, sandbox.ErrMountNotAllowed) {
 		t.Fatalf("Ensure = %v, want ErrMountNotAllowed", err)
+	}
+	if got, ok := refusedMount(err); !ok || got != (sandbox.Mount{Source: "repo"}) {
+		t.Errorf("the refusal carries %+v (%v), want the source alone", got, ok)
 	}
 	if _, err := b.cli.VolumeInspect(t.Context(), volume, client.VolumeInspectOptions{}); !errdefs.IsNotFound(err) {
 		t.Errorf("the volume of the mount source exists after the refusal: %v", err)

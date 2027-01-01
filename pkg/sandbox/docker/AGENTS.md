@@ -68,6 +68,20 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
   connection alive. When the container is stopped or removed the stream ends
   and `Exec` returns, with the exit code when the daemon can still report one
   and otherwise with an error wrapping `sandbox.ErrRuntimeUnavailable`.
+- **Mount refusals that carry the mount.** Every error `Ensure` returns
+  wrapping `sandbox.ErrMountNotAllowed` is inside a
+  `sandbox.MountNotAllowedError`. An undeclared source carries the mount's
+  `Source`, `SubPath` and `Target`; a missing or misbound source volume carries
+  `Source` alone; a refusal of a mount target gets `Source` and `SubPath` from
+  the mount declared with that target. The daemon's "cannot access path <p>"
+  answer to a missing sub-path names the source volume's mountpoint joined with
+  the sub-path, so the backend joins the mountpoints it read while checking the
+  mount sources with each mount's sub-path: exactly one match fills all three,
+  several mounts of one source and sub-path fill `Source` and `SubPath`, and no
+  match fills none. This is the second place the backend reads the text of a
+  daemon answer, beside telling a sub-path refusal from other failures. The
+  other sub-path answers name no path, and a missing or unusable mount target
+  record names no mount, so those refusals carry none.
 
 ## Boundaries
 

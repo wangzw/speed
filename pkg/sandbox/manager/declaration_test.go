@@ -219,6 +219,19 @@ func testCreateDeclarationRejects(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a sub path leaving the source carries the mount", func(t *testing.T) {
+		d := declarationTestBase()
+		leaving := sandbox.Mount{Source: "b", SubPath: "x/../../y", Target: "/srv/b"}
+		d.Mounts = []sandbox.Mount{{Source: "a", SubPath: "x", Target: "/srv/a"}, leaving}
+		_, err := completeDeclaration(d, declarationTestConfig(t, false, "*"), sandbox.Capabilities{})
+		refused, ok := errors.AsType[*sandbox.MountNotAllowedError](err)
+		if !ok || (sandbox.Mount{Source: refused.Source, SubPath: refused.SubPath, Target: refused.Target}) != leaving {
+			t.Fatalf("completeDeclaration error = %v, want a *MountNotAllowedError carrying %+v", err, leaving)
+		}
+		if want := `sandbox: mount not allowed: mounts[1] sub path "x/../../y" leaves the source`; err.Error() != want {
+			t.Errorf("the text is %q, want %q", err.Error(), want)
+		}
+	})
 	t.Run("env values stay out of the error", func(t *testing.T) {
 		d := declarationTestBase()
 		d.Env = map[string]string{"": "hunter2-secret"}

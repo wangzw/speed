@@ -134,7 +134,7 @@ func TestTargetsResolveLevelByLevelThroughSymlinks(t *testing.T) {
 
 // TestTargetResolutionRefusals checks that a target with a missing level, a file above its last
 // level or a relative path, and a daemon refusal of the first archive-get, is ErrMountNotAllowed,
-// while any other failure is the runtime's.
+// the first three carrying the target alone, while any other failure is the runtime's.
 func TestTargetResolutionRefusals(t *testing.T) {
 	t.Parallel()
 	fsys := mountFS{}.dir("/a").file("/a/f")
@@ -155,6 +155,9 @@ func TestTargetResolutionRefusals(t *testing.T) {
 			}
 			if tc.level != "" && !strings.Contains(err.Error(), fmt.Sprintf("%q", tc.level)) {
 				t.Errorf("the error %q does not name %s", err, tc.level)
+			}
+			if got, ok := refusedMount(err); !ok || got != (sandbox.Mount{Target: tc.target}) {
+				t.Errorf("the refusal carries %+v (%v), want the target alone", got, ok)
 			}
 		})
 	}
@@ -540,6 +543,19 @@ func TestAMissingRecordIsMountNotAllowed(t *testing.T) {
 		}
 		if n := len(f.received("ContainerStatPath")); n != 0 {
 			t.Errorf("%d levels were looked at without a record", n)
+		}
+	})
+	t.Run("through Ensure the refusal carries no mount", func(t *testing.T) {
+		t.Parallel()
+		w := newEnsureWorld(t, nil)
+		ensureStates[3].setup(w)
+		delete(w.files, mountTargetRecordPath)
+		mountFS{}.dir("/work").install(w.d)
+		inst := w.instance()
+		inst.Mounts = []sandbox.Mount{{Source: "src", SubPath: "x", Target: "/work"}}
+		_, err := w.ensure(inst)
+		if got, ok := refusedMount(err); !errors.Is(err, sandbox.ErrMountNotAllowed) || !ok || got != (sandbox.Mount{}) {
+			t.Fatalf("Ensure = %v carrying %+v (%v), want ErrMountNotAllowed carrying no mount", err, got, ok)
 		}
 	})
 	t.Run("the file cannot be decoded", func(t *testing.T) {
