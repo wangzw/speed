@@ -967,6 +967,7 @@ type Signer interface {
 | 处理一个 `authn` 事件失败，错误交还分发层 | `Warn` | `event`、`tenant_id`、`cause` |
 | 模块正在停止时一次后台续期或刷新被打断，不计入 | `Debug` | `credential_id` |
 | 撤销所在的 `ctx` 已被取消时一次撤销失败，不计入 | `Debug` | `credential_id`、`cause` |
+| 续期循环处理一份凭据时发现它已被别的途径删除，不算处理不了一行 | `Debug` | `tenant_id`、`credential_id`、`step` |
 | 跳过已停用或已删除的租户 | `Debug` | `tenant_id` |
 | 续期循环的一轮结束 | `Debug` | `duration_ms`、`renewed`、`failed` |
 

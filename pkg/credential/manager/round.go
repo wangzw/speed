@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -484,8 +485,15 @@ func (m *manager) renewRoundTenant(ctx context.Context, tenantID string, w *rene
 }
 
 // renewRoundFailed logs a row of the round that could not be handled, at Error,
-// or at Debug once the round's context ctx is canceled.
+// or at Debug once the round's context ctx is canceled. A step on one
+// credential that finds it gone logs at Debug too: another path deleted it
+// after the round collected it, so nothing is left to do.
 func (m *manager) renewRoundFailed(ctx context.Context, what, tenantID, credentialID string, err error) {
+	if credentialID != "" && errors.Is(err, credential.ErrNotFound) {
+		m.logger.Debug("credential.manager: the renewal round found a credential already deleted",
+			slog.String("tenant_id", tenantID), slog.String("credential_id", credentialID), slog.String("step", what))
+		return
+	}
 	m.logger.Log(ctx, stopLevel(ctx, slog.LevelError), "credential.manager: the renewal round could not "+what,
 		slog.String("tenant_id", tenantID), slog.String("credential_id", credentialID),
 		slog.String("cause", err.Error()))

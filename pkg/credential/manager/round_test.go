@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/credential"
 	"github.com/vislake/speed/pkg/credential/internal/oauthtest"
@@ -647,6 +649,65 @@ func TestRenewRoundContinuesAfterRowFailure(t *testing.T) {
 		deleteErrors := r.logs.lines(slog.LevelError, "could not carry on a deletion")
 		if len(deleteErrors) != 1 || !strings.Contains(deleteErrors[0], "credential_id=d1") {
 			t.Errorf("the deletion Error lines are %q, want one for d1", deleteErrors)
+		}
+	})
+}
+
+// TestRenewRoundLogsACredentialDeletedElsewhereAtDebug checks that a
+// credential another path deleted after the round collected it is logged at
+// Debug rather than Error and the tenant's later steps still run, while any
+// other failure of the same step stays an Error.
+func TestRenewRoundLogsACredentialDeletedElsewhereAtDebug(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		r := newRevokeRig(t, e)
+		deleting := func(c *credentialRow) { c.Deleting = true }
+		r.seedCredential(t, renewTenant, "d1", renewSharedKind, deleting)
+		r.seedCredential(t, renewTenant, "d2", renewSharedKind, deleting)
+		r.seedCredential(t, renewTenant, "late", renewSharedKind, func(c *credentialRow) {
+			c.ExpiresAt = new(testEpoch.Add(-time.Hour).UnixMilli())
+		})
+		r.deleter.deleteCredentialFn = func(_ context.Context, _, id string, _ deleteMode) error {
+			if id == "d1" {
+				return fmt.Errorf("%w: credential %s", credential.ErrNotFound, id)
+			}
+			return errors.New("the deletion broke")
+		}
+
+		roundRun(t, r)
+		if n := r.deleter.deleteCredentialCalls.count(); n != 2 {
+			t.Errorf("deleteCredential was called %d times, want 2: d1 and then d2", n)
+		}
+		if got := r.credential(t, "late"); got.State != string(credential.StateInvalid) {
+			t.Errorf("the credential past its deadline is %s after the deletions, want invalid", got.State)
+		}
+		deleteErrors := r.logs.lines(slog.LevelError, "could not carry on a deletion")
+		if len(deleteErrors) != 1 || !strings.Contains(deleteErrors[0], "credential_id=d2") {
+			t.Errorf("the deletion Error lines are %q, want one for d2", deleteErrors)
+		}
+		gone := r.logs.lines(slog.LevelDebug, "credential_id=d1")
+		if len(gone) != 1 || !strings.Contains(gone[0], "carry on a deletion") {
+			t.Errorf("the Debug lines for d1 are %q, want one naming the deletion", gone)
+		}
+	})
+}
+
+// TestRenewRoundLogsATenantStepNotFoundAtError checks that a step on a whole
+// tenant answering credential.ErrNotFound is still logged at Error.
+func TestRenewRoundLogsATenantStepNotFoundAtError(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		r := newRevokeRig(t, e)
+		r.seedCredential(t, renewTenant, "d1", renewSharedKind, func(c *credentialRow) { c.Deleting = true })
+		r.m.txCatalog = &memberFakeTxCatalog{
+			TxCatalog: r.m.txCatalog,
+			getTxFn: func(context.Context, *gorm.DB, tenant.ID) (tenant.Tenant, bool, error) {
+				return tenant.Tenant{}, false, fmt.Errorf("%w: tenant %s", credential.ErrNotFound, renewTenant)
+			},
+		}
+
+		roundRun(t, r)
+		lines := r.logs.lines(slog.LevelError, "could not read the tenant")
+		if len(lines) != 1 || !strings.Contains(lines[0], "tenant_id="+renewTenant) {
+			t.Errorf("the tenant Error lines are %q, want one for %s", lines, renewTenant)
 		}
 	})
 }

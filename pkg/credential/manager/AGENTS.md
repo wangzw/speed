@@ -223,8 +223,9 @@ expired; a marked row is deleted by the revoker once its revocation succeeds.
 It then carries on unfinished deletions with `deleteRequestedForce`, checks the
 deadlines of valid credentials not being deleted, and purges the expired
 authorization sessions. A row that fails is logged at Error, or at Debug once
-`ctx` is canceled, and the round goes on; the round answers an error only when
-it cannot read its rows or `ctx` ends.
+`ctx` is canceled or when a step finds its credential already deleted by
+another path, and the round goes on; the round answers an error only when it
+cannot read its rows or `ctx` ends.
 
 `registerGauges` counts the rows of every tenant afresh at each collection and
 keeps nothing on the manager. The value and directory credentials are counted
