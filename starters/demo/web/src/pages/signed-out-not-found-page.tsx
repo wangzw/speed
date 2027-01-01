@@ -21,7 +21,7 @@ export function SignedOutNotFoundPage(): ReactElement {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ wordBreak: 'break-all' }}
+            sx={{ textAlign: 'center', wordBreak: 'break-all' }}
           >
             {t('notFound.path', { path: `${path}${search}` })}
           </Typography>
