@@ -53,11 +53,11 @@ func openRotatingFileWithClock(path string, params fileParams, c clock.Clock) (*
 func newRotatingFileOnClock(path string, maxSize int64, maxFiles, maxAgeDays int,
 	c clock.Clock, pruneInterval time.Duration,
 ) (*rotatingFile, error) {
-	ext := filepath.Ext(path)
+	dir, prefix, ext := splitLogPath(path)
 	rf := &rotatingFile{
 		path:          path,
-		dir:           filepath.Dir(path),
-		prefix:        filepath.Base(path[:len(path)-len(ext)]),
+		dir:           dir,
+		prefix:        prefix,
 		ext:           ext,
 		maxSize:       maxSize,
 		maxFiles:      maxFiles,
@@ -82,6 +82,11 @@ func newRotatingFileOnClock(path string, maxSize int64, maxFiles, maxAgeDays int
 	rf.size = info.Size()
 	rf.prune()
 	return rf, nil
+}
+
+func splitLogPath(path string) (dir, prefix, ext string) {
+	ext = filepath.Ext(path)
+	return filepath.Dir(path), filepath.Base(path[:len(path)-len(ext)]), ext
 }
 
 func (rf *rotatingFile) Write(p []byte) (int, error) {

@@ -39,7 +39,8 @@ The API is the package's godoc.
   (`pkg/log/log.go`). What is exported here besides that is the capability
   itself, the schema a host declares its configuration in, `Transport`, and
   the redaction helpers `RedactString`, `RedactWith` and the matcher
-  constructors — not a wrapper over the standard library's types.
+  constructors, and `ArchivesInWriteOrder`, which lists a file destination's
+  files oldest write first — not a wrapper over the standard library's types.
   `Transport` is not a logging API either: it is the rule for outbound HTTP
   requests, written once (next bullet). `RedactString` applies the registered
   value-shape rules to a string outside a record, with no key path for the
@@ -48,6 +49,16 @@ The API is the package's godoc.
   reads nor changes the rule set (`pkg/log/redact.go`): it is not a logging
   rule, no record and no later `RedactString` call sees its matchers, and it
   does not stand in for `AddPattern`.
+
+- **The prune judges an archive's age by its name; `ArchivesInWriteOrder`
+  orders by modification time, and the two are not merged.** The name carries
+  the local time of the rotation, which is what retention asks and survives a
+  copy, but it repeats and runs backwards when a clock is set back, and within
+  one second `-1` sorts before the plain name and `-10` before `-2`. Only the
+  modification time gives the write order; the name's stamp and numeric
+  sequence break ties (`pkg/log/order.go`, `pkg/log/prune.go`). A change that
+  sorts the prune by modification time, or the listing by name, is the shape
+  to reject, and the archive name format stays as it is.
 
 - **Every outbound HTTP request is recorded, and the record carries no query,
   no header and no body.** `Transport` wraps a client's transport and writes

@@ -70,11 +70,15 @@ func (rf *rotatingFile) notePruneFailure(format string, args ...any) {
 }
 
 func (rf *rotatingFile) parseArchive(base string) (archiveFile, bool) {
-	prefix := rf.prefix + "-"
-	if !strings.HasPrefix(base, prefix) || !strings.HasSuffix(base, rf.ext) {
+	return parseArchiveName(rf.dir, rf.prefix, rf.ext, base)
+}
+
+func parseArchiveName(dir, filePrefix, ext, base string) (archiveFile, bool) {
+	prefix := filePrefix + "-"
+	if !strings.HasPrefix(base, prefix) || !strings.HasSuffix(base, ext) {
 		return archiveFile{}, false
 	}
-	middle := base[len(prefix) : len(base)-len(rf.ext)]
+	middle := base[len(prefix) : len(base)-len(ext)]
 	parts := strings.Split(middle, "-")
 	if len(parts) != 2 && len(parts) != 3 {
 		return archiveFile{}, false
@@ -89,7 +93,7 @@ func (rf *rotatingFile) parseArchive(base string) (archiveFile, bool) {
 			return archiveFile{}, false
 		}
 	}
-	return archiveFile{name: filepath.Join(rf.dir, base), stamp: stamp, seq: seq}, true
+	return archiveFile{name: filepath.Join(dir, base), stamp: stamp, seq: seq}, true
 }
 
 func (rf *rotatingFile) startBackground(mu sync.Locker) {
