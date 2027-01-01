@@ -126,8 +126,10 @@ func TestTheSettingsSchemaIsPlatformOnly(t *testing.T) {
 			item.Danger != settings.DangerNone || item.Effect != settings.EffectNone {
 			t.Errorf("item %q carries tenant presentation: %+v", name, item)
 		}
-		if item.Domain.Rule() != "the positive integers" {
-			t.Errorf("item %q domain is %q, want the positive integers", name, item.Domain.Rule())
+		if lo, hi := item.Domain.Bounds(); item.Domain.Kind() != settings.RuleIntegersAtLeast ||
+			lo != int(1) || hi != nil {
+			t.Errorf("item %q domain is the rule %q with bounds (%v, %v), want integers of at least 1",
+				name, item.Domain.Kind(), lo, hi)
 		}
 	}
 	if len(schema.Mounts) != 1 {

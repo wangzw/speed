@@ -152,7 +152,7 @@ func settingsSchema() settings.Schema {
 				Description: "how long a membership and a permission read from the account " +
 					"module stay in the process, from 0, which switches the memory off, to " +
 					maxCheckTTL.String() + "; global",
-				Domain: settings.DomainOf("durations from 0 to "+maxCheckTTL.String(), checkTTLInDomain),
+				Domain: settings.DurationsBetween(0, maxCheckTTL, checkTTLInDomain),
 			},
 		},
 	}

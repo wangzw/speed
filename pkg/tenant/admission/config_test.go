@@ -10,6 +10,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/settings"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -158,8 +159,10 @@ func TestTheCeilingIsWhatTheCodeActsOn(t *testing.T) {
 	if !declared {
 		t.Fatalf("the settings declare no item %q", checkTTLItem)
 	}
-	if got := item.Domain.Rule(); got != "durations from 0 to 1m0s" {
-		t.Errorf("the lifetime domain rule is %q, want it to name the 60s ceiling", got)
+	if lo, hi := item.Domain.Bounds(); item.Domain.Kind() != settings.RuleDurationsBetween ||
+		lo != time.Duration(0) || hi != maxCheckTTL {
+		t.Errorf("the lifetime domain is the rule %q with bounds (%v, %v), want durations from 0 to the 60s ceiling",
+			item.Domain.Kind(), lo, hi)
 	}
 	if !strings.Contains(item.Description, "1m0s") {
 		t.Errorf("the lifetime description %q does not name the 60s ceiling", item.Description)
