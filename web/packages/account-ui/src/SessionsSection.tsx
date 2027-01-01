@@ -68,6 +68,17 @@ function isolateName(name: string): string {
   return `\u2068${name}\u2069`
 }
 
+function withUnbrokenTime(detail: string, time: string): ReactNode {
+  const at = time === '' ? -1 : detail.indexOf(time)
+  return at < 0 ? detail : (
+    <>
+      {detail.slice(0, at)}
+      <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{time}</Box>
+      {detail.slice(at + time.length)}
+    </>
+  )
+}
+
 type PendingWrite =
   | { readonly kind: 'others' }
   | { readonly kind: 'row'; readonly id: string }
@@ -475,7 +486,7 @@ export function SessionsSection({
                           color="text.secondary"
                           sx={{ mt: 0.25, overflowWrap: 'anywhere' }}
                         >
-                          {detail}
+                          {withUnbrokenTime(detail, time)}
                         </Typography>
                       )}
                     </Box>

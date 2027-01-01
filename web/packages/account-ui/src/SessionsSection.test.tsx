@@ -7,6 +7,7 @@ import type { ReactElement } from 'react'
 import Portal from '@mui/material/Portal'
 import { describe, expect, it } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
+import type { MatcherFunction } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { formatInstant } from '@speed/i18n'
 import { DisplayTimeZoneProvider } from '@speed/ui-kit'
@@ -108,20 +109,29 @@ function bodyRows(): HTMLElement[] {
   return within(screen.getByRole('list')).getAllByRole('listitem')
 }
 
-function rowDetail(address: string, time: string): string {
-  return zhCN.sessions.rowDetail
-    .replace('{{address}}', address)
-    .replace('{{time}}', time)
+function sentence(text: string): MatcherFunction {
+  return (_content, element) =>
+    element?.tagName === 'P' && element.textContent === text
 }
 
-function clientRowDetail(address: string, time: string): string {
-  return zhCN.sessions.clientRowDetail
-    .replace('{{address}}', address)
-    .replace('{{time}}', time)
+function rowDetail(address: string, time: string): MatcherFunction {
+  return sentence(
+    zhCN.sessions.rowDetail
+      .replace('{{address}}', address)
+      .replace('{{time}}', time),
+  )
 }
 
-function clientRowActivity(time: string): string {
-  return zhCN.sessions.clientRowActivity.replace('{{time}}', time)
+function clientRowDetail(address: string, time: string): MatcherFunction {
+  return sentence(
+    zhCN.sessions.clientRowDetail
+      .replace('{{address}}', address)
+      .replace('{{time}}', time),
+  )
+}
+
+function clientRowActivity(time: string): MatcherFunction {
+  return sentence(zhCN.sessions.clientRowActivity.replace('{{time}}', time))
 }
 
 const CLIENT_NAME = 'Docs Portal'

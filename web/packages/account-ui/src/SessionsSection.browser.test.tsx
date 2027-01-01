@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
+import { formatInstant } from '@speed/i18n'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   jsonResponse,
@@ -235,5 +236,71 @@ describe('SessionsSection action rail in Chromium', () => {
       name: zhCN.sessions.title,
     })
     await waitFor(() => expect(document.activeElement).toBe(list))
+  })
+})
+
+function rangeOfText(element: HTMLElement, text: string): Range {
+  const start = (element.textContent ?? '').indexOf(text)
+  if (start < 0) {
+    throw new Error(`"${text}" is not in "${element.textContent}"`)
+  }
+  const end = start + text.length
+  const range = document.createRange()
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  let offset = 0
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0
+    if (offset <= start && start < offset + length) {
+      range.setStart(node, start - offset)
+    }
+    if (offset < end && end <= offset + length) {
+      range.setEnd(node, end - offset)
+    }
+    offset += length
+  }
+  return range
+}
+
+describe('SessionsSection row detail in Chromium', () => {
+  it('keeps the session time on one line when the row narrows', async () => {
+    await page.viewport(900, 900)
+    const rig = makeRealClientRigWithoutSession((call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [{ ...session('session-1', DESKTOP_UA), current: true }],
+        })
+      }
+      return jsonResponse(404, { code: 'client.not_found' })
+    })
+    rig.store.set('access-1')
+    renderWithProviders(
+      <div style={{ width: 250 }}>
+        <SessionsSection />
+      </div>,
+      { timeZone: 'Asia/Shanghai' },
+    )
+
+    const time = formatInstant('2026-08-01T02:05:00.000Z', 'zh-CN', {
+      timeZone: 'Asia/Shanghai',
+    })
+    const detail = await screen.findByText(
+      (_content, element) =>
+        element instanceof HTMLParagraphElement &&
+        (element.textContent ?? '').includes(time),
+    )
+    await document.fonts.ready
+
+    const tops = Array.from(
+      rangeOfText(detail, time).getClientRects(),
+      (rect) => rect.top,
+    )
+    expect(tops.length).toBeGreaterThan(0)
+    expect(
+      Math.max(...tops) - Math.min(...tops),
+      `"${detail.textContent}" lays the time out at tops ${tops.join(', ')}`,
+    ).toBeLessThanOrEqual(1)
   })
 })
