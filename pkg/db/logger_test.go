@@ -202,7 +202,7 @@ func everything(record slog.Record) string {
 	var text strings.Builder
 	text.WriteString(record.Message)
 	record.Attrs(func(attr slog.Attr) bool {
-		text.WriteString(" " + attr.Key + "=" + attr.Value.String())
+		fmt.Fprintf(&text, " %s=%s", attr.Key, attr.Value.String())
 		return true
 	})
 	return text.String()
