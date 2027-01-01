@@ -78,6 +78,11 @@ func TestTheModuleDeclaresTheCrossChannelCeiling(t *testing.T) {
 	if item.Domain.Rule() == "" {
 		t.Error("the ceiling item declares no domain")
 	}
+	if lo, hi := item.Domain.Bounds(); item.Domain.Kind() != settings.RuleIntegersBetween ||
+		lo != MinCeilingHourly || hi != MaxCeilingHourly {
+		t.Errorf("the ceiling item declares the rule %q with bounds (%v, %v), want %q from %d to %d",
+			item.Domain.Kind(), lo, hi, settings.RuleIntegersBetween, MinCeilingHourly, MaxCeilingHourly)
+	}
 	if len(declared.Mounts) != 1 {
 		t.Fatalf("the ceiling schema mounts %d prototypes, want 1", len(declared.Mounts))
 	}

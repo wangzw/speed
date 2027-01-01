@@ -52,7 +52,7 @@ func ceilingSchema() settings.Schema {
 				Description: "the most SMS messages the deployment may send in an hour across the " +
 					"authentication and notification channels together, whatever the purpose or number; " +
 					"consulted before every other send budget",
-				Domain: settings.DomainOf("whole numbers from 1 to 1000000", ceilingHourlyInDomain),
+				Domain: settings.IntegersBetween(MinCeilingHourly, MaxCeilingHourly, ceilingHourlyInDomain),
 			},
 		},
 	}
