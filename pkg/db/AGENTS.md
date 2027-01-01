@@ -7,7 +7,8 @@ plugins through.
 
 The root package carries the contract and everything the engines share, and it
 wraps GORM rather than abstracting it: the calling surface is `*gorm.DB`, and
-nothing here sits on top of it. Concrete engines are subpackages — `postgres`,
+nothing here sits on top of it but the after-commit work `Transact` adds to
+GORM's transaction. Concrete engines are subpackages — `postgres`,
 `sqlite` — and each registers one module, binds its own driver, and declares the
 same capability exclusively.
 
@@ -184,6 +185,18 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   the connection's close for good, and one it rolls back when a context ends
   is rolled back on a goroutine of its own that asks for the connection to be
   dropped — on `:memory:`, the database with it — racing the release.
+- **After-commit work rides on the context, and only `Transact` or a `Pending`
+  runs it** (`aftercommit.go`). `AfterCommit` registers with the nearest scope
+  the context carries: a transaction `Transact` began, or a `Pending` from
+  `WithAfterCommit` that its holder runs after its own commit or discards. The
+  party that opens the transaction goes through one of the two; in a
+  transaction begun through GORM directly (`Transaction`, `Begin`) registration
+  answers `ErrNoAfterCommit` instead of being dropped, and `ErrNoAfterCommit` is
+  a run-time class beside `ErrBusy`, not a sixth sentinel. A savepoint opened
+  through GORM directly inside `Transact` is not seen, and a handle with
+  `DisableNestedTransaction` is not supported. The functions return nothing: a
+  registrant handles its own failure, and this package logs only a panic, at
+  Error, with no error text of its own.
 - **`Listen` opens a connection of its own, outside the pool, and only an
   engine that sets `Spec.Listen` can.** It takes the delivered instance's
   locator, so no caller holds a second copy of the credentials, and the
@@ -564,7 +577,9 @@ meant to run is not a gate. `internal/dbhost` is the test host the multi-process
 event modules' postgres backends; `internal/dbsuite` holds the
 engine-neutral migration cases each engine's fixture is driven through, and the
 constraint-refusal, refused-commit, concurrent read-then-write, connection and
-logging cases each engine runs on the handle its module delivers. The logging
+logging cases each engine runs on the handle its module delivers.
+`aftercommit_test.go` runs the after-commit cases on every fixture
+`internal/dbsuite` hands it. The logging
 case runs its statements in a copy of the test binary, which is how it reads
 standard output apart from standard error; the white-box cases of the logger are
 in `logger_test.go`, and the ones that run the module under the real log module

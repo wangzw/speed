@@ -26,10 +26,11 @@ var sentinels = map[string]error{
 	"ErrForeignInstance":      db.ErrForeignInstance,
 }
 
-// runTimeClasses are the exported error classes that are attached to a statement's failure and
-// are not startup sentinels.
+// runTimeClasses are the exported error classes returned at run time, attached to a statement's
+// failure or answered by a call, and are not startup sentinels.
 var runTimeClasses = map[string]error{
-	"ErrBusy": db.ErrBusy,
+	"ErrBusy":          db.ErrBusy,
+	"ErrNoAfterCommit": db.ErrNoAfterCommit,
 }
 
 // TestSentinelsAreDistinct checks that the five classes are actually five.
