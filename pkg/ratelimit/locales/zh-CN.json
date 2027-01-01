@@ -1,10 +1,12 @@
 {
   "ratelimit.window.title": "限流的计数窗口",
   "ratelimit.window.description": "一个计数窗口的长度，请求数按当前与上一个窗口加权估算。改动之后计数随之重新开始。",
+  "ratelimit.window.rule": "大于 0 的时长，上限是翻倍后仍放得进一个时长的最长值（约 146 年）",
   "ratelimit.limit.title": "每个窗口的请求上限",
   "ratelimit.limit.description": "同一身份在同一组织内经同一端点，一个计数窗口里最多能发多少个请求。被拒的请求也计入；没有身份的请求不计数。",
   "ratelimit.endpoint-limits.title": "按端点的限流覆盖",
   "ratelimit.endpoint-limits.description": "按端名单独设定上限与窗口的 JSON 对象，两项都可省略；没有条目的端点用通用的上限与窗口。组织层的条目按字段覆盖全局层的条目。",
+  "ratelimit.endpoint-limits.rule": "端点名到对象的 JSON 对象，对象里只能有正整数 limit 与时长 window，两者都可省略",
   "ratelimit.address-rate.title": "地址防护的每秒请求数",
   "ratelimit.address-rate.description": "地址防护每秒放行同一客户端地址多少个请求，只作用于配置里列出的端点。每个进程各自计数，IPv6 地址按 /64 网段合并。",
   "ratelimit.address-burst.title": "地址防护的突发量",

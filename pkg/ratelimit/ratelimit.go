@@ -106,13 +106,14 @@ func settingsSchema() settings.Schema {
 					"and short enough for two of them to fit in a duration",
 				Domain: settings.DomainOf("the positive durations up to "+maxWindow.String()+
 					", the longest whose double a duration holds", windowInDomain),
+				RuleKey: windowPath + ".rule",
 			},
 			limitKey: {
 				TitleKey:       limitPath + ".title",
 				DescriptionKey: limitPath + ".description",
 				Description: "the requests one identity string may make to one endpoint in one " +
 					"window within one tenant, refused requests included, which must be positive",
-				Domain: settings.DomainOf("the positive integers", limitInDomain),
+				Domain: settings.IntegersAtLeast(1, limitInDomain),
 			},
 			endpointLimitsKey: {
 				TitleKey:       endpointLimitsPath + ".title",
@@ -124,20 +125,21 @@ func settingsSchema() settings.Schema {
 				Domain: settings.DomainOf("a JSON object from endpoint name to an object "+
 					"holding only a positive integer limit and a window duration, both optional",
 					endpointLimitsInDomain),
+				RuleKey: endpointLimitsPath + ".rule",
 			},
 			addressRateKey: {
 				TitleKey:       addressRatePath + ".title",
 				DescriptionKey: addressRatePath + ".description",
 				Description: "the requests per second the address shield admits from one " +
 					"client address, which must be positive",
-				Domain: settings.DomainOf("the positive integers", addressRateInDomain),
+				Domain: settings.IntegersAtLeast(1, addressRateInDomain),
 			},
 			addressBurstKey: {
 				TitleKey:       addressBurstPath + ".title",
 				DescriptionKey: addressBurstPath + ".description",
 				Description: "how many requests the address shield admits from one client " +
 					"address in a burst, which must be positive",
-				Domain: settings.DomainOf("the positive integers", addressBurstInDomain),
+				Domain: settings.IntegersAtLeast(1, addressBurstInDomain),
 			},
 			addressPenaltyKey: {
 				TitleKey:       addressPenaltyPath + ".title",
@@ -146,7 +148,7 @@ func settingsSchema() settings.Schema {
 					"credential rather than asking for a step-up) costs a client address " +
 					"against the shield's bucket, which must not be negative; zero leaves " +
 					"the shield a plain per-address rate cap",
-				Domain: settings.DomainOf("the non-negative integers", addressPenaltyInDomain),
+				Domain: settings.IntegersAtLeast(0, addressPenaltyInDomain),
 			},
 		},
 	}

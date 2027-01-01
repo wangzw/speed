@@ -47,6 +47,7 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 	if len(items) != 6 {
 		t.Fatalf("the module declares %d settings, want 6", len(items))
 	}
+	atLeast := map[string]int{limitKey: 1, addressRateKey: 1, addressBurstKey: 1, addressPenaltyKey: 0}
 	for key, item := range items {
 		full := ConfigNamespace + "." + key
 		if item.Control != settings.ControlNone || len(item.Options) != 0 {
@@ -58,7 +59,24 @@ func TestTheSettingsDeclareTheirTexts(t *testing.T) {
 		if item.DescriptionKey != full+".description" {
 			t.Errorf("%s has description key %q, want %q", full, item.DescriptionKey, full+".description")
 		}
-		for _, text := range []string{item.TitleKey, item.DescriptionKey} {
+		texts := []string{item.TitleKey, item.DescriptionKey}
+		switch key {
+		case windowKey, endpointLimitsKey:
+			if item.Domain.Kind() != settings.RuleText || item.RuleKey != full+".rule" {
+				t.Errorf("%s declares the rule %q with rule key %q, want a text rule keyed %q",
+					full, item.Domain.Kind(), item.RuleKey, full+".rule")
+			}
+		default:
+			lo, hi := item.Domain.Bounds()
+			if item.Domain.Kind() != settings.RuleIntegersAtLeast || lo != atLeast[key] || hi != nil || item.RuleKey != "" {
+				t.Errorf("%s declares the rule %q with bounds (%v, %v) and rule key %q, want integers of at least %d",
+					full, item.Domain.Kind(), lo, hi, item.RuleKey, atLeast[key])
+			}
+		}
+		if item.RuleKey != "" {
+			texts = append(texts, item.RuleKey)
+		}
+		for _, text := range texts {
 			if en[text] == "" {
 				t.Errorf("the English catalog carries no non-empty entry for %q", text)
 			}
