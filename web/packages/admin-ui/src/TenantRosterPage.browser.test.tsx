@@ -113,6 +113,59 @@ describe('TenantRosterPage horizontal overflow in Chromium', () => {
   }
 })
 
+describe('TenantRosterPage row actions at the phone content width in Chromium', () => {
+  // The shell's content column at a 390px viewport, inside 24px page margins.
+  const PHONE_CONTENT_WIDTH = 342
+
+  function textLineTops(element: HTMLElement): Set<number> {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    const tops = new Set<number>()
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const rect of range.getClientRects()) {
+        tops.add(Math.round(rect.top))
+      }
+    }
+    return tops
+  }
+
+  it('keeps the row menu trigger on one line and inside the scrolling table', async () => {
+    await page.viewport(390, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'acme', display_name: 'acme', status: 'active' }),
+            tenantFixture({ name: 'globex', display_name: 'globex', status: 'active' }),
+          ]),
+      }),
+    )
+    renderWithProviders(
+      <div style={{ width: PHONE_CONTENT_WIDTH }}>
+        <TenantRosterPage />
+      </div>,
+      { operations, language: 'zh-CN' },
+    )
+
+    const trigger = await screen.findByRole('button', {
+      name: zhCN.tenants.actionsAria.replace('{{name}}', 'acme'),
+    })
+    await document.fonts.ready
+    expect(textLineTops(trigger).size, 'lines of the trigger label').toBe(1)
+    const container = trigger.closest('.MuiTableContainer-root')
+    if (container === null) {
+      throw new Error('the trigger sits in no table container')
+    }
+    await waitFor(() =>
+      expect(
+        trigger.getBoundingClientRect().right,
+        'the trigger right edge against the table container right edge',
+      ).toBeLessThanOrEqual(container.getBoundingClientRect().right + 1),
+    )
+  })
+})
+
 describe('TenantRosterPage columns and row heights in Chromium', () => {
   it('shows the kind and owner columns beside the status and actions at 1512x982', async () => {
     await page.viewport(1512, 982)

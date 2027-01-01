@@ -438,6 +438,7 @@ export function TenantRosterPage({
       id: 'actions',
       align: 'right',
       header: t('tenants.column.actions'),
+      cellWrap: 'nowrap',
       cell: (tenant) => {
         const failed = lifecycleFailedRow === tenant.name
         return (
@@ -610,6 +611,7 @@ export function TenantRosterPage({
                 rows={settled}
                 columns={columns}
                 rowKey={(tenant) => tenant.name}
+                pinLastColumn
               />
             )}
           </AdminAsyncSection>
