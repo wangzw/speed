@@ -396,6 +396,20 @@ describe('ServiceAccountsPage', () => {
     await waitFor(() => expect(emptyCreate).toHaveFocus())
   })
 
+  it('keeps the header create button the only solid action beside the empty state', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(zhCN.serviceAccounts.empty.title)
+    expect(headerCreateButton()).toHaveClass(buttonClasses.contained)
+    expect(emptyCreateButton()).toHaveClass(buttonClasses.text)
+    expect(emptyCreateButton()).not.toHaveClass(buttonClasses.contained)
+  })
+
   it('shows an identifier column whose copy control carries the full identifier', async () => {
     const user = userEvent.setup()
     const fullId = 'sa-abcdef123456'

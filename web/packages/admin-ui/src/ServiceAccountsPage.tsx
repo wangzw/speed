@@ -1031,7 +1031,6 @@ function ServiceAccountsPageContent({
                 emptyAction={
                   <ActionButton
                     type="button"
-                    emphasis="primary"
                     aria-haspopup="dialog"
                     onClick={(event) => openCreatePanel(event.currentTarget)}
                   >
