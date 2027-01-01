@@ -62,6 +62,7 @@ import {
 } from './internal/impersonation-change.js'
 import { useAdminImpersonationStarting } from './internal/impersonation-starting.js'
 import { useAdminSession } from './internal/session.js'
+import { StatusTag } from './internal/status-tag.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
@@ -445,15 +446,13 @@ export function ImpersonationsPage({
       cellWrap: 'nowrap',
       cell: (record) =>
         isNullInstant(record.ended_at) ? (
-          <Typography variant="body2" color="warning.main">
-            {t('impersonations.inForce')}
-          </Typography>
+          <StatusTag label={t('impersonations.inForce')} tone="info" />
         ) : (
-          <Typography variant="body2" color="text.secondary">
-            {t('impersonations.ended', {
+          <StatusTag
+            label={t('impersonations.ended', {
               reason: endReasonLabel(record.end_reason ?? ''),
             })}
-          </Typography>
+          />
         ),
     },
     {

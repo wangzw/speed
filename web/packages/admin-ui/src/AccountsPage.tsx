@@ -63,7 +63,7 @@ import {
 } from './internal/identifier-prefix.js'
 import { MarkedIdentity } from './internal/service-account-marker.js'
 import { useAdminSession } from './internal/session.js'
-import { StatusTag } from './internal/status-tag.js'
+import { StatusTag, type StatusTone } from './internal/status-tag.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
@@ -161,6 +161,13 @@ function closedSetLabel(
 ): string {
   const key = `${prefix}.${value}`
   return i18n.exists(key, { ns: ADMIN_UI_NAMESPACE }) ? t(key) : value
+}
+
+function factorStatusTone(status: string): StatusTone {
+  if (status === 'pending') {
+    return 'info'
+  }
+  return status === 'active' ? 'success' : 'default'
 }
 
 interface RetainedAccounts {
@@ -994,7 +1001,11 @@ export function AccountsPage({
       priority: 'high',
       cellWrap: 'nowrap',
       cell: (row) =>
-        row.revoked ? t('accounts.sessions.revoked') : t('accounts.sessions.active'),
+        row.revoked ? (
+          <StatusTag label={t('accounts.sessions.revoked')} />
+        ) : (
+          <StatusTag label={t('accounts.sessions.active')} tone="success" />
+        ),
     },
     {
       id: 'actions',
@@ -1615,8 +1626,12 @@ function AccountFactorsSection({ accountId }: { readonly accountId: string }) {
       header: t('accounts.factors.column.status'),
       priority: 'high',
       cellWrap: 'nowrap',
-      cell: (row) =>
-        closedSetLabel('accounts.factors.status', row.status, t, i18n),
+      cell: (row) => (
+        <StatusTag
+          label={closedSetLabel('accounts.factors.status', row.status, t, i18n)}
+          tone={factorStatusTone(row.status)}
+        />
+      ),
     },
   ]
   return (

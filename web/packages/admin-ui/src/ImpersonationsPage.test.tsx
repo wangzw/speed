@@ -380,6 +380,13 @@ describe('ImpersonationsPage', () => {
     expect(await screen.findByText('Staff One')).toBeInTheDocument()
     expect(screen.getByText('Target One')).toBeInTheDocument()
     expect(screen.getByText(zhCN.impersonations.inForce)).toBeInTheDocument()
+    const row = screen.getByText('Staff One').closest('tr')
+    expect(row).not.toBeNull()
+    const tag = within(row!)
+      .getByText(zhCN.impersonations.inForce)
+      .closest('.MuiChip-root')
+    expect(tag).not.toBeNull()
+    expect(tag!.className).toContain('MuiChip-colorInfo')
   })
 
   it('declares the designed column priorities and caps the account identities', async () => {
@@ -541,13 +548,15 @@ describe('ImpersonationsPage', () => {
     })
     renderWithProviders(<ImpersonationsPage />, { operations })
     await pickTenant(user)
-    expect(
-      await screen.findByText(
-        fill(zhCN.impersonations.ended, {
-          reason: zhCN.impersonations.endReason.revoked,
-        }),
-      ),
-    ).toBeInTheDocument()
+    const endedLabel = await screen.findByText(
+      fill(zhCN.impersonations.ended, {
+        reason: zhCN.impersonations.endReason.revoked,
+      }),
+    )
+    expect(endedLabel).toBeInTheDocument()
+    const endedTag = endedLabel.closest('.MuiChip-root')
+    expect(endedTag).not.toBeNull()
+    expect(endedTag!.className).toContain('MuiChip-colorDefault')
     expect(
       screen.queryByRole('button', { name: zhCN.impersonations.terminate }),
     ).toBeNull()

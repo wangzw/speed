@@ -547,6 +547,71 @@ describe('AccountsPage', () => {
     expect(cells[1]).toHaveTextContent(zhCN.accounts.factors.kind.totp)
   })
 
+  it('renders the session state as a status tag toned by whether the session is live', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccountSessions: () =>
+        Promise.resolve([
+          { ...SESSION_ROW, id: 'sess-live-0001', revoked: false },
+          { ...SESSION_ROW, id: 'sess-gone-0002', revoked: true },
+        ]),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const tagIn = async (idPrefix: string, label: string) => {
+      const row = (await within(panel).findByText(idPrefix)).closest('tr')
+      expect(row).not.toBeNull()
+      return within(row as HTMLElement)
+        .getByText(label)
+        .closest('.MuiChip-root')
+    }
+    const live = await tagIn('sess-liv', zhCN.accounts.sessions.active)
+    expect(live).not.toBeNull()
+    expect(live!.className).toContain('MuiChip-colorSuccess')
+    const gone = await tagIn('sess-gon', zhCN.accounts.sessions.revoked)
+    expect(gone).not.toBeNull()
+    expect(gone!.className).toContain('MuiChip-colorDefault')
+  })
+
+  it('renders the factor status as a status tag toned by its lifecycle', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccountFactors: () =>
+        Promise.resolve([
+          { kind: 'totp', label: 'F-pending', status: 'pending' },
+          { kind: 'totp', label: 'F-active', status: 'active' },
+          { kind: 'totp', label: 'F-disabled', status: 'disabled' },
+          { kind: 'totp', label: 'F-unknown', status: 'mystery' as never },
+        ]),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const tagIn = async (factorLabel: string, status: string) => {
+      const row = (await within(panel).findByText(factorLabel)).closest('tr')
+      expect(row).not.toBeNull()
+      return within(row as HTMLElement)
+        .getByText(status)
+        .closest('.MuiChip-root')
+    }
+    const pending = await tagIn('F-pending', zhCN.accounts.factors.status.pending)
+    expect(pending).not.toBeNull()
+    expect(pending!.className).toContain('MuiChip-colorInfo')
+    const active = await tagIn('F-active', zhCN.accounts.factors.status.active)
+    expect(active).not.toBeNull()
+    expect(active!.className).toContain('MuiChip-colorSuccess')
+    const disabled = await tagIn(
+      'F-disabled',
+      zhCN.accounts.factors.status.disabled,
+    )
+    expect(disabled).not.toBeNull()
+    expect(disabled!.className).toContain('MuiChip-colorDefault')
+    const unknown = await tagIn('F-unknown', 'mystery')
+    expect(unknown).not.toBeNull()
+    expect(unknown!.className).toContain('MuiChip-colorDefault')
+  })
+
   it("applies the designed priorities and caps to the panel's two tables", async () => {
     const user = userEvent.setup()
     const sessionId = 'sess-0123456789abcdef'
