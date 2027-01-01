@@ -269,7 +269,7 @@ classDiagram
     scheduler ..> Schedule
 ```
 
-一行作业在一个副本上的生命周期。图里看不出的约束：`pending` 在到期之前一直等着被认领（延迟与定时一次都落在这个状态里）；`retrying` 是失败之后、退避到期之前的状态；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；认领者进入作业所属租户时该租户已删除，行不交 handler、不退避、不进 `dead_letter`，直接进入 `cancelled`（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；`succeeded`、`dead_letter`、`cancelled` 是终态，进入其一向总线发事件、不再被认领；认领之后持有而尚未结清的行在停机或认领到期时交还，回到可认领的状态：未曾失败的回 `pending`，曾经失败的回 `retrying`。
+一行作业在一个副本上的生命周期。图里看不出的约束：`pending` 在到期之前一直等着被认领（延迟与定时一次都落在这个状态里）；`retrying` 是失败之后、退避到期之前的状态；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；认领者进入作业所属租户时该租户已删除，行不交 handler、不退避、不进 `dead_letter`，直接进入 `cancelled`（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；`succeeded`、`dead_letter`、`cancelled` 是终态，进入其一向总线发事件、不再被认领；认领之后持有而尚未结清的行在停机时交还，回到可认领的状态：未曾失败的回 `pending`，曾经失败的回 `retrying`；认领到期的行不交还，由别的副本在认领时接手，接手不改变它的状态取值。
 
 ```mermaid
 stateDiagram-v2
@@ -281,8 +281,8 @@ stateDiagram-v2
     running --> dead_letter: Handle 返回错误，Attempts 超过 MaxRetries
     running --> cancelled: 观察到 cancel_requested
     running --> cancelled: 该租户已删除
-    running --> pending: 交还，未曾失败
-    running --> retrying: 交还，曾经失败
+    running --> pending: 停机交还，未曾失败
+    running --> retrying: 停机交还，曾经失败
     retrying --> running: 退避到期，重新认领
     retrying --> cancelled: Cancel（尚未认领）
     succeeded --> [*]

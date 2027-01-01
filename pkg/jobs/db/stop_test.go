@@ -57,6 +57,21 @@ func (r cancellingRoster) Enter(ctx context.Context, _ tenant.ID) (context.Conte
 	return ctx, ctx.Err()
 }
 
+// enteringRoster lets a tenant entry through and then reports what after
+// returns, running after between the entry and the handler.
+type enteringRoster struct {
+	tenant.Catalog
+	after func() error
+}
+
+func (r enteringRoster) Enter(ctx context.Context, id tenant.ID) (context.Context, error) {
+	entered, err := r.Catalog.Enter(ctx, id)
+	if err != nil {
+		return entered, err
+	}
+	return entered, r.after()
+}
+
 type hookedStore struct {
 	*queueStore
 	key  string
@@ -127,6 +142,77 @@ func TestAnExecutionTheStopCancelsIsGivenBack(t *testing.T) {
 					}
 					return nil
 				})
+			})
+		}
+	}
+}
+
+// TestAnExecutionTheStopCancelsAfterItsTenantEntryIsGivenBackUnrun checks that an
+// execution whose work the stop cancels once its tenant entry succeeded is given
+// back without a handler being called, whether its type has one or not, logging
+// nothing above Debug, while on a live work context, on one past its deadline,
+// or after an entry failing with an error that carries a cancellation the
+// execution goes on to run or fail.
+func TestAnExecutionTheStopCancelsAfterItsTenantEntryIsGivenBackUnrun(t *testing.T) {
+	w := &worker{token: "this-executor"}
+	row := claimed{ID: "j1", Tenant: "acme", Type: jobType, MaxRetries: 3, TimeoutMS: 300000}
+	stop := func(p *queue) error { p.cancelWork(); return nil }
+	live := func(*queue) error { return nil }
+	givenBack := state{status: string(jobs.StatusPending)}
+	failed := state{status: string(jobs.StatusRetrying), attempts: 1}
+	cases := []struct {
+		name    string
+		handled bool
+		after   func(p *queue) error
+		calls   int
+		want    state
+	}{
+		{"the stop cancels the work", true, stop, 0, givenBack},
+		{"the stop cancels the work of a type with no handler", false, stop, 0, givenBack},
+		{"the work stays live", true, live, 1, state{status: string(jobs.StatusSucceeded), attempts: 1}},
+		{"the work stays live for a type with no handler", false, live, 0, failed},
+		{"the work passes its deadline", true, func(p *queue) error {
+			p.work, p.cancelWork = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			return nil
+		}, 1, state{status: string(jobs.StatusRunning), claimedBy: w.token}},
+		{"the entry fails with an error carrying a cancellation", true, func(*queue) error {
+			return fmt.Errorf("the roster gave up: %w", context.Canceled)
+		}, 0, failed},
+	}
+	for _, e := range engines {
+		for _, tc := range cases {
+			t.Run(e.name+"/"+tc.name, func(t *testing.T) {
+				rec := &recorder{typ: jobType}
+				var extra []core.Module
+				if tc.handled {
+					extra = append(extra, consumer(rec))
+				}
+				e.on(t, host{depth: core.StageInit, jobs: quickJobs(), extra: extra}).
+					drive(t, func(_ context.Context, reg *core.Registry) error {
+						p := product(t, reg)
+						tenantCtx(t, reg, row.Tenant)
+						insertJob(t, reg, row.ID, string(jobs.StatusRunning), w.token, 0)
+						var logged bytes.Buffer
+						p.logger = capturing(&logged)
+						p.catalog = enteringRoster{p.catalog, func() error { return tc.after(p) }}
+						p.execute(w, row)
+						if n := rec.called(); n != tc.calls {
+							t.Errorf("the handler was called %d times, want %d", n, tc.calls)
+						}
+						got := stateOf(t, reg, jobs.JobID(row.ID))
+						if got.status != tc.want.status || got.attempts != tc.want.attempts ||
+							got.claimedBy != tc.want.claimedBy {
+							t.Errorf("the row is %+v, want it %s at %d attempts, claimed by %q", got, tc.want.status,
+								tc.want.attempts, tc.want.claimedBy)
+						}
+						if tc.want.status != string(jobs.StatusPending) {
+							return nil
+						}
+						for _, line := range loud(strings.Split(logged.String(), "\n")) {
+							t.Errorf("the execution logged %s", line)
+						}
+						return nil
+					})
 			})
 		}
 	}

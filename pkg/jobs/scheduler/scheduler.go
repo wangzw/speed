@@ -285,7 +285,9 @@ func (s *scheduler) tickOnce(ctx context.Context, startup bool) {
 	tenants = activeTenants(tenants)
 	now := s.clock.Now()
 	for _, sched := range s.schedules {
-		s.enqueueSchedule(ctx, now, tenants, sched, startup)
+		if !s.enqueueSchedule(ctx, now, tenants, sched, startup) {
+			return
+		}
 	}
 }
 
@@ -307,8 +309,9 @@ func activeTenants(tenants []tenant.Tenant) []tenant.Tenant {
 // whose start falls in (now - tick, now]; the first tick also covers the window
 // now falls in. Every replica derives the same windows and keys from the instant,
 // the tick and the interval alone, so the queue's key uniqueness converges their
-// enqueues to one job.
-func (s *scheduler) enqueueSchedule(ctx context.Context, now time.Time, tenants []tenant.Tenant, sched jobs.Schedule, startup bool) {
+// enqueues to one job. It reports false once the stop has cancelled ctx: the
+// pair whose step ran into the cancellation is the tick's last.
+func (s *scheduler) enqueueSchedule(ctx context.Context, now time.Time, tenants []tenant.Tenant, sched jobs.Schedule, startup bool) bool {
 	start := windowStart(now, sched.Interval)
 	lower := now.Add(-s.tick)
 	if startup && !start.After(lower) {
@@ -318,8 +321,12 @@ func (s *scheduler) enqueueSchedule(ctx context.Context, now time.Time, tenants 
 		key := windowKey(sched.Key, w)
 		for _, t := range tenants {
 			s.enqueueOne(ctx, t, sched, w, key)
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return false
+			}
 		}
 	}
+	return true
 }
 
 func (s *scheduler) enqueueOne(ctx context.Context, t tenant.Tenant, sched jobs.Schedule, window time.Time, key string) {

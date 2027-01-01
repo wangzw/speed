@@ -197,11 +197,11 @@ func (q *queue) execute(w *worker, row claimed) {
 		q.settleTenantDeleted(w, row, err)
 		return
 	}
+	if q.workCancelled() {
+		q.giveBack(w, row)
+		return
+	}
 	if err != nil {
-		if q.workCancelled() {
-			q.giveBack(w, row)
-			return
-		}
 		q.settleFailure(w, row, err)
 		return
 	}

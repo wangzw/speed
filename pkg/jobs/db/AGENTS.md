@@ -175,9 +175,11 @@ from the database's clock, so the executors of several replicas judge due-ness
 and expiry against one clock.
 
 Backoff starts at `retry-base` and doubles with each failure, capped at
-`retry-max`. A job's `attempts` counts its settled executions; when the count
-passes `max_retries` the next failure sends it to `dead_letter`, so a job with
-the default of 3 fails at most four times.
+`retry-max`. A job's `attempts` counts the attempts settled as a failure or a
+success, as `jobs.Job.Attempts` documents; an execution the stop cut short and
+gave back counts none. When the count passes `max_retries` the next failure
+sends it to `dead_letter`, so a job with the default of 3 fails at most four
+times.
 
 ### Cancellation
 
