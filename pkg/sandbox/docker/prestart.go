@@ -31,16 +31,25 @@ const (
 	prestartScratchMode = 0o700
 	// prestartGenerationMode lets every identity read the generation file but not rewrite it.
 	prestartGenerationMode = 0o444
+	// prestartPasswdMode is the mode of an /etc/passwd the preparation makes.
+	prestartPasswdMode = 0o644
+	prestartLinkMode   = 0o777
+
+	// preparationPasswdPath is the file a Passwd preparation item writes.
+	preparationPasswdPath = "/etc/passwd"
+	// preparationPasswdLimit bounds the /etc/passwd a preparation reads and rewrites.
+	preparationPasswdLimit = 1 << 20
 )
 
 // prepareContainerForStart is what runs before every start of a container, a freshly created one and
-// an existing stopped one alike. It inspects the container's file system, then runs mounts, which
-// is prepareMountTargets for a container that has never been started and compareMountTargets for
+// an existing stopped one alike. It inspects the container's file system and decides what the
+// preparation items of inst need (inspectPreparation), then runs mounts, which is
+// prepareMountTargets for a container that has never been started and compareMountTargets for
 // one started before (nil for none), then puts into the container, in this order: the supervisor
 // program for arch, the same program at sandbox.CallPath, inst.Generation at sandbox.GenerationPath,
-// sandbox.ScratchDir and the ownership of the record volume's root. Inspection comes first so
-// nothing, the mount target record included, is written into a container that turns out to be
-// unusable.
+// sandbox.ScratchDir, the ownership of the record volume's root and the preparation items.
+// Inspection comes first so nothing, the mount target record included, is written into a container
+// that turns out to be unusable.
 //
 // sandbox.ScratchDir is put as a directory owned by the run identity with mode 0700. One that
 // exists keeps its content and has its owner and mode set again by the same put.
@@ -69,6 +78,10 @@ func (r *dockerRuntime) prepareContainerForStart(ctx context.Context, container 
 	if err := r.inspectContainerBeforeStart(ctx, container, inst); err != nil {
 		return mountLocationRefusal(inst.Mounts, err)
 	}
+	preparation, prepErr := r.inspectPreparation(ctx, container, inst)
+	if prepErr != nil {
+		return prepErr
+	}
 	if mounts != nil {
 		if err := mounts(ctx, inst); err != nil {
 			return err
@@ -95,7 +108,227 @@ func (r *dockerRuntime) prepareContainerForStart(ctx context.Context, container 
 	if err := r.giveScratchDirToIdentity(ctx, container, inst); err != nil {
 		return err
 	}
-	return r.giveRecordVolumeRootToIdentity(ctx, container, inst)
+	if err := r.giveRecordVolumeRootToIdentity(ctx, container, inst); err != nil {
+		return err
+	}
+	return r.writePreparation(ctx, inst.SandboxID, container, preparation)
+}
+
+// preparationPut is one archive of preparation items and the directory it is put into.
+type preparationPut struct {
+	dest    string
+	entries []prestartEntry
+}
+
+// preparationPaths are the paths the preparation items of p write.
+func preparationPaths(p sandbox.Preparation) []string {
+	var out []string
+	if p.Passwd != nil {
+		out = append(out, preparationPasswdPath)
+	}
+	if len(p.Links) > 0 {
+		out = append(out, sandbox.LinkDir)
+	}
+	return out
+}
+
+// inspectPreparation decides what the preparation items of inst still need, reading the container
+// and putting nothing into it. A link name that is not one path segment and a passwd field holding
+// a colon or a newline answer sandbox.ErrInvalidRequest before the container is read. A level on
+// the way that is not a directory, an /etc/passwd that is not a regular file or holds more than
+// preparationPasswdLimit bytes, a passwd name another uid holds, and a link path that holds
+// anything but a link to the declared target answer sandbox.ErrImageUnusable naming the path or
+// the name.
+func (r *dockerRuntime) inspectPreparation(ctx context.Context, container string, inst sandbox.Instance) ([]preparationPut, error) {
+	if err := checkPreparationItems(inst.Preparation); err != nil {
+		return nil, err
+	}
+	var puts []preparationPut
+	if e := inst.Preparation.Passwd; e != nil {
+		put, err := r.inspectPasswd(ctx, container, inst, *e)
+		if err != nil {
+			return nil, err
+		}
+		puts = append(puts, put)
+	}
+	if len(inst.Preparation.Links) > 0 {
+		put, err := r.inspectLinks(ctx, container, inst)
+		if err != nil {
+			return nil, err
+		}
+		puts = append(puts, put)
+	}
+	return puts, nil
+}
+
+// checkPreparationItems refuses the items that would put a link outside sandbox.LinkDir or break a
+// line of /etc/passwd, whatever the caller checked before.
+func checkPreparationItems(p sandbox.Preparation) error {
+	if e := p.Passwd; e != nil {
+		for _, field := range []string{e.Name, e.Home, e.Shell} {
+			if strings.ContainsAny(field, ":\n") {
+				return fmt.Errorf("%w: the passwd field %q holds a colon or a newline", sandbox.ErrInvalidRequest, field)
+			}
+		}
+	}
+	for _, l := range p.Links {
+		if l.Name == "" || l.Name == "." || l.Name == ".." || strings.Contains(l.Name, "/") {
+			return fmt.Errorf("%w: the link name %q is not one path segment", sandbox.ErrInvalidRequest, l.Name)
+		}
+	}
+	return nil
+}
+
+// inspectPasswd returns the archive that appends the entry e of inst.User to /etc/passwd, with no
+// entries when the file holds one for the uid already. The copy keeps the owner, group and mode of
+// the file; a missing file is made as root with mode 0644, in a missing /etc when need be.
+func (r *dockerRuntime) inspectPasswd(ctx context.Context, container string, inst sandbox.Instance, e sandbox.PasswdEntry) (preparationPut, error) {
+	id := inst.SandboxID
+	put, missing, err := r.preparationLevels(ctx, id, container, path.Dir(preparationPasswdPath))
+	if err != nil {
+		return preparationPut{}, err
+	}
+	file := prestartEntry{name: preparationName(put.dest, preparationPasswdPath), mode: prestartPasswdMode}
+	var current []byte
+	if !missing {
+		tooLarge := fmt.Errorf("%w: %s holds more than %d bytes", sandbox.ErrImageUnusable, preparationPasswdPath, preparationPasswdLimit)
+		_, err = r.prestartWalk(ctx, id, container, preparationPasswdPath, func(h *tar.Header, body io.Reader) (bool, error) {
+			if h.Typeflag != tar.TypeReg {
+				return false, fmt.Errorf("%w: %s is not a regular file", sandbox.ErrImageUnusable, preparationPasswdPath)
+			}
+			if h.Size > preparationPasswdLimit {
+				return false, tooLarge
+			}
+			read, readErr := io.ReadAll(io.LimitReader(body, preparationPasswdLimit+1))
+			if readErr != nil {
+				return false, fmt.Errorf("%w: reading %s: %w", sandbox.ErrRuntimeUnavailable, preparationPasswdPath, readErr)
+			}
+			if len(read) > preparationPasswdLimit {
+				return false, tooLarge
+			}
+			current, file.mode, file.uid, file.gid = read, h.Mode, int64(h.Uid), int64(h.Gid)
+			return false, nil
+		})
+		if err != nil {
+			return preparationPut{}, err
+		}
+	}
+	line := fmt.Sprintf("%s:x:%d:%d::%s:%s\n", e.Name, inst.User.UID, inst.User.GID, e.Home, e.Shell)
+	if file.body, err = passwdWithEntry(current, e.Name, inst.User.UID, line); err != nil || file.body == nil {
+		return preparationPut{}, err
+	}
+	put.entries = append(put.entries, file)
+	return put, nil
+}
+
+// passwdWithEntry returns passwd with line appended, or nil when a line whose third field is a
+// decimal number equal to uid exists; comment lines starting with "#" and lines with another third
+// field take no part. A name another uid's line holds is sandbox.ErrImageUnusable.
+func passwdWithEntry(passwd []byte, name string, uid uint32, line string) ([]byte, error) {
+	taken := false
+	for l := range strings.SplitSeq(string(passwd), "\n") {
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		fields := strings.Split(l, ":")
+		if len(fields) < 3 {
+			continue
+		}
+		id, err := strconv.ParseUint(fields[2], 10, 32)
+		if err != nil {
+			continue
+		}
+		if uint32(id) == uid {
+			return nil, nil
+		}
+		taken = taken || fields[0] == name
+	}
+	if taken {
+		return nil, fmt.Errorf("%w: the name %q in %s belongs to another uid", sandbox.ErrImageUnusable, name, preparationPasswdPath)
+	}
+	out := bytes.Clone(passwd)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	return append(out, line...), nil
+}
+
+// inspectLinks returns the archive of the links under sandbox.LinkDir that are not there yet. A
+// link that already points at its target is left alone.
+func (r *dockerRuntime) inspectLinks(ctx context.Context, container string, inst sandbox.Instance) (preparationPut, error) {
+	id := inst.SandboxID
+	put, missing, err := r.preparationLevels(ctx, id, container, sandbox.LinkDir)
+	if err != nil {
+		return preparationPut{}, err
+	}
+	for _, l := range inst.Preparation.Links {
+		where := sandbox.LinkDir + "/" + l.Name
+		if !missing {
+			h, found, err := r.prestartFirstHeader(ctx, id, container, where)
+			if err != nil {
+				return preparationPut{}, err
+			}
+			if found && h.Typeflag == tar.TypeSymlink && h.Linkname == l.Target {
+				continue
+			}
+			if found {
+				return preparationPut{}, fmt.Errorf("%w: %s holds something other than a link to %q", sandbox.ErrImageUnusable, where, l.Target)
+			}
+		}
+		put.entries = append(put.entries, prestartEntry{name: preparationName(put.dest, where), link: l.Target, mode: prestartLinkMode})
+	}
+	return put, nil
+}
+
+// preparationLevels walks dir from the root. It returns an archive rooted at the deepest level that
+// exists, holding root-owned entries for the levels below it that do not, and whether any was
+// missing. A level that is not a directory, a link included, is sandbox.ErrImageUnusable. Only the
+// missing levels are put, so the levels that exist keep their owner and mode.
+func (r *dockerRuntime) preparationLevels(ctx context.Context, id, container, dir string) (preparationPut, bool, error) {
+	put := preparationPut{dest: "/"}
+	parts := strings.Split(strings.TrimPrefix(dir, "/"), "/")
+	for i := range parts {
+		level := "/" + path.Join(parts[:i+1]...)
+		h, found, err := r.prestartFirstHeader(ctx, id, container, level)
+		if err != nil {
+			return preparationPut{}, false, err
+		}
+		if !found {
+			for j := i; j < len(parts); j++ {
+				put.entries = append(put.entries, prestartEntry{
+					name: preparationName(put.dest, "/"+path.Join(parts[:j+1]...)), dir: true, mode: prestartDirMode,
+				})
+			}
+			return put, true, nil
+		}
+		if h.Typeflag != tar.TypeDir {
+			return preparationPut{}, false, fmt.Errorf("%w: %s is not a directory", sandbox.ErrImageUnusable, level)
+		}
+		put.dest = level
+	}
+	return put, false, nil
+}
+
+// preparationName is the name of p in an archive put at dest.
+func preparationName(dest, p string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(p, dest), "/")
+}
+
+// writePreparation puts the archives inspectPreparation decided on, skipping the empty ones.
+func (r *dockerRuntime) writePreparation(ctx context.Context, id, container string, puts []preparationPut) error {
+	for _, p := range puts {
+		if len(p.entries) == 0 {
+			continue
+		}
+		content, err := prestartArchive(p.entries...)
+		if err != nil {
+			return err
+		}
+		if err := r.calls.ArchivePut(ctx, id, container, client.CopyToContainerOptions{DestinationPath: p.dest, Content: content}); err != nil {
+			return fmt.Errorf("writing the preparation items: %w", err)
+		}
+	}
+	return nil
 }
 
 // placeSupervisorIntoRunningContainer puts the supervisor for arch, and then the same program at
@@ -402,11 +635,12 @@ func (r *dockerRuntime) prestartWalk(ctx context.Context, id, container, where s
 	}
 }
 
-// prestartEntry is one entry of an archive the backend puts into a container. Owner and group
-// default to root.
+// prestartEntry is one entry of an archive the backend puts into a container: a directory, a
+// symbolic link to link when that is set, or a regular file. Owner and group default to root.
 type prestartEntry struct {
 	name     string
 	dir      bool
+	link     string
 	mode     int64
 	uid, gid int64
 	body     []byte
@@ -417,8 +651,11 @@ func prestartArchive(entries ...prestartEntry) (io.Reader, error) {
 	w := tar.NewWriter(&buf)
 	for _, e := range entries {
 		h := &tar.Header{Name: e.name, Mode: e.mode, Uid: int(e.uid), Gid: int(e.gid), Typeflag: tar.TypeReg, Size: int64(len(e.body))}
-		if e.dir {
+		switch {
+		case e.dir:
 			h.Name, h.Typeflag, h.Size = e.name+"/", tar.TypeDir, 0
+		case e.link != "":
+			h.Typeflag, h.Linkname, h.Size = tar.TypeSymlink, e.link, 0
 		}
 		if err := w.WriteHeader(h); err != nil {
 			return nil, fmt.Errorf("building an archive: %w", err)

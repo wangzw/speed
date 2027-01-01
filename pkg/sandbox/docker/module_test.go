@@ -44,7 +44,7 @@ func readerFor(t *testing.T, body string) config.Reader {
 	}
 	// The loader reports where the sensitive registries item gets its value, the primary source or
 	// its default; anything else it prints is a problem.
-	for _, line := range strings.Split(strings.TrimSpace(diagnostics.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(diagnostics.String()), "\n") {
 		if line != "" && !strings.HasPrefix(line, `config: sensitive item "`+ModuleName+`.registries" takes its value from `) {
 			t.Errorf("the loader reported %q", line)
 		}
@@ -191,7 +191,8 @@ func TestOpenRefusesAnInvalidConfigurationBeforeTheDaemon(t *testing.T) {
 }
 
 // TestCapabilitiesFollowTheConfig checks that the runtime reports disk limit and isolation as
-// capabilities exactly when the configuration enables them, and reports the module name.
+// capabilities exactly when the configuration enables them, preparation always, and reports the
+// module name.
 func TestCapabilitiesFollowTheConfig(t *testing.T) {
 	for _, tc := range []struct{ disk, isolation bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		cfg := configDefaults
@@ -202,7 +203,7 @@ func TestCapabilitiesFollowTheConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		rt := newConfiguredRuntime(newFakeDaemon(), &cfg, checked, nil)
-		want := sandbox.Capabilities{DiskLimit: tc.disk, Isolation: tc.isolation}
+		want := sandbox.Capabilities{DiskLimit: tc.disk, Isolation: tc.isolation, Preparation: true}
 		if got := rt.Capabilities(); got != want {
 			t.Errorf("disk-limit %v, isolation %v: Capabilities = %+v", tc.disk, tc.isolation, got)
 		}

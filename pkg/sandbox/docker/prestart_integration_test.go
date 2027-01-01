@@ -520,3 +520,91 @@ func TestScratchDirContentSurvivesRestartNotRebuild(t *testing.T) {
 		t.Errorf("after a rebuild the scratch directory holds %q (exit %d), want it empty", out, code)
 	}
 }
+
+// TestPreparationWrittenBeforeTheFirstStart checks against the host daemon that preparing a
+// never-started container appends the passwd entry to the image's /etc/passwd with its owner and
+// mode kept and makes the link under LinkDir as root, that a second preparation leaves both as
+// they are, and that a passwd name another uid holds fails with ErrImageUnusable naming it.
+func TestPreparationWrittenBeforeTheFirstStart(t *testing.T) {
+	t.Parallel()
+	s := newPrestartLiveSandbox(t)
+	s.inst.User = sandbox.User{UID: 61234, GID: 61235}
+	s.inst.Preparation = sandbox.Preparation{
+		Passwd: &sandbox.PasswdEntry{Name: "prepared", Home: sandbox.ScratchDir, Shell: "/bin/sh"},
+		Links:  []sandbox.Link{{Name: "prepared-tool", Target: "/opt/tools/bin/tool"}},
+	}
+	before, original := s.entry(t, "/etc/passwd")
+	want := original
+	if want != "" && !strings.HasSuffix(want, "\n") {
+		want += "\n"
+	}
+	want += "prepared:x:61234:61235::/.speed-scratch:/bin/sh\n"
+	for _, round := range []string{"the first preparation", "a repeat"} {
+		if err := s.rt.prepareContainerForStart(s.ctx, s.name, s.inst, s.arch, nil); err != nil {
+			t.Fatalf("%s: %v", round, err)
+		}
+		after, content := s.entry(t, "/etc/passwd")
+		if content != want || after.Uid != before.Uid || after.Gid != before.Gid || after.Mode != before.Mode {
+			t.Errorf("%s: /etc/passwd is %d:%d mode %o holding %q, want %d:%d mode %o holding %q",
+				round, after.Uid, after.Gid, after.Mode, content, before.Uid, before.Gid, before.Mode, want)
+		}
+		link, found, err := s.rt.prestartFirstHeader(s.ctx, s.inst.SandboxID, s.name, sandbox.LinkDir+"/prepared-tool")
+		if err != nil || !found || link.Typeflag != tar.TypeSymlink || link.Linkname != "/opt/tools/bin/tool" || link.Uid != 0 || link.Gid != 0 {
+			t.Errorf("%s: the link is %+v (found %v, error %v), want a root-owned link to /opt/tools/bin/tool", round, link, found, err)
+		}
+		dir, found, err := s.rt.prestartFirstHeader(s.ctx, s.inst.SandboxID, s.name, sandbox.LinkDir)
+		if err != nil || !found || dir.Typeflag != tar.TypeDir || dir.Uid != 0 || dir.Gid != 0 {
+			t.Errorf("%s: %s is %+v (found %v, error %v), want a root-owned directory", round, sandbox.LinkDir, dir, found, err)
+		}
+	}
+
+	t.Run("a passwd name another uid holds", func(t *testing.T) {
+		t.Parallel()
+		s := newPrestartLiveSandbox(t)
+		s.inst.User = sandbox.User{UID: 61234, GID: 61235}
+		s.inst.Preparation.Passwd = &sandbox.PasswdEntry{Name: "root", Home: "/", Shell: "/bin/sh"}
+		err := s.rt.prepareContainerForStart(s.ctx, s.name, s.inst, s.arch, nil)
+		if !errors.Is(err, sandbox.ErrImageUnusable) || !strings.Contains(err.Error(), `"root"`) {
+			t.Fatalf("preparing gave %v, want ErrImageUnusable naming \"root\"", err)
+		}
+		if found, existsErr := s.rt.prestartExists(s.ctx, s.inst.SandboxID, s.name, sandbox.SupervisorDir); existsErr != nil || found {
+			t.Errorf("%s exists (%v, error %v) after the refusal; nothing should have been put", sandbox.SupervisorDir, found, existsErr)
+		}
+	})
+}
+
+// TestPreparationWrittenWhenAStoppedContainerRestarts checks against the host daemon that Ensure
+// writes the preparation items before it starts again a container that was started before and
+// stopped.
+func TestPreparationWrittenWhenAStoppedContainerRestarts(t *testing.T) {
+	t.Parallel()
+	b := newEnsureBed(t, nil)
+	inst := b.instance()
+	inst.User = sandbox.User{UID: 61234, GID: 61235}
+	id, name := inst.SandboxID, containerName(b.rt.deployment, inst.SandboxID)
+	b.mustEnsure(t, inst)
+	_, original := b.entry(t, id, "/etc/passwd")
+	link := sandbox.LinkDir + "/restarted-tool"
+	if _, found, err := b.rt.prestartFirstHeader(t.Context(), id, name, link); err != nil || found {
+		t.Fatalf("%s exists (%v, error %v) before the preparation was declared", link, found, err)
+	}
+	b.stopped(t, id)
+
+	inst.Preparation = sandbox.Preparation{
+		Passwd: &sandbox.PasswdEntry{Name: "restarted", Home: sandbox.ScratchDir, Shell: "/bin/sh"},
+		Links:  []sandbox.Link{{Name: "restarted-tool", Target: "/opt/tools/bin/tool"}},
+	}
+	b.mustEnsure(t, inst)
+	want := original
+	if want != "" && !strings.HasSuffix(want, "\n") {
+		want += "\n"
+	}
+	want += "restarted:x:61234:61235::/.speed-scratch:/bin/sh\n"
+	if _, got := b.entry(t, id, "/etc/passwd"); got != want {
+		t.Errorf("after the restart /etc/passwd holds %q, want %q", got, want)
+	}
+	h, found, err := b.rt.prestartFirstHeader(t.Context(), id, name, link)
+	if err != nil || !found || h.Typeflag != tar.TypeSymlink || h.Linkname != "/opt/tools/bin/tool" || h.Uid != 0 {
+		t.Errorf("after the restart the link is %+v (found %v, error %v), want a root-owned link to /opt/tools/bin/tool", h, found, err)
+	}
+}

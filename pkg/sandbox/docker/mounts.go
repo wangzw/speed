@@ -101,6 +101,9 @@ func (r *dockerRuntime) prepareMountTargets(ctx context.Context, inst sandbox.In
 	if err := checkResolvedMountTargets(targets, resolved); err != nil {
 		return err
 	}
+	if err := refusePreparedMountTargets(targets, resolved, preparationPaths(inst.Preparation)); err != nil {
+		return err
+	}
 	if err := r.handNewMountParentsToTheUser(ctx, inst, name, resolved); err != nil {
 		return mountLocationRefusal(inst.Mounts, err)
 	}
@@ -288,6 +291,19 @@ func checkResolvedMountTargets(targets, resolved []string) error {
 	return nil
 }
 
+// refusePreparedMountTargets refuses a resolved path that is, holds or lies inside one of the paths
+// the preparation items write.
+func refusePreparedMountTargets(targets, resolved, prepared []string) error {
+	for i, p := range resolved {
+		for _, w := range prepared {
+			if mountPathWithin(p, w) || mountPathWithin(w, p) {
+				return refuseMountTarget(targets[i], "", "resolves to a path that is, holds or lies inside "+w+", which the preparation writes")
+			}
+		}
+	}
+	return nil
+}
+
 // newMountParents picks from a filesystem difference the directories that are new, are a parent of
 // a resolved target and lie in no mount: those are the ones the daemon made as root to hold a
 // mount location. A resolved target itself, a directory that is only modified (it came with the
@@ -322,8 +338,9 @@ func newMountParents(changes []container.FilesystemChange, resolved []string) []
 }
 
 // handNewMountParentsToTheUser reads the container's filesystem difference and puts a directory
-// entry owned by inst.User over each new parent of a resolved target. Putting an entry over an
-// existing directory changes its owner and nothing else, and nothing changes it back.
+// entry owned by inst.User over each new parent of a resolved target, except a parent of a path the
+// preparation items write, which stays with root. Putting an entry over an existing directory
+// changes its owner and nothing else, and nothing changes it back.
 func (r *dockerRuntime) handNewMountParentsToTheUser(ctx context.Context, inst sandbox.Instance, name string, resolved []string) error {
 	if len(resolved) == 0 {
 		return nil
@@ -332,7 +349,10 @@ func (r *dockerRuntime) handNewMountParentsToTheUser(ctx context.Context, inst s
 	if err != nil {
 		return err
 	}
-	parents := newMountParents(diff.Changes, resolved)
+	prepared := preparationPaths(inst.Preparation)
+	parents := slices.DeleteFunc(newMountParents(diff.Changes, resolved), func(p string) bool {
+		return slices.ContainsFunc(prepared, func(w string) bool { return strings.HasPrefix(w, p+"/") })
+	})
 	if len(parents) == 0 {
 		return nil
 	}

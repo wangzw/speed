@@ -49,6 +49,20 @@ Read `pkg/sandbox/AGENTS.md` for the contract it implements and
   `sandbox.ErrImageUnusable`, before anything is put into the container. A
   mount target that resolves to `sandbox.ScratchDir`, inside it or above it is
   refused with `sandbox.ErrMountNotAllowed`.
+- **The preparation items.** `Capabilities().Preparation` is always true.
+  Before each start, for a container just made and one started again, `Ensure`
+  reads `/etc/passwd` and the levels of `/etc` and `sandbox.LinkDir` through
+  the archive endpoint and, after everything else is put, appends the passwd
+  entry to a copy that keeps the file's owner, group and mode, and puts the
+  links owned by root, making only the levels that are missing. An entry for
+  the uid, whatever its name, and a link already pointing at its target are
+  left alone; a running container gets nothing. A level that is not a
+  directory, an `/etc/passwd` that is not a regular file or holds more than
+  1 MiB, a passwd name another uid holds and a link path that holds anything
+  else fail `Ensure` with `sandbox.ErrImageUnusable` naming it, before anything
+  is put. A mount target that resolves to one of the written paths, inside it
+  or above it is refused with `sandbox.ErrMountNotAllowed`, and a new parent of
+  a mount target that lies above one of them stays with root.
 - **A long `Exec`.** One call may stay open for as long as the container runs.
   The backend sets no time limit on it and sends nothing to keep the
   connection alive. When the container is stopped or removed the stream ends

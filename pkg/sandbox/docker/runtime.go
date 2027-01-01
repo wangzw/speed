@@ -35,8 +35,8 @@ var _ sandbox.Runtime = (*dockerRuntime)(nil)
 // Name is the module's name.
 func (r *dockerRuntime) Name() string { return ModuleName }
 
-// Capabilities states what the configuration vouches for: a size limit on the writable layer and
-// the isolation of sandboxes.
+// Capabilities states what the configuration vouches for, a size limit on the writable layer and
+// the isolation of sandboxes, and that the preparation items are always written.
 func (r *dockerRuntime) Capabilities() sandbox.Capabilities {
-	return sandbox.Capabilities{DiskLimit: r.cfg.DiskLimit, Isolation: r.cfg.Isolation}
+	return sandbox.Capabilities{DiskLimit: r.cfg.DiskLimit, Isolation: r.cfg.Isolation, Preparation: true}
 }

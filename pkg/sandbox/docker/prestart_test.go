@@ -32,6 +32,7 @@ type prestartPutEntry struct {
 	UID, GID int
 	Dir      bool
 	Body     string
+	Link     string
 }
 
 // prestartWorld is a fake container's file system as far as the pre-start code looks at it: the
@@ -62,7 +63,8 @@ func prestartDigest(program []byte) string {
 func newPrestartWorld(t *testing.T) *prestartWorld {
 	t.Helper()
 	w := &prestartWorld{t: t, d: newFakeDaemon(), files: map[string][]tarEntry{}}
-	w.rt = newDockerRuntime(w.d, "prod", nil)
+	logger, _ := newLogCapture()
+	w.rt = newDockerRuntime(w.d, "prod", logger)
 	w.files["/"] = []tarEntry{{Name: "/", Dir: true, Mode: 0o755}}
 	w.files[sandbox.RecordDir] = []tarEntry{{Name: ".speed-sandbox-record/", Dir: true, Mode: 0o755}}
 	w.d.on("CopyFromContainer", func(c fakeCall) (any, error) {
@@ -92,6 +94,7 @@ func newPrestartWorld(t *testing.T) *prestartWorld {
 			body, _ := io.ReadAll(reader)
 			put.Entries = append(put.Entries, prestartPutEntry{
 				Name: h.Name, Mode: h.Mode, UID: h.Uid, GID: h.Gid, Dir: h.Typeflag == tar.TypeDir, Body: string(body),
+				Link: h.Linkname,
 			})
 		}
 		w.lock()
@@ -674,5 +677,224 @@ func TestScratchDirNotPutIntoARunningContainer(t *testing.T) {
 	}
 	if slices.Contains(w.getList, sandbox.ScratchDir) {
 		t.Errorf("a running container was inspected for the scratch directory: %v", w.getList)
+	}
+}
+
+// prestartPasswd ends without a newline and holds a line whose third field is not a number.
+const prestartPasswd = "root:x:0:0:root:/root:/bin/sh\n+agent::::::\nnobody:x:65534:65534::/:/sbin/nologin"
+
+// prestartPasswdLine is the entry preparedInstance adds for prestartIdentity.
+const prestartPasswdLine = "agent:x:1000:1001::/.speed-scratch:/bin/sh\n"
+
+func (w *prestartWorld) preparedInstance() sandbox.Instance {
+	inst := w.instance()
+	inst.Preparation = sandbox.Preparation{
+		Passwd: &sandbox.PasswdEntry{Name: "agent", Home: sandbox.ScratchDir, Shell: "/bin/sh"},
+		Links:  []sandbox.Link{{Name: "git", Target: "/opt/tools/bin/git"}},
+	}
+	return inst
+}
+
+// dirs sets up each path as a directory owned by root with mode 0755.
+func (w *prestartWorld) dirs(paths ...string) {
+	for _, p := range paths {
+		w.files[p] = []tarEntry{{Name: p[strings.LastIndex(p, "/")+1:] + "/", Dir: true, Mode: 0o755}}
+	}
+}
+
+// preparationPuts prepares inst and returns the archives put after those a start without
+// preparation items puts into the same container.
+func (w *prestartWorld) preparationPuts(inst sandbox.Instance) []prestartPut {
+	w.t.Helper()
+	base := newPrestartWorld(w.t)
+	if err := base.prepare(base.instance()); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.prepare(inst); err != nil {
+		w.t.Fatalf("preparing the container: %v", err)
+	}
+	w.lock()
+	defer w.unlock()
+	return w.puts[base.putCount():]
+}
+
+// TestPreparationIsWrittenAfterTheOtherPuts checks that the passwd entry is appended to a copy of
+// /etc/passwd that keeps its owner, group and mode, that a missing /etc and the missing levels of
+// LinkDir are made as root, and that both are put after everything else.
+func TestPreparationIsWrittenAfterTheOtherPuts(t *testing.T) {
+	links := func(dest string, levels ...string) prestartPut {
+		put := prestartPut{Dest: dest}
+		for _, l := range levels {
+			put.Entries = append(put.Entries, prestartPutEntry{Name: l + "/", Mode: 0o755, Dir: true})
+		}
+		put.Entries = append(put.Entries, prestartPutEntry{Name: strings.TrimPrefix(levels[len(levels)-1]+"/git", "/"), Mode: 0o777, Link: "/opt/tools/bin/git"})
+		return put
+	}
+	t.Run("into an existing passwd", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		w.dirs("/etc", "/usr")
+		w.files["/etc/passwd"] = []tarEntry{{Name: "passwd", GID: 42, Mode: 0o640, Body: prestartPasswd}}
+		want := []prestartPut{
+			{Dest: "/etc", Entries: []prestartPutEntry{{Name: "passwd", Mode: 0o640, GID: 42, Body: prestartPasswd + "\n" + prestartPasswdLine}}},
+			links("/usr", "local", "local/bin"),
+		}
+		if got := w.preparationPuts(w.preparedInstance()); !slices.EqualFunc(got, want, equalPut) {
+			t.Errorf("the preparation put %+v, want %+v", got, want)
+		}
+	})
+	t.Run("into a container without /etc or /usr", func(t *testing.T) {
+		w := newPrestartWorld(t)
+		want := []prestartPut{
+			{Dest: "/", Entries: []prestartPutEntry{{Name: "etc/", Mode: 0o755, Dir: true}, {Name: "etc/passwd", Mode: 0o644, Body: prestartPasswdLine}}},
+			links("/", "usr", "usr/local", "usr/local/bin"),
+		}
+		if got := w.preparationPuts(w.preparedInstance()); !slices.EqualFunc(got, want, equalPut) {
+			t.Errorf("the preparation put %+v, want %+v", got, want)
+		}
+	})
+}
+
+// TestPreparationLeavesWhatIsAlreadyThere checks that an entry for the run identity's uid, whatever
+// its name, and a link already pointing at the declared target are left as they are.
+func TestPreparationLeavesWhatIsAlreadyThere(t *testing.T) {
+	w := newPrestartWorld(t)
+	w.dirs("/etc", "/usr", "/usr/local", sandbox.LinkDir)
+	w.files["/etc/passwd"] = []tarEntry{{Name: "passwd", Mode: 0o644, Body: "other:x:1000:7::/:/bin/sh\nagent:x:12:12::/:/bin/sh\n"}}
+	w.files[sandbox.LinkDir+"/git"] = []tarEntry{{Name: "git", Mode: 0o777, Linkname: "/opt/tools/bin/git"}}
+	if got := w.preparationPuts(w.preparedInstance()); len(got) != 0 {
+		t.Errorf("the preparation put %+v into a container that holds it already", got)
+	}
+}
+
+// TestPreparationConflictsAreImageUnusable checks that what the preparation cannot write over, or
+// an /etc/passwd over 1 MiB, fails with ErrImageUnusable naming it before anything is put.
+func TestPreparationConflictsAreImageUnusable(t *testing.T) {
+	link := sandbox.LinkDir + "/git"
+	cases := map[string]struct {
+		setup func(w *prestartWorld)
+		names string
+	}{
+		"a regular file at the link path": {func(w *prestartWorld) { w.files[link] = []tarEntry{{Name: "git", Mode: 0o755, Body: "x"}} }, link},
+		"a link to another target":        {func(w *prestartWorld) { w.files[link] = []tarEntry{{Name: "git", Linkname: "/elsewhere"}} }, link},
+		"a directory at the link path":    {func(w *prestartWorld) { w.dirs(link) }, link},
+		"a passwd name of another uid": {func(w *prestartWorld) {
+			w.files["/etc/passwd"] = []tarEntry{{Name: "passwd", Mode: 0o644, Body: "agent:x:77:77::/:/bin/sh\n"}}
+		}, `"agent"`},
+		"a passwd that is a link":   {func(w *prestartWorld) { w.files["/etc/passwd"] = []tarEntry{{Name: "passwd", Linkname: "/tmp/p"}} }, "/etc/passwd"},
+		"an /etc that is a link":    {func(w *prestartWorld) { w.files["/etc"] = []tarEntry{{Name: "etc", Linkname: "/tmp"}} }, "/etc"},
+		"a /usr/local that is file": {func(w *prestartWorld) { w.files["/usr/local"] = []tarEntry{{Name: "local", Mode: 0o644}} }, "/usr/local"},
+		"a passwd over 1 MiB": {func(w *prestartWorld) {
+			w.files["/etc/passwd"] = []tarEntry{{Name: "passwd", Mode: 0o644, Body: strings.Repeat("x", 1<<20+1)}}
+		}, "/etc/passwd"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			w.dirs("/etc", "/usr", "/usr/local", sandbox.LinkDir)
+			w.files["/etc/passwd"] = []tarEntry{{Name: "passwd", Mode: 0o644, Body: prestartPasswd}}
+			tc.setup(w)
+			err := w.prepare(w.preparedInstance())
+			if !errors.Is(err, sandbox.ErrImageUnusable) || !strings.Contains(err.Error(), tc.names) {
+				t.Fatalf("preparing gave %v, want ErrImageUnusable naming %s", err, tc.names)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put before the refusal", n)
+			}
+		})
+	}
+}
+
+// TestPreparationParentsStayWithRoot checks that the new parents of mount targets that lie above a
+// path the preparation writes are not handed to the run identity, and that a target resolving to
+// such a path is refused.
+func TestPreparationParentsStayWithRoot(t *testing.T) {
+	add := container.ChangeAdd
+	f := newFakeDaemon()
+	mountFS{}.dir("/usr", "/usr/local", "/usr/local/lib", "/usr/local/lib/x", "/etc", "/etc/ssl", "/etc/ssl/certs").install(f)
+	f.on("ContainerDiff", func(fakeCall) (any, error) {
+		return client.ContainerDiffResult{Changes: []container.FilesystemChange{
+			{Kind: add, Path: "/usr"},
+			{Kind: add, Path: "/usr/local"},
+			{Kind: add, Path: "/usr/local/lib"},
+			{Kind: add, Path: "/etc"},
+			{Kind: add, Path: "/etc/ssl"},
+		}}, nil
+	})
+	inst := mountInstance("/usr/local/lib/x", "/etc/ssl/certs")
+	inst.Preparation = (&prestartWorld{}).preparedInstance().Preparation
+	if err := mountTestRuntime(f).prepareMountTargets(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	_, headers, _ := readPut(t, f.received("CopyToContainer")[0])
+	var names []string
+	for _, h := range headers {
+		names = append(names, h.Name)
+	}
+	if want := []string{"etc/ssl/", "usr/local/lib/"}; !slices.Equal(names, want) {
+		t.Errorf("the parents handed to the run identity are %v, want %v", names, want)
+	}
+
+	links := sandbox.Preparation{Links: []sandbox.Link{{Name: "git", Target: "/work/git"}}}
+	passwd := sandbox.Preparation{Passwd: &sandbox.PasswdEntry{Name: "agent", Home: "/", Shell: "/bin/sh"}}
+	for name, tc := range map[string]struct {
+		fs          mountFS
+		target      string
+		preparation sandbox.Preparation
+		written     string
+	}{
+		"a target resolving into the link directory": {
+			mountFS{}.dir("/usr", "/usr/local", sandbox.LinkDir, sandbox.LinkDir+"/tool").link("/opt", "/usr/local"), "/opt/bin/tool", links, sandbox.LinkDir,
+		},
+		"a target resolving to /usr/local": {mountFS{}.dir("/usr", "/usr/local").link("/opt", "/usr"), "/opt/local", links, sandbox.LinkDir},
+		"a target resolving to /etc":       {mountFS{}.dir("/etc").link("/cfg", "/etc"), "/cfg", passwd, "/etc/passwd"},
+		"a target at the link directory":   {mountFS{}.dir("/usr", "/usr/local", sandbox.LinkDir), sandbox.LinkDir, links, sandbox.LinkDir},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeDaemon()
+			tc.fs.install(f)
+			inst := mountInstance(tc.target)
+			inst.Preparation = tc.preparation
+			err := mountTestRuntime(f).prepareMountTargets(t.Context(), inst)
+			if !errors.Is(err, sandbox.ErrMountNotAllowed) || !strings.Contains(err.Error(), tc.written) {
+				t.Errorf("the target %s gave %v, want ErrMountNotAllowed naming %s", tc.target, err, tc.written)
+			}
+		})
+	}
+}
+
+// TestPasswdCommentsTakeNoPart checks that a line starting with "#" neither counts as an entry for
+// the uid nor holds the name, as glibc reads /etc/passwd.
+func TestPasswdCommentsTakeNoPart(t *testing.T) {
+	passwd := "#old:x:1000:1000::/:/bin/sh\n#agent:x:5:5::/:/bin/sh\n"
+	got, err := passwdWithEntry([]byte(passwd), "agent", 1000, prestartPasswdLine)
+	if err != nil || string(got) != passwd+prestartPasswdLine {
+		t.Errorf("passwdWithEntry = %q, %v; want the entry appended after the comments", got, err)
+	}
+}
+
+// TestPreparationRefusesMalformedItems checks that the backend itself refuses a link name that is
+// not one path segment and a passwd field holding a colon or a newline, with ErrInvalidRequest and
+// before it puts anything, into a container where LinkDir is missing altogether.
+func TestPreparationRefusesMalformedItems(t *testing.T) {
+	for name, edit := range map[string]func(p *sandbox.Preparation){
+		"a link name that is dot dot":  func(p *sandbox.Preparation) { p.Links[0].Name = ".." },
+		"a link name with a slash":     func(p *sandbox.Preparation) { p.Links[0].Name = "../../etc/cron.d/x" },
+		"a link name that is a dot":    func(p *sandbox.Preparation) { p.Links[0].Name = "." },
+		"an empty link name":           func(p *sandbox.Preparation) { p.Links[0].Name = "" },
+		"a passwd name with a colon":   func(p *sandbox.Preparation) { p.Passwd.Name = "a:b" },
+		"a passwd home with a newline": func(p *sandbox.Preparation) { p.Passwd.Home = "/h\nroot:x:0:0::/:/bin/sh" },
+		"a passwd shell with a colon":  func(p *sandbox.Preparation) { p.Passwd.Shell = "/bin/sh:x" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPrestartWorld(t)
+			inst := w.preparedInstance()
+			edit(&inst.Preparation)
+			if err := w.prepare(inst); !errors.Is(err, sandbox.ErrInvalidRequest) {
+				t.Fatalf("preparing gave %v, want ErrInvalidRequest", err)
+			}
+			if n := w.putCount(); n != 0 {
+				t.Errorf("%d archives were put before the refusal", n)
+			}
+		})
 	}
 }
