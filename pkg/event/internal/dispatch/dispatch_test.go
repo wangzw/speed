@@ -218,6 +218,43 @@ func TestADeliveryCalledOffLeavesItsSpanUnmarked(t *testing.T) {
 	}
 }
 
+// TestAHandlerPanicIsAFailureWhateverTheContext checks that a handler's panic
+// marks its span and is recorded at Error whether the delivery context is
+// cancelled, live or past its deadline.
+func TestAHandlerPanicIsAFailureWhateverTheContext(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	cases := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"cancelled context", cancelled},
+		{"live context", context.Background()},
+		{"context past its deadline", expired},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var written bytes.Buffer
+			spans := &endRecordingTracer{}
+			handler := slog.NewTextHandler(&written, &slog.HandlerOptions{Level: slog.LevelDebug})
+			tbl := New("event/test", "test", slog.New(handler), spans, propagation.TraceContext{})
+			tbl.Subscribe("t", "test", func(context.Context, event.Event) error {
+				panic("this handler panics on purpose")
+			})
+			tbl.Freeze(context.Background())
+			tbl.Deliver(tc.ctx, event.Event{Type: "t"})
+			if ends := spans.ended(); len(ends) != 1 || ends[0] == nil || !strings.Contains(ends[0].Error(), "panicked") {
+				t.Errorf("the delivery ended its spans with %v, want one span marked with the panic", ends)
+			}
+			if got := written.String(); strings.Count(got, "level=") != 1 || !strings.Contains(got, "level=ERROR") {
+				t.Errorf("the panic was recorded as %q, want one Error record", got)
+			}
+		})
+	}
+}
+
 // TestAStopBeforeTheStartStageIsClean covers the rollback shape: a startup that
 // failed part-way stops every module it built, whatever stage it reached.
 func TestAStopBeforeTheStartStageIsClean(t *testing.T) {

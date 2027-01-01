@@ -233,17 +233,18 @@ const (
 )
 
 // Deliver runs every handler subscribed to evt's type, in subscription order,
-// on ctx. A handler's failure marks its span as an error and is logged at Error;
-// once ctx has been cancelled it leaves the span unmarked and is logged at Debug.
+// on ctx. A handler's failure marks its span as an error and is logged at Error,
+// except that an error it returns once ctx has been cancelled leaves the span
+// unmarked and is logged at Debug. A panic is a failure whatever ctx's state.
 func (t *Table) Deliver(ctx context.Context, evt event.Event) {
 	t.mu.Lock()
 	handlers := slices.Clone(t.handlers[evt.Type])
 	t.mu.Unlock()
 	for i, sub := range handlers {
 		spanCtx, span := t.startSpan(ctx, sub.name, evt)
-		err := run(spanCtx, sub.handler, evt)
+		panicked, err := run(spanCtx, sub.handler, evt)
 		marked, level := err, slog.LevelError
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if !panicked && errors.Is(ctx.Err(), context.Canceled) {
 			marked, level = nil, slog.LevelDebug
 		}
 		span.End(marked)
@@ -267,13 +268,13 @@ func (t *Table) startSpan(ctx context.Context, name string, evt event.Event) (co
 	})
 }
 
-func run(ctx context.Context, h event.Handler, evt event.Event) (err error) {
+func run(ctx context.Context, h event.Handler, evt event.Event) (panicked bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("the handler panicked: %v", r)
+			panicked, err = true, fmt.Errorf("the handler panicked: %v", r)
 		}
 	}()
-	return h(ctx, evt)
+	return false, h(ctx, evt)
 }
 
 // Go runs one reader of a transport-backed bus on a goroutine of its own.
