@@ -143,7 +143,7 @@ type Handler interface {
 
 // Queue is the portable submission face. It is delivered exclusively, its
 // methods may be called from more than one goroutine at once, and every method
-// returns ErrNotRunning outside the queue's running stages.
+// returns ErrNotRunning before the queue's Start or after its Close.
 type Queue interface {
 	// Enqueue writes one job and returns its identifier. It returns ErrInvalidTask
 	// or ErrNoHandler and writes nothing; the tenant comes from ctx, and a
@@ -238,6 +238,7 @@ var (
 	ErrInvalidTask = errors.New("jobs: the task is not a valid shape")
 	// ErrNoHandler reports an Enqueue whose task Type has no registered handler.
 	ErrNoHandler = errors.New("jobs: no handler is registered for the task's type")
-	// ErrNotRunning reports a queue call made outside the queue's service.
+	// ErrNotRunning reports a queue call made before the queue's Start or after
+	// its Close.
 	ErrNotRunning = errors.New("jobs: the queue is not running")
 )

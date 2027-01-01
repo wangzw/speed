@@ -140,7 +140,7 @@ func Module() core.Module {
 
 		Close: func(ctx context.Context, _ *core.Registry, instance any) error {
 			if q, ok := productOf(instance); ok {
-				return q.stop(ctx)
+				return q.close(ctx)
 			}
 			return nil
 		},
@@ -333,7 +333,6 @@ func (q *queue) stop(ctx context.Context) error {
 	}
 	q.stopped = true
 	started, cancelWork := q.started, q.cancelWork
-	q.running.Store(false)
 	close(q.stopping)
 	q.mu.Unlock()
 	if !started {
@@ -361,6 +360,12 @@ func (q *queue) stop(ctx context.Context) error {
 		return fmt.Errorf("%s: the queue did not end within %v of its executions being cancelled; the rows "+
 			"it holds are taken over once their claim runs out", ModuleName, cutoff)
 	}
+}
+
+func (q *queue) close(ctx context.Context) error {
+	err := q.stop(ctx)
+	q.running.Store(false)
+	return err
 }
 
 func newToken() string {

@@ -219,8 +219,8 @@ func TestEnqueueTxRefusesBadTasksAndAMissingTenant(t *testing.T) {
 }
 
 // TestEnqueueTxJudgesTheTransactionFirst checks the order of the refusals: the
-// transaction first, then the running state, then the task and the handler as
-// Enqueue checks them.
+// transaction first, then whether the queue is accepting, then the task and the
+// handler as Enqueue checks them.
 func TestEnqueueTxJudgesTheTransactionFirst(t *testing.T) {
 	rec := &recorder{typ: jobType}
 	quickHost(engines[0], t, rec).drive(t, func(_ context.Context, reg *core.Registry) error {
@@ -242,32 +242,32 @@ func TestEnqueueTxJudgesTheTransactionFirst(t *testing.T) {
 		if _, err := q.EnqueueTx(tx, jobs.Task{Type: "no.such.type"}); !errors.Is(err, jobs.ErrNoHandler) {
 			t.Errorf("a type with no handler gave %v, want ErrNoHandler", err)
 		}
-		// The transaction takes SQLite's write lock at BEGIN, so it ends before stop:
-		// a claim loop waiting on that lock would hold stop past its cutoff.
+		// The transaction takes SQLite's write lock at BEGIN, so it ends before Close:
+		// a claim loop waiting on that lock would hold the stop stage past its cutoff.
 		if err := tx.Rollback().Error; err != nil {
-			t.Errorf("rolling back the transaction before stopping the queue: %v", err)
+			t.Errorf("rolling back the transaction before closing the queue: %v", err)
 			return errCaseFailed
 		}
-		if err := product(t, reg).stop(t.Context()); err != nil {
-			t.Errorf("stopping the queue: %v", err)
+		if err := Module().Close(t.Context(), reg, product(t, reg)); err != nil {
+			t.Errorf("closing the queue: %v", err)
 			return errCaseFailed
 		}
-		stoppedTx := database.DB().WithContext(acme).Begin()
-		if stoppedTx.Error != nil {
-			t.Errorf("beginning the transaction after stopping the queue: %v", stoppedTx.Error)
+		closedTx := database.DB().WithContext(acme).Begin()
+		if closedTx.Error != nil {
+			t.Errorf("beginning the transaction after closing the queue: %v", closedTx.Error)
 			return errCaseFailed
 		}
-		defer func() { _ = stoppedTx.Rollback() }()
-		if _, err := q.EnqueueTx(stoppedTx, jobs.Task{Type: "no.such.type"}); !errors.Is(err, jobs.ErrNotRunning) {
-			t.Errorf("a stopped queue with a type with no handler gave %v, want ErrNotRunning before "+
+		defer func() { _ = closedTx.Rollback() }()
+		if _, err := q.EnqueueTx(closedTx, jobs.Task{Type: "no.such.type"}); !errors.Is(err, jobs.ErrNotRunning) {
+			t.Errorf("a closed queue with a type with no handler gave %v, want ErrNotRunning before "+
 				"the task checks", err)
 		}
-		if _, err := q.EnqueueTx(stoppedTx, jobs.Task{Type: "   "}); !errors.Is(err, jobs.ErrNotRunning) {
-			t.Errorf("a stopped queue with a blank type gave %v, want ErrNotRunning before the task "+
+		if _, err := q.EnqueueTx(closedTx, jobs.Task{Type: "   "}); !errors.Is(err, jobs.ErrNotRunning) {
+			t.Errorf("a closed queue with a blank type gave %v, want ErrNotRunning before the task "+
 				"checks", err)
 		}
-		if _, err := q.EnqueueTx(stoppedTx, jobs.Task{Type: jobType}); !errors.Is(err, jobs.ErrNotRunning) {
-			t.Errorf("a stopped queue gave %v, want ErrNotRunning before the tenant and the write", err)
+		if _, err := q.EnqueueTx(closedTx, jobs.Task{Type: jobType}); !errors.Is(err, jobs.ErrNotRunning) {
+			t.Errorf("a closed queue gave %v, want ErrNotRunning before the tenant and the write", err)
 		}
 		if n := rowCount(t, reg); n != 0 {
 			t.Errorf("the refused submissions left %d rows, want none", n)

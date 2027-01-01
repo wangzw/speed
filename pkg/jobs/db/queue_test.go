@@ -247,9 +247,10 @@ func TestCancelOfAnInvisibleJobIsNotFound(t *testing.T) {
 	})
 }
 
-// TestTheQueueServesOnlyBetweenStartAndStop checks that every call before the
-// start stage and a registration after it are refused.
-func TestTheQueueServesOnlyBetweenStartAndStop(t *testing.T) {
+// TestTheQueueServesOnlyBetweenStartAndClose checks that every call before the
+// start stage or after Close, and a registration after the start stage, are
+// refused.
+func TestTheQueueServesOnlyBetweenStartAndClose(t *testing.T) {
 	e := engines[0]
 	e.on(t, host{depth: core.StageNew, jobs: quickJobs()}).
 		drive(t, func(_ context.Context, reg *core.Registry) error {
@@ -267,8 +268,10 @@ func TestTheQueueServesOnlyBetweenStartAndStop(t *testing.T) {
 		})
 
 	rec := &recorder{typ: jobType}
+	var served jobs.Queue
 	e.on(t, host{jobs: quickJobs(), extra: []core.Module{consumer(rec)}}).
 		drive(t, func(_ context.Context, reg *core.Registry) error {
+			served = queueOf(t, reg)
 			handlers, err := core.Resolve[jobs.Handlers](reg)
 			if err != nil {
 				t.Errorf("resolving the handlers face: %v", err)
@@ -279,6 +282,15 @@ func TestTheQueueServesOnlyBetweenStartAndStop(t *testing.T) {
 			}
 			return nil
 		})
+	if _, err := served.Enqueue(t.Context(), jobs.Task{Type: jobType}); !errors.Is(err, jobs.ErrNotRunning) {
+		t.Errorf("Enqueue after Close gave %v, want ErrNotRunning", err)
+	}
+	if _, err := served.Get(t.Context(), "any"); !errors.Is(err, jobs.ErrNotRunning) {
+		t.Errorf("Get after Close gave %v, want ErrNotRunning", err)
+	}
+	if err := served.Cancel(t.Context(), "any"); !errors.Is(err, jobs.ErrNotRunning) {
+		t.Errorf("Cancel after Close gave %v, want ErrNotRunning", err)
+	}
 }
 
 // TestRegisterRefusalsLeaveTheSetUnchanged checks that a nil handler, an empty

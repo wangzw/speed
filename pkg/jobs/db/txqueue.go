@@ -15,7 +15,7 @@ func (q *queue) EnqueueTx(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) 
 		return "", err
 	}
 	if !q.running.Load() {
-		return "", fmt.Errorf("%w: the queue has not started or has stopped", jobs.ErrNotRunning)
+		return "", fmt.Errorf("%w: the queue has not started or has closed", jobs.ErrNotRunning)
 	}
 	if err := q.validate(t); err != nil {
 		return "", err

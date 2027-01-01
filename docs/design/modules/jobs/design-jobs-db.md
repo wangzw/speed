@@ -431,7 +431,7 @@ handler 返回的错误里以 `errors.As` 取得 `jobs.RetryAtError`（由 `jobs
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | `Queue` 实现（`Enqueue`、`Get`、`Cancel`） | 已实现 | `pkg/jobs/db/store.go` `Enqueue`、`Get`、`Cancel` |
-| 受理从 `Start` 持续到 `Close` | 未实现 | — |
+| 受理从 `Start` 持续到 `Close` | 已实现 | `pkg/jobs/db/jobs.go` `stop`、`close` |
 | `txqueue.Queue` 实现（事务内入队） | 已实现 | `pkg/jobs/db/txqueue.go` `EnqueueTx`、`judge` |
 | `Handlers` 登记接口与 handler 集 | 已实现 | `pkg/jobs/db/jobs.go` `Register`、`Registered`、`handlerOf` |
 | 作业表、迁移集与幂等唯一索引 | 已实现 | `pkg/jobs/db/statements.go` `tableName`、`build`；`pkg/jobs/db/migrations` |

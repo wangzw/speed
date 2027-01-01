@@ -99,7 +99,7 @@ func (q *queue) nowMilli(session *gorm.DB) (int64, error) {
 
 func (q *queue) Enqueue(ctx context.Context, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error) {
 	if !q.running.Load() {
-		return "", fmt.Errorf("%w: the queue has not started or has stopped", jobs.ErrNotRunning)
+		return "", fmt.Errorf("%w: the queue has not started or has closed", jobs.ErrNotRunning)
 	}
 	if err := q.validate(t); err != nil {
 		return "", err
@@ -172,7 +172,7 @@ func (q *queue) existingByKey(session *gorm.DB, key string) (jobs.JobID, error) 
 
 func (q *queue) Get(ctx context.Context, id jobs.JobID) (*jobs.Job, error) {
 	if !q.running.Load() {
-		return nil, fmt.Errorf("%w: the queue has not started or has stopped", jobs.ErrNotRunning)
+		return nil, fmt.Errorf("%w: the queue has not started or has closed", jobs.ErrNotRunning)
 	}
 	var row job
 	err := q.handle.WithContext(ctx).First(&row, "id = ?", string(id)).Error
@@ -187,7 +187,7 @@ func (q *queue) Get(ctx context.Context, id jobs.JobID) (*jobs.Job, error) {
 
 func (q *queue) Cancel(ctx context.Context, id jobs.JobID) error {
 	if !q.running.Load() {
-		return fmt.Errorf("%w: the queue has not started or has stopped", jobs.ErrNotRunning)
+		return fmt.Errorf("%w: the queue has not started or has closed", jobs.ErrNotRunning)
 	}
 	var row job
 	err := q.handle.WithContext(ctx).First(&row, "id = ?", string(id)).Error
