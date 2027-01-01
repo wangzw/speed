@@ -64,7 +64,13 @@ func Module() core.Module {
 			{Token: (*audit.Audit)(nil), Exclusive: true},
 			{Token: (*Reader)(nil), Exclusive: true},
 		},
-		Resources: []any{schema(), db.Migrations{FS: migrationsFS}, db.Plugin{Plugin: newCapture()}, vocabulary(), messageCatalog},
+		Resources: []any{
+			schema(),
+			db.Migrations{FS: migrationsFS},
+			db.Plugin{Plugin: newCapture(), InForce: statementsInForce},
+			vocabulary(),
+			messageCatalog,
+		},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)
@@ -112,7 +118,8 @@ func Module() core.Module {
 		},
 
 		// The three paths this module drives begin accepting here; statement
-		// capture is gated by whether the plugin was installed instead.
+		// capture is gated by whether the plugin was installed instead, which
+		// the database module decides from statements before the handle exists.
 		Start: func(_ context.Context, _ *core.Registry, instance any) error {
 			if j, ok := productOf(instance); ok {
 				j.accepting.Store(true)
@@ -187,7 +194,8 @@ func (j *journal) wire(_ context.Context, reg *core.Registry) error {
 	j.logger.Info(diagnosticPrefix+ModuleName+": capture in force",
 		"endpoints", j.settings.endpoints,
 		"requests", len(j.settings.requests),
-		"events", len(j.settings.events))
+		"events", len(j.settings.events),
+		statementsItem, j.settings.statements)
 	return nil
 }
 

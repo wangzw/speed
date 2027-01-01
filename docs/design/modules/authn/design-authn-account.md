@@ -349,7 +349,7 @@ type MembershipCleanup interface {
 | `AccountProvisioning` | `Requires`，单一实现 | 账户创建与删除事务内写入账户固有的数据；缺席时启动失败。 |
 | `settings.Store` | 可选 | 口令策略、退避参数与自助注册开关的运行期取值；缺席时取声明的默认值，自助注册开关因此为 `closed`。 |
 | `event.Bus`、`outbox.Outbox` | 可选 | 发布账户与成员关系事件；发件箱在场时在写入的同一事务里暂存。 |
-| `audit.Audit` | 可选 | 在场时经模型路径的写留下语句级审计行。 |
+| `audit.Audit` | 可选 | 在场且语句级捕获开着时，经模型路径的写留下语句级审计行（开关见 [audit](../audit/design-audit.md) 的配置）。 |
 | `authz.TenantOwnerCounter` | 可选 | 账户拥有仍在服务的业务租户时拒绝删除与停用；缺席时维持既有行为，报错按 503 处理。 |
 | 全部 `AccountLifecycle` | 非排他，`ResolveAll` | 账户创建之后建立、状态迁移之后清理。 |
 | 全部 `MembershipLifecycle` | 非排他，`ResolveAll` | 成员关系删除提交之后清理。 |
@@ -962,7 +962,7 @@ flowchart TD
 
 ### 访问路径与时间
 
-**访问路径。** 低频、希望被审计的写（建账户、改状态、删除、绑定与解绑、改成员关系）走模型路径，审计在场时每条写语句留一行语句级审计行，只记表、动作、受影响行数，不记值。高频或带竞争语义的写走原生 SQL，不产生审计行、不被租户插件触及：`Touch`、`authn_throttles` 的原子递增、口令哈希的升级重写（`UPDATE … SET phc = ? WHERE account_id = ? AND phc = <旧值>`）。口令的哈希是不加密列，写入走原生 SQL。**假设：** 语句级审计行不带列值；守住它的测试：模型路径的写之后，审计行里不得出现任何秘密字节。
+**访问路径。** 低频、希望被审计的写（建账户、改状态、删除、绑定与解绑、改成员关系）走模型路径，审计在场且语句级捕获开着时每条写语句留一行语句级审计行，只记表、动作、受影响行数，不记值。高频或带竞争语义的写走原生 SQL，不产生审计行、不被租户插件触及：`Touch`、`authn_throttles` 的原子递增、口令哈希的升级重写（`UPDATE … SET phc = ? WHERE account_id = ? AND phc = <旧值>`）。口令的哈希是不加密列，写入走原生 SQL。**假设：** 语句级审计行不带列值；守住它的测试：模型路径的写之后，审计行里不得出现任何秘密字节。
 
 **时间一律 UTC。** 所有写入的时间与作为参数绑定的时间一律经 `pkg/authn/internal/clock` 取、一律 `.UTC()`；只在进程内比较时长、不写库也不绑定的计时（口令校验缓存、失败退避、账户快照缓存）直接用模块时钟的读数、不转 UTC，不受这条约束；模块时钟是模块在 `New` 里经 `clock.Of` 取得的时钟，没有提供者时取实时时钟，实时时钟的读数带单调读数；模型路径的 `CreatedAt`、`UpdatedAt` 显式赋值，不靠 GORM 的 `NowFunc`，它默认取本地时间，`pkg/db` 没有覆盖它。SQLite 驱动把 `time.Time` 按其所在时区存成文本、比较是字符串比较，非 UTC 的值让 `idle_expires_at`、`locked_until`、`valid_after` 一类的比较判错；`pkg/db` 的方言在定位符没写 `_timezone` 时补上 `_timezone=UTC`，驱动先把值换到 UTC 再存，宿主绕过 `pkg/db` 自己打开连接时这一条仍然成立，定位符写了别的时区时也只在该时区的偏移变化时判错，规则因此不放宽；PostgreSQL 的 `TIMESTAMPTZ` 不受影响，同一规则统一适用。**假设：** 上述 SQLite 驱动行为（`modernc.org/sqlite` v1.64.0，方言把默认写入格式设为 `_time_format=sqlite`：写入 `07:00-05:00`，即 12:00Z，之后 `WHERE at > 11:00Z` 命中 0 行，[REF-modernc-sqlite](../../../references.md)）与 `pkg/db` 不覆盖 `NowFunc`，见 [ADR-authn-accounts](../../../adr/adr-authn-accounts.md) 的失效条件。守住它的测试：SQLite 夹具绕过 `pkg/db` 打开连接、定位符不写时区，在 `TZ=America/New_York` 下用非 UTC 的 `time.Time` 写入，断言每个带时间比较的条件（会话有效性、退避锁定、刷新令牌空闲、断言去重清扫、挑战预算统计）结果仍然正确。
 
@@ -1040,7 +1040,7 @@ flowchart TD
 | `outbox.Outbox` | 发件箱事件的暂存 | `Stage` 失败令该动作失败 | 强 |
 | `settings.Store` | 口令策略与退避参数的读取 | 读的是内存快照，不会失败；调参类读不出时取声明的默认值并记 Error；决定写出产物的算法设置读不出或越域时令写失败 | — |
 | `settings.Store` | 保留用户名集合 `authn.account.reserved-usernames` 的读取 | 读内存快照；读不出或没有声明覆盖时取声明缺省的空追加集合，内置清单照常生效，记一行 Error | — |
-| `audit.Audit` | 模型路径的语句级审计行 | 尽力：写失败只记 Error 与计数，不令写失败；强制档审计由调用方（管理面处理器）在事务之外、动作之前写 | 放（审计缺失），明说 |
+| `audit.Audit` | 模型路径的语句级审计行 | 语句级审计行写失败令那条写语句失败，错误包着 `ErrWriteFailed`（见 [audit](../audit/design-audit.md) 的运行期）；`audit.journal.statements` 关掉时没有语句级行，模型路径的留痕只剩调用方的强制档审计，强制档由调用方（管理面处理器）在事务之外、动作之前写 | 审计缺席或语句级关掉时放（没有语句级行），明说 |
 | 并发上限或内存预算已满 | 口令派生与自助注册派生 | `ErrBusy`，503，不校验；自助注册的派生没有独立的内存预算，只受并发名额约束 | 拒 |
 | `settings.Store` | 自助注册开关 `authn.account.password-signup` | 读不到或没有声明覆盖时按缺省 `closed` 处理：`Signups.Register` 答 `ErrSignupClosed` | 拒 |
 | `Provisioner` | 首登开户 | 返回 `ErrProvisionRefused`：拒绝开户，401 `login-failed`；返回其他 error：503，不带着半份结果放行 | 拒 |
