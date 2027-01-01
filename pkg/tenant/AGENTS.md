@@ -47,6 +47,10 @@ before writing a scoped model.
   `tenantctx.Bind`, which binds the identifier on the context's logger too —
   replacing one bound before — and leaves beside it the way to take it off,
   which `CrossTenant` uses.
+- **`tenanttest.Enter` is the one writer that skips the roster, and it is for
+  tests only.** It writes through `tenantctx.Bind` as the roster's entries do.
+  `testing.TB` in its signature is no barrier, so `tenanttest/deps_test.go`
+  fails when a non-test file anywhere under `pkg` imports it.
 - **The root package and `internal/tenantctx` import no module of this
   repository, the logging module included.** A package that defines a model
   imports the root package, and the logging module brings the configuration's

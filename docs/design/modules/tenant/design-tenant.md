@@ -209,7 +209,7 @@ type KindResolver interface {
 func FromContext(ctx context.Context) (ID, bool)
 ```
 
-**注入口不导出，`FromContext` 不回退**，与认证的身份形式相同、原因相同（[ADR-tenant-resolution](../../../adr/adr-tenant-resolution.md)）：回退等于把一条没有租户的请求读成某个租户，导出注入口等于让链上任何一层改写租户。**写入侧只有两个写入者，都在本功能目录里，都先读名册**：解析层在放行一条请求时写，名册的两个进入方法 `Enter` 与 `EnterRegistered` 在一条不经请求侧的路径进入租户时写（见不经请求侧的路径）。
+**注入口不导出，`FromContext` 不回退**，与认证的身份形式相同、原因相同（[ADR-tenant-resolution](../../../adr/adr-tenant-resolution.md)）：回退等于把一条没有租户的请求读成某个租户，导出注入口等于让链上任何一层改写租户。**生产代码的写入侧只有两个写入者，都在本功能目录里，都先读名册**：解析层在放行一条请求时写，名册的两个进入方法 `Enter` 与 `EnterRegistered` 在一条不经请求侧的路径进入租户时写（见不经请求侧的路径）。测试另有一个不读名册的写入口，只供测试代码 import（见对外接口的测试支持）。
 
 代价是下游必须自己处理第二个返回值为假的那一档：未被本模块守护的端点、本模块不在参与集里的进程、没有进入任何租户的后台路径，上下文里都没有租户；宿主为解析模块预置的实例不是该模块的产物时，解析层不登记，经请求侧到达的请求同样没有租户（见阶段行为）。**认证层放行的没有身份的请求不在这一列**：登记为豁免的路由，以及登记为可选认证而没带凭据的请求，认证层都放行；解析层排在认证之内，照常解析它们的租户，在受守护的端上它们同样要在请求侧带着租户名（认证层的登记见 [authn-gate](../authn/design-authn-gate.md) 的登记的比对）。
 
@@ -378,7 +378,7 @@ func CrossTenant(ctx context.Context) context.Context
 
 **这是跨租户的唯一途径**（[ADR-tenant-scoping](../../../adr/adr-tenant-scoping.md)）。它是上下文事实而非语句事实，因而可以在一个函数的入口处建立，此后的每一条语句都落在它之下。
 
-**带标记的上下文不属于任何租户。** 建立标记的那一步同时交出上下文里的标识：在它里面 `FromContext` 第二个返回值为假，一个从请求上下文里建立标记的调用点把它那条请求的租户一并交出。跨租户的语句本就不受任何租户约束，把这样的上下文读成某个租户的，会让一条不受约束的语句在别处读起来像一条受约束的语句，审计行写下的租户列即是一例（见 [audit](../audit/design-audit.md) 的审计行的补全）。**logger 上的 `tenant_id` 随之撤下**，日志记录因而不把跨租户做的事记在某个租户名下。根包不 import 日志模块（见依赖），撤下这个字段的办法由写进标识的那一方随标识一起留在上下文里：解析层与 `Enter` 绑上字段时，把日志模块按键解除的函数一并存进上下文，`CrossTenant` 找到它就调用；一个没有经过这两个写入者的上下文，logger 上也没有本模块绑的字段可撤。
+**带标记的上下文不属于任何租户。** 建立标记的那一步同时交出上下文里的标识：在它里面 `FromContext` 第二个返回值为假，一个从请求上下文里建立标记的调用点把它那条请求的租户一并交出。跨租户的语句本就不受任何租户约束，把这样的上下文读成某个租户的，会让一条不受约束的语句在别处读起来像一条受约束的语句，审计行写下的租户列即是一例（见 [audit](../audit/design-audit.md) 的审计行的补全）。**logger 上的 `tenant_id` 随之撤下**，日志记录因而不把跨租户做的事记在某个租户名下。根包不 import 日志模块（见依赖），撤下这个字段的办法由写进标识的那一方随标识一起留在上下文里：解析层、`Enter` 与测试支持的 `tenanttest.Enter` 绑上字段时，把日志模块按键解除的函数一并存进上下文，`CrossTenant` 找到它就调用；一个没有经过它们的上下文，logger 上也没有本模块绑的字段可撤。
 
 **跨租户解除的是条件与填列，不是那一列。** 跨租户写下的行照样要属于某个租户：带标记的插入，行里没写租户列的拒绝；带标记的写把租户列写成空串或 NULL 的，以 `ErrNoTenantInContext` 拒绝，写成含空白或控制字符的字面值的，以 `ErrInvalidTenant` 拒绝。那样的行不属于任何租户，此后没有一条受约束的语句够得着它。租户列写成调用方自己给出的表达式不在此列，跨租户本就允许调用方说明那一列变成什么；赋值目标是一段认不出是哪一列的原样 SQL 的，跨租户同样拒绝，因为说不出它写的是不是租户列、写成了什么（见插件在语句上的判定）。
 
@@ -516,6 +516,8 @@ func CrossTenant(ctx context.Context) context.Context
 
 **标识的取值域也在对外接口内**：非空，且不含空白与控制字符，根包的 `IsIdentifier` 是本模块对这一条的唯一陈述，名册的字段判定（`pkg/tenant/catalog/roster.go` 的 `checkField`）也走它：空值在那次调用之前先判一档，只为挑出两种文本，取值域本身仍只有 `IsIdentifier` 一条陈述。按租户取值的模块各自复述这条判据（设置模块的 `ForTenant` 即一处），而不以 import 本模块的方式取用它（[settings](../settings/design-settings.md) 记有那条依赖为何不存在）。两处是否仍是同一条，由使用方自己的测试包 `pkg/settings/settings_test.go` 的 `TestForTenantAgreesWithTheTenantIdentifierDomain` 拿同一张标识写法表逐种写法驱动双方守住。
 
+**测试支持**。`pkg/tenant/tenanttest` 导出 `Enter(t testing.TB, ctx context.Context, id tenant.ID) context.Context`，是给宿主的单元测试用的租户上下文夹具，与认证的 `authntest` 同形（见 [authn](../authn/design-authn.md#身份) 的测试构造口）：测试不装配名册、数据库与配置，也不经注册表，就得到一个 `FromContext` 读得到的租户上下文。写法与名册的 `Enter` 相同：经 `internal/tenantctx` 的 `Bind` 写进标识，以 `tenant_id` 绑上上下文里的 logger，并把撤下的函数留在上下文里，`CrossTenant` 在它上面照常撤下标识与字段。它不读名册，不检查这个租户是否存在、是否被服务；标识本身仍按 `IsIdentifier` 判定，取值域之外的标识经 `t.Fatalf` 使测试失败，交回原来的上下文。上下文里只有标识：种类由 `KindResolver` 作答，状态由名册作答，二者都不在上下文里，调用方因而不必给出。签名里的 `testing.TB` 不是屏障，防线只有依赖测试：同一目录的 `deps_test.go` 对 `pkg` 模块里每个包断言，非测试代码 import `tenanttest` 即失败；宿主是 `go.work` 里的独立模块，不在那条断言的范围内。`Enter` 的签名与行为是公开接口，改动它是破坏性变更。
+
 ## 依赖
 
 根包不 import 本仓的任何模块，接口上只出现标准库与本包自己的类型。**根包不依赖 `pkg/db`**：模型约定是一个只有一项字段与一条标签的结构体，不引用数据库模块的任何类型，`gorm` 这个包名只出现在标签字符串里。这与认证接口包的自我约束形式相同、来源相同：一个只要租户解析、或者只要在自己的模型上带一列的应用，不该因此承受数据库依赖（[ADR-authn-packaging](../../../adr/adr-authn-packaging.md)）：它的 `go.mod` 不含数据库实现所绑的那串第三方库，`go.sum` 与实际下载则会经被 import 包的测试闭包带上它们，只有读整图的操作会看到全部实现所绑的库（[ADR-module-layout](../../../adr/adr-module-layout.md)）。插件与迁移所需的一切留在名册子包里。
@@ -527,6 +529,8 @@ func CrossTenant(ctx context.Context) context.Context
 本人租户读取子包 import 根包、`pkg/authn` 根包、`pkg/core`、`pkg/config`、`pkg/http`、`pkg/log` 与 `pkg/authz` 根包（只取路由声明接口 `authz.Gate`）。它要求 `authn.Memberships` 与 `tenant.Catalog`，两者都由别的模块排他交付，依赖闭包不替宿主挑；在 `Init` 里取用入口模块的路由功能（缺席即 `tenant.ErrNoRouter`）、可选的声明接口与日志，并在装配交付时经 `pkg/authn` 根包的 `authn.Gate` 把路由登记为可代为操作。它只经 `pkg/authn` 根包读身份与成员关系，不 import 认证的任何子包，也不改写身份。方向仍是本功能目录指向认证。
 
 名册子包 import 根包、`pkg/core`、`pkg/config`、`pkg/db`、`pkg/log` 与 `pkg/clock`；最后一个用于启动诊断，以及两个进入方法把标识绑上 logger、或在拒绝时撤下的 `log.WithAttrs` 与 `log.WithoutAttrs`。
+
+测试支持子包 `pkg/tenant/tenanttest` import 根包、`internal/tenantctx` 与 `pkg/log`，`pkg` 内没有非测试代码 import 它（见对外接口的测试支持）。
 
 所有者转移请求、确认与组织删除子包 import 根包、`pkg/authn` 根包、`pkg/authn/provisioning`、`pkg/authz` 根包、`pkg/authz/policy`、`pkg/core`、`pkg/db`、`pkg/log`、`pkg/clock` 与名册子包。它要求数据库、名册的事务写面、策略的事务写面、成员关系与成员关系的写面，并可选地取用租户锁与日志；方向仍是本功能目录指向认证与授权，没有反向 import。
 
@@ -921,7 +925,7 @@ flowchart TD
 ### 接受的代价
 
 - **横跨多个租户的路径用不上过滤。** 只为一个租户做事的后台路径经 `Enter` 进入它，过滤在上面照常生效（见不经请求侧的路径）；横跨多个租户的工作只能整段跨租户、自己带租户列，过滤在那里完全不生效，出错的形态因而是跨租户读写而不是被拦下。
-- **写入侧有两个写入者。** 持有名册功能的代码能经 `Enter` 把任何一个在册且被服务的租户写进上下文，经 `EnterRegistered` 连停用的租户也能，请求路径上的 handler 也能借它们把一条请求换到另一个租户名下；它们不判定调用方能不能代表那个租户（[ADR-tenant-scoping-jobs](../../../adr/adr-tenant-scoping-jobs.md)、[ADR-tenant-suspension-access](../../../adr/adr-tenant-suspension-access.md)）。
+- **生产代码的写入侧有两个写入者。** 持有名册功能的代码能经 `Enter` 把任何一个在册且被服务的租户写进上下文，经 `EnterRegistered` 连停用的租户也能，请求路径上的 handler 也能借它们把一条请求换到另一个租户名下；它们不判定调用方能不能代表那个租户（[ADR-tenant-scoping-jobs](../../../adr/adr-tenant-scoping-jobs.md)、[ADR-tenant-suspension-access](../../../adr/adr-tenant-suspension-access.md)）。
 - **墓碑只增不减，删除不可撤销。** 名册与快照的规模是服务过的租户总量；删除之后标识与名称永久不可用；受约束表里的残留行保留到合规删除，名册的终态不清除它们。判据见 [ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)。
 - **进入的放行读快照。** 另一个副本上刚停用的租户，在本副本下一次读名册之前仍经 `Enter` 进得去，时延与请求侧相同。拒绝则读表作答：另一个副本上刚登记或刚重新启用的租户当即进得去。
 - **快照不放行的每一次进入多一次按主键的读。** 从未登记过的标识每进一次读一次表，一个把请求侧的名字原样交给进入方法的 handler 因而为每一个伪造的标识付一次读；快照落后于表时另加一次整张名册的重读，同一个租户同时到达的多次进入合成一次。那一读另取交付连接池里的一条连接。
@@ -1034,6 +1038,7 @@ flowchart TD
 | 停用期间的单租户工作进入那个租户 | 已实现 | `pkg/tenant/catalog/roster.go` `EnterRegistered`、`enter` |
 | 取值域之外的标识拒绝被绑定 | 已实现 | `pkg/tenant/tenant.go` `ID.Value` |
 | 租户标识作为关联字段绑上 logger，替换与撤下 | 已实现 | `pkg/tenant/resolve/resolve.go` `admit`；`pkg/tenant/catalog/roster.go` `enter`；`internal/tenantctx/tenantctx.go` `Bind`、`WithCrossTenant` |
+| 给宿主测试用的不经名册进入租户 | 已实现 | `pkg/tenant/tenanttest/tenanttest.go` `Enter`；`pkg/tenant/tenanttest/deps_test.go` |
 | 启动诊断：快照规模、状态分布与受守护的端点 | 已实现 | `pkg/tenant/catalog/roster.go` `load`；`pkg/tenant/resolve/resolve.go` `seal` |
 | 写保护与首任管理员建立的宿主接口（`WriteGuard`、`WriteOp`、`Provisioner`） | 已实现 | `pkg/tenant/protection.go` `WriteGuard`、`WriteOp`、`WriteDisable`、`WriteDelete`、`Provisioner` |
 | 哨兵错误 | 已实现 | `pkg/tenant/errors.go` |
