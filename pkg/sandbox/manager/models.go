@@ -106,8 +106,9 @@ type labelRow struct {
 func (labelRow) TableName() string { return labelsTable }
 
 // commandRow is one row of sandbox_commands. Argv and Dir are sealed on write;
-// Timeout and DeclaredTimeout are milliseconds; TTY is NULL when no pseudo
-// terminal was declared; Reason is empty until the command has finished.
+// Timeout and DeclaredTimeout are milliseconds, DeclaredTimeout being
+// declaredNoTimeout for a command that declared NoTimeout; TTY is NULL when no
+// pseudo terminal was declared; Reason is empty until the command has finished.
 type commandRow struct {
 	tenant.Model
 	ID              string  `gorm:"column:id;primaryKey"`
@@ -207,9 +208,14 @@ func newLabelRows(tenantID tenant.ID, sandboxID string, labels map[string]string
 	return rows
 }
 
+// declaredNoTimeout is the declared_timeout of a command that declared
+// NoTimeout, apart from zero, which means no timeout was given.
+const declaredNoTimeout = -1
+
 // newCommandRow builds the row Run inserts: running, attempted and started at
 // the given instant in epoch milliseconds. timeout is the value in force; the
-// spec's own is kept apart for the idempotency comparison.
+// spec's own is kept apart for the idempotency comparison, as
+// declaredNoTimeout when the spec declares NoTimeout.
 func newCommandRow(tenantID tenant.ID, id, sandboxID string, spec sandbox.CommandSpec, timeout time.Duration,
 	at int64,
 ) (commandRow, error) {
@@ -225,6 +231,10 @@ func newCommandRow(tenantID tenant.ID, id, sandboxID string, spec sandbox.Comman
 		}
 		tty = &text
 	}
+	declared := spec.Timeout.Milliseconds()
+	if spec.NoTimeout {
+		declared = declaredNoTimeout
+	}
 	return commandRow{
 		TenantID:        tenantID,
 		ID:              id,
@@ -233,7 +243,7 @@ func newCommandRow(tenantID tenant.ID, id, sandboxID string, spec sandbox.Comman
 		Argv:            argv,
 		Dir:             spec.Dir,
 		Timeout:         timeout.Milliseconds(),
-		DeclaredTimeout: spec.Timeout.Milliseconds(),
+		DeclaredTimeout: declared,
 		Stdin:           spec.Stdin,
 		TTY:             tty,
 		State:           rowCommandRunning,

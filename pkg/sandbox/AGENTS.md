@@ -31,7 +31,10 @@ through.
   constants live in `sandbox.go`. `CommandQuery.IdempotencyKey` narrows
   `Commands` to the one command of the sandbox that holds the key: an empty
   list when none does, never `ErrCommandNotFound`, and the query starts no
-  command.
+  command. `CommandSpec.NoTimeout` runs a command with no time limit whatever
+  `command-timeout` says, without reading that setting; it cannot be combined
+  with a non-zero `Timeout`, and under one idempotency key a run that declares
+  it and one that gives no timeout are different commands.
 - **The image allow-list decision** lives in `images.go`: `NormalizeImage`
   completes a reference, `ParseImagePolicy` parses an allow-list into an
   `ImagePolicy` and `ImagePolicy.Allows` decides a reference. They are the

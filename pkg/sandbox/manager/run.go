@@ -32,7 +32,7 @@ func (m *manager) Run(ctx context.Context, id string, spec sandbox.CommandSpec) 
 	}
 	spec.Timeout = runTimeoutCeil(spec.Timeout)
 	timeout := spec.Timeout
-	if timeout == 0 {
+	if timeout == 0 && !spec.NoTimeout {
 		if timeout, err = m.tunables.commandTimeout(ctx); err != nil {
 			return sandbox.Command{}, fmt.Errorf("%w: reading command-timeout: %w", sandbox.ErrRuntimeUnavailable, err)
 		}
@@ -65,6 +65,8 @@ func validateRunSpec(spec sandbox.CommandSpec) error {
 		return fmt.Errorf("%w: the terminal needs at least one row and one column", sandbox.ErrInvalidRequest)
 	case spec.Timeout < 0:
 		return fmt.Errorf("%w: timeout %s is negative", sandbox.ErrInvalidRequest, spec.Timeout)
+	case spec.NoTimeout && spec.Timeout != 0:
+		return fmt.Errorf("%w: timeout %s is given together with no-timeout", sandbox.ErrInvalidRequest, spec.Timeout)
 	case spec.Dir != "" && !path.IsAbs(spec.Dir):
 		return fmt.Errorf("%w: dir is not an absolute path", sandbox.ErrInvalidRequest)
 	}

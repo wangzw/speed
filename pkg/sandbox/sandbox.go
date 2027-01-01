@@ -217,8 +217,12 @@ type CommandSpec struct {
 	Dir string
 	// Env is handed only to this command's process and is not stored.
 	Env map[string]string
-	// Timeout zero takes the command-timeout setting.
+	// Timeout zero takes the command-timeout setting, unless NoTimeout is true.
 	Timeout time.Duration
+	// NoTimeout true runs the command with no time limit, whatever
+	// command-timeout says, and the setting is not read; Timeout must then be
+	// zero, or Run answers ErrInvalidRequest.
+	NoTimeout bool
 	// Stdin true makes the command's standard input an open pipe, written
 	// through WriteInput and closed explicitly. False connects it to the null
 	// device.

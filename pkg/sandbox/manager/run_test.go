@@ -167,17 +167,19 @@ func TestRunValidatesSpec(t *testing.T) {
 		h.seedSandbox(t, "acme", runSandboxID, rowStateRunning)
 		ctx := h.database.enter(t, "acme")
 		cases := map[string]sandbox.CommandSpec{
-			"empty argv":      {},
-			"zero rows":       {Argv: []string{"true"}, TTY: &sandbox.TerminalSize{Cols: 80}},
-			"zero cols":       {Argv: []string{"true"}, TTY: &sandbox.TerminalSize{Rows: 24}},
-			"negative":        {Argv: []string{"true"}, Timeout: -time.Second},
-			"relative dir":    {Argv: []string{"true"}, Dir: "work"},
-			"empty env name":  {Argv: []string{"true"}, Env: map[string]string{"": "x"}},
-			"env name with =": {Argv: []string{"true"}, Env: map[string]string{"A=B": "x"}},
-			"empty program":   {Argv: []string{""}},
-			"NUL in argv":     {Argv: []string{"true", "a\x00b"}},
-			"NUL in dir":      {Argv: []string{"true"}, Dir: "/a\x00b"},
-			"NUL in env":      {Argv: []string{"true"}, Env: map[string]string{"A": "a\x00b"}},
+			"empty argv":             {},
+			"zero rows":              {Argv: []string{"true"}, TTY: &sandbox.TerminalSize{Cols: 80}},
+			"zero cols":              {Argv: []string{"true"}, TTY: &sandbox.TerminalSize{Rows: 24}},
+			"negative":               {Argv: []string{"true"}, Timeout: -time.Second},
+			"negative, no limit":     {Argv: []string{"true"}, Timeout: -time.Second, NoTimeout: true},
+			"no limit and a timeout": {Argv: []string{"true"}, Timeout: time.Second, NoTimeout: true},
+			"relative dir":           {Argv: []string{"true"}, Dir: "work"},
+			"empty env name":         {Argv: []string{"true"}, Env: map[string]string{"": "x"}},
+			"env name with =":        {Argv: []string{"true"}, Env: map[string]string{"A=B": "x"}},
+			"empty program":          {Argv: []string{""}},
+			"NUL in argv":            {Argv: []string{"true", "a\x00b"}},
+			"NUL in dir":             {Argv: []string{"true"}, Dir: "/a\x00b"},
+			"NUL in env":             {Argv: []string{"true"}, Env: map[string]string{"A": "a\x00b"}},
 		}
 		for name, spec := range cases {
 			t.Run(name, func(t *testing.T) {
@@ -379,6 +381,102 @@ func TestRunDefaultTimeout(t *testing.T) {
 		}
 		if n := len(h.caller.callsMade()); n != 1 {
 			t.Errorf("%d supervisor calls, want one", n)
+		}
+	})
+}
+
+// TestRunNoTimeoutIgnoresCommandTimeout checks that a command declaring no
+// time limit runs with none even when command-timeout is set: the command, its
+// row and the request to the supervisor all carry zero, and the row records
+// the declaration as -1.
+func TestRunNoTimeoutIgnoresCommandTimeout(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newRunHarness(t, e)
+		h.seedSandbox(t, "acme", runSandboxID, rowStateRunning)
+		ctx := h.database.enter(t, "acme")
+		if h.tunables.CommandTimeout == 0 {
+			t.Fatal("the harness's command-timeout is zero, so the case cannot tell the setting apart")
+		}
+		cmd, err := h.m.Run(ctx, runSandboxID, sandbox.CommandSpec{Argv: []string{"true"}, NoTimeout: true})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if cmd.Timeout != 0 {
+			t.Errorf("command timeout = %s, want 0, no limit", cmd.Timeout)
+		}
+		rows := h.commands(t, runSandboxID)
+		if len(rows) != 1 || rows[0].Timeout != 0 || rows[0].DeclaredTimeout != -1 {
+			t.Fatalf("rows = %+v, want one with timeout 0 and declared timeout -1", rows)
+		}
+		calls := h.caller.callsMade()
+		if len(calls) != 1 {
+			t.Fatalf("%d supervisor calls, want one", len(calls))
+		}
+		if req := runRequestSent(t, calls[0].Sent); req.Timeout != 0 {
+			t.Errorf("header timeout = %s, want 0", req.Timeout)
+		}
+	})
+}
+
+// TestRunNoTimeoutSkipsTheSettingRead checks that a command declaring no time
+// limit runs when command-timeout cannot be read, since it does not need it.
+func TestRunNoTimeoutSkipsTheSettingRead(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newRunHarness(t, e)
+		h.seedSandbox(t, "acme", runSandboxID, rowStateRunning)
+		ctx := h.database.enter(t, "acme")
+		h.tunables.CommandTimeoutErr = errors.New("settings unreadable")
+		cmd, err := h.m.Run(ctx, runSandboxID, sandbox.CommandSpec{Argv: []string{"true"}, NoTimeout: true})
+		if err != nil {
+			t.Fatalf("Run with an unreadable command-timeout: %v", err)
+		}
+		if cmd.Timeout != 0 {
+			t.Errorf("command timeout = %s, want 0", cmd.Timeout)
+		}
+		if n := len(h.commands(t, runSandboxID)); n != 1 {
+			t.Errorf("%d command rows, want one", n)
+		}
+		if n := len(h.caller.callsMade()); n != 1 {
+			t.Errorf("%d supervisor calls, want one", n)
+		}
+	})
+}
+
+// TestRunIdempotentTellsNoTimeoutApart checks that under one idempotency key
+// a run declaring no time limit and one declaring none at all are different
+// commands, even when command-timeout is zero and both would run unlimited,
+// while two runs both declaring no limit are the same command.
+func TestRunIdempotentTellsNoTimeoutApart(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		h := newRunHarness(t, e)
+		h.seedSandbox(t, "acme", runSandboxID, rowStateRunning)
+		ctx := h.database.enter(t, "acme")
+		h.tunables.CommandTimeout = 0
+		unlimited := sandbox.CommandSpec{IdempotencyKey: "unlimited", Argv: []string{"sleep", "9"}, NoTimeout: true}
+		first, err := h.m.Run(ctx, runSandboxID, unlimited)
+		if err != nil {
+			t.Fatalf("first Run: %v", err)
+		}
+		if again, againErr := h.m.Run(ctx, runSandboxID, unlimited); againErr != nil || again.ID != first.ID {
+			t.Errorf("repeat Run = %q, %v; want %q", again.ID, againErr, first.ID)
+		}
+		undeclared := unlimited
+		undeclared.NoTimeout = false
+		if _, err = h.m.Run(ctx, runSandboxID, undeclared); !errors.Is(err, sandbox.ErrIdempotencyConflict) {
+			t.Errorf("the same key without NoTimeout: err = %v, want ErrIdempotencyConflict", err)
+		}
+
+		undeclared.IdempotencyKey = "default"
+		if _, err = h.m.Run(ctx, runSandboxID, undeclared); err != nil {
+			t.Fatalf("Run without NoTimeout: %v", err)
+		}
+		declared := undeclared
+		declared.NoTimeout = true
+		if _, err = h.m.Run(ctx, runSandboxID, declared); !errors.Is(err, sandbox.ErrIdempotencyConflict) {
+			t.Errorf("the same key with NoTimeout: err = %v, want ErrIdempotencyConflict", err)
+		}
+		if n := len(h.commands(t, runSandboxID)); n != 2 {
+			t.Errorf("%d command rows, want two", n)
 		}
 	})
 }

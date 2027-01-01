@@ -57,7 +57,7 @@ file records what a contributor to the package needs and does not restate it.
 | `calls_dispatch.go` | `dispatchCall`: the answer to one outbound request |
 | `calls_task.go` | `newCallsServer` and the `serve-calls` task: `callsTasks`, `callsConn`, `maxInFlightCalls` |
 | `refresh.go` | `newCommandRefresher` |
-| `run.go` | the `Run` method |
+| `run.go` | the `Run` method; a spec with `NoTimeout` skips the `command-timeout` read and is stored with `declared_timeout` -1 (`declaredNoTimeout` in `models.go`) so the same-key comparison tells it from a spec without a timeout |
 | `command_query.go` | the `Command` and `Commands` methods; `Commands` with an idempotency key reads and refreshes only the key's holder |
 | `control.go` | the `Cancel`, `Resize` and `DiscardOutput` methods |
 | `io_target.go` | the lookup of a command or sandbox row for the I/O methods |

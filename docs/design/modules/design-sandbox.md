@@ -195,7 +195,9 @@ type CommandSpec struct {
     Argv           []string
     Dir            string            // 工作目录，空即镜像的工作目录
     Env            map[string]string // 只交给这条命令的进程，不落库
-    Timeout        time.Duration     // 零取设置 command-timeout
+    Timeout        time.Duration     // 零取设置 command-timeout，声明了 NoTimeout 时除外
+    // NoTimeout 为真时命令不限时，不读 command-timeout；此时 Timeout 须为零。
+    NoTimeout bool
     // Stdin 为真时命令的标准输入是一条开着的管道，经 WriteInput 写入、显式
     // 关闭。为假时标准输入接空设备。
     Stdin bool
@@ -432,7 +434,7 @@ var (
 - `Resume` 对 `suspended` 的沙箱先按当前的配置重新校验存下的声明：镜像仍在允许清单内，`allow-root` 仍容得下它的运行身份，声明了 `Isolated` 时后端仍兑现隔离；不过即以创建时相应的哨兵拒绝，行不变（REQ-sandbox-077）。挂载源是否仍然声明由后端在 `Ensure` 时判定。对 `running` 的沙箱不做这一步，配置的改动不打断运行中的沙箱。随后占用名额、把行置为 `running`，再经 `Runtime.Ensure` 使计算实例运行，并把它交回的发布地址写到行上。对 `running` 的沙箱只执行 `Runtime.Ensure` 并刷新发布地址，`Ensure` 失败时返回错误而不改变沙箱的状态。每次恢复之后发布地址都可能与上一次不同，调用方须重新读取。到上限时答 `ErrQuotaExceeded` 或 `ErrCapacityExceeded`，行不变（REQ-sandbox-016、REQ-sandbox-017）。
 - `Destroy` 把行置为墓碑、归还它占着的名额、把其下运行中的命令记为 `destroyed`，再经 `Runtime.Remove` 删除计算实例与记录目录。对本租户看不见的沙箱，即未知、他人租户与已销毁的，一律成功返回，不答 `ErrSandboxNotFound`；已销毁而上一次没有删除成功的，再调一次 `Runtime.Remove`。
 - `Suspend`、`Resume` 与对已有沙箱执行恢复的 `Create` 在另一次操作正占有这个沙箱时答 `ErrSandboxBusy`（见“占有”）；`Destroy` 不等，直接接管。计算实例里还没有本进程带的那一份监督程序时，要调用监督程序的方法先取得占有把它放进去，此时也可能答 `ErrSandboxBusy`；`Command` 与 `Commands` 例外，取不到占有即按问不通处理，交回存下的行。
-- `Run` 要求沙箱为 `running`，否则答 `ErrStateConflict`；落一行 `running` 的命令记录，经 `Runtime.Exec` 让监督程序启动命令，随即返回，不等命令结束（REQ-sandbox-030、REQ-sandbox-031）。`Argv` 为空，`TTY` 的行数或列数为零，`Timeout` 为负，`Dir` 非空而不是绝对路径，或 `Env` 的键为空或含 `=`，答 `ErrInvalidRequest`。命令的环境由镜像的环境、`Declaration.Env`、`CommandSpec.Env` 依次覆盖而成；`Argv` 的首项不含斜杠时按这份环境里的 `PATH` 查找。`Stdin` 与 `TTY` 都不声明时，命令的标准输入接空设备，不分配终端。带幂等键而该键已被这个沙箱的一条命令占用时，命令相同即交回那条命令，命令在这个键之下至多启动一次（见“启动的幂等”）（REQ-sandbox-032），命令不同答 `ErrIdempotencyConflict`；是否相同按 `Argv`、`Dir`、`Timeout`、`Stdin`、`TTY` 与 `NoOutput` 逐项与存下的内容比较，`Timeout` 取声明的原值，`Env` 不参与。命令行已落库而此后的步骤失败时，带着标识的 `Command` 与错误一并返回，调用方凭标识查询或取消它（REQ-sandbox-033）。
+- `Run` 要求沙箱为 `running`，否则答 `ErrStateConflict`；落一行 `running` 的命令记录，经 `Runtime.Exec` 让监督程序启动命令，随即返回，不等命令结束（REQ-sandbox-030、REQ-sandbox-031）。`Argv` 为空，`TTY` 的行数或列数为零，`Timeout` 为负，`NoTimeout` 为真而 `Timeout` 非零，`Dir` 非空而不是绝对路径，或 `Env` 的键为空或含 `=`，答 `ErrInvalidRequest`。声明了 `NoTimeout` 的命令不限时：不读 `command-timeout`，取定的超时是 0，`Command.Timeout` 与发给监督程序的超时都是 0。命令的环境由镜像的环境、`Declaration.Env`、`CommandSpec.Env` 依次覆盖而成；`Argv` 的首项不含斜杠时按这份环境里的 `PATH` 查找。`Stdin` 与 `TTY` 都不声明时，命令的标准输入接空设备，不分配终端。带幂等键而该键已被这个沙箱的一条命令占用时，命令相同即交回那条命令，命令在这个键之下至多启动一次（见“启动的幂等”）（REQ-sandbox-032），命令不同答 `ErrIdempotencyConflict`；是否相同按 `Argv`、`Dir`、`Timeout`、`NoTimeout`、`Stdin`、`TTY` 与 `NoOutput` 逐项与存下的内容比较，`Timeout` 取声明的原值，没有给出超时与声明 `NoTimeout` 是不同的命令，`Env` 不参与。命令行已落库而此后的步骤失败时，带着标识的 `Command` 与错误一并返回，调用方凭标识查询或取消它（REQ-sandbox-033）。
 - `Command` 返回命令的记录；行仍是 `running` 而所属沙箱也是 `running` 时，先向监督程序问一次状态，命令已结束即更新行再返回。问不通时照样交回存下的行，不因此失败。
 - `Commands` 返回该沙箱的命令（REQ-sandbox-042），按标识升序，即落行的次序，`State` 非空时只含该状态的，`Limit` 与 `After` 的规则同 `List`。沙箱为 `running` 时先向监督程序问一次其中 `running` 的命令的状态，已结束的先落库，再按 `State` 取页交回；问不通时照样交回存下的行。`IdempotencyKey` 非空时只含这个沙箱里持有该键的那一条命令（REQ-sandbox-093）：没有命令持有它时交回空列表，不答 `ErrCommandNotFound`；它与 `State`、`Limit`、`After` 同时生效；沙箱为 `running` 时只问持有该键的那一条，它不在运行即不问监督程序。这个查询从不启动命令，也不落行。
 - `WriteInput` 把字节写进一条运行中的命令的标准输入，写完才返回；命令不读取时它阻塞到 `ctx` 结束。`r` 为 nil 而 `closeAfter` 为假时不做任何事。`r` 中途出错或 `ctx` 结束时标准输入不关闭，命令不会把半份输入当作完整的。命令既没有声明 `Stdin` 也没有声明 `TTY`、标准输入已关闭或命令已结束时答 `ErrStateConflict`。声明了 `TTY` 的命令上 `closeAfter` 为真答 `ErrInvalidRequest`：终端上的输入由调用方写入终端的文件结束字符来结束。
@@ -509,7 +511,7 @@ const (
 | `default-cpu-millis` | 声明里没有给出 CPU 上限时取的值 | 整数 | 0 | 不为负；0 即不设上限 | 创建时，落在沙箱行上 |
 | `default-memory-bytes` | 声明里没有给出内存上限时取的值 | 整数 | 0 | 不为负；0 即不设上限 | 创建时，落在沙箱行上 |
 | `default-pids` | 声明里没有给出进程数上限时取的值 | 整数 | 1024 | 0 或不小于 16；0 即不设上限 | 创建时，落在沙箱行上 |
-| `command-timeout` | 命令没有给出超时时取的值 | 时长 | 0 | 不为负；0 即不限 | 命令启动时 |
+| `command-timeout` | 命令没有给出超时、也没有声明 `NoTimeout` 时取的值 | 时长 | 0 | 不为负；0 即不限 | 命令启动时 |
 | `cancel-grace` | 请求结束与强制结束之间、首进程退出后等待会话里其余进程的宽限 | 时长 | `10s` | `1s` 到 `5m` | 命令启动时 |
 | `record-limit` | 一个沙箱里各条命令没有读走的输出合计的上限 | 整数 | 1 GiB | 不小于 16 MiB | 命令启动时 |
 | `file-limit` | `WriteFile` 与 `ReadFile` 的文件大小上限 | 整数 | 16 MiB | 必须为正 | 每次读写文件 |
@@ -724,7 +726,7 @@ sequenceDiagram
 | `tenant_id`、`sandbox_id` | 所属租户与沙箱 |
 | `idempotency_key` | 调用方给的幂等键，可空 |
 | `argv`、`dir` | 命令行与工作目录，以 [db](design-db.md) 的字段级加密落库，`argv` 落库前编码为文本 |
-| `timeout`、`declared_timeout` | 取定之后的超时与声明的原值，`declared_timeout` 只用于判定同键的命令是否相同 |
+| `timeout`、`declared_timeout` | 取定之后的超时与声明的原值，`declared_timeout` 只用于判定同键的命令是否相同；声明了 `NoTimeout` 的命令 `declared_timeout` 记 -1，与没有给出超时的 0 区分 |
 | `stdin`、`tty` | 是否声明了标准输入，以及伪终端声明时的尺寸，未声明伪终端时为空 |
 | `state` | `running`／`finished` 的闭集 |
 | `reason` | 结束原因，`finished` 时有值 |
@@ -1105,7 +1107,7 @@ RowsAffected == 0 → 该范围到上限
 | 数据库模块没有配置字段级加密的密钥 | `sandbox.manager` 在 `Start` 做一次加解密的往返自检，不过即以包裹 `ErrInvalidConfig` 的错误终止启动 |
 | 对监督程序的一次短调用超过 `exec-timeout`，或它的应答超限、不合格式 | `ErrRuntimeUnavailable`；对账里只影响那一个沙箱 |
 | 缺配置项或配置跑不起来 | `ErrInvalidConfig`，启动失败，错误点名缺的是哪一项 |
-| 读取并发上限、资源上限的缺省值或 `command-timeout` 失败，或取值越出取值域 | 那次创建、恢复或执行答 `ErrRuntimeUnavailable`：这些设置的缺省是不设上限，读不出时不当作不限 |
+| 读取并发上限、资源上限的缺省值或 `command-timeout` 失败，或取值越出取值域 | 那次创建、恢复或执行答 `ErrRuntimeUnavailable`：这些设置的缺省是不设上限，读不出时不当作不限；声明了 `NoTimeout` 的执行不读 `command-timeout`，不受它影响 |
 | 读取其余设置失败或取值越出取值域 | 取声明默认值，记一行 `Error`，该次调用照常进行 |
 
 失败的 `Create` 不留下沙箱，再调即一次新的创建。进程在落行之后、`Ensure` 返回之前退出时沙箱留下：带幂等键再调 `Create` 即取回它，不带键的经 `List` 找到。`Destroy`、`Suspend`、`Resume` 与 `Cancel` 都幂等，带幂等键的 `Run` 同样幂等。
