@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 )
@@ -32,6 +34,15 @@ func TestARefusedCommitLeavesTheConnectionOutsideTheTransaction(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close(observer) })
 	dbsuite.RefusedCommit(t, capability.DB(), observer)
+}
+
+// TestCanceledBeforeCommitOnTheDeliveredHandle checks that a write canceled inside GORM's default
+// transaction reports the cancellation on the handle this engine's module delivers and is not
+// logged as a failed statement.
+func TestCanceledBeforeCommitOnTheDeliveredHandle(t *testing.T) {
+	capability := deliver(t, filepath.Join(t.TempDir(), "canceled.db"))
+	dbsuite.CanceledBeforeCommit(t, capability.DB(), coretest.Scale(3*time.Second))
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 0)
 }
 
 // TestACommitRefusedForTheLockLeavesTheConnectionOutsideTheTransaction runs the case over the other
