@@ -83,9 +83,9 @@ describe('the boot theme', () => {
 
   it('hands the assembly the shipped preset shelf and the resolved boot preset', () => {
     installStorageDouble()
-    const options = demoThemeOptions('classic')
+    const options = demoThemeOptions('ascii')
     expect(options.presets).toBe(themePresets)
-    expect(options.defaultPreset).toBe('classic')
+    expect(options.defaultPreset).toBe('ascii')
   })
 
   it('wires the deployment shell layout and preset into the app it assembles', async () => {

@@ -36,12 +36,12 @@ describe('the theme preset choice', () => {
   it('prefers the stored choice over the deployment default', () => {
     const entries = installStorageDouble()
     entries.set(THEME_PRESET_STORAGE_KEY, 'glass')
-    expect(initialThemePreset('classic')).toBe('glass')
+    expect(initialThemePreset('ascii')).toBe('glass')
   })
 
   it('uses the deployment default when the device stored nothing', () => {
     installStorageDouble()
-    expect(initialThemePreset('classic')).toBe('classic')
+    expect(initialThemePreset('ascii')).toBe('ascii')
   })
 
   it('starts on the default preset when neither names one', () => {
@@ -53,7 +53,7 @@ describe('the theme preset choice', () => {
     const entries = installStorageDouble()
     entries.set(THEME_PRESET_STORAGE_KEY, 'sepia')
     expect(readStoredThemePreset()).toBeNull()
-    expect(initialThemePreset('modern')).toBe('modern')
+    expect(initialThemePreset('ascii')).toBe('ascii')
     expect(initialThemePreset()).toBe('default')
   })
 
@@ -92,6 +92,6 @@ describe('the theme preset choice', () => {
     })
     expect(readStoredThemePreset()).toBeNull()
     expect(() => persistThemePreset('glass')).not.toThrow()
-    expect(initialThemePreset('classic')).toBe('classic')
+    expect(initialThemePreset('ascii')).toBe('ascii')
   })
 })

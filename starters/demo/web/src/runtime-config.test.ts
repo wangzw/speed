@@ -122,8 +122,8 @@ describe('loadRuntimeConfig', () => {
     await expect(loadRuntimeConfig()).resolves.toEqual({ shellLayout: 'sidebar' })
     vi.unstubAllGlobals()
 
-    stubFetch({ ok: true, json: async () => ({ themePreset: 'compact' }) })
-    await expect(loadRuntimeConfig()).resolves.toEqual({ themePreset: 'compact' })
+    stubFetch({ ok: true, json: async () => ({ themePreset: 'ascii' }) })
+    await expect(loadRuntimeConfig()).resolves.toEqual({ themePreset: 'ascii' })
     vi.unstubAllGlobals()
 
     stubFetch({ ok: true, json: async () => ({ apiOrigin: '' }) })
