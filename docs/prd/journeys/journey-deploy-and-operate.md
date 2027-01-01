@@ -110,4 +110,4 @@ flowchart TD
 
 ## 端到端测试
 
-未实现。既有用例 `starters/demo/web/e2e/specs/journey-deploy-and-operate.spec.ts` 仍以 seed 写入的邮箱登录，与 REQ-deployment-007 规定的用户名登录不一致。
+`starters/demo/web/e2e/specs/journey-deploy-and-operate.spec.ts` `deploy-and-operate: a deployment serves, seeds, and refuses an unproved operator write`（覆盖步骤 4 至 11，seed 与 serve 由测试夹具直接运行二进制，运营者按 seed 写入的用户名登录；镜像构建、容器入口缺少机密时拒绝启动、重启后 seed 逐项跳过与终止信号的排空不在该用例内驱动）

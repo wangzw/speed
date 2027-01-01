@@ -89,7 +89,7 @@
 
 - **验收**：以不持任何组织管理页权限的成员导航到区域根与任一子路径，落在租户首页；页面不出现组织管理页面标题、区域侧栏或页面内容，也没有重定向说明。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the administrator invites, governs and switches the organization`
 
 ### REQ-tenant-admin-006
 
@@ -97,7 +97,7 @@
 
 - **验收**：在个人租户与 `system` 租户中，入口与卡片都不出现；直达区域根与任一子路径都落在当前租户首页，页面不出现组织管理内容。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the administrator invites, governs and switches the organization`；`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the system tenant shows no entry and every direct visit returns home`
 
 ### REQ-tenant-admin-007
 
@@ -153,7 +153,7 @@
 
 - **验收**：停用一个已验证邮箱域的提供方后，该域的登录发现不再返回它；重新启用后再次返回；其他租户的提供方不受影响。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the organization registers, verifies, disables and removes an SSO provider`
 
 ### REQ-tenant-admin-014
 
@@ -161,7 +161,7 @@
 
 - **验收**：删除后该提供方不再出现在列表中，其邮箱域不再参与登录发现，其他提供方对这些域名的验证状态不变；其他租户的提供方不受影响。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the organization registers, verifies, disables and removes an SSO provider`
 
 ### REQ-tenant-admin-015
 
@@ -328,7 +328,7 @@
 系统必须拒绝经组织管理面授予任何非治理权限，即使调用者在当前租户持有该权限。
 
 - **验收**：调用者持有某项非治理权限时，把该权限授予当前租户的角色被拒绝，角色授权不变。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-tenant-admin-036
@@ -336,7 +336,7 @@
 系统必须拒绝经组织管理面把当前租户的非成员账户绑定到任何角色。
 
 - **验收**：对非成员账户发起绑定被拒绝，绑定列表不变；该账户成为当前租户成员后，同一绑定可以成功。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-tenant-admin-037
@@ -344,7 +344,7 @@
 经组织管理面，`system` 租户必须是不可管理的：系统必须拒绝在该租户上执行任何租户管理写入。组织管理面在该租户的入口、首页卡片与直达回退见 REQ-tenant-admin-006。
 
 - **验收**：以在 `system` 持有 `tenant-admin` 的账户发起任一租户管理写入都被拒绝；`system` 的角色、授权与绑定都不变。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-tenant-admin-038
@@ -352,7 +352,7 @@
 系统必须拒绝一个经组织管理面发起的请求，当它点名的租户与请求所解析出的当前租户不同时，即使调用方在点名的租户持有租户管理员权限。
 
 - **验收**：当前租户为 A、请求点名 B 时，任一租户管理读写都被拒绝；把当前租户切换为 B 后，同一请求被受理；被拒绝时 B 的角色、授权、绑定与设置都不变。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-tenant-admin-039
@@ -408,7 +408,7 @@
 个人租户的租户管理写入必须在服务端被拒绝，即使调用方绕过界面直接发起写入；个人租户的 `tenant-admin` 不因此获得任何治理集之外的权限。
 
 - **验收**：以在个人租户持有 `tenant-admin` 的账户直接发起任一租户管理写入，均被拒绝，个人租户的角色、授权、绑定与设置都不变；个人租户的 `tenant-admin` 授权集保持为治理集内的允许子集。
-- **状态**：未实现
+- **状态**：已实现
 - **端到端测试**：未实现
 
 ### REQ-tenant-admin-045

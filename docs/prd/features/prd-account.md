@@ -73,8 +73,8 @@
 系统必须允许账户持有人把颜色模式保存为本人偏好；保存后界面按该颜色模式呈现。
 
 - **验收**：选择深色、浅色或跟随设备并保存后，重新读取账户资料得到该颜色模式，界面按它呈现；换用另一设备进入后仍按保存的颜色模式呈现。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the color mode applies at once, follows the device and survives a reload`；`personalize-interface: another device shows the account color mode in the admin area after sign-in`
 
 ### REQ-account-034
 
@@ -150,7 +150,7 @@
 
 ### REQ-account-038
 
-系统必须拒绝格式不合或被其他账户占用的用户名。格式规则为：先做 NFKC（[REF-unicode-uax15](../../references.md)）再转小写，长度为 3 到 64 个字符且只含 `[a-z0-9._-]`，首字符为字母或数字，不以 `static.` 起头，且不是 UUID 格式；该字符集在 URL 路径中无需转义。用户名当前不出现在任何 URL 中，这条格式规则保证把它放入 URL 路径时不需要任何转义。占用是独立的冲突结果，与格式拒绝可区分。
+系统必须拒绝格式不合或被其他账户占用的用户名。格式规则为：先做 NFKC（[REF-unicode-uax15](../../references.md)）再转小写，长度为 3 到 63 个字符且只含 `[a-z0-9-]`，首字符为字母或数字，不以 `static.` 起头，且不是 UUID 格式；该字符集在 URL 路径中无需转义。用户名当前不出现在任何 URL 中，这条格式规则保证把它放入 URL 路径时不需要任何转义。占用是独立的冲突结果，与格式拒绝可区分。
 
 - **验收**：提交已被其他账户占用的用户名得到冲突提示，列表不变；提交规范化后不符合上述格式的用户名被拒绝；两种结果在界面上可区分。
 - **状态**：已实现
@@ -378,7 +378,7 @@
 
 - **验收**：输入错误的当前口令后，账户页出现本节说明，文案不点名“口令不正确”一类成因，也不出现登录面点名邮箱、手机号或验证码的句子。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-account-security-hardening.spec.ts` `account-security-hardening: an account enrols two factors, ends another device and changes its password through a step-up`（错误当前口令显示本节自己的 password.currentRejected 说明）
 
 ### REQ-account-026
 

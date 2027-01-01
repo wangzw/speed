@@ -354,8 +354,8 @@
 创建用户账户时必须填写显示名与一个合法用户名；缺少用户名或用户名不合法时不可提交。
 
 - **验收**：用户账户只填显示名时新建动作被禁用；填入不合法或保留的用户名时提交被拒绝；补齐一个合法用户名后可提交并创建成功，建立后的账户带有该用户名作登录标识。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-enterprise-sso-onboarding.spec.ts` `enterprise-sso-onboarding: an operator connects an OIDC provider and an employee signs in with the work email`（覆盖只填显示名时提交禁用、补齐用户名后可提交、创建后列表行带该用户名；不合法与保留用户名的拒绝由组件用例覆盖）
 
 ### REQ-platform-admin-065
 
@@ -459,7 +459,7 @@
 
 - **验收**：以带未证明邮箱的运营者执行登记租户、发起所有权转移请求、删除组织、改状态等人类写，均被拒并显示先验证邮箱的说明；打开加强认证并完成后重试，仍被同一说明拒绝。以没有任何邮箱的运营者改写一项设置，写入成功，不出现先验证邮箱的说明。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-first-run.spec.ts` `operator-first-run: the operator proves the email and lands the first settings write`（仅覆盖带未证明邮箱的运营者改写设置被拒并指引验证邮箱、验证后写入成功；登记租户等其余人类写、加强认证后仍被拒与无邮箱运营者的写入未由 e2e 驱动）
 
 ### REQ-platform-admin-123
 

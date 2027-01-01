@@ -45,7 +45,7 @@
 
 - **验收**：停用后名册中该租户状态为停用，仍可按名称读取到它，名称与停用前相同。重新启用后状态为启用。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: the operator deletes a tenant and its name cannot be reused`（覆盖停用后开关为关、重新启用后为开；名称不变由名册行按名称定位体现）
 
 ### REQ-tenancy-004
 
@@ -101,7 +101,7 @@
 
 - **验收**：移除后，该账户带着这个租户的业务请求得到与非成员相同的不可访问结果，成员列表不再包含它。移除一个本就不是成员的账户不改变任何状态。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: the tool loses access with the user's`（覆盖成员被移除后其带该组织的请求得到与不存在的组织相同的 404；成员列表不再包含它、移除本就不是成员的账户不在该用例内驱动）
 
 ### REQ-tenancy-011
 
@@ -117,7 +117,7 @@
 
 - **验收**：对已有未过期待接受邀请的地址签发被拒绝为冲突，邀请列表不新增待接受邀请；两个并发的签发只成功一个。旧邀请已过期时签发成功，旧行仍为已过期而不是已撤销，新链接是唯一可接受的链接。邀请列表里该地址最多一条未过期的待接受邀请。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an operator invites an address and the invitee joins the tenant`（覆盖重复签发被拒绝为冲突且列表只有一条待接受邀请；并发签发与过期接替不在该用例内驱动）
 
 ### REQ-tenancy-013
 
@@ -157,7 +157,7 @@
 
 - **验收**：以未证明被邀请地址的账户接受被拒绝，不产生成员关系，邀请保持待接受；以一个证明过不同地址的账户接受同样被拒绝；以已证明被邀请地址的账户接受，成员关系落在该账户上。被邀请地址可以只是该账户的已证明联系邮箱，不需要是登录标识。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an account that proves a different address cannot accept the invitation`；`starters/demo/web/e2e/specs/journey-invitation-to-tenant.spec.ts` `invitation-to-tenant: an operator invites an address and the invitee joins the tenant`（覆盖未证明被邀请地址的账户被拒绝且不产生成员关系、已证明该地址的账户接受后成员关系落在该账户；被邀请地址不是登录标识的情形不在这些用例内驱动）
 
 ### REQ-tenancy-018
 
@@ -253,7 +253,7 @@
 
 - **验收**：非成员请求该租户的资源页得到 404。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: the tool loses access with the user's`（覆盖失去成员关系后对该组织的资源请求得到 404，且与不存在的组织应答相同）
 
 ### REQ-tenancy-026
 
@@ -285,7 +285,7 @@
 
 - **验收**：已属于一个业务租户的账户在建立时同样拥有个人租户，其在业务租户的成员关系不变；个人租户与业务租户是两个不同的租户。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-enterprise-sso-onboarding.spec.ts` `enterprise-sso-onboarding: a claim-strategy provider opens the account with the asserted username`（覆盖属于业务租户的账户同时拥有个人租户，二者在组织菜单与名册中是两个不同的租户）
 
 ### REQ-tenancy-030
 
@@ -317,7 +317,7 @@
 
 - **验收**：删除一个租户后，以同一名称登记新租户被拒绝，名册不新增租户；已删除的租户仍以已删除的状态存在，不被新租户取代。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: the operator deletes a tenant and its name cannot be reused`
 
 ### REQ-tenancy-047
 
@@ -541,7 +541,7 @@
 
 - **验收**：owner 发起请求后，owner 不变，目标没有新增绑定，目标收到站内通知并能在账户级入口看到待处理请求；目标确认后所有权改变，目标获得 tenant-admin；目标原本不是 tenant-admin 时自动获得；原 owner 仍是该组织的 active 成员，仍持有 tenant-admin 及其余全部角色绑定；请求者已不是所有者时确认得到冲突，所有权不变；目标拒绝或请求到期后所有权不变；转给非成员被拒绝；平台员工可以发起同一请求。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the owner hands the organization to an active member and stays an administrator`；`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: a transfer whose target stopped being an active member is refused with the conflict copy`；`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: the operator transfers a tenant owner through the member selector`（覆盖 owner 与平台员工发起、目标在通知中心收到通知并确认后所有者变为目标、目标获得 tenant-admin、原 owner 仍是成员并保留 tenant-admin、目标不再是 active 成员时发起被拒绝；确认前 owner 不变与目标无新增绑定未断言，请求者已不是所有者时的确认冲突、目标拒绝与请求到期不在这些用例内驱动）
 
 ### REQ-tenancy-066
 
@@ -557,7 +557,7 @@
 
 - **验收**：目标在通知页的待处理转移请求一节看到请求，该节不要求当前组织就是该组织，也不依赖通知派发；确认后所有权改变；拒绝后所有权不变；非目标账户与不存在的请求得到相同的不存在结果；目标已不是 active 成员或账户已停用时确认被拒绝；请求者已不是所有者时确认被拒绝并报告冲突。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the owner hands the organization to an active member and stays an administrator`（覆盖目标在通知页的待处理转移请求一节看到请求并确认，确认后所有权改变；该节不依赖当前组织与通知派发、拒绝、非目标账户、目标不再是 active 成员或账户已停用、请求者已不是所有者的情形不在该用例内驱动）
 
 ### REQ-tenancy-068
 
@@ -581,7 +581,7 @@
 
 - **验收**：owner 发起请求后，目标账户收到一条点名该组织与请求的站内通知；派发失败时请求仍待处理，目标仍能在通知页的待处理转移请求一节看到并处理它。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-tenant-admin.spec.ts` `tenant-admin: the owner hands the organization to an active member and stays an administrator`（覆盖发起后目标收到转移请求的站内通知并显示到期时间；通知点名该组织未断言，派发失败时请求仍可处理不在该用例内驱动）
 
 ### REQ-tenancy-062
 

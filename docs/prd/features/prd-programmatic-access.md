@@ -105,7 +105,7 @@ MCP 端点必须让遵循 MCP 授权规范的客户端程序只凭端点地址�
 
 - **验收**：承接的服务账户属于组织 A 时，以换得的访问令牌调用组织 A 内的操作按该账户的权限判定，进入组织 B 得到与组织 B 不存在相同的结果；宿主无论作出何种决定，换得的访问都落在承接账户所属的组织。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadTokenCarriesTheHostsDecision`
 
 ### REQ-programmatic-access-011
 

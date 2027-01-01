@@ -226,7 +226,7 @@
 
 - **验收**：已登记可发现凭据的用户选择通行密钥登录并在浏览器完成仪式后，登录完成。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-passkey-user-verification.spec.ts` `passkey-user-verification: a user-verifying passkey signs in without a second factor`
 
 ### REQ-signin-025
 

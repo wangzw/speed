@@ -131,7 +131,7 @@
 
 - **验收**：对整数项提交非数字、对有限取值域的项提交域外值、对文本项提交超过上限的文本，保存时都得到该值不合格的提示；重新加载后该键仍是写入前的值。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-audit-export.spec.ts` `audit-export: the file carries the whole filtered set, and a narrowed filter narrows it`（只覆盖域外值一类，非数字与超长文本未覆盖）
 
 ### REQ-platform-config-007
 
@@ -355,7 +355,7 @@
 
 - **验收**：从目录中选择一项权限授予所选角色后，该角色的授权出现该项；直接提交一个目录不持有的权限码时被拒绝并给出说明，该角色的授权不变；授予高危权限时先出现二次确认，取消不发出写入。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-onboards-tenant.spec.ts` `operator-onboards-tenant: an operator registers a tenant, invites its first member, and the member joins`（目录外权限码被拒且授权不变、取消不发出写入未覆盖）
 
 ### REQ-platform-config-028
 

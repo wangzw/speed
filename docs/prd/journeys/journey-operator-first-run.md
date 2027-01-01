@@ -78,4 +78,4 @@ flowchart TD
 
 ## 端到端测试
 
-未实现。既有用例 `starters/demo/web/e2e/specs/journey-operator-first-run.spec.ts` 仍以 seed 写入的邮箱登录，与 REQ-deployment-007 规定的用户名登录不一致。
+`starters/demo/web/e2e/specs/journey-operator-first-run.spec.ts` `operator-first-run: the operator proves the email and lands the first settings write`

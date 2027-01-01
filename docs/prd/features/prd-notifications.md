@@ -157,7 +157,7 @@
 
 - **验收**：收件人有两条未读，一次全部已读返回二且两条的已读时刻被写下。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-member-organization.spec.ts` `member-organization: a member receives, reads and configures notifications`
 
 ### REQ-notifications-039
 

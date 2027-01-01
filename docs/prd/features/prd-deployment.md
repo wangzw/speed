@@ -74,7 +74,7 @@
 
 - **验收**：请求一条带扩展名的未知路径，或一条落在内容寻址子树或静态资源前缀下的未知路径，得到 404，响应正文不是入口文档。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-deploy-and-operate.spec.ts` `deploy-and-operate: a deployment serves, seeds, and refuses an unproved operator write`
 
 ### REQ-deployment-040
 
@@ -122,7 +122,7 @@
 
 - **验收**：首次运行生成的密钥文件，其属主可读可写，同组用户与其他用户既不可读也不可写。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-deploy-and-operate.spec.ts` `deploy-and-operate: a deployment serves, seeds, and refuses an unproved operator write`
 
 ### REQ-deployment-007
 

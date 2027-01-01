@@ -63,9 +63,9 @@
 
 ### REQ-signup-045
 
-用户名必须可安全用作 URL 路径段：经 NFKC（[REF-unicode-uax15](../../references.md)）规范化并转为小写后，长度为 3 到 64 个字符、只含 `[a-z0-9._-]`，首字符为字母或数字，不以静态凭据表的前缀 `static.` 起头，不得为 UUID 格式，并在全部账户间唯一；满足这些规则的用户名放入 URL 路径时不需要转义。
+用户名必须可安全用作 URL 路径段：经 NFKC（[REF-unicode-uax15](../../references.md)）规范化并转为小写后，长度为 3 到 63 个字符、只含 `[a-z0-9-]`，首字符为字母或数字，不以静态凭据表的前缀 `static.` 起头，不得为 UUID 格式，并在全部账户间唯一；满足这些规则的用户名放入 URL 路径时不需要转义。用户名与租户名称共用这一套规则。
 
-- **验收**：提交合形用户名建号后该用户名可用于登录；长度不在 3 到 64 之间、含 `[a-z0-9._-]` 以外的字符、首字符不是字母或数字、以 `static.` 起头或为 UUID 格式的用户名均被拒绝且不建号；合形用户名放入 URL 路径时无需转义。
+- **验收**：提交合形用户名建号后该用户名可用于登录；长度不在 3 到 63 之间、含 `[a-z0-9-]` 以外的字符、首字符不是字母或数字、以 `static.` 起头或为 UUID 格式的用户名均被拒绝且不建号；合形用户名放入 URL 路径时无需转义。
 - **状态**：已实现
 - **端到端测试**：未实现
 
@@ -194,8 +194,8 @@
 首登开户必须在建立账户之前取得一个合法用户名：短信首登开户、社交登录首登开户与企业即时开通三条路径一律适用，用户名判据按 REQ-signup-045 与 REQ-signup-046 的规定；没有取得合法用户名时不得建立账户。企业即时开通的取得方式按 REQ-signup-054 的用户名策略：声明映射时由系统从提供方声明取得，不出现用户名提交步；开户前确认时由当事人在建立账户之前确认或填写。**短信首登开户与社交首登开户的同一步还必须取得一个合法口令**：口令与用户名在同一次提交里给出，判据按账户的口令策略，不合格时不建账户。短信首登的这一步依次取用户名、可选的显示名、口令与确认口令；企业即时开通不取口令。显示名的取得与回退按 REQ-signup-051 的规定。
 
 - **验收**：分别经短信首登、社交首登与企业即时开通发起开户，流程在建立账户之前取得用户名。短信首登与社交首登的账户仅在用户名合法、且在同一提交里给出符合口令策略的口令与确认口令时建立：只提交用户名、只提交用户名与显示名、口令不符合策略或两次口令不一致时均不产生账户；用户名、口令与确认口令都合法时账户建立并立即可以口令登录。企业即时开通在声明映射策略下由系统取得用户名，不出现用户名提交步，映射值缺失、不合规、是保留字或与已用名称冲突时不建账户；在开户前确认策略下，系统在建账前要求确认或填写用户名，未取得合法用户名时不建账户。短信首登的这一步同时接受可选的显示名，显示名的结果按 REQ-signup-051 的验收判定。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-sms-signup-to-password-login.spec.ts` `sms-signup: a phone-code first sign-in becomes a username-and-password login`；`starters/demo/web/e2e/specs/journey-social-sign-in-and-linking.spec.ts` `social-sign-in: the account-opening password signs in under the provider address`；`starters/demo/web/e2e/specs/journey-enterprise-sso-onboarding.spec.ts` `enterprise-sso-onboarding: a just-in-time provider asks for a username before it opens an account`；`starters/demo/web/e2e/specs/journey-enterprise-sso-onboarding.spec.ts` `enterprise-sso-onboarding: a claim-strategy provider opens the account with the asserted username`（短信首登与社交首登只交用户名、只交用户名和显示名、口令不合策略、两次口令不一致时不建账户，这些拒绝分支未断言）
 
 ### REQ-signup-015
 
@@ -355,15 +355,15 @@
 
 - **验收**：口令注册完成后的落点是账户页的邮箱验证节。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-first-registration-to-personal-organization.spec.ts` `first-registration: a new visitor reaches a personal organization, and occupancy is refused`
 
 ### REQ-signup-052
 
 短信首登开户成功后，系统必须把当事人落在租户区首页，当前组织是个人组织；从邀请链接发起的短信首登开户不得导航离开该链接的接受页，账户建立后停留在该页。
 
 - **验收**：经短信首登完成开户后页面落在租户区首页，当前组织是个人组织；从邀请链接发起的短信首登开户完成后仍停留在该邀请的接受页，不发生导航。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-sms-signup-to-password-login.spec.ts` `sms-signup: a phone-code first sign-in becomes a username-and-password login`（落在租户区首页且当前组织是个人组织；邀请链接一支未覆盖）
 
 ### REQ-signup-053
 
