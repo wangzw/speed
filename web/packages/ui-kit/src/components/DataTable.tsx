@@ -319,61 +319,70 @@ function cappedCellTextSx(
   }
 }
 
+/** A single color as a background-image layer. */
+function colorLayer(color: string): string {
+  return `linear-gradient(${color}, ${color})`
+}
+
 /**
- * A pinned cell sticks to the scroll container's right edge and stays
- * opaque, compositing the surface fill over an opaque paper base. On a
- * fine pointer it repeats the row's hover layer above that composite; on
- * the current row it repeats MUI's selected `TableRow` fill and, under any
- * pointer as MUI does, its hovered shade.
+ * A pinned cell sticks to the scroll container's right edge. Over a
+ * container role with a backdrop filter it paints no fill of its own: it
+ * keeps the filter, so what scrolls under is blurred, takes the surface
+ * beneath it, is set off by its start rule alone, and lets its row's hover
+ * and current fills show through. Over any other role, and under reduced
+ * transparency, it paints the role's solid fill, which hides the row's
+ * fills, so it repeats the hover layer on a fine pointer and, on the
+ * current row, MUI's selected `TableRow` fill and, under any pointer as MUI
+ * does, its hovered shade. A header cell lays the header fill over either,
+ * as the header row lays it over the card.
  */
-function pinnedColumnSx(
-  pinned: boolean,
-  header: boolean,
-  current = false,
-): SxProps<Theme> | undefined {
-  if (!pinned) return undefined
-  // Repeated as a gradient layer so it can composite over the opaque base.
-  const surfaceLayer = (theme: Theme): string => {
-    const fill = theme.surface.container.fill
-    return `linear-gradient(${fill}, ${fill})`
-  }
-  const selectedLayers = (theme: Theme, hovered: boolean): string => {
-    const { selectedOpacity, hoverOpacity } = theme.palette.action
-    const fill = theme.alpha(
-      theme.palette.primary.main,
-      hovered ? `${selectedOpacity} + ${hoverOpacity}` : selectedOpacity,
-    )
-    return `linear-gradient(${fill}, ${fill}), ${surfaceLayer(theme)}`
-  }
-  return {
-    position: 'sticky',
-    right: 0,
-    zIndex: header ? 3 : 1,
-    // The opaque base hides what scrolls under; the surface fill alone could be translucent.
-    backgroundColor: (theme) => theme.palette.background.paper,
-    backgroundImage: current
-      ? (theme) => selectedLayers(theme, false)
-      : surfaceLayer,
-    boxShadow: (theme) => `inset 1px 0 0 ${theme.palette.divider}`,
-    ...(header
-      ? {}
-      : current
-        ? {
-            'tr:hover &': {
-              backgroundImage: (theme) => selectedLayers(theme, true),
-            },
-          }
-        : {
-            [POINTER_FINE_HOVER_QUERY]: {
-              // The row's own highlight sits behind this cell's opaque base, so repeat it.
-              'tr:hover &': {
-                backgroundImage: (theme) => {
-                  const hover = theme.palette.action.hover
-                  return `linear-gradient(${hover}, ${hover}), ${surfaceLayer(theme)}`
+function pinnedColumnSx(header: boolean, current: boolean) {
+  return (theme: Theme) => {
+    const role = theme.surface.container
+    const headerLayer = colorLayer(theme.surface.header.fill)
+    const selectedLayer = (hovered: boolean): string => {
+      const { selectedOpacity, hoverOpacity } = theme.palette.action
+      return colorLayer(
+        theme.alpha(
+          theme.palette.primary.main,
+          hovered ? `${selectedOpacity} + ${hoverOpacity}` : selectedOpacity,
+        ),
+      )
+    }
+    const solid = {
+      backgroundColor: role.solidFill ?? role.fill,
+      backgroundImage: header
+        ? headerLayer
+        : current
+          ? selectedLayer(false)
+          : 'none',
+      backdropFilter: 'none',
+      ...(header
+        ? {}
+        : current
+          ? { 'tr:hover &': { backgroundImage: selectedLayer(true) } }
+          : {
+              [POINTER_FINE_HOVER_QUERY]: {
+                'tr:hover &': {
+                  backgroundImage: colorLayer(theme.palette.action.hover),
                 },
               },
-            },
+            }),
+    }
+    return {
+      position: 'sticky' as const,
+      right: 0,
+      zIndex: header ? 3 : 1,
+      boxShadow: `inset 1px 0 0 ${theme.palette.divider}`,
+      ...(role.backdropFilter === undefined
+        ? solid
+        : {
+            backgroundColor: 'transparent',
+            backgroundImage: header ? headerLayer : 'none',
+            backdropFilter: role.backdropFilter,
+            '@media (prefers-reduced-transparency: reduce)': solid,
           }),
+    }
   }
 }
 
@@ -565,12 +574,14 @@ export function DataTable<T>({
                   <TableCell
                     key={column.id}
                     align={column.align}
-                    sx={{
-                      width: column.width,
-                      ...columnVisibilitySx(column.priority),
-                      ...columnCellWrapSx(column.cellWrap),
-                      ...pinnedColumnSx(isPinnedColumn(column), true),
-                    }}
+                    sx={[
+                      {
+                        width: column.width,
+                        ...columnVisibilitySx(column.priority),
+                        ...columnCellWrapSx(column.cellWrap),
+                      },
+                      isPinnedColumn(column) && pinnedColumnSx(true, false),
+                    ]}
                     aria-sort={
                       activeDirection === 'asc'
                         ? 'ascending'
@@ -687,16 +698,15 @@ export function DataTable<T>({
                         key={column.id}
                         align={column.align}
                         title={fullValue}
-                        sx={{
-                          width: column.width,
-                          ...columnVisibilitySx(column.priority),
-                          ...columnCellWrapSx(column.cellWrap),
-                          ...pinnedColumnSx(
-                            isPinnedColumn(column),
-                            false,
-                            current,
-                          ),
-                        }}
+                        sx={[
+                          {
+                            width: column.width,
+                            ...columnVisibilitySx(column.priority),
+                            ...columnCellWrapSx(column.cellWrap),
+                          },
+                          isPinnedColumn(column) &&
+                            pinnedColumnSx(false, current),
+                        ]}
                       >
                         {alignCellContent(column, fullValue === undefined ? (
                           capped ? (

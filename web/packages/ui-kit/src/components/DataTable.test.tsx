@@ -199,6 +199,97 @@ describe('DataTable', () => {
     }
   })
 
+  it('leaves the pinned band clear over a blurring container role, solid over any other, with the header row fill over its header cell', () => {
+    const withActions: readonly DataTableColumn<Member>[] = [
+      ...BASE_COLUMNS,
+      { id: 'actions', header: 'Actions', cell: () => 'open' },
+    ]
+    /** The declarations of the element's own emotion rule, and of its rule under `media`. */
+    const ruleOf = (element: Element, media?: string): string => {
+      const css = emittedStyleText()
+      return Array.from(element.classList)
+        .filter((name) => name.startsWith('css-'))
+        .map((name) => {
+          const selector = `\\.${name}\\{([^}]*)\\}`
+          const pattern =
+            media === undefined
+              ? new RegExp(selector)
+              : new RegExp(`${media.replace(/[()]/g, '\\$&')}\\{${selector}`)
+          return pattern.exec(css)?.[1] ?? ''
+        })
+        .join(';')
+    }
+    const reduced = '@media (prefers-reduced-transparency: reduce)'
+
+    const scrollWidth = vi
+      .spyOn(Element.prototype, 'scrollWidth', 'get')
+      .mockReturnValue(600)
+    const clientWidth = vi
+      .spyOn(Element.prototype, 'clientWidth', 'get')
+      .mockReturnValue(300)
+    const pinnedCells = (container: HTMLElement): readonly HTMLElement[] => {
+      const headers = container.querySelectorAll('thead th')
+      const bodyCells = container.querySelectorAll('tbody tr:first-child td')
+      return [
+        headers[headers.length - 1] as HTMLElement,
+        bodyCells[bodyCells.length - 1] as HTMLElement,
+      ]
+    }
+    try {
+      const blurred = renderWithProviders(
+        <DataTable
+          rows={MEMBERS}
+          columns={withActions}
+          rowKey={keyOf}
+          pinLastColumn
+        />,
+        {
+          projectTokens: {
+            surface: {
+              container: { opacity: 0.4, backdropFilter: 'blur(10px)' },
+              header: { fill: '#E0E4DC' },
+            },
+          },
+        },
+      )
+      const [pinnedHeader, pinnedBody] = pinnedCells(blurred.container)
+      if (pinnedHeader === undefined || pinnedBody === undefined) {
+        throw new Error('the pinned cells are missing')
+      }
+      expect(pinnedBody).toHaveStyle({ position: 'sticky' })
+      for (const cell of [pinnedHeader, pinnedBody]) {
+        expect(cell).toHaveStyle({ backgroundColor: 'rgba(0, 0, 0, 0)' })
+        expect(ruleOf(cell)).toContain('backdrop-filter:blur(10px)')
+        expect(ruleOf(cell, reduced)).toMatch(/background-color:#[0-9A-F]{6}/)
+        expect(ruleOf(cell, reduced)).toContain('backdrop-filter:none')
+      }
+      expect(ruleOf(pinnedHeader)).toContain(
+        'background-image:linear-gradient(#E0E4DC, #E0E4DC)',
+      )
+      expect(ruleOf(pinnedBody)).toContain('background-image:none')
+      blurred.unmount()
+
+      const unblurred = renderWithProviders(
+        <DataTable
+          rows={MEMBERS}
+          columns={withActions}
+          rowKey={keyOf}
+          pinLastColumn
+        />,
+        { projectTokens: { surface: { container: { opacity: 0.4 } } } },
+      )
+      for (const cell of pinnedCells(unblurred.container)) {
+        expect(getComputedStyle(cell).backgroundColor).toMatch(
+          /^rgb\(\d+, \d+, \d+\)$/,
+        )
+        expect(ruleOf(cell)).not.toMatch(/backdrop-filter:blur/)
+      }
+    } finally {
+      scrollWidth.mockRestore()
+      clientWidth.mockRestore()
+    }
+  })
+
   it('applies column alignment and width to cells', () => {
     const utils = renderTable()
     const creditCells = utils.container.querySelectorAll(
