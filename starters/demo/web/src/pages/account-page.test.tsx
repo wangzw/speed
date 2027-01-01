@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react'
 import type { ReactElement, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { chipClasses } from '@mui/material/Chip'
 import { accountUiResources } from '@speed/account-ui'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
@@ -500,6 +501,31 @@ describe('AccountSettingsPage sections', () => {
     expect(
       screen.queryByLabelText(accountEnUS.profile.displayName.label),
     ).toBeNull()
+  })
+
+  it.each([
+    [true, demoEnUS.account.rows.value.passwordSet, chipClasses.colorSuccess],
+    [false, demoEnUS.account.rows.value.passwordUnset, chipClasses.colorDefault],
+  ])('colors the password status chip for password_set %s', async (passwordSet, label, color) => {
+    const fallback = createBackend('data')
+    renderAccount('', {
+      path: ACCOUNT_SECTION_PATHS.security,
+      backend: (async (path: string, requestOptions?: RequestOptions) => {
+        const response = await fallback(path, requestOptions)
+        return path === '/api/v1/auth/me' &&
+          (requestOptions?.method ?? 'GET') === 'GET'
+          ? { ...(response as object), password_set: passwordSet }
+          : response
+      }) as RequestFn,
+    })
+
+    const password = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.password,
+    })
+    const chipLabel = await within(password).findByText(label, {
+      selector: `.${chipClasses.label}`,
+    })
+    expect(chipLabel.closest(`.${chipClasses.root}`)).toHaveClass(color)
   })
 
   it('lists the sign-in methods as rows with one action each', async () => {

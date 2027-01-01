@@ -947,6 +947,7 @@ export function AccountSettingsPage({
                       <Chip
                         size="small"
                         variant="outlined"
+                        color={passwordSet ? 'success' : 'default'}
                         label={passwordSummary}
                       />
                     }
