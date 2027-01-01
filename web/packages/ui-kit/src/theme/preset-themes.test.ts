@@ -52,6 +52,12 @@ const SLATE_GREY = {
 
 const GLASS_DIVIDER_DARK = 'rgba(232, 248, 246, 0.28)'
 
+const GLASS_DARK_CARD_SHEEN = {
+  rim: 'rgba(236, 253, 250, 0.62)',
+  shade: 'rgba(0, 0, 0, 0.45)',
+  glow: 'rgba(120, 214, 226, 0.12)',
+}
+
 const GLASS_DARK = {
   roles: {
     primary: tones('#84D0CC', '#84D0CC', '#9DD9D6', '#0F172A'),
@@ -69,23 +75,27 @@ const GLASS_DARK = {
     page: { fill: '#0F172A', borderColor: GLASS_DIVIDER_DARK, borderWidth: 0 },
     container: {
       fill: 'rgba(255, 255, 255, 0.07)',
-      borderColor: 'rgba(228, 250, 247, 0.55)',
+      borderColor: 'rgba(228, 250, 247, 0.36)',
       borderWidth: 1,
       elevation: 2,
-      backdropFilter: 'blur(22px) saturate(120%)',
+      backdropFilter: 'blur(22px) saturate(110%)',
       elevationOverlay: false,
-      sheen: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
+      sheen: GLASS_DARK_CARD_SHEEN,
       solidFill: '#203A3C',
       refraction: 8,
     },
     overlay: {
       fill: 'rgba(255, 255, 255, 0.1)',
-      borderColor: 'rgba(228, 250, 247, 0.62)',
+      borderColor: 'rgba(228, 250, 247, 0.42)',
       borderWidth: 1,
       elevation: 8,
-      backdropFilter: 'blur(32px) saturate(120%)',
+      backdropFilter: 'blur(32px) saturate(110%)',
       elevationOverlay: false,
-      sheen: { rim: 'rgba(228, 250, 247, 0.36)', shade: 'rgba(0, 0, 0, 0.5)' },
+      sheen: {
+        rim: 'rgba(236, 253, 250, 0.7)',
+        shade: 'rgba(0, 0, 0, 0.5)',
+        glow: 'rgba(120, 214, 226, 0.14)',
+      },
       solidFill: '#274042',
       refraction: 10,
     },
@@ -98,12 +108,89 @@ const GLASS_DARK = {
     backdrop: { color: 'rgba(2, 12, 12, 0.6)', backdropFilter: 'none' },
     nested: {
       fill: 'rgba(2, 26, 26, 0.32)',
-      borderColor: 'rgba(228, 250, 247, 0.55)',
+      borderColor: 'rgba(228, 250, 247, 0.36)',
       borderWidth: 1,
       elevation: 0,
       elevationOverlay: false,
-      sheen: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
+      sheen: GLASS_DARK_CARD_SHEEN,
       solidFill: '#163031',
+    },
+  },
+}
+
+const DEFAULT_LIGHT_GREY = {
+  50: '#F6F7F4',
+  100: '#F2F4F0',
+  200: '#E3E7E0',
+  300: '#D5DBD2',
+  400: '#A7AFA5',
+  500: '#858E84',
+  600: '#58616C',
+  700: '#3E4752',
+  800: '#2B3340',
+  900: '#1C2736',
+  A100: '#F2F4F0',
+  A200: '#E3E7E0',
+  A400: '#A7AFA5',
+  A700: '#3E4752',
+}
+
+const GLASS_DIVIDER = 'rgba(10, 42, 46, 0.28)'
+
+const GLASS_LIGHT_CARD_SHEEN = {
+  rim: 'rgba(255, 255, 255, 0.85)',
+  shade: 'rgba(10, 42, 46, 0.14)',
+  gloss: 'rgba(255, 255, 255, 0.42)',
+}
+
+const GLASS_LIGHT = {
+  roles: {
+    primary: tones('#0E5956', '#84D0CC', '#0A4341', '#FFFFFF'),
+    secondary: tones('#34467E', '#B6C3EC', '#25325C', '#FFFFFF'),
+    error: tones('#991B1B', '#FFA8A6', '#7F1D1D', '#FFFFFF'),
+    warning: tones('#78350F', '#F5D06E', '#451A03', '#FFFFFF'),
+    info: tones('#0C4A6E', '#8DD0F0', '#082F49', '#FFFFFF'),
+    success: tones('#14532D', '#A8E3A0', '#052E16', '#FFFFFF'),
+  },
+  text: { primary: '#1C2736', secondary: '#475569', disabled: '#9AA19A' },
+  background: { default: '#F2F4F0', paper: '#FFFFFF' },
+  divider: GLASS_DIVIDER,
+  grey: DEFAULT_LIGHT_GREY,
+  surface: {
+    page: { fill: '#F2F4F0', borderColor: GLASS_DIVIDER, borderWidth: 0 },
+    container: {
+      fill: 'rgba(255, 255, 255, 0.5)',
+      borderColor: 'rgba(10, 42, 46, 0.30)',
+      borderWidth: 1,
+      elevation: 2,
+      backdropFilter: 'blur(22px) saturate(180%)',
+      sheen: GLASS_LIGHT_CARD_SHEEN,
+      solidFill: '#EAF4F2',
+      refraction: 8,
+    },
+    overlay: {
+      fill: 'rgba(255, 255, 255, 0.7)',
+      borderColor: 'rgba(10, 42, 46, 0.26)',
+      borderWidth: 1,
+      elevation: 8,
+      backdropFilter: 'blur(32px) saturate(180%)',
+      sheen: {
+        rim: 'rgba(255, 255, 255, 0.9)',
+        shade: 'rgba(10, 42, 46, 0.12)',
+        gloss: 'rgba(255, 255, 255, 0.5)',
+      },
+      solidFill: '#F2F8F7',
+      refraction: 10,
+    },
+    header: { fill: 'transparent', borderColor: 'rgba(10, 42, 46, 0.22)', borderWidth: 1 },
+    backdrop: { color: 'rgba(12, 66, 82, 0.18)', backdropFilter: 'blur(6px)' },
+    nested: {
+      fill: 'rgba(255, 255, 255, 0.72)',
+      borderColor: 'rgba(10, 42, 46, 0.30)',
+      borderWidth: 1,
+      elevation: 0,
+      sheen: GLASS_LIGHT_CARD_SHEEN,
+      solidFill: '#F9FCFB',
     },
   },
 }
@@ -170,6 +257,7 @@ const ASCII_DARK = {
 }
 
 const PINNED: ReadonlyArray<readonly [ThemePreset, AppThemeMode, unknown]> = [
+  [glassThemePreset, 'light', GLASS_LIGHT],
   [glassThemePreset, 'dark', GLASS_DARK],
   [asciiThemePreset, 'light', ASCII_LIGHT],
   [asciiThemePreset, 'dark', ASCII_DARK],
@@ -182,4 +270,17 @@ describe('presets that keep their own colors', () => {
       expect(colorProjection(theme)).toStrictEqual(expected)
     })
   }
+
+  it('keeps the glass light canvas', () => {
+    const { theme } = createAppTheme(glassThemePreset.tokens)
+    const baseline = theme.components?.MuiCssBaseline?.styleOverrides as unknown as (
+      theme: Theme,
+    ) => { body: Record<string, unknown> }
+    expect(baseline(theme).body.backgroundImage).toBe(
+      'radial-gradient(circle 44vmax at 78% 82%, #E2FFF6, transparent), ' +
+        'radial-gradient(circle 40vmax at 14% 16%, #8CE9DB, transparent), ' +
+        'radial-gradient(circle 34vmax at 90% 8%, #ABE2FA, transparent), ' +
+        'linear-gradient(160deg, #D5E9E5, #BEDCE7)',
+    )
+  })
 })

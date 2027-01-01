@@ -156,8 +156,10 @@ export const compactThemePreset: ThemePreset = createPreset('compact', {
 export const glassThemePreset: ThemePreset = createPreset('glass', {
   color: {
     background: {
-      // Spots reach past the stops only where text contrast rises: lighter
-      // in light mode, darker in dark mode, more saturated in both.
+      // Light spots never darken the canvas under dark text. The brightest
+      // dark spot is a deep blue with almost no green, the channel that costs
+      // the most luminance once a menu over a card lifts and saturates it;
+      // light text stays at 4.5:1 there, and the teal and cyan-blue stay dim.
       canvas: {
         light: {
           from: '#D5E9E5',
@@ -172,9 +174,10 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
           from: '#0F2B2D',
           to: '#0A1916',
           spots: [
-            { color: '#010E0C', x: 14, y: 16, radius: 40 },
-            { color: '#002C29', x: 78, y: 82, radius: 44 },
-            { color: '#042836', x: 90, y: 8, radius: 34 },
+            { color: '#010E0C', x: 30, y: 20, radius: 28 },
+            { color: '#0C188C', x: 74, y: 80, radius: 46 },
+            { color: '#002B4B', x: 94, y: 12, radius: 30 },
+            { color: '#00302C', x: 10, y: 74, radius: 40 },
           ],
         },
       },
@@ -251,19 +254,24 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       fillDark: '#FFFFFF',
       opacityDark: 0.07,
       borderColor: 'rgba(10, 42, 46, 0.30)',
-      borderColorDark: 'rgba(228, 250, 247, 0.55)',
+      borderColorDark: 'rgba(228, 250, 247, 0.36)',
       borderWidth: 1,
       backdropFilter: 'blur(22px) saturate(180%)',
-      backdropFilterDark: 'blur(22px) saturate(120%)',
+      backdropFilterDark: 'blur(22px) saturate(110%)',
       elevation: 2,
       // A dark gloss would lift the menus above it past the light text's
-      // 4.5:1 floor, so dark mode keeps the rim and shade alone.
+      // 4.5:1 floor, so dark mode lights only the edges: a rim over a fainter
+      // border, a shade below and an inner glow.
       sheen: {
         rim: 'rgba(255, 255, 255, 0.85)',
         shade: 'rgba(10, 42, 46, 0.14)',
         gloss: 'rgba(255, 255, 255, 0.42)',
       },
-      sheenDark: { rim: 'rgba(228, 250, 247, 0.3)', shade: 'rgba(0, 0, 0, 0.45)' },
+      sheenDark: {
+        rim: 'rgba(236, 253, 250, 0.62)',
+        shade: 'rgba(0, 0, 0, 0.45)',
+        glow: 'rgba(120, 214, 226, 0.12)',
+      },
       refraction: 8,
     },
     overlay: {
@@ -271,17 +279,21 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       fillDark: '#FFFFFF',
       opacityDark: 0.1,
       borderColor: 'rgba(10, 42, 46, 0.26)',
-      borderColorDark: 'rgba(228, 250, 247, 0.62)',
+      borderColorDark: 'rgba(228, 250, 247, 0.42)',
       borderWidth: 1,
       backdropFilter: 'blur(32px) saturate(180%)',
-      backdropFilterDark: 'blur(32px) saturate(120%)',
+      backdropFilterDark: 'blur(32px) saturate(110%)',
       elevation: 8,
       sheen: {
         rim: 'rgba(255, 255, 255, 0.9)',
         shade: 'rgba(10, 42, 46, 0.12)',
         gloss: 'rgba(255, 255, 255, 0.5)',
       },
-      sheenDark: { rim: 'rgba(228, 250, 247, 0.36)', shade: 'rgba(0, 0, 0, 0.5)' },
+      sheenDark: {
+        rim: 'rgba(236, 253, 250, 0.7)',
+        shade: 'rgba(0, 0, 0, 0.5)',
+        glow: 'rgba(120, 214, 226, 0.14)',
+      },
       refraction: 10,
     },
     header: {

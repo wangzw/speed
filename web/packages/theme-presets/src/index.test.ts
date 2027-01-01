@@ -153,16 +153,63 @@ function pickedFill(
   }
 }
 
-/** The role composited over each base it can land on; a transparent role shows the bases. */
+/**
+ * The `saturate()` amount in the role's backdrop filter for the mode, as a
+ * factor; undefined without one.
+ */
+function saturation(tokens: SpeedTokens, mode: ColorMode, role: Role): number | undefined {
+  const surface = tokens.surface[role]
+  const filter = (mode === 'dark' ? surface.backdropFilterDark : undefined) ?? surface.backdropFilter
+  const match = /saturate\((\d+(?:\.\d+)?)(%?)\)/.exec(filter ?? '')
+  if (match === null) {
+    return undefined
+  }
+  return match[2] === '%' ? Number(match[1]) / 100 : Number(match[1])
+}
+
+function encode(value: number): number {
+  const clamped = Math.min(1, Math.max(0, value))
+  const encoded = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055
+  return Math.round(encoded * 255)
+}
+
+/**
+ * The CSS `saturate()` matrix applied to `color` twice, on the sRGB-encoded
+ * values and on linear light, each clamped: which space a browser filters
+ * in is not pinned, so both results count.
+ */
+function saturated(color: Rgb, amount: number): Rgb[] {
+  const matrix = (r: number, g: number, b: number): [number, number, number] => [
+    (0.213 + 0.787 * amount) * r + (0.715 - 0.715 * amount) * g + (0.072 - 0.072 * amount) * b,
+    (0.213 - 0.213 * amount) * r + (0.715 + 0.285 * amount) * g + (0.072 - 0.072 * amount) * b,
+    (0.213 - 0.213 * amount) * r + (0.715 - 0.715 * amount) * g + (0.072 + 0.928 * amount) * b,
+  ]
+  const clampChannel = (value: number): number => Math.round(Math.min(255, Math.max(0, value)))
+  const [er, eg, eb] = matrix(color.r, color.g, color.b)
+  const [lr, lg, lb] = matrix(linear(color.r), linear(color.g), linear(color.b))
+  return [
+    { r: clampChannel(er), g: clampChannel(eg), b: clampChannel(eb) },
+    { r: encode(lr), g: encode(lg), b: encode(lb) },
+  ]
+}
+
+/**
+ * The role composited over each base it can land on; a transparent role
+ * shows the bases. A role with a backdrop filter first saturates each base
+ * by the filter's `saturate()`.
+ */
 function layered(tokens: SpeedTokens, mode: ColorMode, role: Role, bases: readonly Rgb[]): Rgb[] {
   const { fill, opacity } = pickedFill(tokens, mode, role)
   if (fill === 'transparent') {
     return [...bases]
   }
   const color = parseHex(fill)
-  return opacity === undefined || opacity >= 1
-    ? [color]
-    : bases.map((base) => composite(color, opacity, base))
+  if (opacity === undefined || opacity >= 1) {
+    return [color]
+  }
+  const amount = saturation(tokens, mode, role)
+  const seen = amount === undefined ? bases : bases.flatMap((base) => saturated(base, amount))
+  return seen.map((base) => composite(color, opacity, base))
 }
 
 /**
@@ -206,12 +253,21 @@ function glossed(
   return [...bodies, ...bodies.map((body) => compositeRgba(parseColor(gloss), body))]
 }
 
-/** The tree with the nested card in the container's place, or undefined without one. */
+/**
+ * The tree with the nested card, which never filters its backdrop, in the
+ * container's place; undefined without one.
+ */
 function nestedTokens(tokens: SpeedTokens): SpeedTokens | undefined {
   const nested = tokens.surface.nested
-  return nested === undefined
-    ? undefined
-    : { ...tokens, surface: { ...tokens.surface, container: deepMerge(tokens.surface.container, nested) } }
+  if (nested === undefined) {
+    return undefined
+  }
+  const container = {
+    ...deepMerge(tokens.surface.container, nested),
+    backdropFilter: undefined,
+    backdropFilterDark: undefined,
+  }
+  return { ...tokens, surface: { ...tokens.surface, container } }
 }
 
 function backdropColor(tokens: SpeedTokens, mode: ColorMode): Rgba {
@@ -501,7 +557,7 @@ describe('glass', () => {
     }
   })
 
-  it('spreads the canvas spots past the stops only where text contrast rises, and more saturated', () => {
+  it('keeps light spots no darker than the stops, lights dark ones above them, and saturates both', () => {
     const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
     const chroma = (color: Rgb): number =>
       Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b)
@@ -515,15 +571,19 @@ describe('glass', () => {
       if (mode === 'light') {
         expect(Math.min(...spotLight), mode).toBeGreaterThanOrEqual(Math.min(...stopLight))
         expect(Math.max(...spotLight), mode).toBeGreaterThanOrEqual(Math.max(...stopLight) + 0.1)
+        expect(Math.max(...spots.map(chroma)), mode).toBeGreaterThan(Math.max(...stops.map(chroma)))
       } else {
-        expect(Math.max(...spotLight), mode).toBeLessThanOrEqual(Math.max(...stopLight))
+        // Dark spots glow above the stops; the contrast floors below bound them.
+        expect(Math.max(...spotLight), mode).toBeGreaterThanOrEqual(Math.max(...stopLight) * 1.2)
         expect(Math.min(...spotLight), mode).toBeLessThanOrEqual(Math.min(...stopLight) / 2)
+        expect(Math.max(...spots.map(chroma)), mode).toBeGreaterThanOrEqual(
+          2 * Math.max(...stops.map(chroma)),
+        )
       }
-      expect(Math.max(...spots.map(chroma)), mode).toBeGreaterThan(Math.max(...stops.map(chroma)))
     }
   })
 
-  it('keeps the canvas, the primary role and the light backdrop in one teal hue band', () => {
+  it('keeps the canvas, the primary role and the light backdrop in one teal hue band, dark spots out to indigo', () => {
     const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
     const canvas = tokens.color.background.canvas
     const primary = tokens.color.semantic.primary
@@ -532,9 +592,7 @@ describe('glass', () => {
       ['light canvas to', canvas?.light.to],
       ['dark canvas from', canvas?.dark.from],
       ['dark canvas to', canvas?.dark.to],
-      ...(['light', 'dark'] as const).flatMap((mode) =>
-        (canvas?.[mode].spots ?? []).map((spot, index) => [`${mode} canvas spot ${index}`, spot.color] as const),
-      ),
+      ...(canvas?.light.spots ?? []).map((spot, index) => [`light canvas spot ${index}`, spot.color] as const),
       ['primary main', primary.main],
       ['primary dark', primary.dark],
       ['primary light', primary.light],
@@ -545,6 +603,11 @@ describe('glass', () => {
       const angle = hue(parseColor(color ?? ''))
       expect(angle, label).toBeGreaterThanOrEqual(160)
       expect(angle, label).toBeLessThanOrEqual(200)
+    }
+    for (const [index, spot] of (canvas?.dark.spots ?? []).entries()) {
+      const angle = hue(parseColor(spot.color))
+      expect(angle, `dark canvas spot ${index}`).toBeGreaterThanOrEqual(160)
+      expect(angle, `dark canvas spot ${index}`).toBeLessThanOrEqual(240)
     }
   })
 
@@ -613,6 +676,21 @@ describe('glass', () => {
       }
       expect(parseColor(surface?.sheen?.gloss ?? '').a, role).toBeGreaterThan(0)
       expect(surface?.sheenDark?.gloss, role).toBeUndefined()
+    }
+  })
+
+  it('lifts the dark raised surfaces with edge light only: a rim over a fainter border and a faint inner glow', () => {
+    for (const role of ['container', 'overlay'] as const) {
+      const surface = glassThemePreset.tokens.surface?.[role]
+      const rim = parseColor(surface?.sheenDark?.rim ?? '')
+      const border = parseColor(surface?.borderColorDark ?? '')
+      expect(rim.a, role).toBeGreaterThanOrEqual(border.a + 0.2)
+      const glow = parseColor(surface?.sheenDark?.glow ?? '')
+      expect(glow.a, role).toBeGreaterThan(0)
+      expect(glow.a, role).toBeLessThanOrEqual(0.2)
+      expect(hue(glow), role).toBeGreaterThanOrEqual(160)
+      expect(hue(glow), role).toBeLessThanOrEqual(240)
+      expect(surface?.sheen?.glow, role).toBeUndefined()
     }
   })
 
@@ -811,6 +889,18 @@ describe('the contrast model', () => {
       parseHex(to),
       pageColor(tokens, 'dark'),
     ])
+  })
+
+  it('saturates the bases of a filtered role in both color spaces before compositing it', () => {
+    expect(saturated({ r: 100, g: 150, b: 200 }, 2)[0]).toEqual({ r: 57, g: 157, b: 255 })
+    const tokens = deepMerge(defaultTokens, {
+      surface: { container: { fill: '#FFFFFF', opacity: 0.5, backdropFilter: 'blur(8px) saturate(200%)' } },
+    })
+    const page = parseHex(defaultTokens.color.background.default)
+    const card = paintedSurfaces(tokens, 'light').find(({ label }) => label === 'container')
+    expect(card?.bodies).toEqual(
+      saturated(page, 2).map((base) => composite(parseHex('#FFFFFF'), 0.5, base)),
+    )
   })
 
   it('counts the gloss at its top edge and lays the nested card over cards and dialogs, menus over it', () => {

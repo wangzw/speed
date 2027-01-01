@@ -11,6 +11,8 @@ export interface SurfaceSheenTokens {
   readonly shade?: string
   /** The gloss color at the top edge, fading to transparent at half the height. */
   readonly gloss?: string
+  /** A soft inner glow along every edge, fading inward over 12px. */
+  readonly glow?: string
 }
 
 /**

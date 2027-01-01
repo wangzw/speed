@@ -137,13 +137,18 @@ function ratio(value: number): string {
   return `${Math.round(value * 100) / 100}:1`
 }
 
-/** The glass preset's canvas stops for `mode`, as opaque sRGB colours. */
+/**
+ * The glass preset's canvas colours for `mode`, as opaque sRGB colours: both
+ * gradient stops and each light spot's centre, where the spot is strongest.
+ */
 function canvasStops(mode: (typeof COLOR_MODES)[number]): readonly Rgb[] {
   const canvas = glassThemePreset.tokens.color?.background?.canvas?.[mode]
   if (canvas === undefined) {
     throw new Error(`the glass preset declares no ${mode} canvas`)
   }
-  return [parseColor(normalizedColor(canvas.from)), parseColor(normalizedColor(canvas.to))]
+  return [canvas.from, canvas.to, ...(canvas.spots ?? []).map((spot) => spot.color)].map(
+    (color) => parseColor(normalizedColor(color)),
+  )
 }
 
 /**

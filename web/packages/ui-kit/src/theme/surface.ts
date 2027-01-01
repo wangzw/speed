@@ -12,6 +12,8 @@ export interface SurfaceThemeSheen {
   readonly shade?: string
   /** The gloss color at the top edge, fading to transparent at half the height. */
   readonly gloss?: string
+  /** A soft inner glow along every edge, fading inward over 12px. */
+  readonly glow?: string
 }
 
 /**
@@ -151,11 +153,12 @@ export function resolveSurfaceTheme(
     base: string = solidBase,
   ): SurfaceThemeRole => {
     const backdropFilter = (dark ? role.backdropFilterDark : undefined) ?? role.backdropFilter
-    const { rim, shade, gloss } = (dark ? role.sheenDark : undefined) ?? role.sheen ?? {}
+    const { rim, shade, gloss, glow } = (dark ? role.sheenDark : undefined) ?? role.sheen ?? {}
     const sheen: SurfaceThemeSheen = {
       ...(rim === undefined ? {} : { rim }),
       ...(shade === undefined ? {} : { shade }),
       ...(gloss === undefined ? {} : { gloss }),
+      ...(glow === undefined ? {} : { glow }),
     }
     const picked = (dark ? role.fillDark : undefined) ?? role.fill ?? fill
     const opacity = (dark ? role.opacityDark : undefined) ?? role.opacity
@@ -212,9 +215,9 @@ export function resolveSurfaceTheme(
 }
 
 /**
- * The role's box shadow: the sheen's rim and shade as inset layers before
- * the elevation shadow. A role without an elevation keeps its component's
- * own shadow and draws no rim or shade.
+ * The role's box shadow: the sheen's rim, shade and glow as inset layers
+ * before the elevation shadow. A role without an elevation keeps its
+ * component's own shadow and draws none of them.
  */
 function shadowStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
   if (role.elevation === undefined) {
@@ -224,6 +227,7 @@ function shadowStyle(role: SurfaceThemeRole, theme: Theme): CSSObject {
   const layers = [
     ...(role.sheen?.rim === undefined ? [] : [`inset 0 1px 0 0 ${role.sheen.rim}`]),
     ...(role.sheen?.shade === undefined ? [] : [`inset 0 -1px 0 0 ${role.sheen.shade}`]),
+    ...(role.sheen?.glow === undefined ? [] : [`inset 0 0 12px 0 ${role.sheen.glow}`]),
     ...(elevation === 'none' ? [] : [elevation]),
   ]
   return { boxShadow: layers.length === 0 ? elevation : layers.join(', ') }
@@ -236,11 +240,11 @@ const FULL_TRANSPARENCY = '@media (prefers-reduced-transparency: no-preference)'
 /**
  * Under reduced transparency a translucent or blurred role paints solid:
  * its solid fill, no backdrop filter and, on a slot that paints the sheen,
- * no gloss and no rim or shade. Nothing for any other role.
+ * no gloss and no rim, shade or glow. Nothing for any other role.
  */
 function reducedStyle(role: SurfaceThemeRole, theme: Theme, sheen: boolean): CSSObject {
   const lit = sheen ? role.sheen : undefined
-  const edged = lit?.rim !== undefined || lit?.shade !== undefined
+  const edged = lit?.rim !== undefined || lit?.shade !== undefined || lit?.glow !== undefined
   const declarations: CSSObject = {
     ...(role.solidFill === undefined ? {} : { backgroundColor: role.solidFill }),
     ...(role.backdropFilter === undefined ? {} : { backdropFilter: 'none' }),

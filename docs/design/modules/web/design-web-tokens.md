@@ -103,6 +103,7 @@ classDiagram
         +rim string
         +shade string
         +gloss string
+        +glow string
     }
     class SurfaceBackdropTokens {
         +color string
@@ -169,7 +170,7 @@ classDiagram
 | `breakpoints` | `values`，若干命名断点 |
 | `zIndex` | `values`，槽名与 MUI 同名 |
 | `shadows` | 按高度槽名给出的完整 `box-shadow` 值，可含多层，含 `inset` 层 |
-| `surface` | `page`、`container`、`overlay`、`header` 四个语义角色，每个角色可带 `fill`/`opacity`/`borderColor`/`borderWidth`/`elevation`/`backdropFilter`，其中 `fill`、`opacity`、`borderColor`、`backdropFilter` 各有深色对应字段 `fillDark`/`opacityDark`/`borderColorDark`/`backdropFilterDark`；字段全部可选，缺省继承既有槽；角色另可带 `sheen` 与 `sheenDark`，各是一组 `{ rim, shade, gloss }`；另有可选的 `backdrop`，给出模态遮罩的 `color`/`colorDark`/`backdropFilter`/`backdropFilterDark`，以及可选的 `nested`，给出嵌在另一个 raised 表面里的 outlined 卡片 |
+| `surface` | `page`、`container`、`overlay`、`header` 四个语义角色，每个角色可带 `fill`/`opacity`/`borderColor`/`borderWidth`/`elevation`/`backdropFilter`，其中 `fill`、`opacity`、`borderColor`、`backdropFilter` 各有深色对应字段 `fillDark`/`opacityDark`/`borderColorDark`/`backdropFilterDark`；字段全部可选，缺省继承既有槽；角色另可带 `sheen` 与 `sheenDark`，各是一组 `{ rim, shade, gloss, glow }`；另有可选的 `backdrop`，给出模态遮罩的 `color`/`colorDark`/`backdropFilter`/`backdropFilterDark`，以及可选的 `nested`，给出嵌在另一个 raised 表面里的 outlined 卡片 |
 
 ### 表面段
 
@@ -181,7 +182,7 @@ classDiagram
 
 **遮罩是表面段的可选字段，不是表面角色。** `surface.backdrop` 描述模态弹层打开时铺在页面之上、弹层之下的那一层：`color` 是一个完整的 CSS 颜色，透明度由颜色自带；`backdropFilter` 是 CSS `backdrop-filter` 的值；`colorDark`、`backdropFilterDark` 是两者的深色对应字段，取值次序与表面角色相同。遮罩不承载内容，没有描边与层级，也没有可继承的主题槽，因此不进闭合的角色集。整个字段缺席时主题不改 MUI 的遮罩；字段给出而某一项按模式选不出取值时，该项沿用 MUI 的缺省。映射与“只作用于可见遮罩”的规则归 [ui-kit](design-web-ui-kit.md)。
 
-**光泽描述表面捕到的光。** 角色的 `sheen` 是 `{ rim, shade, gloss }`，三项都是可选的 CSS 颜色：`rim` 是沿上内缘的 1px 亮边，`shade` 是沿下内缘的 1px 暗边，`gloss` 是顶边的光泽色，向下到一半高度渐隐为透明。`sheenDark` 在深色模式整体替换 `sheen`，不逐项回落：深色的光泽常常只能要亮边与暗边，浅色的 `gloss` 落到深色表面上会抬高合成色、压低浅色文字的对比度，逐项回落会把它带进深色。缺席的项不绘制。
+**光泽描述表面捕到的光。** 角色的 `sheen` 是 `{ rim, shade, gloss, glow }`，各项都是可选的 CSS 颜色：`rim` 是沿上内缘的 1px 亮边，`shade` 是沿下内缘的 1px 暗边，`gloss` 是顶边的光泽色，向下到一半高度渐隐为透明，`glow` 是沿四周内缘的柔和内发光，向内 12px 渐隐。`sheenDark` 在深色模式整体替换 `sheen`，不逐项回落：深色的光泽常常只能要亮边、暗边与内发光这类边缘光，浅色的 `gloss` 落到深色表面上会抬高合成色、压低浅色文字的对比度，逐项回落会把它带进深色。缺席的项不绘制。
 
 **折射是几何取值。** 角色的 `refraction` 是边缘折射的像素数：表面最外缘的背景向内位移这么多像素，到宽、高的十分之一处减为零。它排在背景滤镜之后，只在角色有背景滤镜、浏览器能在 `backdrop-filter` 里渲染 SVG 滤镜时生效；与 `borderWidth`、`elevation` 一样与模式无关，不带深色字段。
 

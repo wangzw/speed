@@ -851,6 +851,30 @@ describe('surface sheen', () => {
     )
   })
 
+  it('paints the glow as a soft inset layer after the rim and shade, and drops it with them when transparency is reduced', () => {
+    const glowing: TokensOverride = {
+      surface: {
+        container: {
+          fillDark: '#FFFFFF',
+          opacityDark: 0.1,
+          elevation: 2,
+          sheenDark: { rim: '#EEEEEE', shade: '#000000', glow: 'rgba(0, 255, 255, 0.1)' },
+        },
+      },
+    }
+    const { theme } = createAppTheme(glowing, undefined, 'dark')
+    expect(theme.surface.container.sheen?.glow).toBe('rgba(0, 255, 255, 0.1)')
+    const style = outlinedCardStyle(theme)
+    expect(style.boxShadow).toBe(
+      `inset 0 1px 0 0 #EEEEEE, inset 0 -1px 0 0 #000000, inset 0 0 12px 0 rgba(0, 255, 255, 0.1), ${theme.shadows[2]}`,
+    )
+    expect((style[REDUCED] as Record<string, unknown>).boxShadow).toBe(theme.shadows[2])
+    const glowOnly = createAppTheme(
+      { surface: { container: { elevation: 0, sheen: { glow: '#00FFFF' } } } },
+    ).theme
+    expect(outlinedCardStyle(glowOnly).boxShadow).toBe('inset 0 0 12px 0 #00FFFF')
+  })
+
   it('draws the rim alone at elevation 0 and no rim on a role without an elevation', () => {
     const flat = createAppTheme({
       surface: { container: { elevation: 0, sheen: { rim: '#FFFFFF' } } },
