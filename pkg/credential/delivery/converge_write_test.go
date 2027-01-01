@@ -125,6 +125,53 @@ func TestWriteRemovesAndDeletesRows(t *testing.T) {
 	})
 }
 
+// TestWriteRemovesHelperBeforeConf checks that when a helper item leaves the
+// plan its helper program is removed before its conf file.
+func TestWriteRemovesHelperBeforeConf(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newHelperFixture(t, e)
+		f.seedPlan(t, filePlan("/f", "plain", 0), nil, nil)
+		f.seedRow(t, classFile, "/f", fileDigest("plain"), fileDigest("plain"), false)
+		f.seedRow(t, classHelper, helperPath, "old", "old", false)
+		f.seedRow(t, classConf, confPath, "old", "old", false)
+		if err := f.converge(true); err != nil {
+			t.Fatalf("converge = %v", err)
+		}
+		if got, want := f.removedPaths(), []string{helperPath, confPath}; !slices.Equal(got, want) {
+			t.Errorf("RemoveFile paths = %v, want %v", got, want)
+		}
+	})
+}
+
+// TestWriteKeepsConfWhileHelperStays checks that the conf file of a helper
+// program the carrier cannot remove stays for the next convergence, and that
+// the failure is answered.
+func TestWriteKeepsConfWhileHelperStays(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		f := newHelperFixture(t, e)
+		f.seedPlan(t, filePlan("/f", "plain", 0), nil, nil)
+		f.seedRow(t, classFile, "/f", fileDigest("plain"), fileDigest("plain"), false)
+		f.seedRow(t, classHelper, helperPath, "old", "old", false)
+		f.seedRow(t, classConf, confPath, "old", "old", false)
+		f.td.carrier.removeFileFn = func(_ context.Context, _, p string) error {
+			if p == helperPath {
+				return errDiskFull
+			}
+			return nil
+		}
+		f.td.expectLogs(t, writeFailedLog(helperPath, errDiskFull, "RemoveFile of the helper program answers disk full"))
+		if err := f.converge(true); !errors.Is(err, errDiskFull) {
+			t.Fatalf("converge = %v, want the removal failure", err)
+		}
+		if got, want := f.removedPaths(), []string{helperPath}; !slices.Equal(got, want) {
+			t.Errorf("RemoveFile paths = %v, want only %v", got, want)
+		}
+		if _, ok := f.rows(t, tablesTestTenant, convergeEnv)[rowKey{classConf, confPath}]; !ok {
+			t.Error("the conf row is gone while its helper program stays")
+		}
+	})
+}
+
 // TestWriteUncertainRowsAreRedone checks that an uncertain row, or one left
 // being written, is written again although its digests agree, and that one that
 // should not exist is removed before it is deleted.

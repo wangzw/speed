@@ -148,11 +148,13 @@ does nothing before `Start` and after `Stop`.
   item of a withdrawn environment.
 - **Removal.** `Withdraw` enters the tenant with `EnterRegistered`, marks the
   plan and empties the desired digest of every row in one transaction, removes
-  the signing sockets before the files and deletes a row only once its thing is
-  gone; a row the carrier cannot remove stays and the error wraps the cause. A
-  row under which nothing was ever written, none being under way or uncertain,
-  is deleted without reaching the carrier. `Forget` releases the environment
-  from the core before it deletes any row, and never reaches the carrier.
+  the things in `removalOrder` (signing sockets, helper programs, conf files,
+  files) and deletes a row only once its thing is gone; a row the carrier
+  cannot remove stays, and so does the conf file of a helper program that
+  stays, and the error wraps the cause. A row under which nothing
+  was ever written, none being under way or uncertain, is deleted without
+  reaching the carrier. `Forget` releases the environment from the core before
+  it deletes any row, and never reaches the carrier.
 
 ## Convergence
 
@@ -184,7 +186,13 @@ Then `leases.acquire` takes the lease, and the steps run inside it:
    are wanted and missing, sets `desired_digest` and `reason` on the others,
    and empties the digest of a row whose item left the plan.
 5. `writeRows` makes the carrier calls for the rows and directories that are
-   not in line.
+   not in line. `deliveryRows` puts the rows whose thing should no longer
+   exist first, in `removalOrder`, and the others after them by class and
+   path. A helper program thus leaves before its conf file, as in `Withdraw`,
+   and when its removal fails or is cut short the conf row is left for the
+   next convergence (`writeState.heldConfs`). A call made meanwhile or after
+   a failure finds both and is answered through the channel, or finds no
+   program.
 6. `finish` records `converged`, `converge_at` and `config_digest`.
 
 Steps 1, 4 and 6 and each write of step 5 run in a transaction that begins

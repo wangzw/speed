@@ -4,8 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	goparser "go/parser"
+	"go/token"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -244,9 +250,115 @@ func TestWithdrawSocketRowFirst(t *testing.T) {
 	}
 }
 
+// TestWithdrawHelperBeforeConf checks that the helper program of each helper
+// item is removed before its conf file.
+func TestWithdrawHelperBeforeConf(t *testing.T) {
+	td, ctx := applyDeliveries(t, engines[0])
+	withdrawSeed(t, td)
+	if err := td.d.Withdraw(ctx, applyEnv); err != nil {
+		t.Fatalf("Withdraw: %v", err)
+	}
+	var removed []string
+	for _, c := range td.carrier.removeFileCalls.all() {
+		removed = append(removed, c.Path)
+	}
+	for _, program := range []string{planHelperPath, planAgentPath} {
+		p, c := slices.Index(removed, program), slices.Index(removed, program+confSuffix)
+		if p < 0 || c < 0 || p > c {
+			t.Errorf("RemoveFile paths = %v, want %s before %s", removed, program, program+confSuffix)
+		}
+	}
+}
+
+// TestWithdrawKeepsConfWhileHelperStays checks that the conf file of a helper
+// program the carrier cannot remove stays for the retry, and that the failure
+// is answered.
+func TestWithdrawKeepsConfWhileHelperStays(t *testing.T) {
+	td, ctx := applyDeliveries(t, engines[0])
+	withdrawSeed(t, td)
+	td.carrier.removeFileFn = func(_ context.Context, _, p string) error {
+		if p == planHelperPath {
+			return errFake
+		}
+		return nil
+	}
+	if err := td.d.Withdraw(ctx, applyEnv); !errors.Is(err, errFake) {
+		t.Fatalf("Withdraw: err = %v, want it to wrap the failure", err)
+	}
+	var removed []string
+	for _, c := range td.carrier.removeFileCalls.all() {
+		removed = append(removed, c.Path)
+	}
+	if slices.Contains(removed, planHelperPath+confSuffix) || !slices.Contains(removed, planAgentPath+confSuffix) {
+		t.Errorf("RemoveFile paths = %v, want %s kept and the other conf file removed", removed, planHelperPath+confSuffix)
+	}
+	var left []string
+	for _, r := range statusRowsOf(t, td) {
+		left = append(left, r.Path)
+	}
+	slices.Sort(left)
+	if want := []string{planHelperPath, planHelperPath + confSuffix}; !reflect.DeepEqual(left, want) {
+		t.Errorf("rows left = %v, want %v", left, want)
+	}
+}
+
+// TestRemovalOrderCoversEveryClass checks that every delivery row class the
+// package declares, as a string constant named class..., has a place in
+// removalOrder.
+func TestRemovalOrderCoversEveryClass(t *testing.T) {
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var classes []string
+	for _, name := range sources {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := goparser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", name, err)
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, id := range vs.Names {
+					if !strings.HasPrefix(id.Name, "class") || i >= len(vs.Values) {
+						continue
+					}
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						class, err := strconv.Unquote(lit.Value)
+						if err != nil {
+							t.Fatalf("the value of %s: %v", id.Name, err)
+						}
+						classes = append(classes, class)
+					}
+				}
+			}
+		}
+	}
+	if len(classes) == 0 {
+		t.Fatal("the package's sources declare no class constant")
+	}
+	for _, class := range classes {
+		if removalStage(class) < 0 {
+			t.Errorf("the class %q has no place in removalOrder", class)
+		}
+	}
+}
+
 // TestWithdrawPartialFailureThenRetry checks that a row the carrier cannot
-// remove stays while the others go, that the error wraps every cause, and that
-// a retry once the carrier recovers removes what is left and nothing else.
+// remove stays, with the conf file of a helper program that stays, while the
+// others go, that the error wraps every cause, and that a retry once the
+// carrier recovers removes what is left and nothing else.
 func TestWithdrawPartialFailureThenRetry(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {
 		td, ctx := applyDeliveries(t, e)
@@ -281,7 +393,7 @@ func TestWithdrawPartialFailureThenRetry(t *testing.T) {
 			left = append(left, r.Path)
 		}
 		slices.Sort(left)
-		if want := []string{planHelperPath + ".conf", planAgentPath, statusFilePath}; !reflect.DeepEqual(left, slices.Sorted(slices.Values(want))) {
+		if want := []string{planHelperPath + ".conf", planAgentPath, planAgentPath + ".conf", statusFilePath}; !reflect.DeepEqual(left, slices.Sorted(slices.Values(want))) {
 			t.Errorf("rows left = %v, want %v", left, want)
 		}
 		if n := td.carrier.removeSocketCalls.count(); n != 1 {
@@ -294,8 +406,8 @@ func TestWithdrawPartialFailureThenRetry(t *testing.T) {
 			t.Fatalf("Withdraw after the carrier recovered: %v", err)
 		}
 		wantNoRows(t, td)
-		if n := td.carrier.removeFileCalls.count() - removeCalls; n != 3 {
-			t.Errorf("the retry called RemoveFile %d times, want 3", n)
+		if n := td.carrier.removeFileCalls.count() - removeCalls; n != 4 {
+			t.Errorf("the retry called RemoveFile %d times, want 4", n)
 		}
 		if n := td.carrier.removeSocketCalls.count(); n != 1 {
 			t.Errorf("the retry called RemoveSocket again: %d calls in all, want 1", n)

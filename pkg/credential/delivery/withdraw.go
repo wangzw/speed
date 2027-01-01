@@ -14,13 +14,14 @@ import (
 )
 
 // Withdraw marks env's plan withdrawn, empties the desired digest of every
-// delivery row and removes what the rows record from the environment, signing
-// sockets first, deleting each row once its thing is gone. A row under which
+// delivery row and removes what the rows record from the environment in
+// removalOrder, deleting each row once its thing is gone. A row under which
 // nothing was ever written is deleted without reaching the carrier, so nothing
 // this module did not write is removed. It enters the tenant whatever the
 // tenant's status, touches neither the uses nor the directories, and answers
-// nil only when every row is gone. A row the carrier cannot remove now stays
-// and the error wraps the cause, so the call can be repeated.
+// nil only when every row is gone. A row the carrier cannot remove now stays,
+// and so does the conf file of a helper program that stays; the error wraps
+// the cause, so the call can be repeated.
 func (d *deliverer) Withdraw(ctx context.Context, env Environment) error {
 	tenantID, err := tenantOf(ctx)
 	if err != nil {
@@ -83,16 +84,19 @@ func (d *deliverer) withdrawInLease(lease heldLease, carrier Carrier, tenantID s
 	}
 	slices.SortFunc(rows, func(a, b deliveryRow) int {
 		return cmp.Or(
-			cmp.Compare(withdrawStage(a.Class), withdrawStage(b.Class)),
-			cmp.Compare(a.Class, b.Class),
+			cmp.Compare(removalStage(a.Class), removalStage(b.Class)),
 			cmp.Compare(a.Path, b.Path),
 		)
 	})
 
 	var remaining []error
+	heldConfs := map[string]bool{}
 	for _, r := range rows {
 		var removeErr error
 		switch {
+		case r.Class == classConf && heldConfs[r.Path]:
+			remaining = append(remaining, fmt.Errorf("keeping the conf %q while its helper program stays", r.Path))
+			continue
 		case !mayHoldContent(r):
 		case r.Class == classSocket:
 			removeErr = carrier.RemoveSocket(ctx, env.ID, HelperTarget{Path: r.Path, Socket: r.Socket})
@@ -101,6 +105,9 @@ func (d *deliverer) withdrawInLease(lease heldLease, carrier Carrier, tenantID s
 		}
 		if removeErr != nil && !errors.Is(removeErr, ErrGone) {
 			remaining = append(remaining, fmt.Errorf("removing the %s %q: %w", r.Class, r.Path, removeErr))
+			if r.Class == classHelper {
+				heldConfs[r.Path+confSuffix] = true
+			}
 			continue
 		}
 		err = d.withdrawWrite(ctx, lease, func(tx *gorm.DB) error {
@@ -129,13 +136,14 @@ func mayHoldContent(r deliveryRow) bool {
 	return r.WrittenDigest != "" || r.Writing || r.Uncertain
 }
 
-// withdrawStage orders the removal: the signing sockets go first, then the
-// files.
-func withdrawStage(class string) int {
-	if class == classSocket {
-		return 0
-	}
-	return 1
+// removalOrder is the order in which Withdraw and step 5 of a convergence
+// remove things by the class of their rows. A helper program goes before its
+// conf file, so a call never finds the program without it.
+var removalOrder = []string{classSocket, classHelper, classConf, classFile}
+
+// removalStage is the position of class in removalOrder.
+func removalStage(class string) int {
+	return slices.Index(removalOrder, class)
 }
 
 // withdrawWrite runs write in a transaction whose first statement checks the

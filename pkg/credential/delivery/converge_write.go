@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,9 @@ type writeState struct {
 	// failure describes the first.
 	failed  int
 	failure error
+	// heldConfs names the conf files whose helper program was to be removed
+	// and may still be there; step 5 leaves them for the next convergence.
+	heldConfs map[string]bool
 }
 
 func (s *writeState) fail(cause error) {
@@ -100,8 +104,9 @@ func (e *convergeEngine) writeRows(ctx context.Context, c *convergence) error {
 	return st.err()
 }
 
-// deliveryRows reads the delivery rows of c's environment ordered by class and
-// path.
+// deliveryRows reads the delivery rows of c's environment in the order step 5
+// takes them: the rows whose thing should no longer exist first, in
+// removalOrder, then the others by class and path.
 func (e *convergeEngine) deliveryRows(ctx context.Context, c *convergence) ([]deliveryRow, error) {
 	var rows []deliveryRow
 	err := e.inLease(ctx, c, func(tx *gorm.DB) error {
@@ -111,20 +116,39 @@ func (e *convergeEngine) deliveryRows(ctx context.Context, c *convergence) ([]de
 		}
 		return nil
 	})
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(rows, func(a, b deliveryRow) int {
+		return cmp.Compare(stepStage(a), stepStage(b))
+	})
+	return rows, nil
+}
+
+// stepStage is where step 5 takes r: a row whose thing should no longer exist
+// at its removalStage, every other row after all of those.
+func stepStage(r deliveryRow) int {
+	if r.DesiredDigest != "" {
+		return len(removalOrder)
+	}
+	return removalStage(r.Class)
 }
 
 // writeEach brings in line every row that is not. A row whose desired row is
 // deferred is left alone, and so is a row whose content is not at hand: the
-// certain row of an item that keeps its current state. A row that should not
-// exist, holds nothing and is certain is deleted without a carrier call; one
-// that should exist and is already in line counts as delivered and loses its
-// reason and its report mark.
+// certain row of an item that keeps its current state. The conf file of a
+// helper program whose removal did not succeed in this step is left too. A
+// row that should not exist, holds nothing and is certain is deleted without
+// a carrier call; one that should exist and is already in line counts as
+// delivered and loses its reason and its report mark.
 func (e *convergeEngine) writeEach(ctx context.Context, c *convergence, desired map[rowKey]desiredRow, rows []deliveryRow, st *writeState) (bool, error) {
 	for _, have := range rows {
 		want, named := desired[rowKey{have.Class, have.Path}]
 		switch {
 		case named && want.deferred:
+			continue
+		case have.Class == classConf && st.heldConfs[have.Path]:
+			st.incomplete = true
 			continue
 		case have.DesiredDigest == have.WrittenDigest && !have.Uncertain && !have.Writing:
 			if err := e.settleRow(ctx, c, have); err != nil {
@@ -227,6 +251,12 @@ func (e *convergeEngine) callFailed(ctx context.Context, c *convergence, have de
 	verdict, err := e.classify(ctx, c, cut, callErr)
 	if err != nil {
 		return false, err
+	}
+	if have.Class == classHelper && have.DesiredDigest == "" {
+		if st.heldConfs == nil {
+			st.heldConfs = map[string]bool{}
+		}
+		st.heldConfs[have.Path+confSuffix] = true
 	}
 	switch verdict {
 	case verdictStop:
