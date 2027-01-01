@@ -217,8 +217,8 @@ stateDiagram-v2
     running --> dead_letter: 执行失败，attempts 超过 max_retries
     running --> cancelled: 认领后见 cancel_requested
     running --> cancelled: 该租户已删除
-    running --> pending: 交还，未曾失败
-    running --> retrying: 交还，曾经失败
+    running --> pending: 停机交还，未曾失败
+    running --> retrying: 停机交还，曾经失败
     succeeded --> [*]
     dead_letter --> [*]
     cancelled --> [*]
@@ -345,7 +345,7 @@ handler 返回错误，或执行上下文在作业的 `timeout_ms` 处到期（`
 
 被取消的那一次执行不算失败，按交还处理：`attempts` 不变，它的行与尚未执行的行一样交还，不进 `dead_letter`，不发终态事件，只记调试日志。交还是一条单独的条件语句，在不随工作上下文取消的上下文里执行，不依赖结清语句在已取消的上下文上写不进库。判据只看执行自己的上下文：它因取消而结束（`context.Canceled`）才交还；它在作业的 `timeout_ms` 处到期（`context.DeadlineExceeded`）照旧是一次失败；上下文仍有效时 handler 返回的错误即使包着 `context.Canceled`，也是一次失败。被取消的执行可能已经做了一部分，交还后作业会再执行一次：作业至少执行一次，重跑带来的重复效果由使用方按 `IdempotencyKey` 幂等处理。
 
-工作上下文取消之后，读表、认领、取消核对、进入租户、进度记录、结清与终态事件的发布因此失败的，都不算失败：一轮不计失败，间隔不翻倍，只记调试日志。取消核对或进入租户因此失败的那一行当即交还，与被取消的执行相同；结清没写进的行和其余持有的行在执行协程退出时交还；未发布的终态事件由下一次补发接手。
+工作上下文取消之后，读表、认领、取消核对、进入租户、进度记录、结清与终态事件的发布因此失败的，都不算失败：一轮不计失败，间隔不翻倍，只记调试日志。取消核对或进入租户因此失败的那一行，以及进入租户之后工作上下文已取消的那一行，都当即交还、不交 handler，与被取消的执行相同；进入租户得到 `ErrTenantDeleted` 的行除外，它照旧去结清为 `cancelled`；结清没写进的行和其余持有的行在执行协程退出时交还；未发布的终态事件由下一次补发接手。
 
 ## 错误与失败语义
 

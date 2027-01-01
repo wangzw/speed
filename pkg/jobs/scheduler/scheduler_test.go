@@ -415,6 +415,87 @@ func TestAStepTheStopCancelsLogsNoWarning(t *testing.T) {
 	}
 }
 
+// cancellingCatalog cancels the tick's context on every Enter, the first one
+// included, and otherwise answers as the roster it wraps.
+type cancellingCatalog struct {
+	*fakeCatalog
+	cancel context.CancelFunc
+}
+
+func (c cancellingCatalog) Enter(ctx context.Context, id tenant.ID) (context.Context, error) {
+	c.cancel()
+	return c.fakeCatalog.Enter(ctx, id)
+}
+
+// TestATickTheStopCancelsGoesNoFurther checks that a tick whose context the stop
+// cancels during its first Enter enters no other tenant, across its schedules
+// and windows, while a tick on a live context or on one past its deadline tries
+// every pair however its steps fail.
+func TestATickTheStopCancelsGoesNoFurther(t *testing.T) {
+	schedules := []jobs.Schedule{
+		{Key: "orders.reconcile", Type: "orders.reconcile", Interval: time.Minute},
+		{Key: "orders.sweep", Type: "orders.sweep", Interval: time.Minute},
+	}
+	tenants := []tenant.ID{"acme", "globex", "initech"}
+	// Two schedules, two windows each under a two-minute tick, and three tenants.
+	const pairs = 12
+	refuseEach := func(c *fakeCatalog, err error) {
+		for _, id := range tenants {
+			c.failEnter(id, err)
+		}
+	}
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	cases := []struct {
+		name    string
+		arrange func(q *fakeQueue, c *fakeCatalog) (tenant.Catalog, context.Context)
+		entered int
+		warned  int
+	}{
+		{"cancelled by the stop", func(_ *fakeQueue, c *fakeCatalog) (tenant.Catalog, context.Context) {
+			ctx, cancel := context.WithCancel(context.Background())
+			return cancellingCatalog{fakeCatalog: c, cancel: cancel}, ctx
+		}, 1, 0},
+		{"live, the queue refusing every enqueue", func(q *fakeQueue, c *fakeCatalog) (tenant.Catalog, context.Context) {
+			q.fail = errors.New("the queue is not running")
+			return c, context.Background()
+		}, pairs, pairs},
+		{"live, every Enter failing with a cancellation", func(_ *fakeQueue, c *fakeCatalog) (tenant.Catalog, context.Context) {
+			refuseEach(c, fmt.Errorf("entering: %w", context.Canceled))
+			return c, context.Background()
+		}, pairs, pairs},
+		{"past its deadline", func(_ *fakeQueue, c *fakeCatalog) (tenant.Catalog, context.Context) {
+			refuseEach(c, context.DeadlineExceeded)
+			return c, expired
+		}, pairs, pairs},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q, cat := newQueue(), newCatalog(active("acme"), active("globex"), active("initech"))
+			roster, ctx := tc.arrange(q, cat)
+			s := newTestScheduler(q, handlersFor("orders.reconcile", "orders.sweep"), roster, 2*time.Minute,
+				epochAligned, schedules...)
+			logger, captured := captureLogger()
+			s.logger = logger
+			s.tickOnce(ctx, false)
+			entered := 0
+			for _, id := range tenants {
+				entered += cat.entered(id)
+			}
+			warned := 0
+			for _, r := range captured.snapshot() {
+				if r.Level > slog.LevelDebug {
+					warned++
+				}
+			}
+			if entered != tc.entered || warned != tc.warned {
+				t.Errorf("the tick entered tenants %d times and wrote %d records above Debug, want %d and %d",
+					entered, warned, tc.entered, tc.warned)
+			}
+		})
+	}
+}
+
 // TestATickAtOrBelowZeroStartsNoTicker checks that a non-positive tick leaves the
 // ticker off.
 func TestATickAtOrBelowZeroStartsNoTicker(t *testing.T) {
