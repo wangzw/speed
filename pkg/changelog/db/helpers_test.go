@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -85,9 +86,7 @@ func assemble(t *testing.T, spec assemblySpec) (*core.Registry, []string) {
 		t.Fatalf("unknown engine %q", engine)
 	}
 	section := map[string]any{"dsn": spec.dsn}
-	for key, value := range spec.dbItems {
-		section[key] = value
-	}
+	maps.Copy(section, spec.dbItems)
 	document := map[string]any{
 		"db": map[string]any{engine: section},
 	}

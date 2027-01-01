@@ -38,7 +38,7 @@ func countEntries(t *testing.T, a *liveAssembly, stream string) int64 {
 func TestSweepDeletesOnlyAPrefix(t *testing.T) {
 	a := startAssembly(t, sqliteSpec(changelog.Stream{Name: "s", Retention: time.Hour}))
 	rec := changelog.Record{Kind: "k"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		appendOne(t, a.database, a.log, "s", rec)
 	}
 	old := time.Now().Add(-2 * time.Hour).UnixMilli()
@@ -225,7 +225,7 @@ func TestOneStreamsSweepFailureDoesNotSkipTheOthers(t *testing.T) {
 func TestSweepDoesNotLowerLatest(t *testing.T) {
 	a := startAssembly(t, sqliteSpec(changelog.Stream{Name: "s", Retention: time.Hour}))
 	rec := changelog.Record{Kind: "k"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		appendOne(t, a.database, a.log, "s", rec)
 	}
 	updateAt(t, a, "s", []int64{1, 2, 3}, time.Now().Add(-2*time.Hour).UnixMilli())

@@ -292,7 +292,7 @@ func TestStartAfterNoOpAndStrictRefusal(t *testing.T) {
 func TestStartAfterRefusesARetentionEmptiedStream(t *testing.T) {
 	a := startAssembly(t, sqliteSpec(changelog.Stream{Name: "s", Retention: time.Hour}))
 	rec := changelog.Record{Kind: "k"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		appendOne(t, a.database, a.log, "s", rec)
 	}
 	updateAt(t, a, "s", []int64{1, 2, 3}, time.Now().Add(-2*time.Hour).UnixMilli())
@@ -458,7 +458,7 @@ func TestStartAfterAndAppendSerializeOnSQLite(t *testing.T) {
 	close(start)
 
 	var startResult, appendResult outcome
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case got := <-results:
 			if got.kind == "start" {

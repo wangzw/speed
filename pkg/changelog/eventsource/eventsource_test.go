@@ -208,10 +208,7 @@ func (f *fakeLog) Read(tx *gorm.DB, stream string, after int64, limit int) (chan
 		return changelog.Page{}, f.readErr
 	}
 	floor := f.floorValue()
-	readAfter := after
-	if readAfter < 0 {
-		readAfter = 0
-	}
+	readAfter := max(after, 0)
 	if readAfter < floor-1 {
 		return changelog.Page{Floor: floor}, fmt.Errorf("fakeLog: %w", changelog.ErrBeforeFloor)
 	}

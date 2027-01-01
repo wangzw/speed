@@ -347,7 +347,7 @@ func TestFloorAndBeforeFloor(t *testing.T) {
 		t.Fatalf("Read(after = Floor-1) of a fresh stream gave Floor %d, want 1", page.Floor)
 	}
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		appendOne(t, a.database, a.log, "s", rec)
 	}
 	if err := a.database.DB().WithContext(t.Context()).
@@ -389,7 +389,7 @@ func TestFloorAndBeforeFloor(t *testing.T) {
 func TestReadDetectsAGapBetweenItsStatements(t *testing.T) {
 	a := startAssembly(t, sqliteSpec(changelog.Stream{Name: "s"}))
 	rec := changelog.Record{Kind: "k"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		appendOne(t, a.database, a.log, "s", rec)
 	}
 	store := a.log.(*store)

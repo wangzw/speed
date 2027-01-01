@@ -139,10 +139,8 @@ func TestConcurrentAppendersProduceAContiguousReaderSequence(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		var wg sync.WaitGroup
-		for i := 0; i < writers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range writers {
+			wg.Go(func() {
 				<-start
 				err := a.database.DB().WithContext(context.Background()).Transaction(
 					func(tx *gorm.DB) error {
@@ -152,7 +150,7 @@ func TestConcurrentAppendersProduceAContiguousReaderSequence(t *testing.T) {
 				if err != nil {
 					errs <- err
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)
@@ -406,7 +404,7 @@ func TestAppendingHundredRecordsInOneTransactionOnPostgres(t *testing.T) {
 	rec := changelog.Record{Kind: "k"}
 	var positions []int64
 	err := a.database.DB().WithContext(context.Background()).Transaction(func(tx *gorm.DB) error {
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			pos, appendErr := a.log.Append(tx, "s", rec)
 			if appendErr != nil {
 				return appendErr

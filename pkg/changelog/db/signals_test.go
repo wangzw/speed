@@ -356,7 +356,7 @@ func TestWatcherQueuesOneItemPerStreamAndTransaction(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback().Error }()
 	const n = 100
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if _, err := a.log.Append(tx, "s", rec); err != nil {
 			t.Fatalf("append %d: %v", i, err)
 		}

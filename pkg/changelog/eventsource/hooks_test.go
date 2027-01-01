@@ -489,8 +489,7 @@ func TestSubscriptionHookPanicsReachTheCaller(t *testing.T) {
 // TestSubscriptionCloseCallsItsCloseHook checks Close calls the subscription's Close while Open's ctx is live and adding Close changes no optional interface.
 func TestSubscriptionCloseCallsItsCloseHook(t *testing.T) {
 	t.Run("with Close set", func(t *testing.T) {
-		openCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		openCtx := t.Context()
 		var gotOpenCtx context.Context
 		recheckCalls, writtenCalls, closeCalls := 0, 0, 0
 		closeSawOpenCtxDone := false

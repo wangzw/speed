@@ -18,7 +18,7 @@ func TestSweepDeletesOnlyAPrefixOnPostgres(t *testing.T) {
 	spec := postgresSpec(t, dsn, "1h", changelog.Stream{Name: "s", Retention: time.Hour})
 	a := startAssembly(t, spec)
 	rec := changelog.Record{Kind: "k"}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		appendOne(t, a.database, a.log, "s", rec)
 	}
 	old := time.Now().Add(-2 * time.Hour).UnixMilli()
