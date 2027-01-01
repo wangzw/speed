@@ -70,13 +70,25 @@ export type PhoneNumberFieldProps = RootStyleProps & {
   readonly preferredCountries?: readonly string[]
 }
 
-/** The selector fits its flag-and-calling-code content; the number field takes the rest. */
-const COUNTRY_WIDTH_SX: SxProps<Theme> = (theme) => ({
-  width: { xs: theme.spacing(12), sm: theme.spacing(14) },
+/** The most digits a covered country's calling code has. */
+const LONGEST_CALLING_CODE = Math.max(
+  ...phoneCountries().map((code) => (phoneCountryCallingCode(code) ?? '').length),
+)
+
+/**
+ * The selector takes its content's width: the input holds a plus sign and
+ * the longest calling code in `ch` beside the flag and its space in `em`,
+ * so no code is cut short. The number field takes the rest of the row.
+ */
+const COUNTRY_WIDTH_SX: SxProps<Theme> = {
+  width: 'max-content',
   flexShrink: 0,
+  '& .MuiAutocomplete-inputRoot .MuiAutocomplete-input': {
+    minWidth: `calc(${LONGEST_CALLING_CODE + 1}ch + 1.75em)`,
+  },
   // MUI caps the floating label at `calc(133% - 32px)`, which ellipsizes it in this width.
   '& .MuiInputLabel-root.MuiInputLabel-shrink': { maxWidth: 'none' },
-})
+}
 
 function PhoneNumberFieldInner(
   {
@@ -326,7 +338,9 @@ function PhoneNumberFieldInner(
         />
       </Box>
       {errorText === null && numberHelperText !== undefined ? (
-        <FormHelperText id={numberHelpId} sx={{ mx: 0 }}>
+        // Outside a form control the variant is given here, so the line takes
+        // the outlined fields' helper inset.
+        <FormHelperText id={numberHelpId} variant="outlined">
           {numberHelperText}
         </FormHelperText>
       ) : null}

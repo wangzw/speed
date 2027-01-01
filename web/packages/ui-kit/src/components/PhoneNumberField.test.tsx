@@ -4,11 +4,16 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { autocompleteClasses } from '@mui/material/Autocomplete'
+import { formHelperTextClasses } from '@mui/material/FormHelperText'
 import { inputLabelClasses } from '@mui/material/InputLabel'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { renderWithProviders } from '../../test-utils/render.js'
 import { PhoneNumberField } from './PhoneNumberField.js'
-import { phoneCountries, phoneCountryName } from '../phone-number.js'
+import {
+  phoneCountries,
+  phoneCountryCallingCode,
+  phoneCountryName,
+} from '../phone-number.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 
 const COUNTRY_LABEL = 'Country/region'
@@ -225,7 +230,7 @@ describe('PhoneNumberField', () => {
     )
   })
 
-  it('sizes the selector to its flag-and-code content, not half the row', () => {
+  it('sizes the selector to the flag and the longest calling code, not a fixed width or half the row', () => {
     renderWithProviders(<Harness initialCountry="CN" />)
     const root = document.querySelector(`.${autocompleteClasses.root}`)
     expect(root).not.toBeNull()
@@ -233,15 +238,40 @@ describe('PhoneNumberField', () => {
     const ownClasses = Array.from(root?.classList ?? []).filter((name) =>
       name.startsWith('css-'),
     )
-    const widths = ownClasses
-      .map((name) => new RegExp(`\\.${name}\\{[^}]*width:(\\d+)px`).exec(css)?.[1])
-      .filter((width): width is string => width !== undefined)
-    expect(widths).toContain('96')
-    expect(css).toContain('width:112px')
+    const ownRule = ownClasses
+      .map((name) => new RegExp(`\\.${name}\\{([^}]*)\\}`).exec(css)?.[1] ?? '')
+      .join(';')
+    expect(ownRule).toContain('width:max-content')
+    for (const name of ownClasses) {
+      expect(css).not.toMatch(new RegExp(`\\.${name}\\{(?:[^}]*;)?width:\\d+px`))
+    }
+    const longest = Math.max(
+      ...phoneCountries().map((code) => (phoneCountryCallingCode(code) ?? '').length),
+    )
+    const inputRules = ownClasses.flatMap((name) =>
+      Array.from(
+        css.matchAll(
+          new RegExp(
+            `\\.${name} \\.${autocompleteClasses.inputRoot} \\.${autocompleteClasses.input}\\{([^}]*)\\}`,
+            'g',
+          ),
+        ),
+        (match) => match[1] ?? '',
+      ),
+    )
+    // A plus sign and the longest code's digits, in ch, beside the flag.
+    expect(inputRules.join(';')).toContain(`min-width:calc(${longest + 1}ch + `)
     expect(css).toContain(
       `.${inputLabelClasses.root}.${inputLabelClasses.shrink}`,
     )
     expect(css).toContain('max-width:none')
+  })
+
+  it('indents the help line to the text inside the fields, as a field indents its own helper text', () => {
+    renderWithProviders(<Harness numberHelperText={HELPER} />)
+    const help = screen.getByText(HELPER)
+    expect(help).toHaveClass(formHelperTextClasses.contained)
+    expect(help).toHaveStyle({ marginLeft: '14px', marginRight: '14px' })
   })
 
   it('keeps both parts focusable but frozen while read-only', async () => {
