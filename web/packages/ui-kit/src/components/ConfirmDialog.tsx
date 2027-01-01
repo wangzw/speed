@@ -189,7 +189,7 @@ function ConfirmDialogInner(
           />
         ) : null}
       </DialogContent>
-      <ActionRow sx={{ p: 1, flex: '0 0 auto' }}>
+      <ActionRow sx={{ px: 3, py: 2, flex: '0 0 auto' }}>
         <ActionButton
           onClick={handleRequestClose}
           unavailable={busy}

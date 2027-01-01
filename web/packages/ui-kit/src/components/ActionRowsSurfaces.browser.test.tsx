@@ -145,6 +145,33 @@ describe('action rows in ui-kit surfaces', () => {
     await expectOneActionGroup(confirm, cancel)
   })
 
+  it('keeps the confirmation dialog actions as far from the paper edge as the body text', async () => {
+    await page.viewport(900, 700)
+    renderWithProviders(
+      <ConfirmDialog
+        open
+        title="Remove member"
+        message="The member loses access."
+        cancelLabel="Cancel"
+        confirmLabel="Remove"
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+      />,
+      { language: 'en-US' },
+    )
+
+    const confirm = await screen.findByRole('button', { name: 'Remove' })
+    const paper = screen.getByRole('dialog').getBoundingClientRect()
+    const body = screen
+      .getByText('The member loses access.')
+      .getBoundingClientRect()
+    const confirmBox = confirm.getBoundingClientRect()
+
+    expect(
+      Math.abs(paper.right - confirmBox.right - (body.left - paper.left)),
+    ).toBeLessThanOrEqual(1)
+  })
+
   it('groups the side panel footer one token apart, primary rightmost', async () => {
     await page.viewport(900, 700)
     renderWithProviders(

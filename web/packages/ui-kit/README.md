@@ -752,7 +752,9 @@ content as
 naturally); buttons fall back to namespace defaults.
 
 The two exits render as one action row: Cancel is the secondary action on
-the left and the confirm closes the group on the right.
+the left and the confirm closes the group on the right. The row pads three
+spacing steps horizontally and two vertically, so the confirm button sits as
+far from the paper edge as the message does.
 
 `children` renders host content inside the dialog below the message (a
 host field, a detail list); it is deliberately **not** part of
