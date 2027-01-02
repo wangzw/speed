@@ -69,6 +69,16 @@ func Open(t testing.TB, modules ...core.Module) db.Database {
 	return OpenWith(t, Options{}, modules...)
 }
 
+// configTree returns the db.sqlite configuration the fixture supplies; a zero threshold leaves
+// slow-statement-threshold out.
+func configTree(locator string, threshold time.Duration) map[string]any {
+	settings := map[string]any{"dsn": locator}
+	if threshold != 0 {
+		settings["slow-statement-threshold"] = threshold.String()
+	}
+	return map[string]any{"db": map[string]any{"sqlite": settings}}
+}
+
 // OpenWith opens the database as Open does, with opts applied. With opts.Log the assembly's log
 // records are written to that TB; a given module that provides log.Logger then fails the test.
 func OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database {
@@ -99,13 +109,7 @@ func OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database {
 		Path:     filepath.Join(t.TempDir(), "sqlite.db"),
 		RawQuery: opts.Query.Encode(),
 	}).String()
-	settings := map[string]any{"dsn": locator}
-	if opts.SlowStatementThreshold != 0 {
-		settings["slow-statement-threshold"] = opts.SlowStatementThreshold.String()
-	}
-	body, err := json.Marshal(map[string]any{
-		"db": map[string]any{"sqlite": settings},
-	})
+	body, err := json.Marshal(configTree(locator, opts.SlowStatementThreshold))
 	if err != nil {
 		t.Fatalf("opening the SQLite fixture: encoding its configuration: %v", err)
 		return nil

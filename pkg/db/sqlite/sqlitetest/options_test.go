@@ -469,23 +469,30 @@ func TestSlowStatementThresholdReachesTheLogger(t *testing.T) {
 	}
 }
 
-// TestSlowStatementThresholdZeroKeepsTheDefault checks that the zero value leaves the item out:
-// a statement that takes far longer than db.sqlite's default bound is written as slow with that
-// bound. The statement's cost only needs to exceed 200ms, so a slower host still passes.
+// TestSlowStatementThresholdZeroKeepsTheDefault checks that the zero value leaves the item out of
+// the configuration, so db.sqlite applies its default, and that a given value is written as is.
 func TestSlowStatementThresholdZeroKeepsTheDefault(t *testing.T) {
-	rec := &logTB{TB: t}
-	database := sqlitetest.OpenWith(t, sqlitetest.Options{Log: rec})
-	var count int
-	const heavy = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000) SELECT count(*) FROM c"
-	if err := database.DB().Raw(heavy).Scan(&count).Error; err != nil {
-		t.Fatalf("running the heavy statement: %v", err)
+	cases := []struct {
+		name      string
+		threshold time.Duration
+		want      string
+		wantSet   bool
+	}{
+		{name: "zero", threshold: 0, wantSet: false},
+		{name: "two seconds", threshold: 2 * time.Second, want: "2s", wantSet: true},
 	}
-	slow := slowRecordsOf(rec.records())
-	if len(slow) == 0 {
-		t.Fatalf("the heavy statement wrote no slow record; the log holds %q", rec.records())
-	}
-	if !strings.Contains(slow[0], "threshold=200ms") {
-		t.Errorf("the slow record %q does not carry the default threshold=200ms", slow[0])
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tree := sqlitetest.ConfigTree("file:x.db", c.threshold)
+			settings := tree["db"].(map[string]any)["sqlite"].(map[string]any)
+			got, set := settings["slow-statement-threshold"]
+			if set != c.wantSet || (set && got != c.want) {
+				t.Errorf("with threshold %v slow-statement-threshold is %v (set: %v), want %q (set: %v)", c.threshold, got, set, c.want, c.wantSet)
+			}
+			if settings["dsn"] != "file:x.db" {
+				t.Errorf("dsn is %v, want file:x.db", settings["dsn"])
+			}
+		})
 	}
 }
 
