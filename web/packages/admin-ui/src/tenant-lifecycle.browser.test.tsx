@@ -434,7 +434,7 @@ describe('tenant lifecycle write focus in Chromium', () => {
 })
 
 describe('tenant lifecycle menu danger tone in Chromium', () => {
-  it('attaches the danger tone to the delete entry', async () => {
+  it('paints the whole delete entry in the danger tone', async () => {
     await page.viewport(1200, 900)
     const operations = createAdminOperations(
       makeAdminBackend({ listTenants: () => Promise.resolve([TENANT]) }),
@@ -459,12 +459,13 @@ describe('tenant lifecycle menu danger tone in Chromium', () => {
       name: zhCN.tenantLifecycle.deleteLabel,
     })
     expect(transfer.querySelector('svg')).toBeNull()
-    expect(getComputedStyle(remove).color).toBe(
+    const probe = screen.getByTestId('error-probe')
+    expect(getComputedStyle(remove).color).toBe(getComputedStyle(probe).color)
+    expect(getComputedStyle(remove).color).not.toBe(
       getComputedStyle(transfer).color,
     )
     const icon = remove.querySelector('svg')
     expect(icon).not.toBeNull()
-    const probe = screen.getByTestId('error-probe')
     expect(getComputedStyle(icon as SVGElement).color).toBe(
       getComputedStyle(probe).color,
     )
