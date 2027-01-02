@@ -185,12 +185,12 @@ const GLASS_LIGHT = {
     header: { fill: 'transparent', borderColor: 'rgba(10, 42, 46, 0.22)', borderWidth: 1 },
     backdrop: { color: 'rgba(12, 66, 82, 0.18)', backdropFilter: 'blur(6px)' },
     nested: {
-      fill: 'rgba(255, 255, 255, 0.72)',
-      borderColor: 'rgba(10, 42, 46, 0.30)',
+      fill: 'rgba(255, 255, 255, 0.4)',
+      borderColor: 'rgba(10, 42, 46, 0.14)',
       borderWidth: 1,
       elevation: 0,
-      sheen: GLASS_LIGHT_CARD_SHEEN,
-      solidFill: '#F9FCFB',
+      sheen: { ...GLASS_LIGHT_CARD_SHEEN, shade: 'transparent', gloss: 'transparent' },
+      solidFill: '#F2F8F7',
     },
   },
 }

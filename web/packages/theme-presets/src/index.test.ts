@@ -51,9 +51,12 @@ function parseColor(value: string): Rgba {
   if (value.startsWith('#')) {
     return { ...parseHex(value), a: 1 }
   }
+  if (value === 'transparent') {
+    return { r: 0, g: 0, b: 0, a: 0 }
+  }
   const match = /^rgba?\(([^)]+)\)$/.exec(value)
   if (match === null) {
-    throw new Error(`expected a #RRGGBB or rgb()/rgba() color, got ${value}`)
+    throw new Error(`expected a #RRGGBB, rgb()/rgba() or transparent color, got ${value}`)
   }
   const [r = 0, g = 0, b = 0, a = 1] = (match[1] ?? '')
     .split(/[,\s/]+/)
@@ -667,15 +670,20 @@ describe('glass', () => {
     }
   })
 
-  it('sets the nested card apart from the card it sits in: more opaque in light mode, darker in dark mode', () => {
+  it('sets the nested card apart from the card it sits in: lighter in light mode, darker in dark mode', () => {
     const tokens = deepMerge(defaultTokens, glassThemePreset.tokens)
     const { container, nested } = tokens.surface
-    expect(nested?.opacity).toBeGreaterThan(container.opacity ?? 1)
     const nestedTokens = { ...tokens, surface: { ...tokens.surface, container: deepMerge(container, nested ?? {}) } }
-    for (const stop of backdropStops(tokens, 'dark').slice(0, 2)) {
-      const [card] = layered(tokens, 'dark', 'container', [stop])
-      const [inner] = layered(nestedTokens, 'dark', 'container', [card ?? stop])
-      expect(luminance(inner ?? stop)).toBeLessThan(luminance(card ?? stop))
+    for (const mode of ['light', 'dark'] as const) {
+      for (const stop of backdropStops(tokens, mode).slice(0, 2)) {
+        const [card] = layered(tokens, mode, 'container', [stop])
+        const [inner] = layered(nestedTokens, mode, 'container', [card ?? stop])
+        if (mode === 'light') {
+          expect(luminance(inner ?? stop)).toBeGreaterThan(luminance(card ?? stop))
+        } else {
+          expect(luminance(inner ?? stop)).toBeLessThan(luminance(card ?? stop))
+        }
+      }
     }
   })
 

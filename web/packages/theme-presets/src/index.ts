@@ -200,10 +200,12 @@ export const glassThemePreset: ThemePreset = createPreset('glass', {
       backdropFilter: 'blur(6px)',
       backdropFilterDark: 'none',
     },
-    // A card inside a glass panel takes no second blur: a brighter tile in
-    // light mode, a recessed well in dark mode.
+    // A card inside a glass panel takes no second blur: a faint, glossless tile
+    // in light mode, a recessed well in dark mode.
     nested: {
-      opacity: 0.72,
+      opacity: 0.4,
+      borderColor: 'rgba(10, 42, 46, 0.14)',
+      sheen: { gloss: 'transparent', shade: 'transparent' },
       fillDark: '#021A1A',
       opacityDark: 0.32,
       elevation: 0,
