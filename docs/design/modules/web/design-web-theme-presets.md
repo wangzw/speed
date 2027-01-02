@@ -6,7 +6,7 @@ theme-presets 是[主题预设](../../../glossary.md)的数据货架，位于依
 
 本包交付主题预设的货架（包 `web/packages/theme-presets`）：它是一个纯数据包，每个预设是一份 `ThemePreset`，内容是相对默认 token 树的一份差异，由装配层与其它层一并交给主题 provider。
 
-- **交付随包的成品风格。** 基线 `default`，以及 `glass`（液态玻璃）与 `ascii`（ASCII 终端），取舍见 [ADR-web-theme-presets](../../../adr/adr-web-theme-presets.md)。
+- **交付随包的成品风格。** 基线 `default`，以及 `glass`（液态玻璃）与 `ascii`（复古终端），取舍见 [ADR-web-theme-presets](../../../adr/adr-web-theme-presets.md)。
 - **只写设计取值。** 预设改 token 的段（配色、排版、间距、圆角、阴影、表面），不写 MUI（[REF-mui](../../../references.md)）的组件覆盖。效果映射是主题适配器的事（[ui-kit](design-web-ui-kit.md)）。
 - **不持文案。** 预设只有 `id` 与 `tokens`；显示名是产品文案，归宿主的 i18n 资源。
 

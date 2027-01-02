@@ -174,7 +174,7 @@
   "themePreset": {
     "default": "默认",
     "glass": "液态玻璃",
-    "ascii": "ASCII 终端"
+    "ascii": "复古终端"
   },
   "tenantRoster": {
     "failed": "无法读取组织列表",
