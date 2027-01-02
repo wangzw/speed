@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func (l statementLogger) Trace(ctx context.Context, begin time.Time, fc func() (
 	)
 	switch {
 	case err != nil && !onlyRecordNotFound(err) && !onlyContextCanceled(err) &&
-		!onlyTxDoneOnCanceledContext(ctx, err) && l.level >= logger.Error:
+		!onlyTxDoneOnCanceledContext(ctx, err) && !onlyConstraintRefusal(err) && l.level >= logger.Error:
 		level, message = slog.LevelError, "statement failed"
 	case l.slow > 0 && elapsed > l.slow && l.level >= logger.Warn:
 		level, message = slog.LevelWarn, "slow statement"
@@ -165,6 +166,25 @@ func onlyRecordNotFound(err error) bool {
 func onlyContextCanceled(err error) bool {
 	return errors.Is(err, context.Canceled) &&
 		failureClasses(err) == context.Canceled.Error()
+}
+
+// constraintCodes follows the engines' ConstraintViolation: the PostgreSQL SQLSTATE and the SQLite
+// extended result codes each classifies as that sentinel.
+var constraintCodes = map[error][]string{
+	gorm.ErrDuplicatedKey:      {"SQLSTATE 23505", "result code 2067", "result code 1555", "result code 2579"},
+	gorm.ErrForeignKeyViolated: {"SQLSTATE 23503", "result code 787"},
+}
+
+func onlyConstraintRefusal(err error) bool {
+	for sentinel, codes := range constraintCodes {
+		if !errors.Is(err, sentinel) {
+			continue
+		}
+		classes := failureClasses(err)
+		code, beside := strings.CutPrefix(classes, sentinel.Error()+", ")
+		return classes == sentinel.Error() || beside && slices.Contains(codes, code)
+	}
+	return false
 }
 
 // database/sql checks the statement's context before it checks whether the transaction has ended,

@@ -17,7 +17,7 @@ import (
 // TestNoBoundValueReachesTheOutput runs the engine-neutral logging case on the handle this engine's
 // module delivers.
 func TestNoBoundValueReachesTheOutput(t *testing.T) {
-	dbsuite.BoundValuesReachNoOutput(t, sqlite.ModuleName, "result code 2067",
+	dbsuite.BoundValuesReachNoOutput(t, sqlite.ModuleName, "result code 1299",
 		func(t *testing.T) string { return filepath.Join(t.TempDir(), "logged.db") },
 		rerun,
 		func(t *testing.T, dsn string) *gorm.DB { return deliverWith(t, false, dsn).DB() })

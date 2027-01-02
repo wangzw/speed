@@ -14,10 +14,9 @@ import (
 	"github.com/vislake/speed/pkg/internal/pgpool/pgtest"
 )
 
-// constraintRefusalFailures is the number of failed statements dbsuite.ConstraintRefusals logs: ten
-// of its table cases, the one inside the savepoint and the three of another kind. The deferred
-// foreign key is refused by the COMMIT, which the statement log does not see.
-const constraintRefusalFailures = 14
+// constraintRefusalFailures is the number of failed statements dbsuite.ConstraintRefusals logs: the
+// three refusals of another kind. A unique or foreign key refusal alone is not a failed statement.
+const constraintRefusalFailures = 3
 
 // busyRefusalFailures is the number of failed statements postgresBusyCases log: one for each of its
 // four cases.

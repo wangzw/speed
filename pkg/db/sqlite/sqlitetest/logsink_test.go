@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -93,6 +94,38 @@ func TestLogRoutesAnExpectedStatementErrorToTheGivenTB(t *testing.T) {
 	}
 	t.Errorf("no record with level=ERROR, statement failed and module=%s reached the TB; it received %q",
 		sqlite.ModuleName, rec.records())
+}
+
+// TestARefusedDuplicateKeyIsNotWrittenAsAFailedStatement checks that a row its primary key refuses
+// reaches the caller as gorm.ErrDuplicatedKey and is written as no ERROR record, while a write
+// refused for another reason on the same database still is.
+func TestARefusedDuplicateKeyIsNotWrittenAsAFailedStatement(t *testing.T) {
+	rec := &logTB{TB: t}
+	database := sqlitetest.OpenWith(t, sqlitetest.Options{Log: rec},
+		migrationModule("widgets-migrations", "0001_widgets.sql", widgetsMigration))
+	if err := database.DB().Exec("INSERT INTO widgets (id) VALUES (1)").Error; err != nil {
+		t.Fatalf("writing the first row: %v", err)
+	}
+	err := database.DB().Exec("INSERT INTO widgets (id) VALUES (1)").Error
+	if !errors.Is(err, gorm.ErrDuplicatedKey) {
+		t.Fatalf("a second row under the same key gave %v, want gorm.ErrDuplicatedKey in its chain", err)
+	}
+	for _, line := range rec.records() {
+		if strings.Contains(line, "level=ERROR") {
+			t.Errorf("the refused duplicate was written as an ERROR record: %s", line)
+		}
+	}
+
+	if err := database.DB().Exec("INSERT INTO widgets_missing (id) VALUES (1)").Error; err == nil {
+		t.Fatal("a write to a table that does not exist succeeded")
+	}
+	for _, line := range rec.records() {
+		if strings.Contains(line, "level=ERROR") && strings.Contains(line, "statement failed") {
+			return
+		}
+	}
+	t.Errorf("the write to a missing table wrote no ERROR record either, so the TB receives none: %q",
+		rec.records())
 }
 
 const logChildEnv = "SPEED_SQLITETEST_LOG_CHILD"
