@@ -211,8 +211,8 @@ const FRAME_CASES: readonly FrameCase[] = [
     height: 982,
     presets: themePresets.map((preset) => preset.id),
   },
-  { width: 2560, height: 1440, presets: ['default', 'ascii'] },
-  { width: 390, height: 844, presets: ['default', 'ascii'] },
+  { width: 2560, height: 1440, presets: ['classic', 'ascii'] },
+  { width: 390, height: 844, presets: ['classic', 'ascii'] },
 ]
 
 describe('account page frame width in Chromium', () => {

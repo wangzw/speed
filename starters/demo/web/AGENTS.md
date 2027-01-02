@@ -109,7 +109,7 @@ program beside this directory embeds with `go:embed` and serves through
 - **The deployment's runtime facts are read at runtime, never baked in**
   (`src/runtime-config.ts`): `apiOrigin` (falling back to same-origin),
   `shellLayout` (`topbar` or `sidebar`, falling back to `topbar`) and
-  `themePreset` (one of the shipped preset ids, falling back to `default`).
+  `themePreset` (one of the shipped preset ids, falling back to `classic`).
   One build output serves every deployment topology and white-label style.
   Each field is read on its own -- a malformed value never drops the others
   -- and an unknown value is ignored. The layout rides down through
@@ -254,7 +254,7 @@ program beside this directory embeds with `go:embed` and serves through
   (`useAppThemePreset`), and a pick calls `setPreset` and
   `persistThemePreset` in one handler, so the theme applies at once and the
   device remembers it (`demo-web.theme-preset`; `src/chrome.tsx` resolves
-  the boot choice as device > deployment > `default`). The color mode sits
+  the boot choice as device > deployment > `classic`). The color mode sits
   beside it as `account-ui`'s `ColorModeSection`, which reads and writes the
   account's `color_mode` itself; the page supplies the provider's current
   preference as `effective` and, in `onApplied`, calls the provider's

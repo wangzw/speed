@@ -25,6 +25,7 @@ import type {
 } from '@speed/product-shell/bootstrap'
 import type { AppShellShellLayout } from '@speed/layout-kit'
 import { TENANCY_UI_NAMESPACE, tenancyUiResources } from '@speed/tenancy-ui'
+import { themePresets } from '@speed/theme-presets'
 import { AppServicesProvider } from '../app-services.js'
 import { DemoApp } from '../app.js'
 import { DEMO_NAMESPACE, demoResources } from '../resources.js'
@@ -85,7 +86,11 @@ export function renderDemoApp(
     <SpeedAppProviders
       i18n={i18n}
       queryClient={queryClient}
-      theme={options.theme}
+      theme={{
+        ...options.theme,
+        // The host always hands the provider the shelf the account page lists.
+        presets: options.theme?.presets ?? themePresets,
+      }}
     >
       <AppServicesProvider services={services}>
         {options.wrap === undefined ? app : options.wrap(app)}

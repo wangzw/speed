@@ -44,9 +44,17 @@ describe('the theme preset choice', () => {
     expect(initialThemePreset('ascii')).toBe('ascii')
   })
 
-  it('starts on the default preset when neither names one', () => {
+  it('starts on the classic preset when neither names one', () => {
     installStorageDouble()
-    expect(initialThemePreset()).toBe('default')
+    expect(initialThemePreset()).toBe('classic')
+  })
+
+  it('takes classic from the device storage and from the deployment', () => {
+    const entries = installStorageDouble()
+    expect(initialThemePreset('classic')).toBe('classic')
+    entries.set(THEME_PRESET_STORAGE_KEY, 'classic')
+    expect(readStoredThemePreset()).toBe('classic')
+    expect(initialThemePreset('glass')).toBe('classic')
   })
 
   it('ignores a stored value that names no shipped preset', () => {
@@ -54,30 +62,30 @@ describe('the theme preset choice', () => {
     entries.set(THEME_PRESET_STORAGE_KEY, 'sepia')
     expect(readStoredThemePreset()).toBeNull()
     expect(initialThemePreset('ascii')).toBe('ascii')
-    expect(initialThemePreset()).toBe('default')
+    expect(initialThemePreset()).toBe('classic')
   })
 
   it('ignores a deployment value that names no shipped preset', () => {
     installStorageDouble()
-    expect(initialThemePreset('sepia')).toBe('default')
+    expect(initialThemePreset('sepia')).toBe('classic')
   })
 
-  it.each(['classic', 'modern', 'compact'])(
+  it.each(['default', 'modern', 'compact'])(
     'falls back past a stored %s, which no shipped preset carries',
     (id) => {
       const entries = installStorageDouble()
       entries.set(THEME_PRESET_STORAGE_KEY, id)
       expect(readStoredThemePreset()).toBeNull()
       expect(initialThemePreset('glass')).toBe('glass')
-      expect(initialThemePreset()).toBe('default')
+      expect(initialThemePreset()).toBe('classic')
     },
   )
 
-  it.each(['classic', 'modern', 'compact'])(
-    'starts on the default preset when the deployment names %s, which no shipped preset carries',
+  it.each(['default', 'modern', 'compact'])(
+    'starts on the classic preset when the deployment names %s, which no shipped preset carries',
     (id) => {
       installStorageDouble()
-      expect(initialThemePreset(id)).toBe('default')
+      expect(initialThemePreset(id)).toBe('classic')
     },
   )
 

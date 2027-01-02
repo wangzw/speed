@@ -6,7 +6,7 @@ theme-presets 是[主题预设](../../../glossary.md)的数据货架，位于依
 
 本包交付主题预设的货架（包 `web/packages/theme-presets`）：它是一个纯数据包，每个预设是一份 `ThemePreset`，内容是相对默认 token 树的一份差异，由装配层与其它层一并交给主题 provider。
 
-- **交付随包的成品风格。** 基线 `default`，以及 `glass`（液态玻璃）与 `ascii`（复古终端），取舍见 [ADR-web-theme-presets](../../../adr/adr-web-theme-presets.md)。
+- **交付随包的成品风格。** 基线 `classic`（经典），以及 `glass`（液态玻璃）与 `ascii`（复古终端），取舍见 [ADR-web-theme-presets](../../../adr/adr-web-theme-presets.md)。
 - **只写设计取值。** 预设改 token 的段（配色、排版、间距、圆角、阴影、表面），不写 MUI（[REF-mui](../../../references.md)）的组件覆盖。效果映射是主题适配器的事（[ui-kit](design-web-ui-kit.md)）。
 - **不持文案。** 预设只有 `id` 与 `tokens`；显示名是产品文案，归宿主的 i18n 资源。
 
@@ -30,14 +30,14 @@ export interface ThemePreset {
   readonly tokens: ThemePresetTokens
 }
 
-export const defaultThemePreset: ThemePreset   // { id: 'default', tokens: {} }
+export const classicThemePreset: ThemePreset   // { id: 'classic', tokens: {} }
 export const glassThemePreset: ThemePreset
 export const asciiThemePreset: ThemePreset
 export const themePresets: readonly ThemePreset[]
 ```
 
 - **每个预设是“相对默认树的差异”。** `tokens` 的结构与 `@speed/tokens` 的 `TokensOverride` 相同，只是类型层排除了 `breakpoints` 与 `zIndex`：预设改这两段不是风格问题，而是破坏布局与层序契约，因此在编译期拒绝。随包预设由测试守住这条限制。
-- **`themePresets` 是随包货架。** 第一项是 `defaultThemePreset`，其后依次是 `glass`、`ascii`。宿主可以直接把它交给主题 provider，也可以只取其中几项或自行提供预设。
+- **`themePresets` 是随包货架。** 第一项是 `classicThemePreset`，其后依次是 `glass`、`ascii`。宿主可以直接把它交给主题 provider，也可以只取其中几项或自行提供预设。货架里没有名为“默认”的预设：哪一项是默认，由宿主在编译期经 `defaultPreset` 指定，部署可在运行期用配置指定，设备上存的用户选择优先于两者。
 - **预设是冻结的共享数据。** 随包预设经深度冻结，读方不能就地改写；`themePresets` 本身也是冻结数组。
 - **包不携带显示名。** 一个预设的显示名不属于它的数据；宿主按 `id` 从自己的语言资源取文案。
 - **预设的 id 在货架内唯一。** 主题 provider 按 id 建索引，重复 id 时后项覆盖前项，前项在索引中不可达。
@@ -46,11 +46,11 @@ export const themePresets: readonly ThemePreset[]
 
 | id | 判别性取值 |
 |---|---|
-| `default` | 空差异，等于默认树 |
+| `classic` | 空差异，等于默认树 |
 | `glass` | 圆角 24，输入控件圆角 `shape.controlRadius` 为 12：40 与 56 像素高的输入框都保持圆角矩形，不成胶囊形；`container`/`overlay` 半透明加背景模糊与饱和：浅色不写填充，继承白色纸面，`overlay` 比 `container` 更实；深色经 `fillDark`、`opacityDark` 取比画布亮的低透明度浅色填充，并取自己的 slate 深色色阶 `neutralDark`（继承默认的深色页面时，半透明浮层把次要文字与 error 文字压到 4.5:1 以下）；`header` 填充在两种模式下都透明且不加模糊，表头随卡片本身呈玻璃效果、由分隔线区分；画布渐变的明暗两套止色，浅色从淡青灰 `#D5E9E5` 到淡天青 `#BEDCE7`，深色从深湖青 `#0F2B2D` 到墨绿黑 `#0A1916`；浅色另带三团大半径光斑：薄荷白 `#E2FFF6`、湖青 `#8CE9DB` 与天青 `#ABE2FA`；深色另带四团：墨绿暗池 `#010E0C`、靛蓝 `#0C188C`、青蓝 `#002B4B` 与湖青 `#00302C`，发光的几团落在内容留白处；画布止色、浅色光斑、主色的各色调与浅色遮罩同在 HSL 色相 160° 到 200° 的青绿一带，深色光斑放宽到 240° 的靛蓝；遮罩 `surface.backdrop` 浅色带湖青色调并加模糊，深色为中性压暗且不加模糊；`container` 与 `overlay` 带光泽，浅色有近白亮边、湖青暗边与白色光泽，深色是压在较淡描边上的亮边、暗边与青色内发光，背景模糊的饱和度加成浅色 180%、深色 110%；`container` 与 `overlay` 的边缘折射分别为 8 与 10 像素；嵌套卡片 `surface.nested` 浅色取 0.72 的白色填充，比 0.5 的卡片更实，深色取 `#021A1A` 0.32 的凹陷深色，两种模式都不加模糊、elevation 为 0；阴影取带湖青色调的 `rgba(2, 30, 33, …)`，逐档更大更柔，8、16、24 档另带一层内侧顶部高光；`color.divider` 与 `color.dividerDark` 各给浅色、深色的分隔线与表格行线墨色；raised 表面的描边也分两套（浅色深描边、深色近白描边），描边与分隔线墨色都带画布的青色调；浅色语义主色取保留色相的深色调（主色 `#0E5956`），次要文字取浅于正文的 `#475569`；深色语义角色的 `lightDark` 色调保持可辨彩度，主色取青绿 `#84D0CC`，供链接与焦点环使用；次要色取石板蓝（浅色 `#34467E`，深色 `#B6C3EC`），两种模式下与 info 的色相都相差 20° 以上 |
 | `ascii` | 全站等宽字体栈（末尾补 CJK 回退）；圆角 0；近黑表面配硬绿描边，深色的 `container`、`overlay`、`header` 写回自己色阶的 800、900 作 `fillDark`；绿/琥珀语义色；阴影全为 `none`；正文辉光 |
 
-**对外接口。** `ThemePreset`、`ThemePresetTokens`、`defaultThemePreset`、`glassThemePreset`、`asciiThemePreset` 与 `themePresets` 的类型与结构，是宿主与 [ui-kit](design-web-ui-kit.md) 据以编写的接口。新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名是不兼容变更。随包预设的 `id` 是宿主的语言资源键与设备存储值，改名同样是不兼容变更。
+**对外接口。** `ThemePreset`、`ThemePresetTokens`、`classicThemePreset`、`glassThemePreset`、`asciiThemePreset` 与 `themePresets` 的类型与结构，是宿主与 [ui-kit](design-web-ui-kit.md) 据以编写的接口。新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名是不兼容变更。随包预设的 `id` 是宿主的语言资源键与设备存储值，改名同样是不兼容变更。
 
 ## 依赖
 
@@ -73,11 +73,11 @@ classDiagram
     class ThemePresetTokens {
         <<type>>
     }
-    class defaultThemePreset
+    class classicThemePreset
     class glassThemePreset
     class asciiThemePreset
     ThemePreset *-- ThemePresetTokens
-    defaultThemePreset ..> ThemePreset : 类型为
+    classicThemePreset ..> ThemePreset : 类型为
     glassThemePreset ..> ThemePreset : 类型为
     asciiThemePreset ..> ThemePreset : 类型为
 ```
@@ -88,7 +88,7 @@ classDiagram
 |---|---|---|
 | 预设 | `ThemePreset` | 一个 `id` 加一份相对默认树的 token 差异 |
 | 可写段 | `ThemePresetTokens` | `Omit<TokensOverride, 'breakpoints' \| 'zIndex'>`；排除布局与层叠契约 |
-| 基线 | `defaultThemePreset` | `id` 为 `default`，`tokens` 为空对象 |
+| 基线 | `classicThemePreset` | `id` 为 `classic`，`tokens` 为空对象 |
 | 随包货架 | `themePresets` | 基线在首位的冻结数组 |
 
 ## 核心算法与流程
@@ -116,9 +116,9 @@ classDiagram
 - **饱和滤镜计入，模糊与折射不计入。** 角色的背景滤镜带 `saturate()` 时，它下面的每个底色先按 CSS 的饱和矩阵变换，再与角色填充合成：一次在 sRGB 编码值上算，一次在线性值上算，结果截到 0～255，两个结果都计入，较差的一个决定最小值；叠在卡片上的菜单对卡片与菜单各变换一次。嵌套卡片、表头与遮罩不带饱和滤镜，不变换。背景模糊只在相邻像素间取平均，光斑半径远大于模糊半径，光斑中心附近的底色近似不变；边缘折射只在表面边缘位移已模糊的背景；两者测试都不模拟。减少透明度时的实色是角色填充直接合成在第一个画布止色上的结果，不经饱和滤镜，测试对两种模式下卡片、浮层与嵌套卡片的六个实色另行断言文字对比度。
 - **两种模式各取各的最小值。** 每种模式的文字色只与同一模式的合成色比，两套结果各自判定。
 
-**默认系的浅色页面与纸面分层，分隔线在纸面上看得见。** `default` 在浅色模式下，`background.default` 对 `background.paper` 不低于 1.08:1，`color.divider` 对 `background.paper` 不低于 1.35:1。随包取值是微暖的灰绿页面衬白色纸面，配灰绿描边与蓝黑正文。
+**经典系的浅色页面与纸面分层，分隔线在纸面上看得见。** `classic` 在浅色模式下，`background.default` 对 `background.paper` 不低于 1.08:1，`color.divider` 对 `background.paper` 不低于 1.35:1。随包取值是微暖的灰绿页面衬白色纸面，配灰绿描边与蓝黑正文。
 
-**默认系的深色表面是实色，不带 MUI 的提亮。** 默认树给 `container`、`overlay` 与 `header` 实色 `fillDark`：页面 `#22272B`、卡片 `#2B3136`、浮层与表头 `#313840` 由暗到亮，对话框、侧板与菜单的纸面因此是确定的颜色，深色语义文字落在最亮的浮层上也不低于 4.5:1。只写 `fill` 或 `opacity` 不写 `fillDark` 的预设，深色仍取这些实色，`opacity` 乘在实色上；不用这些实色的预设写自己的 `fillDark`：默认值无法被覆写层清掉，而给了 `fillDark` 的角色总不带提亮。
+**经典系的深色表面是实色，不带 MUI 的提亮。** 默认树给 `container`、`overlay` 与 `header` 实色 `fillDark`：页面 `#22272B`、卡片 `#2B3136`、浮层与表头 `#313840` 由暗到亮，对话框、侧板与菜单的纸面因此是确定的颜色，深色语义文字落在最亮的浮层上也不低于 4.5:1。只写 `fill` 或 `opacity` 不写 `fillDark` 的预设，深色仍取这些实色，`opacity` 乘在实色上；不用这些实色的预设写自己的 `fillDark`：默认值无法被覆写层清掉，而给了 `fillDark` 的角色总不带提亮。
 
 **玻璃预设为两种模式各声明一条分隔线墨色，并让深色语义色保持可辨彩度。** `color.divider` 与 `color.dividerDark` 是两份半透明墨色：浅色用深墨、深色用浅墨，合成到该模式的画布止色与 `container`／`overlay` 半透明填充上，最差值都不低于 1.5:1，且保持半透明以透出玻璃表面。深色模式下的语义角色取各自的 `lightDark` 色调，`glass` 给主色、error、success、info 与 warning 选带彩度的中间调而非近白：状态标签的描边与标签同色、链接取主色，因而在玻璃深色底上仍可按色相区分，并各自在表面角色上守住语义文字的 4.5:1 下限。
 
@@ -154,9 +154,9 @@ classDiagram
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 预设结构与可写段（排除 `breakpoints`/`zIndex`） | 已实现 | `web/packages/theme-presets/src/index.ts` `ThemePreset`、`ThemePresetTokens` |
-| 基线预设 | 已实现 | `web/packages/theme-presets/src/index.ts` `defaultThemePreset` |
+| 基线预设 | 已实现 | `web/packages/theme-presets/src/index.ts` `classicThemePreset` |
 | 随包风格 | 已实现 | `web/packages/theme-presets/src/index.ts` `glassThemePreset`、`asciiThemePreset` |
 | `glass` 的深色表面、遮罩、浮层高光、画布光斑、光泽与嵌套卡片 | 已实现 | `web/packages/theme-presets/src/index.ts` `glassThemePreset` |
-| 默认系的深色实色表面，`ascii` 与 `glass` 各自的深色取值 | 已实现 | `web/packages/tokens/src/surface.ts` `surfaceTokens`；`web/packages/tokens/src/color.ts` `colorTokens`；`web/packages/theme-presets/src/index.ts` `asciiThemePreset`、`glassThemePreset` |
+| 经典系的深色实色表面，`ascii` 与 `glass` 各自的深色取值 | 已实现 | `web/packages/tokens/src/surface.ts` `surfaceTokens`；`web/packages/tokens/src/color.ts` `colorTokens`；`web/packages/theme-presets/src/index.ts` `asciiThemePreset`、`glassThemePreset` |
 | 对比度测试按模式选字段，并按组件计入叠层与遮罩的合成色 | 已实现 | `web/packages/theme-presets/src/index.test.ts` `paintedSurfaces` |
 | 随包货架与冻结 | 已实现 | `web/packages/theme-presets/src/index.ts` `themePresets`、`createPreset` |

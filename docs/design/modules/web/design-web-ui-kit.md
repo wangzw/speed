@@ -64,7 +64,7 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 
 **分层是 token 树自己的纪律逐层叠加**：内置默认、预设、项目层、租户层，每层都是对下一层的差异，经 token 包的 `deepMerge` 合并。`createAppTheme` 的覆写层入参按序应用（各为差异，可选，undefined 的层整层跳过），产出一份合并树与一份由它建成的主题。`createAppTheme` 的公开签名不因预设改变：`presets` 只进 provider，provider 在调用它之前把活动预设并到项目层之前：`activePreset.tokens` 先于 `projectTokens` 合并，故客户的品牌色始终压过预设，租户层仍最高。
 
-**活动预设是 provider 的局部状态，与颜色模式正交。** `presets` 缺席或为空时不叠任何预设层，`useAppThemePreset` 报 `'default'`；`defaultPreset` 不在货架里时取 `presets[0].id`，不抛错，因为部署配置写错不该白屏。`setPreset` 只接受货架里的 id，未知 id 忽略。与 `useAppThemeMode` 同样，没有 provider 时 `useAppThemePreset` 抛错，不做静默 no-op。切换预设即重建主题，子树随之重渲染。`@speed/theme-presets` 对本包是类型依赖：只 `import type { ThemePreset }`，预设数据不进运行时。
+**活动预设是 provider 的局部状态，与颜色模式正交。** `presets` 缺席或为空时不叠任何预设层，`useAppThemePreset` 报 `'default'`，该值不是随包货架里任何一项的 id；`defaultPreset` 不在货架里时取 `presets[0].id`，不抛错，因为部署配置写错不该白屏。`setPreset` 只接受货架里的 id，未知 id 忽略。与 `useAppThemeMode` 同样，没有 provider 时 `useAppThemePreset` 抛错，不做静默 no-op。切换预设即重建主题，子树随之重渲染。`@speed/theme-presets` 对本包是类型依赖：只 `import type { ThemePreset }`，预设数据不进运行时。
 
 **等宽字体走模块扩充。** MUI 的排版没有等宽槽，而 token 树有 `typography.fontFamily.mono`；工厂经 `declare module '@mui/material/styles'` 给它加一个 `fontFamilyMono` 槽并总是填入合并后的取值（主题选项里该字段可选，宿主自行组合主题时不强制）。取值方式与 `fontFamily` 相同，含 `sx` 回调。
 
@@ -367,9 +367,9 @@ sequenceDiagram
 
 **standard 提示条是叠了语义色的 container 面。** MUI 的 standard 提示条在深色模式下以角色的 `light` 压暗 90% 作底色，落在任何深色表面上都是一条近黑的色带。覆写把底色改为 container 的填充，其上经 `linear-gradient` 叠一层该角色 `main` 的薄层，浅色 alpha 0.1、深色 0.08；四周以 alpha 0.4 的同色内阴影画 1px 边，不占布局尺寸。container 带背景滤镜时提示条同样模糊，减少透明度时取 container 的 `solidFill` 并去掉滤镜；亮边、暗边、内发光与光泽不画，提示条是平的色带，不是 raised 表面。位于 outlined 卡片、对话框、抽屉或弹出层纸面之内时，底色透明、不加滤镜，只留薄层，外层玻璃里不再叠第二层填充与模糊。深色模式下文字与图标取该角色的 `main`，即它的深色色调，叠上薄层的 container 与 overlay 上不低于 4.5:1，每个随包预设都由 ui-kit 的测试断言；浅色模式保留 MUI 的文字色（角色 `light` 压暗 60%）与图标色（`main`）。其余变体不受影响。
 
-**自动补全的列表纸面取弹出层的面。** `Autocomplete` 的列表纸面是 MUI 以 elevation 1 渲染的 Paper，不经 `Popover`：不覆写时玻璃预设下它是不透明、不模糊的纸色块，默认预设下白底压在白卡上，1 档阴影几乎看不见。`MuiAutocomplete` 的 paper 槽与弹出层纸面取同一份 overlay 样式，光泽、实色回落与折射随之而来；overlay 角色没有 `elevation` 时另取 `theme.shadows[8]`，即弹出层与菜单的缺省阴影，列表因此浮在卡片之上。
+**自动补全的列表纸面取弹出层的面。** `Autocomplete` 的列表纸面是 MUI 以 elevation 1 渲染的 Paper，不经 `Popover`：不覆写时玻璃预设下它是不透明、不模糊的纸色块，经典预设下白底压在白卡上，1 档阴影几乎看不见。`MuiAutocomplete` 的 paper 槽与弹出层纸面取同一份 overlay 样式，光泽、实色回落与折射随之而来；overlay 角色没有 `elevation` 时另取 `theme.shadows[8]`，即弹出层与菜单的缺省阴影，列表因此浮在卡片之上。
 
-**浮层里的分组标题跟随浮层表面。** MUI 的分组标题（`ListSubheader`，以及自动补全默认分组的 `groupLabel` 槽）吸顶，并以 `background.paper` 作底；落在 overlay 的纸面上，玻璃预设下是一条不透明色带，默认预设深色下比选项区暗一档。覆写只在弹出层纸面（菜单与选择框的菜单在内）与自动补全纸面之内生效，列表卡片等非浮层处的 `ListSubheader` 保持 MUI 原样。判定只读 `theme.surface.overlay`：解析结果带 `solidFill` 或 `backdropFilter` 即半透明，不按预设 id。半透明时标题静态、底色透明：吸顶的标题若取半透明填充，滚过的选项会从下面透上来，要压住它就得再叠一层模糊，与嵌套卡片和 standard 提示条在外层玻璃里不再叠第二层填充与模糊的规则相悖。代价是长列表滚动时看不到当前分组名。不透明时标题仍吸顶，底色取 overlay 的填充，与纸面同色。减少透明度时玻璃纸面变实色，标题仍静态透明，不另设规则。已知边界：填充不是 `#RRGGBB` 的半透明 overlay 且不带背景滤镜的自建预设，解析结果两项都没有，按不透明处理；吸顶标题的底色因此取 overlay 填充，而该填充本身带透明度，滚过的选项会透上来。
+**浮层里的分组标题跟随浮层表面。** MUI 的分组标题（`ListSubheader`，以及自动补全默认分组的 `groupLabel` 槽）吸顶，并以 `background.paper` 作底；落在 overlay 的纸面上，玻璃预设下是一条不透明色带，经典预设深色下比选项区暗一档。覆写只在弹出层纸面（菜单与选择框的菜单在内）与自动补全纸面之内生效，列表卡片等非浮层处的 `ListSubheader` 保持 MUI 原样。判定只读 `theme.surface.overlay`：解析结果带 `solidFill` 或 `backdropFilter` 即半透明，不按预设 id。半透明时标题静态、底色透明：吸顶的标题若取半透明填充，滚过的选项会从下面透上来，要压住它就得再叠一层模糊，与嵌套卡片和 standard 提示条在外层玻璃里不再叠第二层填充与模糊的规则相悖。代价是长列表滚动时看不到当前分组名。不透明时标题仍吸顶，底色取 overlay 的填充，与纸面同色。减少透明度时玻璃纸面变实色，标题仍静态透明，不另设规则。已知边界：填充不是 `#RRGGBB` 的半透明 overlay 且不带背景滤镜的自建预设，解析结果两项都没有，按不透明处理；吸顶标题的底色因此取 overlay 填充，而该填充本身带透明度，滚过的选项会透上来。
 
 **组件表按槽深合并。** 多个来源的 `components`（触摸目标下限、表面映射与页面基线）按 `Mui*` 键、再按槽合并：变体数组拼接，同一槽上的两个回调组合为返回两份样式的回调。浅展开会让后者整体覆盖前者的 `styleOverrides`。决策见 [ADR-web-surface-system](../../../adr/adr-web-surface-system.md)。
 

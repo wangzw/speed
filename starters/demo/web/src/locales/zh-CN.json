@@ -172,7 +172,7 @@
     "signOut": "退出登录"
   },
   "themePreset": {
-    "default": "默认",
+    "classic": "经典",
     "glass": "液态玻璃",
     "ascii": "复古终端"
   },

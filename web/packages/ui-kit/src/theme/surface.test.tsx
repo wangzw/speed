@@ -1202,7 +1202,7 @@ describe('group heading inside an overlay paper', () => {
     }
   })
 
-  for (const id of ['default', 'ascii']) {
+  for (const id of ['classic', 'ascii']) {
     it(`keeps sticking and takes the overlay fill on the opaque ${id} overlay`, () => {
       for (const mode of ['light', 'dark'] as const) {
         const { theme } = presetTheme(id, mode)
@@ -1214,8 +1214,8 @@ describe('group heading inside an overlay paper', () => {
     })
   }
 
-  it('matches the dark default overlay rather than the page paper color', () => {
-    const { theme } = presetTheme('default', 'dark')
+  it('matches the dark classic overlay rather than the page paper color', () => {
+    const { theme } = presetTheme('classic', 'dark')
     for (const slot of GROUP_HEADING_SLOTS) {
       const { backgroundColor } = groupHeadingStyle(theme, slot)
       expect(backgroundColor).toBe('#313840')
@@ -1224,7 +1224,7 @@ describe('group heading inside an overlay paper', () => {
   })
 
   it('reads the overlay surface signal, not the preset id', () => {
-    const base = presetTheme('default', 'dark')
+    const base = presetTheme('classic', 'dark')
     const translucent = darkThemeWithSurface({
       ...base.tokens.surface,
       overlay: { ...base.tokens.surface.overlay, opacityDark: 0.5, backdropFilterDark: 'blur(8px)' },
@@ -1289,7 +1289,7 @@ describe('group heading inside an overlay paper', () => {
   })
 
   it('keeps the group label of an open autocomplete sticking on an opaque overlay', () => {
-    const { theme } = presetTheme('default', 'dark')
+    const { theme } = presetTheme('classic', 'dark')
     renderGroupedAutocomplete(theme)
     const label = document.querySelector('.MuiAutocomplete-groupLabel')
     expect(label).not.toBeNull()
@@ -1308,7 +1308,7 @@ describe('group heading inside an overlay paper', () => {
   })
 
   it('keeps a list subheader inside a menu sticking on an opaque overlay', () => {
-    const { theme } = presetTheme('default', 'dark')
+    const { theme } = presetTheme('classic', 'dark')
     renderMenuSubheader(theme)
     const heading = screen.getByText('section')
     expect(getComputedStyle(heading).position).toBe('sticky')

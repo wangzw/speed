@@ -371,7 +371,7 @@ describe('SettingsPage key line breaks in Chromium', () => {
 const COPY_PLACEMENT_KEYS = [LONG_KEY, ...WRAPPING_KEYS] as const
 
 const COPY_PLACEMENT_PRESETS = themePresets.filter((preset) =>
-  ['default', 'glass', 'ascii'].includes(preset.id),
+  ['classic', 'glass', 'ascii'].includes(preset.id),
 )
 
 function SpacingProbe() {

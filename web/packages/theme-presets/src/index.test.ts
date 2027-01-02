@@ -3,7 +3,7 @@ import { defaultTokens, deepMerge } from '@speed/tokens'
 import type { SpeedTokens } from '@speed/tokens'
 import {
   asciiThemePreset,
-  defaultThemePreset,
+  classicThemePreset,
   glassThemePreset,
   themePresets,
 } from './index'
@@ -404,13 +404,18 @@ function isTextShadow(value: string): boolean {
 }
 
 describe('the shipped shelf', () => {
-  it('ships default, glass and ascii, baseline first', () => {
+  it('ships classic, glass and ascii, baseline first', () => {
     expect(themePresets.map((preset) => preset.id)).toEqual([
-      'default',
+      'classic',
       'glass',
       'ascii',
     ])
-    expect(themePresets[0]).toBe(defaultThemePreset)
+    expect(themePresets[0]).toBe(classicThemePreset)
+  })
+
+  it('names the baseline classic and ships no preset named default', () => {
+    expect(themePresets[0]?.id).toBe('classic')
+    expect(themePresets.some((preset) => preset.id === 'default')).toBe(false)
   })
 
   it('uses unique ids', () => {
@@ -419,7 +424,7 @@ describe('the shipped shelf', () => {
   })
 
   it('ships the baseline as an empty diff', () => {
-    expect(defaultThemePreset.tokens).toEqual({})
+    expect(classicThemePreset.tokens).toEqual({})
   })
 
   it('freezes the shelf and every preset', () => {
@@ -470,8 +475,8 @@ describe('every preset', () => {
   })
 })
 
-describe('the default family in light mode', () => {
-  const family = [defaultThemePreset]
+describe('the classic family in light mode', () => {
+  const family = [classicThemePreset]
 
   for (const preset of family) {
     it(`${preset.id} sets the page apart from the paper and draws a divider that reads on the paper`, () => {
@@ -1051,8 +1056,8 @@ describe('contrast', () => {
     })
   })
 
-  describe('default in dark mode', () => {
-    const tokens = deepMerge(defaultTokens, defaultThemePreset.tokens)
+  describe('classic in dark mode', () => {
+    const tokens = deepMerge(defaultTokens, classicThemePreset.tokens)
 
     /**
      * The alpha at which `ink` laid over `body` reproduces `color`, averaged
@@ -1070,7 +1075,7 @@ describe('contrast', () => {
 
     it('keeps the disabled ink thinner than secondary text on every surface', () => {
       const action = tokens.color.action?.dark
-      expect(action, 'default: dark mode disabled colors').toBeDefined()
+      expect(action, 'classic: dark mode disabled colors').toBeDefined()
       const disabled = parseColor(action?.disabled ?? '')
       const ink: Rgb = { r: disabled.r, g: disabled.g, b: disabled.b }
       const secondary = parseHex(secondaryText(tokens, 'dark'))
@@ -1078,7 +1083,7 @@ describe('contrast', () => {
         for (const body of surface.bodies) {
           expect(
             disabled.a,
-            `default: dark mode, ${surface.label} at ${JSON.stringify(body)}`,
+            `classic: dark mode, ${surface.label} at ${JSON.stringify(body)}`,
           ).toBeLessThan(effectiveAlpha(secondary, ink, body))
         }
       }

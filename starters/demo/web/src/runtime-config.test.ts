@@ -109,13 +109,18 @@ describe('loadRuntimeConfig', () => {
     await expect(loadRuntimeConfig()).resolves.toEqual({})
   })
 
-  it.each(['classic', 'modern', 'compact'])(
+  it.each(['default', 'modern', 'compact'])(
     'ignores the theme preset %s, which no shipped preset carries',
     async (id) => {
       stubFetch({ ok: true, json: async () => ({ themePreset: id }) })
       await expect(loadRuntimeConfig()).resolves.toEqual({})
     },
   )
+
+  it('reads the classic theme preset', async () => {
+    stubFetch({ ok: true, json: async () => ({ themePreset: 'classic' }) })
+    await expect(loadRuntimeConfig()).resolves.toEqual({ themePreset: 'classic' })
+  })
 
   it('reads each field on its own when only one is configured', async () => {
     stubFetch({ ok: true, json: async () => ({ shellLayout: 'sidebar' }) })

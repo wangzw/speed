@@ -14,8 +14,8 @@ import {
 
 const swatchPresets: readonly ThemePresetChoice[] = [
   {
-    id: 'default',
-    label: 'Default',
+    id: 'classic',
+    label: 'Classic',
     swatch: { primary: '#112233', surface: '#ffffff', border: '#cccccc' },
   },
   {
@@ -26,7 +26,7 @@ const swatchPresets: readonly ThemePresetChoice[] = [
 ]
 
 const presets: readonly ThemePresetChoice[] = [
-  { id: 'default', label: 'Default' },
+  { id: 'classic', label: 'Classic' },
   { id: 'ascii', label: 'ASCII' },
   { id: 'glass', label: 'Glass' },
 ]
@@ -98,7 +98,7 @@ describe('AppearanceSection', () => {
     renderWithProviders(
       <AppearanceSection
         presets={presets}
-        value="default"
+        value="classic"
         onChange={onChange}
       />,
     )
@@ -109,14 +109,14 @@ describe('AppearanceSection', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith('ascii')
 
-    expect(presetSelect()).toHaveTextContent('Default')
+    expect(presetSelect()).toHaveTextContent('Classic')
   })
 
   it('renders a single-preset list as a normal section instead of collapsing', () => {
     renderWithProviders(
       <AppearanceSection
-        presets={[{ id: 'default', label: 'Default' }]}
-        value="default"
+        presets={[{ id: 'classic', label: 'Classic' }]}
+        value="classic"
         onChange={() => {}}
       />,
     )
@@ -125,7 +125,7 @@ describe('AppearanceSection', () => {
       screen.getByRole('heading', { name: zhCN.appearance.title }),
     ).toBeTruthy()
     const select = presetSelect()
-    expect(select).toHaveTextContent('Default')
+    expect(select).toHaveTextContent('Classic')
 
     fireEvent.mouseDown(select)
     expect(screen.getAllByRole('option')).toHaveLength(1)

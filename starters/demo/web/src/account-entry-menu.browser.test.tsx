@@ -659,7 +659,7 @@ function renderAccountEntry(options: {
       queryClient={queryClient}
       theme={{
         presets: themePresets,
-        defaultPreset: 'default',
+        defaultPreset: 'classic',
         defaultMode: 'light',
         projectTokens: {},
       }}
@@ -721,7 +721,7 @@ describe('the account menu section rhythm', () => {
   it('spaces every divider with the organization row, messages, the entries and sign out all present', async () => {
     await page.viewport(1280, 900)
     const preset =
-      themePresets.find((candidate) => candidate.id === 'default') ??
+      themePresets.find((candidate) => candidate.id === 'classic') ??
       themePresets[0]
     if (preset === undefined) {
       throw new Error('the theme shelf is empty')

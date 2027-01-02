@@ -468,7 +468,7 @@ describe('OrganizationRolesPage role name cell in Chromium', () => {
   })
 
   it('keeps the copy control right after the role name, not past the lock note', async () => {
-    // The default preset's spacing unit.
+    // The classic preset's spacing unit.
     const SPACING_STEP = 8
     await page.viewport(1512, 982)
     renderPage()

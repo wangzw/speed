@@ -30,7 +30,7 @@ function createPreset(id: string, tokens: ThemePresetTokens): ThemePreset {
 }
 
 /** The baseline: no diff at all, byte-identical to the default token tree. */
-export const defaultThemePreset: ThemePreset = createPreset('default', {})
+export const classicThemePreset: ThemePreset = createPreset('classic', {})
 
 /**
  * Glass: liquid glass -- large radii, translucent surfaces over a canvas
@@ -336,9 +336,9 @@ export const asciiThemePreset: ThemePreset = createPreset('ascii', {
   },
 })
 
-/** The shipped shelf, baseline first (the default-preset fallback reads presets[0]). */
+/** The shipped shelf, baseline first (the provider's fallback reads presets[0]). */
 export const themePresets: readonly ThemePreset[] = Object.freeze([
-  defaultThemePreset,
+  classicThemePreset,
   glassThemePreset,
   asciiThemePreset,
 ])

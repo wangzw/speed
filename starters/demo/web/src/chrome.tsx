@@ -23,7 +23,7 @@ import type { AppShellNavItem } from '@speed/layout-kit'
 import { useNavigate, useRouteLinkProps } from '@speed/route-kit'
 import { TenantMenuItems, TenantSwitchAnnouncement } from '@speed/tenancy-ui'
 import type { TenantOption } from '@speed/tenancy-ui'
-import { themePresets } from '@speed/theme-presets'
+import { classicThemePreset, themePresets } from '@speed/theme-presets'
 import { useInertBackground } from '@speed/ui-kit'
 import type { AppThemeModePreference } from '@speed/ui-kit'
 import { useAppServices } from './app-services.js'
@@ -296,7 +296,7 @@ export function initialThemePreset(deploymentPreset?: string): string {
   if (stored !== null) {
     return stored
   }
-  return isThemePresetId(deploymentPreset) ? deploymentPreset : 'default'
+  return isThemePresetId(deploymentPreset) ? deploymentPreset : classicThemePreset.id
 }
 
 function accountMenuPaperSx(theme: Theme) {

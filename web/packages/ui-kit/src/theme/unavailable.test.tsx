@@ -10,7 +10,7 @@ import ListItemButton from '@mui/material/ListItemButton'
 import Switch from '@mui/material/Switch'
 import { alpha, lighten } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
-import { defaultThemePreset, glassThemePreset } from '@speed/theme-presets'
+import { classicThemePreset, glassThemePreset } from '@speed/theme-presets'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { createAppTheme } from './createAppTheme.js'
 import { mergeThemeComponents } from './surface.js'
@@ -223,8 +223,8 @@ describe('theme unavailable appearance', () => {
   })
 
   for (const [preset, mode] of [
-    [defaultThemePreset, 'light'],
-    [defaultThemePreset, 'dark'],
+    [classicThemePreset, 'light'],
+    [classicThemePreset, 'dark'],
     [glassThemePreset, 'light'],
     [glassThemePreset, 'dark'],
   ] as const) {

@@ -217,7 +217,7 @@ copies it into the served output.
 |---|---|---|
 | `apiOrigin` | the API origin, e.g. `https://api.example.com` | the page's own origin (the same-origin deployment shape) |
 | `shellLayout` | `topbar` or `sidebar` | `topbar` |
-| `themePreset` | one of the shipped preset ids: `default`, `glass`, `ascii` | `default` |
+| `themePreset` | one of the shipped preset ids: `classic`, `glass`, `ascii` | `classic` |
 
 ```json
 {
@@ -240,7 +240,7 @@ the same-origin shape above when `apiOrigin` is absent.
 the account settings page (see "The account page and the app chrome")
 is stored on the device and wins over it on the next boot; with no
 stored choice the deployment value applies, and with neither the app
-starts on `default`. The config value is checked against the shipped
+starts on `classic`. The config value is checked against the shipped
 shelf, so an unknown id falls back instead of reaching the provider.
 
 ### One origin for the API
@@ -358,7 +358,7 @@ names (`themePreset.*` in `src/locales/`), reports a pick, and the page
 applies it through `useAppThemePreset` and writes it to the device
 (`demo-web.theme-preset`, `src/chrome.tsx`'s `persistThemePreset`), so the
 theme changes immediately and a reload starts on it. The boot order is the
-stored choice, then the deployment's `themePreset`, then `default`. The
+stored choice, then the deployment's `themePreset`, then `classic`. The
 phone write is not mounted: its two routes
 are registered only when the deployment delivers an SMS code provider, which
 this skeleton's baseline does not. The social-bindings section takes the session and

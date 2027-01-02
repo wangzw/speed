@@ -68,7 +68,7 @@ describe('StandaloneFrame', () => {
   it('hands its ref and tab index to the main landmark', () => {
     const ref = createRef<HTMLElement>()
     renderThemed(
-      'default',
+      'classic',
       'light',
       <StandaloneFrame ref={ref} tabIndex={-1}>
         <div />
@@ -81,7 +81,7 @@ describe('StandaloneFrame', () => {
 
   it('renders a plain container instead of a main landmark when landmark is false', () => {
     renderThemed(
-      'default',
+      'classic',
       'light',
       <StandaloneFrame landmark={false}>
         <p>content</p>

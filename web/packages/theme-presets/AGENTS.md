@@ -31,7 +31,7 @@ the provider wiring.
 - **Presets are frozen.** `createPreset` deep-freezes its result. Presets
   are shared across a process; a mutable one would leak a host's edit into
   every other consumer. Never return a preset without the freeze.
-- **Order is a contract.** `themePresets` keeps `default` first because
+- **Order is a contract.** `themePresets` keeps `classic` first because
   the provider's `defaultPreset` fallback reads `presets[0]` when a
   deployment names an unknown id.
 
@@ -53,7 +53,7 @@ the provider wiring.
    sRGB-encoded and once on linear values, and both results count. MUI's
    dark elevation tint counts wherever the theme keeps it, on a role
    without `fillDark` and an overlay without a gloss. A preset of the
-   default family (`default` on the shipped shelf) also keeps its light
+   classic family (`classic` on the shipped shelf) also keeps its light
    page at least 1.08:1 from the paper and its divider at least 1.35:1 on
    the paper.
 4. Add the display name to every host locale resource that offers the
@@ -66,12 +66,12 @@ the provider wiring.
 `src/index.test.ts` is the package's only suite, and it exercises the
 shipped data through the one sanctioned path,
 `deepMerge(defaultTokens, preset.tokens)`. It pins the shelf's order
-(`default` first, the fallback the provider reads), unique ids,
+(`classic` first, the fallback the provider reads), unique ids,
 deep-frozen presets, the exclusion of `breakpoints`/`zIndex` (a pair of
 `@ts-expect-error` assignments, so the typecheck leg fails if the
 exclusion ever loosens, plus the merged tree's identity sharing those
 two branches with `defaultTokens`), every preset merging into a complete
-token tree, the default preset's light page at least 1.08:1 from the
+token tree, the classic preset's light page at least 1.08:1 from the
 paper with its divider at least 1.35:1 on the paper, glass's translucent and blurred
 roles with a two-mode canvas, its light canvas spots no darker than the
 stops and its dark ones brighter and more saturated than them, its canvas

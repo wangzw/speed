@@ -172,7 +172,7 @@
     "signOut": "Sign out"
   },
   "themePreset": {
-    "default": "Default",
+    "classic": "Classic",
     "glass": "Liquid glass",
     "ascii": "Retro terminal"
   },
