@@ -27,10 +27,9 @@ func sqliteDriverError(err error) error {
 	return nil
 }
 
-// constraintRefusalFailures is the number of failed statements dbsuite.ConstraintRefusals logs: ten
-// of its table cases, the one inside the savepoint and the three of another kind. The deferred
-// foreign key is refused by the COMMIT, which the statement log does not see.
-const constraintRefusalFailures = 14
+// constraintRefusalFailures is the number of failed statements dbsuite.ConstraintRefusals logs: the
+// three refusals of another kind. A unique or foreign key refusal alone is not a failed statement.
+const constraintRefusalFailures = 3
 
 // busyRefusalFailures is the number of failed statements sqliteBusyCases log: every case but the
 // BEGIN of a GORM transaction, which the statement log does not see.
@@ -241,5 +240,5 @@ func TestADuplicateRowidIsADuplicatedKey(t *testing.T) {
 	if !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Errorf("a second row under one rowid reported %v, want gorm.ErrDuplicatedKey in its chain", err)
 	}
-	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 1)
+	dbsuite.StatementLogOf(t, capability).ClaimFailures(t, 0)
 }

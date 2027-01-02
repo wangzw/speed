@@ -19,7 +19,7 @@ import (
 // TestNoBoundValueReachesTheOutput runs the engine-neutral logging case on the handle this engine's
 // module delivers.
 func TestNoBoundValueReachesTheOutput(t *testing.T) {
-	dbsuite.BoundValuesReachNoOutput(t, postgres.ModuleName, "SQLSTATE 23505", pgtest.Acquire, rerun,
+	dbsuite.BoundValuesReachNoOutput(t, postgres.ModuleName, "SQLSTATE 23502", pgtest.Acquire, rerun,
 		func(t *testing.T, dsn string) *gorm.DB {
 			capability, err := assembleWith(context.Background(), t, false, map[string]any{"dsn": dsn}, nil)
 			if err != nil {

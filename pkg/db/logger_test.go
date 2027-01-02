@@ -416,7 +416,7 @@ var emissions = []emission{
 // TestEveryKindOfRecordCarriesExactlyItsAttributes holds each message to its level, attribute set
 // and attribute kinds.
 func TestEveryKindOfRecordCarriesExactlyItsAttributes(t *testing.T) {
-	refused := fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, quotingError{failedValue, "23505"})
+	refused := fmt.Errorf("%w: %w", ErrBusy, quotingError{failedValue, "55P03"})
 	cases := []struct {
 		name    string
 		message string
@@ -837,25 +837,6 @@ func TestAFailedStatementIsWrittenWithTheClassesOfItsError(t *testing.T) {
 	}{
 		{"an engine's SQLSTATE", quotingError{failedValue, "22P02"}, "SQLSTATE 22P02"},
 		{"an engine's result code", resultCodeError{failedValue, 2067}, "result code 2067"},
-		{
-			"a duplicate key", fmt.Errorf("writing %s: %w", failedValue, gorm.ErrDuplicatedKey),
-			"duplicated key not allowed",
-		},
-		{
-			"a duplicate key with a SQLSTATE",
-			fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, quotingError{failedValue, "23505"}),
-			"duplicated key not allowed, SQLSTATE 23505",
-		},
-		{
-			"a duplicate key with a result code",
-			fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, resultCodeError{failedValue, 2067}),
-			"duplicated key not allowed, result code 2067",
-		},
-		{
-			"a foreign key violation with a SQLSTATE",
-			fmt.Errorf("%w: %w", gorm.ErrForeignKeyViolated, quotingError{failedValue, "23503"}),
-			"violates foreign key constraint, SQLSTATE 23503",
-		},
 		{
 			"a busy failure with a result code",
 			fmt.Errorf("%w: %w", ErrBusy, resultCodeError{failedValue, 261}),
@@ -1730,7 +1711,7 @@ func attributeOrder(record slog.Record) []string {
 // TestEveryKindOfRecordCarriesItsAttributesInOrder checks the order of each record's attributes:
 // distinguishing ones, then elapsed, rows and statement, then the call site.
 func TestEveryKindOfRecordCarriesItsAttributesInOrder(t *testing.T) {
-	refused := fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, quotingError{failedValue, "23505"})
+	refused := fmt.Errorf("%w: %w", ErrBusy, quotingError{failedValue, "55P03"})
 	cases := []struct {
 		name    string
 		message string
@@ -2242,6 +2223,164 @@ func TestACancelledStatementChainedWithAnotherClassIsStillAFailedStatement(t *te
 	}
 }
 
+// TestAConstraintRefusalAloneIsLoggedAsAStatementWithNoError checks that a statement refused by a
+// unique or a foreign key constraint and for nothing else, the sentinel bare, wrapped with %w or
+// beside the engine's own code for that refusal, is written as a statement with no error: a Warn
+// slow statement when slow, an Info statement under LogMode(logger.Info), and nothing otherwise.
+func TestAConstraintRefusalAloneIsLoggedAsAStatementWithNoError(t *testing.T) {
+	refusal := func(sentinel, engine error) error { return fmt.Errorf("%w: %w", sentinel, engine) }
+	errorsOf := []struct {
+		name string
+		err  error
+	}{
+		{"a duplicated key", gorm.ErrDuplicatedKey},
+		{"a duplicated key wrapped with %w", fmt.Errorf("writing %s: %w", failedValue, gorm.ErrDuplicatedKey)},
+		{"a foreign key violation", gorm.ErrForeignKeyViolated},
+		{"a duplicated key with SQLSTATE 23505", refusal(gorm.ErrDuplicatedKey, quotingError{failedValue, "23505"})},
+		{"a duplicated key with result code 2067", refusal(gorm.ErrDuplicatedKey, resultCodeError{failedValue, 2067})},
+		{"a duplicated key with result code 1555", refusal(gorm.ErrDuplicatedKey, resultCodeError{failedValue, 1555})},
+		{"a duplicated key with result code 2579", refusal(gorm.ErrDuplicatedKey, resultCodeError{failedValue, 2579})},
+		{
+			"a foreign key violation with SQLSTATE 23503",
+			refusal(gorm.ErrForeignKeyViolated, quotingError{failedValue, "23503"}),
+		},
+		{
+			"a foreign key violation with result code 787",
+			refusal(gorm.ErrForeignKeyViolated, resultCodeError{failedValue, 787}),
+		},
+	}
+	cases := []struct {
+		name    string
+		level   logger.LogLevel
+		took    time.Duration
+		message string
+		atLevel slog.Level
+	}{
+		{"slow under Warn", logger.Warn, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Info", logger.Info, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Error", logger.Error, emissionTook, "", slog.LevelInfo},
+		{"fast under Info", logger.Info, briefly, "statement", slog.LevelInfo},
+		{"fast under Warn", logger.Warn, briefly, "", slog.LevelInfo},
+		{"fast under Error", logger.Error, briefly, "", slog.LevelInfo},
+	}
+	for _, e := range errorsOf {
+		for _, c := range cases {
+			t.Run(e.name+"/"+c.name, func(t *testing.T) {
+				rec := &recordingHandler{}
+				directLogger(rec, c.level, emissionThreshold).Trace(t.Context(), began(c.took),
+					rec.statement("INSERT INTO t VALUES (?)", 1), e.err)
+
+				records := rec.written()
+				assertNoneCarries(t, records, failedValue)
+				if c.message == "" {
+					if len(records) != 0 {
+						t.Fatalf("the statement was written as %d records, want none:\n%s", len(records),
+							everythingOf(records))
+					}
+					return
+				}
+				if len(records) != 1 {
+					t.Fatalf("the statement was written as %d records, want one:\n%s", len(records),
+						everythingOf(records))
+				}
+				if records[0].Level != c.atLevel {
+					t.Errorf("the %q record is written at %s, want %s", c.message, records[0].Level, c.atLevel)
+				}
+				attrs := expectRecord(t, records[0], c.message, 0)
+				if classes, carried := textOf(attrs, "classes"); carried {
+					t.Errorf("the %q record carries the classes %q, want none for a constraint refusal",
+						c.message, classes)
+				}
+			})
+		}
+	}
+
+	t.Run("fast under the logger's default level", func(t *testing.T) {
+		rec := &recordingHandler{}
+		statements := newStatementLogger(slog.New(rec))
+		statements.slow = notSlow
+		statements.Trace(t.Context(), began(briefly), rec.statement("INSERT INTO t VALUES (?)", 1),
+			gorm.ErrDuplicatedKey)
+
+		if records := rec.written(); len(records) != 0 {
+			t.Fatalf("the statement was written as %d records, want none:\n%s", len(records),
+				everythingOf(records))
+		}
+	})
+}
+
+// TestAConstraintRefusalWithAnotherClassIsStillAFailedStatement checks that a constraint sentinel
+// hides no other failure: beside a code the engine does not give that refusal, a second code, the
+// other sentinel, ErrBusy or a context's end, the statement stays an Error statement failed record.
+func TestAConstraintRefusalWithAnotherClassIsStillAFailedStatement(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		classes string
+	}{
+		{
+			"a duplicated key with the foreign key's SQLSTATE",
+			fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, quotingError{failedValue, "23503"}),
+			"duplicated key not allowed, SQLSTATE 23503",
+		},
+		{
+			"a foreign key violation with the unique key's SQLSTATE",
+			fmt.Errorf("%w: %w", gorm.ErrForeignKeyViolated, quotingError{failedValue, "23505"}),
+			"violates foreign key constraint, SQLSTATE 23505",
+		},
+		{
+			"a duplicated key with the foreign key's result code",
+			fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, resultCodeError{failedValue, 787}),
+			"duplicated key not allowed, result code 787",
+		},
+		{
+			"a foreign key violation with the unique key's result code",
+			fmt.Errorf("%w: %w", gorm.ErrForeignKeyViolated, resultCodeError{failedValue, 2067}),
+			"violates foreign key constraint, result code 2067",
+		},
+		{
+			"a duplicated key with a SQLSTATE and a result code",
+			fmt.Errorf("%w: %w: %w", gorm.ErrDuplicatedKey, quotingError{failedValue, "23505"},
+				resultCodeError{failedValue, 2067}),
+			"duplicated key not allowed, SQLSTATE 23505, result code 2067",
+		},
+		{
+			"both constraint sentinels", fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated),
+			"duplicated key not allowed, violates foreign key constraint",
+		},
+		{
+			"a duplicated key with a busy failure", fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, ErrBusy),
+			"duplicated key not allowed, db: the engine gave up waiting for a lock",
+		},
+		{
+			"a duplicated key on a cancelled context", fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, context.Canceled),
+			"duplicated key not allowed, context canceled",
+		},
+		{
+			"a foreign key violation past its deadline",
+			fmt.Errorf("%w: %w", gorm.ErrForeignKeyViolated, context.DeadlineExceeded),
+			"violates foreign key constraint, context deadline exceeded",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Warn, emissionThreshold).Trace(t.Context(), began(emissionTook),
+				rec.statement("INSERT INTO t VALUES (?)", 1), c.err)
+
+			records := rec.written()
+			assertNoneCarries(t, records, failedValue)
+			if len(records) != 1 {
+				t.Fatalf("the failure was written as %d records, want one:\n%s", len(records), everythingOf(records))
+			}
+			attrs := expectRecord(t, records[0], "statement failed", 0)
+			if classes, _ := textOf(attrs, "classes"); classes != c.classes {
+				t.Errorf("the failure is written with the classes %q, want %q", classes, c.classes)
+			}
+		})
+	}
+}
+
 // The TxDone cases below build the error and the context by hand: the race that produces
 // sql.ErrTxDone on a cancelled context sits between two checks inside database/sql, whose hooks are
 // not exported, so no deterministic ordering can be reproduced from here.
@@ -2320,8 +2459,8 @@ func TestATxDoneStatementWithoutACancelledContextIsStillAFailedStatement(t *test
 			sql.ErrTxDone, "",
 		},
 		{
-			"a cancelled context and a duplicated key", cancelled,
-			fmt.Errorf("%w: %w", sql.ErrTxDone, gorm.ErrDuplicatedKey), "duplicated key not allowed",
+			"a cancelled context and a busy failure", cancelled,
+			fmt.Errorf("%w: %w", sql.ErrTxDone, ErrBusy), "db: the engine gave up waiting for a lock",
 		},
 		{
 			"a cancelled context and a wrapped finished transaction", cancelled,

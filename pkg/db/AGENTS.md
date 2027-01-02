@@ -438,8 +438,8 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   the finisher's place; nothing in this repository installs either. The logging
   case in `internal/dbsuite` issues a refused `Scan` statement and one in a
   `Debug` session and holds both to the withheld text in place of the statement
-  and the first to the classes of its refusal, GORM's sentinel and the engine's
-  own code, which each engine's test hands in; `logger_test.go` holds each
+  and the first to the classes of its refusal of a NULL, the engine's own code,
+  which each engine's test hands in; `logger_test.go` holds each
   record of this path to its call site, its classes and the withheld text, with
   a `Row` statement as the control, a `Scan` that built no statement to a record
   without one, and the package to leaving `logger.RecorderParamsFilter` as GORM

@@ -35,12 +35,12 @@ func sqliteSpec() Spec {
 }
 
 func sqliteSection(dsn string) lockingConfig {
-	return lockingConfig{Config: Config{
+	return lockingConfig{
 		DSN:             dsn,
 		MaxOpenConns:    defaultMaxOpenConns,
 		MaxIdleConns:    defaultMaxIdleConns,
 		ConnMaxLifetime: defaultConnMaxLifetime,
-	}}
+	}
 }
 
 func discardingLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
@@ -226,10 +226,10 @@ func TestAHandleWritesItsStatementsThroughTheLoggerItIsOpenedWith(t *testing.T) 
 		}
 	})
 
-	if err := handle.Exec("CREATE TABLE logged_codes (code TEXT NOT NULL UNIQUE)").Error; err != nil {
+	if err := handle.Exec("CREATE TABLE logged_codes (code TEXT NOT NULL, note TEXT NOT NULL)").Error; err != nil {
 		t.Fatalf("creating the table: %v", err)
 	}
-	if err := handle.Exec("INSERT INTO logged_codes (code) VALUES (?)", openedValue).Error; err != nil {
+	if err := handle.Exec("INSERT INTO logged_codes (code, note) VALUES (?, ?)", openedValue, openedValue).Error; err != nil {
 		t.Fatalf("writing the row: %v", err)
 	}
 	if records := withoutSlowStatements(rec.written()); len(records) != 0 {
@@ -237,9 +237,8 @@ func TestAHandleWritesItsStatementsThroughTheLoggerItIsOpenedWith(t *testing.T) 
 			everythingOf(records))
 	}
 
-	if err := handle.Exec("INSERT INTO logged_codes (code) VALUES (?)", openedValue).Error; !errors.Is(err,
-		gorm.ErrDuplicatedKey) {
-		t.Fatalf("a second row under the unique value gave %v, want gorm.ErrDuplicatedKey in its chain", err)
+	if err := handle.Exec("INSERT INTO logged_codes (code, note) VALUES (?, NULL)", openedValue).Error; err == nil {
+		t.Fatal("a row without its note was written, want the NOT NULL constraint to refuse it")
 	}
 	records := rec.written()
 	assertNoneCarries(t, records, openedValue)
@@ -252,11 +251,11 @@ func TestAHandleWritesItsStatementsThroughTheLoggerItIsOpenedWith(t *testing.T) 
 		t.Errorf("the refused statement is written as %q at %s, want \"statement failed\" at ERROR",
 			written[0].Message, written[0].Level)
 	}
-	if classes, _ := textOf(attrs, "classes"); classes != "duplicated key not allowed, result code 2067" {
-		t.Errorf("the refused statement is written with the classes %q, want the sentinel and the engine's code",
+	if classes, _ := textOf(attrs, "classes"); classes != "result code 1299" {
+		t.Errorf("the refused statement is written with the classes %q, want the engine's code for a NOT NULL refusal",
 			classes)
 	}
-	if statement, _ := textOf(attrs, "statement"); statement != "INSERT INTO logged_codes (code) VALUES (?)" {
+	if statement, _ := textOf(attrs, "statement"); statement != "INSERT INTO logged_codes (code, note) VALUES (?, NULL)" {
 		t.Errorf("the refused statement is written as %q, want its text with the placeholder", statement)
 	}
 }

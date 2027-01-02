@@ -28,6 +28,8 @@ const (
 	boundDebug     = "bound-value-debugged"
 	boundScanned   = "bound-value-scan-refused"
 	boundScanDebug = "bound-value-scan-debugged"
+	boundNullNote  = "bound-value-null-refused"
+	boundNullScan  = "bound-value-null-scan-refused"
 )
 
 // The messages of the records the module's logger writes, spelled out here
@@ -131,7 +133,7 @@ func (loggedRow) TableName() string { return "logged_rows" }
 const runs = 3
 
 // BoundValuesReachNoOutput holds the logger to what it writes and where, in a child process with no logging module: no bound or read value reaches either stream, each statement is one record, a Scan-finisher statement is written with its text withheld, every record carries the module name and a caller, nothing reaches standard error, and a non-Debug statement is not written as a "statement" record.
-func BoundValuesReachNoOutput(t *testing.T, module, uniqueCode string, locate func(t *testing.T) string,
+func BoundValuesReachNoOutput(t *testing.T, module, notNullCode string, locate func(t *testing.T) string,
 	rerun func(t *testing.T, variable string) (stdout, stderr []byte, err error),
 	open func(t *testing.T, dsn string) *gorm.DB,
 ) {
@@ -164,9 +166,9 @@ func BoundValuesReachNoOutput(t *testing.T, module, uniqueCode string, locate fu
 	for _, stream := range streams {
 		for _, value := range []string{
 			boundKey, boundNote, boundMissing, readNote, boundCast, boundDebug,
-			boundScanned, boundScanDebug,
+			boundScanned, boundScanDebug, boundNullNote, boundNullScan,
 		} {
-			for _, line := range strings.Split(string(stream.output), "\n") {
+			for line := range strings.SplitSeq(string(stream.output), "\n") {
 				if strings.Contains(line, value) {
 					t.Errorf("the child's %s carries the value %q: %s", stream.name, value, line)
 				}
@@ -175,7 +177,7 @@ func BoundValuesReachNoOutput(t *testing.T, module, uniqueCode string, locate fu
 	}
 	nothingOnStandardError(t, stderr)
 	nothingBesideTheRecords(t, stdout)
-	statementsOnStandardOutput(t, module, uniqueCode, records)
+	statementsOnStandardOutput(t, module, notNullCode, records)
 	if t.Failed() {
 		t.Logf("the child's standard output:\n%s\nthe child's standard error:\n%s", stdout, stderr)
 	}
@@ -218,7 +220,7 @@ func nothingBesideTheRecords(t *testing.T, stdout []byte) {
 }
 
 // statementsOnStandardOutput holds the records to what each statement issueLoggedStatements runs is written as: each statement's record has to be the only one matching it, which tells a logger that writes a statement twice from one that writes each once.
-func statementsOnStandardOutput(t *testing.T, module, uniqueCode string, records []Record) {
+func statementsOnStandardOutput(t *testing.T, module, notNullCode string, records []Record) {
 	t.Helper()
 	if len(records) == 0 {
 		t.Error("the child's standard output carries no record at all, so the statements the child ran were " +
@@ -261,21 +263,24 @@ func statementsOnStandardOutput(t *testing.T, module, uniqueCode string, records
 		return record, ok
 	}
 
-	// The unique key's refusal is written twice, by Create and by Scan; both
-	// carry the same classes.
-	refusal := gorm.ErrDuplicatedKey.Error()
+	// The unique key's refusals, by Create and by Scan, are not failed
+	// statements; the NOT NULL refusals, by Create and by Scan, are.
+	for _, record := range records {
+		if strings.Contains(record.Attrs["classes"], gorm.ErrDuplicatedKey.Error()) {
+			t.Errorf("a refusal of the unique key alone is written as a failed statement: %s", record.Line)
+		}
+	}
 	if record, ok := found("the refused Create", func(r Record) bool {
 		return failed(r) && strings.Contains(text(r), "INSERT INTO")
-	}); ok && !sameClasses(record, refusal, uniqueCode) {
-		t.Errorf("the refused Create is written with the classes %q, want %q and %q, the sentinel and the "+
-			"engine's own code for the refusal of a unique key: %s",
-			record.Attrs["classes"], refusal, uniqueCode, record.Line)
+	}); ok && !sameClasses(record, notNullCode) {
+		t.Errorf("the refused Create is written with the classes %q, want %q, the engine's own code for the "+
+			"refusal of a NULL: %s", record.Attrs["classes"], notNullCode, record.Line)
 	}
 	if record, ok := found("the refused Scan", func(r Record) bool {
 		return failed(r) && withheld(r)
-	}); ok && !sameClasses(record, refusal, uniqueCode) {
-		t.Errorf("the refused Scan statement is written with the classes %q, want %q and %q, though its text is "+
-			"withheld: %s", record.Attrs["classes"], refusal, uniqueCode, record.Line)
+	}); ok && !sameClasses(record, notNullCode) {
+		t.Errorf("the refused Scan statement is written with the classes %q, want %q, though its text is "+
+			"withheld: %s", record.Attrs["classes"], notNullCode, record.Line)
 	}
 	for _, record := range records {
 		if failed(record) && strings.Contains(text(record), "secret = ") {
@@ -347,6 +352,10 @@ func issueLoggedStatements(t *testing.T, handle *gorm.DB) {
 		gorm.ErrDuplicatedKey) {
 		t.Errorf("a second row under the unique key gave %v, want it refused", err)
 	}
+	if err := handle.Model(&loggedRow{}).Create(map[string]any{"id": 4, "secret": boundNullNote, "note": nil}).
+		Error; err == nil {
+		t.Error("a row without its note was written, want it refused")
+	}
 	var found loggedRow
 	if err := handle.First(&found, "secret = ?", boundMissing).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("looking up a key no row has gave %v, want no row", err)
@@ -376,6 +385,10 @@ func issueLoggedStatements(t *testing.T, handle *gorm.DB) {
 	if err := handle.Raw("INSERT INTO logged_rows (id, secret, note) VALUES (?, ?, ?) RETURNING id", 3, boundKey,
 		boundScanned).Scan(&scannedID).Error; !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Errorf("a scanned insert under the unique key gave %v, want it refused", err)
+	}
+	if err := handle.Raw("INSERT INTO logged_rows (id, secret, note) VALUES (?, ?, NULL) RETURNING id", 5,
+		boundNullScan).Scan(&scannedID).Error; err == nil {
+		t.Error("a scanned insert without its note went through, want it refused")
 	}
 	var scanned []uint
 	debugScan := handle.Debug().Raw("SELECT id FROM logged_rows WHERE secret = ?", boundScanDebug)
