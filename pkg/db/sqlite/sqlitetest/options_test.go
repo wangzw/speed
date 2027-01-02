@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -423,5 +424,85 @@ func TestOpenWithDeclarationsOnlyAppliesMigrationsInDependencyOrder(t *testing.T
 	}
 	if want := []string{"zz-provider", "a-dependent"}; !slices.Equal(modules, want) {
 		t.Errorf("db_migrations lists %v in rowid order, want %v", modules, want)
+	}
+}
+
+// slowRecordsOf returns the records of lines that db.sqlite wrote as slow statements.
+func slowRecordsOf(lines []string) []string {
+	var slow []string
+	for _, line := range lines {
+		if strings.Contains(line, `msg="slow statement"`) {
+			slow = append(slow, line)
+		}
+	}
+	return slow
+}
+
+// TestSlowStatementThresholdReachesTheLogger checks that the threshold given as an option is the
+// one db.sqlite judges a statement by, as the records the test's Log receives show.
+func TestSlowStatementThresholdReachesTheLogger(t *testing.T) {
+	cases := []struct {
+		name      string
+		threshold time.Duration
+		wantSlow  bool
+	}{
+		{name: "an hour", threshold: time.Hour, wantSlow: false},
+		{name: "a nanosecond", threshold: time.Nanosecond, wantSlow: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &logTB{TB: t}
+			database := sqlitetest.OpenWith(t, sqlitetest.Options{Log: rec, SlowStatementThreshold: c.threshold})
+			before := len(rec.records())
+			var one int
+			if err := database.DB().Raw("SELECT 1").Scan(&one).Error; err != nil {
+				t.Fatalf("running a statement: %v", err)
+			}
+			slow := slowRecordsOf(rec.records()[before:])
+			if c.wantSlow != (len(slow) > 0) {
+				t.Fatalf("with threshold %v the statement's slow records are %q, want slow: %v", c.threshold, slow, c.wantSlow)
+			}
+			if c.wantSlow && !strings.Contains(slow[0], "threshold="+c.threshold.String()) {
+				t.Errorf("the slow record %q does not carry threshold=%v", slow[0], c.threshold)
+			}
+		})
+	}
+}
+
+// TestSlowStatementThresholdZeroKeepsTheDefault checks that the zero value leaves the item out:
+// a statement that takes far longer than db.sqlite's default bound is written as slow with that
+// bound. The statement's cost only needs to exceed 200ms, so a slower host still passes.
+func TestSlowStatementThresholdZeroKeepsTheDefault(t *testing.T) {
+	rec := &logTB{TB: t}
+	database := sqlitetest.OpenWith(t, sqlitetest.Options{Log: rec})
+	var count int
+	const heavy = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000) SELECT count(*) FROM c"
+	if err := database.DB().Raw(heavy).Scan(&count).Error; err != nil {
+		t.Fatalf("running the heavy statement: %v", err)
+	}
+	slow := slowRecordsOf(rec.records())
+	if len(slow) == 0 {
+		t.Fatalf("the heavy statement wrote no slow record; the log holds %q", rec.records())
+	}
+	if !strings.Contains(slow[0], "threshold=200ms") {
+		t.Errorf("the slow record %q does not carry the default threshold=200ms", slow[0])
+	}
+}
+
+// TestSlowStatementThresholdNegativeFailsTheTest checks that db.sqlite's refusal of a negative
+// threshold fails the test and returns no handle.
+func TestSlowStatementThresholdNegativeFailsTheTest(t *testing.T) {
+	database, recorder := openWithRecording(t, sqlitetest.Options{SlowStatementThreshold: -time.Second})
+	if database != nil {
+		t.Errorf("OpenWith returned a handle %v despite the negative threshold", database)
+	}
+	fatals := recorder.fatals()
+	if len(fatals) != 1 {
+		t.Fatalf("OpenWith reported %d Fatalf calls (%v), want 1", len(fatals), fatals)
+	}
+	for _, want := range []string{"opening the SQLite fixture", "slow-statement-threshold"} {
+		if !strings.Contains(fatals[0], want) {
+			t.Errorf("the Fatalf message %q does not name %q", fatals[0], want)
+		}
 	}
 }

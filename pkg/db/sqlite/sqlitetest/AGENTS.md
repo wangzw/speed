@@ -9,7 +9,8 @@ closes the pool.
 
 `OpenWith` opens it the same way with `Options`: `Query` adds parameters to the
 fixture's locator, `DeclarationsOnly` takes the given modules in for their
-declarations alone, and `Log` routes the assembly's log records to a test.
+declarations alone, `Log` routes the assembly's log records to a test, and
+`SlowStatementThreshold` sets db.sqlite's slow-statement bound.
 `Open` is `OpenWith` with the zero `Options`.
 
 It registers no module and delivers nothing to an assembly of the host's. It is
@@ -19,8 +20,10 @@ are public: a change to either is breaking.
 ## Boundaries
 
 - **It takes no configuration items.** The primary source holds
-  `db.sqlite.dsn` and nothing else, read by the real loader through
-  `pkg/internal/configtest`. A given module's optional items take their
+  `db.sqlite.dsn`, plus `db.sqlite.slow-statement-threshold` only when
+  `Options.SlowStatementThreshold` is not zero (zero leaves db.sqlite's default,
+  so it cannot switch the records off; a negative value fails the test), read by
+  the real loader through `pkg/internal/configtest`. A given module's optional items take their
   defaults; a required item without a value fails the test through the loader's
   error, except under `Options.DeclarationsOnly`, where the given modules' items
   are not loaded at all. A test that needs connection pool settings builds its

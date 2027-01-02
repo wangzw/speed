@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
@@ -46,6 +47,12 @@ type Options struct {
 	// When nil, no such module is registered and the records go through the process default
 	// logger, as they do for Open.
 	Log testing.TB
+	// SlowStatementThreshold, when not zero, is written as db.sqlite.slow-statement-threshold in
+	// Go duration text, so a statement that runs longer is written as slow. The zero value leaves
+	// the item out and db.sqlite takes its default, so zero cannot switch the records off: a host
+	// that wants none passes a value larger than any statement takes. A negative value makes
+	// db.sqlite refuse the configuration and fails the test.
+	SlowStatementThreshold time.Duration
 }
 
 // Open returns a db.Database handle on a separate database file in the test's temporary
@@ -92,10 +99,12 @@ func OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database {
 		Path:     filepath.Join(t.TempDir(), "sqlite.db"),
 		RawQuery: opts.Query.Encode(),
 	}).String()
+	settings := map[string]any{"dsn": locator}
+	if opts.SlowStatementThreshold != 0 {
+		settings["slow-statement-threshold"] = opts.SlowStatementThreshold.String()
+	}
 	body, err := json.Marshal(map[string]any{
-		"db": map[string]any{
-			"sqlite": map[string]any{"dsn": locator},
-		},
+		"db": map[string]any{"sqlite": settings},
 	})
 	if err != nil {
 		t.Fatalf("opening the SQLite fixture: encoding its configuration: %v", err)
