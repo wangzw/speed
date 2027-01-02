@@ -116,6 +116,16 @@ describe('defaultTokens', () => {
     expect(defaultTokens.shape.borderRadius).toBe(8)
   })
 
+  it('leaves the nested-card radius absent by default and accepts it as a numeric override', () => {
+    expect('nestedRadius' in defaultTokens.shape).toBe(false)
+    expect(deepMerge(defaultTokens, { shape: { nestedRadius: 16 } }).shape).toEqual({
+      borderRadius: 8,
+      nestedRadius: 16,
+    })
+    // @ts-expect-error the nested-card radius is a px number, not a CSS string
+    deepMerge(defaultTokens, { shape: { nestedRadius: '16px' } })
+  })
+
   it('ships the MUI breakpoint keys and values unchanged', () => {
     const { values } = createTheme({}).breakpoints
     expect(defaultTokens.breakpoints.values).toEqual(values)

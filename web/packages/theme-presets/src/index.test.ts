@@ -508,6 +508,16 @@ describe('glass', () => {
     }
   })
 
+  it('rounds nested cards at 16, below its surface radius, and is the only preset to set a nested radius', () => {
+    const shape = glassThemePreset.tokens.shape
+    expect(shape?.nestedRadius).toBe(16)
+    expect(shape?.nestedRadius).toBeLessThan(shape?.borderRadius ?? 0)
+    for (const preset of themePresets) {
+      if (preset === glassThemePreset) continue
+      expect(preset.tokens.shape?.nestedRadius, preset.id).toBeUndefined()
+    }
+  })
+
   it('makes container and overlay translucent, blurred and softly elevated', () => {
     for (const role of ['container', 'overlay'] as const) {
       const surface = glassThemePreset.tokens.surface?.[role]

@@ -971,6 +971,36 @@ describe('nested card', () => {
       'rgba(255, 255, 255, 0.5)',
     )
   })
+
+  function renderedRadii(tokens: TokensOverride): { inner: string; outer: string } {
+    render(
+      <ThemeProvider theme={createAppTheme(tokens).theme}>
+        <Card variant="outlined">
+          outer
+          <Card variant="outlined">inner</Card>
+        </Card>
+      </ThemeProvider>,
+    )
+    const radiusOf = (text: string) => getComputedStyle(screen.getByText(text)).borderRadius
+    return { inner: radiusOf('inner'), outer: radiusOf('outer') }
+  }
+
+  it('rounds it at shape.nestedRadius while the outer card keeps borderRadius', () => {
+    expect(renderedRadii({ ...nested, shape: { nestedRadius: 5 } })).toEqual({
+      inner: '5px',
+      outer: '8px',
+    })
+  })
+
+  it('rounds it at shape.nestedRadius without a nested surface role', () => {
+    const { theme } = createAppTheme({ shape: { nestedRadius: 5 } })
+    expect(outlinedCardStyle(theme)[NESTED_SELECTOR]).toEqual({ borderRadius: 5 })
+  })
+
+  it('rounds it like the outer card when the tokens omit nestedRadius', () => {
+    expect(NESTED_SELECTOR in outlinedCardStyle(createAppTheme().theme)).toBe(false)
+    expect(renderedRadii(nested)).toEqual({ inner: '8px', outer: '8px' })
+  })
 })
 
 describe('reduced transparency and edge refraction', () => {

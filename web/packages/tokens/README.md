@@ -12,7 +12,7 @@ theme factory, apps that need raw values) import data and types only.
 | `color.ts` | Semantic palette (6 roles x main/light/dark/contrastText, each with an optional `lightDark`), neutral ramp (warm grey-green, 50..950) and the optional dark-mode `neutralDark` ramp, text/background/divider, optional `dividerDark`, and the optional `action` pair per mode (`disabled`, `disabledBackground`) the default tree fills |
 | `typography.ts` | Font families (Latin-first stacks ending in CJK-capable fallbacks), font sizes 12..48px, weights, line heights, letter spacing |
 | `spacing.ts` | Spacing unit (8px base) |
-| `shape.ts` | Border radius (8px) and the optional input-control radius `controlRadius`, which the default tree omits so controls take the border radius |
+| `shape.ts` | Border radius (8px), and the optional input-control radius `controlRadius` and nested-card radius `nestedRadius`, which the default tree omits so both take the border radius |
 | `breakpoints.ts` | xs..xl values |
 | `z-index.ts` | The eight MUI z-index slot names, MUI-default values |
 | `shadows.ts` | Layered rgba box shadows for elevation slots 1/2/4/8/16/24 |
@@ -42,6 +42,7 @@ adapter in `ui-kit` maps them onto the MUI theme **without contortions**:
 | `spacing.unit` | `theme.spacing` base | equal (8) |
 | `shape.borderRadius` | `theme.shape.borderRadius` | **not equal**: tokens ship 8; MUI defaults to 4. Deliberate product deviation, pinned as one |
 | `shape.controlRadius` | `theme.shape.controlRadius` (a `ui-kit` augmentation) | no MUI counterpart; the adapter falls back to `borderRadius` when the tree omits it |
+| `shape.nestedRadius` | `theme.shape.nestedRadius` (a `ui-kit` augmentation) | no MUI counterpart; the adapter falls back to `borderRadius` when the tree omits it |
 | `breakpoints.values` | `theme.breakpoints.values` | **equal by contract** (tests pin it) |
 | `zIndex.values` | `theme.zIndex` | **slot names and values equal by contract** |
 | `shadows` | `theme.shadows` | token decision is the layered shadow per elevation; interpolation to MUI's 25-slot array is an adapter decision |

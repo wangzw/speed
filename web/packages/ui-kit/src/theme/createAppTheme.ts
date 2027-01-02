@@ -66,18 +66,22 @@ declare module '@mui/material/styles' {
 }
 
 /**
- * The input-control radius rides on MUI's shape. Required on the built theme
- * (the factory always fills it), optional on the options so a host composing
+ * The input-control and nested-card radii ride on MUI's shape. Required on the built
+ * theme (the factory always fills them), optional on the options so a host composing
  * its own `createTheme` keeps MUI's shape.
  */
 declare module '@mui/material/styles' {
   interface Shape {
     /** Corner radius of the outlined input controls, in px. */
     controlRadius: number
+    /** Corner radius of an outlined card nested in another raised surface, in px. */
+    nestedRadius: number
   }
   interface ShapeOptions {
     /** The input-control radius; the factory fills it from the merged tokens. */
     controlRadius?: number
+    /** The nested-card radius; the factory fills it from the merged tokens. */
+    nestedRadius?: number
   }
 }
 
@@ -328,6 +332,7 @@ function tokensToThemeOptions(
     shape: {
       borderRadius: tokens.shape.borderRadius,
       controlRadius: tokens.shape.controlRadius ?? tokens.shape.borderRadius,
+      nestedRadius: tokens.shape.nestedRadius ?? tokens.shape.borderRadius,
     },
     breakpoints: { values: { ...tokens.breakpoints.values } },
     zIndex: { ...tokens.zIndex.values },

@@ -250,6 +250,8 @@ plumbing and deliberately not exported.
   theme without the factory is unaffected. The `MuiOutlinedInput` root
   override reads it. Read it from `sx` callbacks as a px string: `sx`
   multiplies a numeric `borderRadius` by `shape.borderRadius`.
+  `shape.nestedRadius` rides the same augmentation and fallback; the
+  outlined-card variant reads it for a card nested in a raised surface.
 - **Write results go through exactly one feedback scope per control
   group.** The scope is one `useWriteFeedback` instance plus one
   `WriteFeedbackRegion` rendered directly under the controls. Each

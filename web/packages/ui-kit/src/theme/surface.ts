@@ -306,11 +306,14 @@ const NESTED_SELECTOR =
 
 function containerCardStyle(theme: Theme): CSSObject {
   const nested = theme.surface.nested
+  const { borderRadius, nestedRadius } = theme.shape
+  const nestedStyle: CSSObject = {
+    ...(nested === undefined ? {} : { ...roleStyle(nested, theme), backdropFilter: 'none' }),
+    ...(nestedRadius === borderRadius ? {} : { borderRadius: nestedRadius }),
+  }
   return {
     ...roleStyle(theme.surface.container, theme),
-    ...(nested === undefined
-      ? {}
-      : { [NESTED_SELECTOR]: { ...roleStyle(nested, theme), backdropFilter: 'none' } }),
+    ...(Object.keys(nestedStyle).length === 0 ? {} : { [NESTED_SELECTOR]: nestedStyle }),
   }
 }
 

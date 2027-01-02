@@ -124,6 +124,13 @@ describe('createAppTheme token-to-theme mapping', () => {
     expect(theme.zIndex.tooltip).toBe(defaultTokens.zIndex.values.tooltip)
   })
 
+  it('maps shape.nestedRadius onto the theme and falls back to borderRadius', () => {
+    const radiusOf = (tokens?: TokensOverride) => createAppTheme(tokens).theme.shape.nestedRadius
+    expect(radiusOf()).toBe(defaultTokens.shape.borderRadius)
+    expect(radiusOf({ shape: { borderRadius: 18 } })).toBe(18)
+    expect(radiusOf({ shape: { nestedRadius: 5 } })).toBe(5)
+  })
+
   it('builds a 25-entry shadow ramp with none at 0 and token slots floored below', () => {
     const shadows = theme.shadows
     expect(shadows).toHaveLength(25)
